@@ -3,7 +3,7 @@ title: "Analysis — impact-review can be satisfied without the maintainer (#255
 created: 2026-11-27
 item: "https://github.com/mnemcik/consigliere/issues/255"
 size: full
-verdict: needs clarification (owner decisions 1-10)
+verdict: proceed (decided 2026-11-27)
 ---
 
 # Analysis — impact-review can be satisfied without the maintainer (#255)
@@ -11,7 +11,8 @@ verdict: needs clarification (owner decisions 1-10)
 - **Item:** https://github.com/mnemcik/consigliere/issues/255
 - **Size:** full (several decisions; touches branch protection in three repos, two workflows, CONTRIBUTING and the
   maintainer-side tooling)
-- **Status:** analysis only, waiting on the owner. No spec, plan or code.
+- **Status:** decided 2026-11-27 (decisions 1-5 and 7-10 as recommended, 6 amended; see the Q→A log). The interim
+  change (decision 6) is specified in [spec-interim.md](spec-interim.md).
 - **Evidence base:** consigliere `origin/main` at `5c4aa50` (2026-11-27); cg-extensions
   `.github/workflows/impact-review.yml` on `main` (read 2026-11-27 via the contents API); branch protection, Actions
   fork-approval policy, repo settings and collaborators of all three repos read with `gh api` on 2026-11-27; the
@@ -251,16 +252,16 @@ CONTRIBUTING describing a control that isn't one. Not recommended.
 
 | # | Decision | Recommended answer | Status |
 |---|---|---|---|
-| 1 | What makes `impact-review` trustworthy? | A dedicated GitHub App, the only accepted source in all three repos, its key outside GitHub | open |
-| 2 | What happens to the bot exemption? | Remove the workflow; the maintainer side sets the status on bot PRs after its existing check | open |
-| 3 | Require approval of all outside contributors' workflow runs in cg-extensions and the registry? | Yes, now (a settings change, independent of the rest) | open |
-| 4 | The agent-identity question (a separate account for agent sessions, on every forge) | Split into its own issue, analysed after the App lands; the App is its prerequisite | open |
-| 5 | Scope of this issue | All three repos under this issue; the cg-extensions workflow and README change as a PR there referencing it | open |
-| 6 | `pull_request_target` from 2026-12-02, and bot PRs until the App | Don't allow it; let the workflow stop (path 2 closes by itself). Until an interim change lands, a bot PR's status needs the owner's go, like a release PR. The interim change (workflow deleted in both repos, CONTRIBUTING's exemption wording rewritten at lines 193, 195, 203 and 204 and the same in the cg-extensions README, a bot-PR rule in `pr-intake`; see Hidden constraints, "2026-12-02") lands right after the 2.0.0 rollout, ahead of the App | open |
-| 7 | Timing of the rest | After the cg 2.0.0 rollout is finished (step 5 merged); the token script ready before the pin | open |
-| 8 | How the maintainer side reaches the App key | Readable by the long-running maintainer side without a prompt (unattended merges keep working); accepted that same-machine sessions could read it until decision 4 | open |
-| 9 | `enforce_admins` | Leave off for now: on, it only stops a casual admin merge past the gate, while an admin session can still edit protection; the owner-account sessions are decision 4's problem | open |
-| 10 | Size | Interim change S; the App change M (one milestone: App + pinning + docs; the plugin change is in its own repo) | open |
+| 1 | What makes `impact-review` trustworthy? | A dedicated GitHub App, the only accepted source in all three repos, its key outside GitHub | decided |
+| 2 | What happens to the bot exemption? | Remove the workflow; the maintainer side sets the status on bot PRs after its existing check | decided |
+| 3 | Require approval of all outside contributors' workflow runs in cg-extensions and the registry? | Yes, now (a settings change, independent of the rest) | decided |
+| 4 | The agent-identity question (a separate account for agent sessions, on every forge) | Split into its own issue, analysed after the App lands; the App is its prerequisite | decided |
+| 5 | Scope of this issue | All three repos under this issue; the cg-extensions workflow and README change as a PR there referencing it | decided |
+| 6 | `pull_request_target` from 2026-12-02, and bot PRs until the App | Don't allow it; let the workflow stop (path 2 closes by itself). Until an interim change lands, a bot PR's status needs the owner's go, like a release PR. The interim change (workflow deleted in both repos, CONTRIBUTING's exemption wording rewritten at lines 193, 195, 203 and 204 and the same in the cg-extensions README, a bot-PR rule in `pr-intake`; see Hidden constraints, "2026-12-02") lands right after the 2.0.0 rollout, ahead of the App | decided |
+| 7 | Timing of the rest | After the cg 2.0.0 rollout is finished (step 5 merged); the token script ready before the pin | decided |
+| 8 | How the maintainer side reaches the App key | Readable by the long-running maintainer side without a prompt (unattended merges keep working); accepted that same-machine sessions could read it until decision 4 | decided |
+| 9 | `enforce_admins` | Leave off for now: on, it only stops a casual admin merge past the gate, while an admin session can still edit protection; the owner-account sessions are decision 4's problem | decided |
+| 10 | Size | Interim change S; the App change M (one milestone: App + pinning + docs; the plugin change is in its own repo) | decided |
 
 ## Review
 
@@ -322,10 +323,12 @@ The later edits (this record and the Verdict) change no analysis content.
 
 ## Verdict
 
-needs clarification: the recommendation is ready, but decisions 1-10 are the owner's, and decision 6 is time-bound
-(GitHub stops the workflow's trigger on 2026-12-02). Nothing is implemented before the owner decides and agrees a
-spec on the issue.
+**Proceed** (decided 2026-11-27; see the Q→A log). Before the decisions it read: needs clarification, because decisions
+1-10 were the owner's and decision 6 is time-bound (GitHub stops the workflow's trigger on 2026-12-02).
 
 ## Q→A log
 
-- (none yet)
+- 2026-11-27 — decisions 1-10 → A: 1-5 and 7-10 as recommended. 6 amended: for the bot-exemption workflow as
+  recommended (don't allow `pull_request_target` again; bot PRs get the status only on the owner's go until the
+  interim change lands); the required `Validate PR title` check, which runs on the same trigger, is fixed before
+  2026-12-02 separately in #325.
