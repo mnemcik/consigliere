@@ -85,7 +85,7 @@ The bot-PR bullet (replaces line 204; wording may be tightened in implementation
      every non-merge commit has a GitHub `author.login` in `bot_logins` and a `committer.login` that is in
      `bot_logins` or is `web-flow` (GitHub's own committer; a person's local rebase shows the person) and a
      signature GitHub reports as verified (a commit pushed from a local clone with forged bot fields isn't), and every
-     merge commit's second parent is an
+     merge commit has exactly two parents (a merge with more parents fails the check), its second parent is an
      ancestor of the default branch's tip and `git show --remerge-diff --format= <merge>` prints nothing (no
      hand-made conflict resolution).
    - **"Release PRs"** (line 75): the owner's "merge it" covers the gate status, which the intake sets after the same
@@ -116,7 +116,7 @@ The bot-PR bullet (replaces line 204; wording may be tightened in implementation
   says the first two.
 - **AC4.** The `pr-intake` skill says when the intake sets the gate status on a bot PR (each new head, no agreement or
   owner decision needed; on a release PR, on the owner's "merge it"), after which check (the bot-PR check above, with
-  its commit list, the author, committer and signature tests, and the ancestry and `--remerge-diff` tests for merges), what it does when the check fails, and that a workflow-posted status
+  its commit list, the author, committer and signature tests, and the two-parent, ancestry and `--remerge-diff` tests for merges), what it does when the check fails, and that a workflow-posted status
   doesn't count. No sentence in the skill still says a repo's workflow sets the gate, and none of lines 29, 33, 52,
   55 and 69 still requires an agreement or an owner decision for a bot PR. The plugin README's `gate_status` row
   matches.
@@ -148,7 +148,7 @@ These PRs are gated under this agreement like any other PR; their own `impact-re
   open for the App part.*
 - **Q3. The bot-PR check's mechanics and a failed check.** The decision says "after the check CONTRIBUTING already
   asks for" without saying how the intake runs it. *Proposed: as written above (GitHub `author.login` of each
-  non-merge commit in `bot_logins`, its committer the bot or `web-flow`, its signature verified; merge commits whose second parent is on the default branch and whose
+  non-merge commit in `bot_logins`, its committer the bot or `web-flow`, its signature verified; merge commits with exactly two parents, whose second parent is on the default branch and whose
   `--remerge-diff` is empty); a workflow-posted status doesn't count; on a failure the intake doesn't set the status
   and asks the owner with `needs-owner`. This matches the bots' commits so far (Dependabot #299, Renovate #199, release
   #312: author the bot, committer `web-flow`, signature verified). The committer and signature tests stop a person's
