@@ -78,7 +78,7 @@ The bot-PR bullet (replaces line 204; wording may be tightened in implementation
      `github-actions[bot]`) doesn't count: the intake runs the check and sets the status itself. Branch protection
      still accepts such a status; the rule holds because only the intake (or the owner) merges; before setting the
      gate, and again before merging, the intake checks that auto-merge is off on the PR (`gh pr view <n> --json
-     autoMergeRequest -q .autoMergeRequest` prints nothing and exits 0), and sends it to the owner otherwise. The words "(often by
+     autoMergeRequest -q .autoMergeRequest` exits 0 and prints only whitespace), and sends it to the owner otherwise. The words "(often by
      the repo's own workflow)" go.
    - **The bot-PR check**, on all of the PR's commits as `gh api --paginate repos/<repo>/pulls/<n>/commits` lists them
      (the list stops at 250 commits: a PR with 250 or more, or whose set of SHAs differs from `git rev-list
