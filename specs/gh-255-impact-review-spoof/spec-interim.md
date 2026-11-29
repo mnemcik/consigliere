@@ -77,8 +77,8 @@ The bot-PR bullet (replaces line 204; wording may be tightened in implementation
      comments, sets `needs-owner` and waits (Q3). A gate status that a workflow posted (creator
      `github-actions[bot]`) doesn't count: the intake runs the check and sets the status itself. Branch protection
      still accepts such a status; the rule holds because only the intake (or the owner) merges; before setting the
-     gate, and again before merging, the intake checks that auto-merge is off on the PR (`gh pr view --json
-     autoMergeRequest` empty), and sends it to the owner otherwise. The words "(often by
+     gate, and again before merging, the intake checks that auto-merge is off on the PR (`gh pr view <n> --json
+     autoMergeRequest -q .autoMergeRequest` prints nothing and exits 0), and sends it to the owner otherwise. The words "(often by
      the repo's own workflow)" go.
    - **The bot-PR check**, on all of the PR's commits as `gh api --paginate repos/<repo>/pulls/<n>/commits` lists them
      (the list stops at 250 commits: a PR with 250 or more, or whose set of SHAs differs from `git rev-list
@@ -122,7 +122,7 @@ The bot-PR bullet (replaces line 204; wording may be tightened in implementation
 - **AC4.** The `pr-intake` skill says when the intake sets the gate status on a bot PR (each new head, no agreement or
   owner decision needed; on a release PR, on the owner's "merge it"), after which check (the bot-PR check above, with
   its commit list, the author, committer and signature tests, the author being the PR's own bot, the 250-commit / SHA-set rule, the two-parent, ancestry and `--remerge-diff`
-  tests for merges, the rule that a command error fails the check, and the auto-merge test), what it does when the check fails, and that a workflow-posted status
+  tests for merges, the rule that a command error fails the check, and the auto-merge test before setting the gate and again before merging), what it does when the check fails, and that a workflow-posted status
   doesn't count. No sentence in the skill still says a repo's workflow sets the gate, and none of lines 29, 33, 52,
   55 and 69 still requires an agreement or an owner decision for a bot PR. The plugin README's `gate_status` row
   matches.
