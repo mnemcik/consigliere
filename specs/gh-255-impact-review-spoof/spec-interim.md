@@ -76,18 +76,22 @@ The bot-PR bullet (replaces line 204; wording may be tightened in implementation
      on each new head, after the **bot-PR check** (below). If the check fails, the intake doesn't set the status: it
      comments, sets `needs-owner` and waits (Q3). A gate status that a workflow posted (creator
      `github-actions[bot]`) doesn't count: the intake runs the check and sets the status itself. Branch protection
-     still accepts such a status; the rule holds because only the intake (or the owner) merges, and no bot auto-merge
-     is configured. The words "(often by
+     still accepts such a status; the rule holds because only the intake (or the owner) merges; before setting the
+     gate the intake checks that auto-merge is off on the PR (`gh pr view --json autoMergeRequest` is null), and
+     sends it to the owner otherwise. The words "(often by
      the repo's own workflow)" go.
-   - **The bot-PR check**, on the PR's commits as `gh api repos/<repo>/pulls/<n>/commits` lists them (the merge-commit
-     tests run in git, after fetching `refs/pull/<n>/head` and the default branch; `--remerge-diff` needs git 2.36 or
-     newer):
-     every non-merge commit has a GitHub `author.login` in `bot_logins` and a `committer.login` that is in
-     `bot_logins` or is `web-flow` (GitHub's own committer; a person's local rebase shows the person) and a
+   - **The bot-PR check**, on all of the PR's commits as `gh api --paginate repos/<repo>/pulls/<n>/commits` lists them
+     (the list stops at 250 commits: a PR with 250 or more, or whose set of SHAs differs from `git rev-list
+     <remote>/<default>..refs/pull/<n>/head` on the just-fetched refs, goes to the owner; the merge-commit tests run in
+     git, after fetching `refs/pull/<n>/head` and the default branch; `--remerge-diff` needs git 2.36 or newer):
+     every non-merge commit has a GitHub `author.login` equal to the PR's own `user.login` (the bot that opened it,
+     itself in `bot_logins`) and a `committer.login` that is that login or is `web-flow` (GitHub's own committer; a person's local rebase shows the person) and a
      signature GitHub reports as verified (a commit pushed from a local clone with forged bot fields isn't), and every
      merge commit has exactly two parents (a merge with more parents fails the check), its second parent is an
      ancestor of the default branch's tip and `git show --remerge-diff --format= <merge>` prints nothing (no
-     hand-made conflict resolution).
+     hand-made conflict resolution). Every git test must run cleanly: `git merge-base --is-ancestor` exits 0 (yes) or
+     1 (no), `git show --remerge-diff` exits 0 with empty output; any other exit code or an error (an object not
+     fetched, for example) fails the check.
    - **"Release PRs"** (line 75): the owner's "merge it" covers the gate status, which the intake sets after the same
      bot-PR check; "where the repo doesn't set it automatically" goes.
    - **Carve-outs where the skill assumes an agreement:** the flow table (step 8 at line 29, step 12 at line 33), the
@@ -148,7 +152,7 @@ These PRs are gated under this agreement like any other PR; their own `impact-re
   open for the App part.*
 - **Q3. The bot-PR check's mechanics and a failed check.** The decision says "after the check CONTRIBUTING already
   asks for" without saying how the intake runs it. *Proposed: as written above (GitHub `author.login` of each
-  non-merge commit in `bot_logins`, its committer the bot or `web-flow`, its signature verified; merge commits with exactly two parents, whose second parent is on the default branch and whose
+  non-merge commit equal to the PR's own bot login, its committer that bot or `web-flow`, its signature verified; merge commits with exactly two parents, whose second parent is on the default branch and whose
   `--remerge-diff` is empty); a workflow-posted status doesn't count; on a failure the intake doesn't set the status
   and asks the owner with `needs-owner`. This matches the bots' commits so far (Dependabot #299, Renovate #199, release
   #312: author the bot, committer `web-flow`, signature verified). The committer and signature tests stop a person's
