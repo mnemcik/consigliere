@@ -30,8 +30,8 @@ jobs:
       # fixes that pass both versions (CI runs only the pinned one, so check
       # the new one locally), merged first, after which Renovate rebases its
       # PR (or tick its rebase checkbox); or the bump plus the fixes in one
-      # PR that supersedes Renovate's. Don't push to Renovate's branch: a push to a bot PR gets
-      # the bot's impact-review exemption (CONTRIBUTING.md, Impact review).
+      # PR that supersedes Renovate's. Don't push to Renovate's branch: a person's commit on a
+      # bot PR fails the maintainer's bot-PR check (CONTRIBUTING.md, Impact review).
       # Dependabot bumps the action itself (@v9). The version is
       # written only here: CONTRIBUTING.md reads the first unquoted
       # `version: v...` line of this file, so keep these two steps first.
