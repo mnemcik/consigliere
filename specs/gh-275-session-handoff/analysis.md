@@ -1,6 +1,7 @@
 ---
 title: "Analysis — continuing the same project in a fresh session (#275)"
 created: 2026-11-22
+refreshed: 2026-11-30
 item: "https://github.com/mnemcik/consigliere/issues/275"
 size: full
 verdict: needs clarification
@@ -17,6 +18,45 @@ verdict: needs clarification
 - **Evidence base:** consigliere `origin/main` at `61abdfd` (2026-11-22). In-flight branches read, not touched:
   `gh-259-extension-commands` (spec at `decbfc0`), `gh-300-extension-skills`, `gh-301-extension-hook-filters`.
   Claude Code docs fetched 2026-11-22 (URLs inline).
+
+## Refresh — 2026-11-30
+
+Re-checked against `origin/main` at `d960fce` (cg 2.0.0; #259 merged as #303, #300 as #318, #301 as #323) and the
+Claude Code docs (re-read 2026-11-30). **The recommendation and D1–D10 stand; nothing was settled by `main`.**
+
+- **Unchanged where it matters:** the wrap skill, the workspace `CLAUDE.md` and `settings.json` templates are
+  untouched since `61abdfd` (`pull-latest` still on `startup` only); the gate still lets every `/` prompt through
+  (`internal/session/gate.go:18`); `cg worktree create` still exits 2 on unlanded commits (`cmd/worktree.go:97`);
+  the session ID still resolves flag → `CG_SESSION_ID` → `CLAUDE_CODE_SESSION_ID` (now `cmd/session.go:382-389`),
+  so the `CG_SESSION_ID="$CLAUDE_CODE_SESSION_ID"` rule in the recommendation still holds (`cg start` doesn't strip
+  an inherited `CG_SESSION_ID`: it removes only `CG_WORKSPACE` and the dispatch variables, `cmd/start.go:160-163`,
+  `cmd/external.go:53`); `cg start` still passes every argument to the agent (`cmd/start.go:26-45`). Other body
+  anchors moved but say the same: a dirty claim is still kept at session end, so it survives `/clear`
+  (`internal/session/end.go:5-16`; D9's reasoning holds); "unlanded" is still `<landing>..HEAD`
+  (`internal/worktree/worktree.go:161`; D10 holds); set-context's paused-project handling is now around
+  `cmd/session.go:299-302`. Other line numbers in the body are those of `61abdfd`.
+- **#259 landed, and the recommendation fits it without change:** `cg start` now exports `CG_WORKSPACE`
+  (`cmd/start.go:33`, `:154-162`), which lives in the process environment and so survives `/clear`; the session
+  state now records the session's `worktree`, which extension commands get as `CG_SESSION_WORKTREE`. After
+  `/clear` the new session ID has no record until `/pickup` runs `cg worktree create`, which records it under that
+  ID (`cmd/worktree.go:136-156`); so `/pickup` must run `create` before any extension command (it does: nothing in
+  step 1 before `create` dispatches one). `create` has no `--session-id` flag (it reads the environment), so the
+  environment prefix, and with it Git Bash on Windows, is the only way to steer its record. The old session's
+  record is cleared when the wrap removes its worktree (`ClearWorktreeAll`, called from `cmd/worktree.go:326`).
+- **New hazard from `CG_WORKSPACE`:** it is "a worktree's root when started in one" (`cmd/start.go:33-34`). If the
+  user ran `cg start` inside the old session's worktree, the wrap removes that directory, and after `/clear`
+  `CG_WORKSPACE` names a missing path until `/pickup` recreates the same slug (and never, for a different slug).
+  How dispatch handles a missing `CG_WORKSPACE` wasn't checked. Within the recommendation: `/pickup`'s docs would say to
+  start sessions from the main checkout, and `/pickup` runs no extension command before `create`; a spec settles the rest.
+- **D5's extension route now exists** (#318, `docs/extensions.md` "Extension skills"): `/pickup` could ship as an
+  extension skill. The recommendation stays core next to `wrap`, which it pairs with; #266 would move both.
+- **Claude Code facts re-checked:** `/clear [name]` labels the old conversation for `/resume` (commands page);
+  SessionStart sources `startup`, `resume`, `clear`, `compact`, `fork`; SessionEnd reason `clear`, no decision
+  control, a shared 1.5 s budget; `CLAUDE_CODE_SESSION_ID` "is updated on `/clear`" for Bash and hooks (env-vars
+  page, read as a summary); the Skill tool still reaches only a few built-ins, `/compact` not among them, `/clear`
+  not mentioned (skills page, read as a summary).
+- **Dependencies still open:** #191 (`cg brief`, hard for D3) and #261 (soft) are open; so are #232 and #266.
+- **In-flight rows below:** #259, #300 and #301 have merged; their rows are the 2026-11-22 view.
 
 ## Question
 
@@ -253,7 +293,7 @@ output. With #261 fixed, nothing in between asks.
 | D2 | Mechanism: a printed command the user types after `/clear`, or an automatic hand-over on `/clear`. | Printed command (`/pickup <slug>`); automatic hand-over not now. | open |
 | D3 | Where the status shape lives. | In `cg brief <slug>` (#191), done first; the skill only calls it. #191 becomes a hard dependency of #275. Pointing the session-start rule's step 4 at `cg brief` stays part of #191, as #191 proposes. | open |
 | D4 | The command's name. | `/pickup`. `/continue` reads like Claude Code's `--continue`, which resumes the old conversation, the opposite of a fresh one. | open |
-| D5 | Layer: core framework skill, or an extension (after #300 ships). | Core, next to `wrap`, which it pairs with; #266 moves both together. | open |
+| D5 | Layer: core framework skill, or an extension skill (*refresh*: possible since #318). | Core, next to `wrap`, which it pairs with; #266 moves both together. | open |
 | D6 | Should the end-mode wrap print the next-step line always, or only when asked to continue? | Always, for the session's project, when it still has open todo items. | open |
 | D7 | Scope against #261: fold the worktree-confirmation fix into #275, or leave it to #261. | Leave it to #261 and link the two; #275's flow is complete once both land. | open |
 | D8 | Without a slug, should `/pickup` list and ask (#191's "list and pick")? | Yes, from the landing branch after a fetch. | open |
@@ -317,9 +357,20 @@ Reviews cover content hash `cfce5a0` plus a one-clause wording fix; not verified
 prompt of `claude "<prompt>"`, the Bash cwd after `/clear`, `${CLAUDE_SESSION_ID}` after `/clear`, and the session
 ID after `/resume`.
 
+**Refresh review 1** — `specs/gh-275-session-handoff/analysis.md` @ content hash `e8510df` (delta from `cbf8507`, sources at `main` `d960fce`) · 2026-11-30
+- Reviewers: doc-reviewer (delta: builder check, claim check, missed option, hidden constraints, governing rules)
+- Findings: 0 blocker, 3 should-fix, 1 nit → fixed: body anchors D9 and D10 rely on re-checked on `main` (`end.go`, `worktree.go:161`, set-context) and the rest marked as `61abdfd`; `CG_WORKSPACE` can name a removed worktree root after `/clear` (named as a hazard; dispatch handling not checked); `cg worktree create` has no `--session-id` flag, so its record follows the environment only; line ranges. Owner's: none. Rejected: none
+- Builder questions: 2 → answered: `cg start` doesn't strip an inherited `CG_SESSION_ID`; nothing before `create` in `/pickup` dispatches an extension command
+- Verified true: gate skips `/`; `create` exits 2 on unlanded commits; session ID order; `cg start` passes all arguments and exports `CG_WORKSPACE`; `create` records under the resolved ID; remove clears all records; no `templates/` changes since `61abdfd`; no private data
+
+**Refresh review 2** — @ `5af2e6e` (delta) · 2026-11-30 — **clean**
+- Findings: 0 blocker, 0 should-fix, 1 nit (old body anchors covered by the disclaimer; a spec re-anchors them). One wording fix after the round (text only): "the docs say" → "`/pickup`'s docs would say"
+- Regression check: all round-1 findings resolved; `create` resolves its root from the working directory, so a stale `CG_WORKSPACE` can't misdirect it
+- Not verified: how dispatch handles a missing `CG_WORKSPACE`
+
 ## Verdict
 
-**needs clarification:** the review is clean (round 3), but the recommendation rests on D1 (that `/clear` covers
+**needs clarification** (refreshed 2026-11-30, unchanged): the review is clean (round 3; refresh reviews below), but the recommendation rests on D1 (that `/clear` covers
 what the user restarts for), which only the owner can answer and which would add the relaunch entry point if
 answered "no"; D2–D10 are open for the owner's decision.
 
