@@ -1,6 +1,7 @@
 ---
 title: "Analysis — parallel sessions allocate the same index number (#279)"
 created: 2026-11-22
+refreshed: 2026-11-30
 item: "https://github.com/mnemcik/consigliere/issues/279"
 size: full
 verdict: proceed  # proceed | needs clarification | don't proceed
@@ -10,6 +11,34 @@ verdict: proceed  # proceed | needs clarification | don't proceed
 
 - **Evidence base:** `origin/main` at `61abdfd` (2026-11-21). git 2.54.0 for the experiment below.
 - **Status:** analysis only; nothing implemented. Decisions are the owner's.
+
+## Refresh — 2026-11-30
+
+Re-checked against `origin/main` at `d960fce` (cg 2.0.0 released; #303, #318, #323, #324 merged). **Nothing
+load-bearing moved; the recommendation and all five decisions stand.**
+
+- **Cited code and templates unchanged.** `git log 61abdfd..d960fce` touches none of `cmd/init.go`, `cmd/match.go`,
+  `cmd/status.go`, `cmd/share.go`, `cmd/sync.go`, `internal/worktree/land.go`, `internal/worktree/landlock.go`,
+  `internal/migrate/`, or anything under `templates/`, so every `file:line` below still points at the same text.
+  `parseProjectIndex` still has the same callers (`cmd/match.go:63`, `cmd/status.go:87`, `cmd/share.go:302`,
+  `:511`; `git grep` on `d960fce`) and nothing parses the idea backlog.
+- **Still no other reader of the indexes:** `git grep` for `BACKLOG.md` and `projects/TODO.md` finds none in
+  mnemcik/cg-extensions (`13e165b`) or the owner's plugin marketplace repo (`acf692a`), including the extension
+  skills that manifest v2 now lets extensions ship.
+- **`CONTRIBUTING.md` was rewritten by role (#317; also touched by #313, #316, #327)**; the parts this analysis relies on still hold: everything under
+  `templates/` is embedded and ships with the build ("Updating templates"), every-session rules in the `CLAUDE.md`
+  template stay short (impact review, "Impact stated and true"), `docs:` commits cut no release ("Impact review",
+  bot-PR bullet) and `feat:` is a minor bump ("Release process").
+- **In-flight work has landed:** #303 (#259), #318 (was #300) and #323 (was #301) are merged; none touched the files
+  above. The allocator alternative would now build on the merged session state, no longer on an open PR.
+- **Related issues** #270 and #229 are still open; no new issue or PR covers numbering.
+- **One option gained a home:** since #303 (extensions declare commands) and #318 (extensions ship skills), the
+  idea-number allocator (runner-up for 1b) could be an extension command rather than core, which `CONTRIBUTING.md`
+  "Fit and layer" prefers for anything not every workspace needs. It changes nothing for the recommendation (a text
+  rule); if the owner answers 1b "yes", core or extension (and the command's name) is a question for its spec, which must
+  also meet "Impact stated and true": a core rule that relies on an optional extension still has to work in
+  workspaces without it.
+- **Settled since:** nothing.
 
 ## Question
 
@@ -96,7 +125,7 @@ project number ("project #N", "rank #N") was found outside the index.
   coordination (slugs, date or random IDs) are considered under Options. Assumption (med): no established tool
   allocates sequential numbers across git worktrees without a shared lock or server; none was found, but no
   dedicated search was made.
-- in-flight work: #259 / PR #303 (`gh-259-extension-commands`) changes `cmd/external.go`, `cmd/start.go`,
+- in-flight work (as of 2026-11-22; all merged since, see Refresh): #259 / PR #303 (`gh-259-extension-commands`) changes `cmd/external.go`, `cmd/start.go`,
   `cmd/worktree.go`, `internal/session/context.go`, `internal/worktree/worktree.go`, `internal/workspace/workspace.go`
   and others, but not `cmd/match.go`, `cmd/init.go` or `templates/` (`git diff --stat origin/main...origin/gh-259-extension-commands`).
   #300 and #301 are analyses of extension skills and extension hook filters, with only `specs/` on their branches.
@@ -259,14 +288,14 @@ numbering is gone (decision 3).
   owner's public extension repos for the alternative either.
 - **Release:** the notes ship inside the binary (CONTRIBUTING.md, Updating templates), and release-please doesn't
   cut a release for `docs:` commits (CONTRIBUTING.md, Impact review), so the change must land as `feat:` (it
-  changes how Claude maintains the indexes; a minor bump) to reach workspaces. It needs no major version and does not depend on the 2.0.0 that #259 brings.
+  changes how Claude maintains the indexes; a minor bump) to reach workspaces. It needs no major version (2.0.0 has shipped since; this would be a 2.x minor).
 
 ## Open decisions
 
 | # | Decision | Recommended answer | Status |
 |---|---|---|---|
 | 1a | Project index: keep numbering rows? And what about existing rank numbers? | **No new numbers.** Rank is row order; a rank number must be rewritten on every move. Existing project numbers: the owner may clear them where nothing in the workspace's records cites them (none found in the reporter's workspace; stale ones could be misread as rank). Where a workspace's own index note asks for renumbering, as the reporter's does, "no new numbers" takes effect only once the owner drops that note (decision 4); the framework doesn't migrate them. | open |
-| 1b | Idea backlog: keep numbering rows? | **No, refer to ideas by slug.** If **yes** (short handles matter), take the allocator for the backlog, and say whether parallel sessions ever run on more than one machine against one remote (the allocator covers one clone). | open |
+| 1b | Idea backlog: keep numbering rows? | **No, refer to ideas by slug.** If **yes** (short handles matter), take the allocator for the backlog (core or extension left to its spec, see Refresh), and say whether parallel sessions ever run on more than one machine against one remote (the allocator covers one clone). | open |
 | 2 | The column itself: keep it (empty for new rows) or drop it from new workspaces? | **Keep it for now.** Dropping it needs the header-aware parser first and a release in between, and overlaps #270; do it later, with #270, if at all. | open |
 | 3 | Should `cg worktree land` auto-resolve index conflicts that are pure parallel insertions? | **Not in this change.** File it as a follow-up only if keep-both conflicts still cost after numbering is gone. | open |
 | 4 | How does a workspace whose own index note asks for numbering or renumbering learn of the conflict? | **From the session that edits that index:** it follows the note and tells the owner once per session, until the owner drops the note or adds the marker `<!-- cg: index numbering kept deliberately -->`. Rejected alternative: a `/cg-sync` contradiction-pass check, which would run from the workspace's previous copy of the command at the sync that brings the rule and miss it. | open |
@@ -363,9 +392,24 @@ numbering is gone (decision 3).
 - Not verified: the private-workspace observations (counts of rows and citations, the index note asking for renumbering)
 - After this round: one wording change only (a second repo's name replaced by "the owner's plugin marketplace repo" in Current state and Recon, for the private-context rule); no re-review needed for a rewording
 
+**Refresh review 1** — `specs/gh-279-index-numbers/analysis.md` @ content hash `7ee73ae` (delta from `30c1fd8`, sources at `origin/main` `d960fce`) · 2026-11-30
+- Reviewers: doc-reviewer (delta: builder check, claim check, missed option, hidden constraints, governing rules)
+- Tests: not applicable (analysis)
+- Findings: 0 blocker, 1 should-fix, 3 nit → fixed: the 1b allocator could now be an extension command (#303, #318), per "Fit and layer"; body lines that still called #303 in flight and 2.0.0 pending; CONTRIBUTING rewrite credited to all PRs that touched it. Not fixed by choice: an old `CONTRIBUTING.md:160` citation inside Review 8 (historical record). Owner's: none. Rejected: none
+- Builder questions: 1, answered by the fix (allocator layer left to its spec)
+- Verified true: none of the cited files changed in `61abdfd..d960fce`; CONTRIBUTING sections on embedding, short every-session rules, `docs:` not released, `feat:` minor; no private data
+- Not verified: the cg-extensions and marketplace greps (author only); issue states #270, #229 (author only)
+
+**Refresh review 2** — same file @ content hash `6d1a219` (delta from `7ee73ae`) · 2026-11-30 — **clean**
+- Reviewers: doc-reviewer (delta, all five lenses)
+- Findings: 0 blocker, 0 should-fix, 2 nit → both fixed after the round (text only): the 1b row now says core vs extension is left to the spec; the allocator's spec must meet "Impact stated and true" (works without the optional extension)
+- Regression check: round-1 findings resolved (the historical citation left by choice)
+- Verified true: `parseProjectIndex` callers; the PRs that touched CONTRIBUTING; 2.0.0 released; no private data
+- Not verified: whether an extension command can be named `cg index next` under manifest v2 (spec question)
+
 ## Verdict
 
-**proceed**, once the owner settles decisions 1a, 1b, 2, 3 and 4. The last review round (10) is clean, no review
+**proceed** (refreshed 2026-11-30, unchanged), once the owner settles decisions 1a, 1b, 2, 3 and 4. The last review round (10) is clean, no review
 finding is waiting on the owner, and no unverified assumption would flip the recommendation. The private-workspace
 observations support decision 1b's framing (idea numbers are cited), not the recommendation's correctness.
 
