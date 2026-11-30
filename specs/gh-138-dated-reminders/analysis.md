@@ -1,50 +1,55 @@
 ---
 title: "Analysis — date-bound follow-ups live as todo lines nobody reads on the due date (#138)"
 created: 2026-11-30
+revised: 2026-11-30
 item: "https://github.com/mnemcik/consigliere/issues/138"
 size: full
-verdict: needs clarification (owner decisions 1-11)
+verdict: pending review
 ---
 
 # Analysis — date-bound follow-ups live as todo lines nobody reads on the due date (#138)
 
 - **Item:** https://github.com/mnemcik/consigliere/issues/138 (Priority High since 2026-11-30, owner's decision on the
   issue: one-off **and** recurring reminders are in scope)
+- **Revision 2.** The first version (`d355208`, "the todo line is the reminder") was not decided. The owner asked for
+  a revision around a **structured store** that can be queried, sorted, filtered and organised
+  ([owner's response](https://github.com/mnemcik/consigliere/issues/138#issuecomment-7291570506)). The evidence and
+  most hidden constraints carry over; the recommendation, the alternatives and the decisions are rewritten, and the
+  first version's decisions 1–11 are superseded (see the Q→A log).
 - **Size:** full (several decisions, a new extension, something that runs outside sessions)
 - **Status:** analysis only, waiting on the owner. No spec, plan or code.
-- **Evidence base:** consigliere `origin/main` at `d960fce` (2026-11-30); cg-extensions `origin/main` read
-  2026-11-30; one maintainer workspace read 2026-11-30 (counts only, nothing private quoted); docs read 2026-11-30:
-  - Claude Code: https://code.claude.com/docs/en/routines.md, https://code.claude.com/docs/en/desktop-scheduled-tasks.md,
-    https://code.claude.com/docs/en/remote-control.md, https://code.claude.com/docs/en/hooks.md,
-    https://code.claude.com/docs/en/statusline.md
-  - Google Calendar API events: https://developers.google.com/workspace/calendar/api/v3/reference/events
-  - Home Assistant: https://www.home-assistant.io/integrations/local_calendar/,
-    https://www.home-assistant.io/integrations/google/, https://www.home-assistant.io/triggers/webhook/
-  - launchd: https://keith.github.io/xcode-man-pages/launchd.plist.5.html (`StartCalendarInterval`)
-  - Obsidian Tasks: https://publish.obsidian.md/tasks/Getting+Started/Dates,
-    https://publish.obsidian.md/tasks/Getting+Started/Recurring+Tasks,
-    https://publish.obsidian.md/tasks/Getting+Started/Task+Dependencies,
-    https://publish.obsidian.md/tasks/Reference/Task+Formats/Dataview+Format
+- **Evidence base:** consigliere `origin/main` at `d960fce` (re-checked 2026-11-30, unchanged since version 1);
+  cg-extensions `origin/main` read 2026-11-30; one maintainer workspace read 2026-11-30 (counts only, nothing private
+  quoted); external docs read 2026-11-30, cited where used.
 
 ## Question
 
 A workspace's follow-ups that can only happen on a later date ("on or after <date>: delete the rollback copy",
-"check the job after its first run", "every month: download the meter data") are written as todo lines in the
-owning project. Nothing reads those dates, so a follow-up happens only if someone opens that project's `todo.md`
+"check the job after its first run", "every month: download the meter data") are written as prose in todo lines of
+the owning project. Nothing reads those dates, so a follow-up happens only if someone opens that project's `todo.md`
 around the right day, and a recurring duty has nowhere to live at all. It affects every workspace owner who tracks
 date-bound work, and the agent sessions that could remind them but only see their own project.
 
-This is a **"how"** item: the owner has settled *whether* (Priority High, both kinds in scope). The questions are what
-a reminder is, where it lives, what checks it, how it reaches the owner when no session is open, and how it ships.
+This is a **"how"** item: the owner has settled *whether* (Priority High, both kinds in scope) and, in the revision
+request, set three requirements:
+
+1. **A structured store** for reminders that can be queried, sorted, filtered and organised (todo lines alone are
+   "unstructured").
+2. **One-off and recurring** reminders.
+3. **Reaching the owner when no session is open.**
+
+Candidates the owner named: a versioned SQL database (Dolt) or SQLite; a standard task calendar (CalDAV `VTODO`),
+self-hosted or through the home-automation system; structured files (one per reminder); an existing calendar. How the
+existing dated todo lines relate to the store (link, migrate, or both) is part of the question.
 
 ## Current state (evidence)
 
-**cg has no notion of a due date.** `git grep -niE "remind|due date|on or after|recurr"` over `templates/`, `docs/`,
-`cmd/`, `internal/`, `README.md` and `EXTENSIONS.md` at `d960fce` finds only unrelated hits: the update notice's
-`cg update snooze --major` (`docs/auto-update.md:26`), "recurring duty" for standing projects
-(`templates/notes/project-structure.md:46`, `README.md:197`, `cmd/init.go:703`) and a hypothetical `pr-reminder.sh` in an
-`EXTENSIONS.md` example (`EXTENSIONS.md:156`). Standing projects (`## Standard to Maintain`) name a recurring duty
-but carry no cadence or date (`templates/notes/project-structure.md:46-55`).
+**cg has no notion of a due date.** `git grep -niE "remind|due date|recurr"` over `templates/`, `docs/`, `cmd/`,
+`internal/`, `README.md` and `EXTENSIONS.md` at `d960fce` finds only unrelated hits: the session-start gate reminder
+(`cmd/session.go:595`), "recurring duty" for standing projects (`cmd/init.go:703`, `templates/notes/project-structure.md:46`),
+a hypothetical `pr-reminder.sh` in an `EXTENSIONS.md` example (`EXTENSIONS.md:156`) and a test fixture
+(`internal/extension/apply_test.go:407`). Standing projects (`## Standard to Maintain`) name a recurring duty but carry
+no cadence or date (`templates/notes/project-structure.md:46-55`).
 
 **What cg already gives an extension** (`EXTENSIONS.md`):
 
@@ -52,273 +57,323 @@ but carry no cadence or date (`templates/notes/project-structure.md:46-55`).
   Claude Code event, including `SessionStart` with a `matcher` (`EXTENSIONS.md:126-162`), `claude-md-sections`,
   `notes`, `templates`, `skills`.
 - No contribution point for the status line: the workspace's `.claude/statusline.sh` execs `cg session statusline`
-  (`templates/workspace/.claude/statusline.sh:7`), and its only hook-in is the workspace's own `statuslineUpstream` command
-  (`cmd/init.go:436-472`).
-- Claude Code adds a `SessionStart` or `UserPromptSubmit` hook's stdout to Claude's context
-  (https://code.claude.com/docs/en/hooks.md, "exit code 0").
+  (`templates/workspace/.claude/statusline.sh:7`), and its only hook-in is the workspace's own `statuslineUpstream`
+  command (`cmd/init.go:436-472`).
+- Claude Code adds a `SessionStart` hook's stdout to Claude's context (https://code.claude.com/docs/en/hooks.md,
+  "exit code 0").
 
-**A precedent for parallel sessions.** The `shopping` extension (cg-extensions `shopping/README.md`) faced the same
-"parallel sessions write one list" question and chose one file per item with a random id, views computed on read,
-no index file. Its rule: purchases go in the shared list, **never in a project's `todo.md`**.
+**A structured-store precedent already in the extension set.** The `shopping` extension (cg-extensions
+`shopping/README.md`) is a structured store in git: one markdown file per item with YAML frontmatter fields
+(`title`, `status`, `supplier`, `project`, `needed_by`, …), ids `<date>-<slug>-<6 hex>`, views computed on read
+(`cg shop list --by project`), no index file. It chose this shape because parallel sessions in separate worktrees
+must add and change items without conflicts, and its test suite checks that two worktrees adding items land cleanly.
+Its rule: purchases go in the shared list, **never in a project's `todo.md`**.
 
-**Evidence that the problem is real (one maintainer workspace, 2026-11-30).** Counted by hand from a grep of open
-checklist lines in `projects/*/todo.md` (98 projects) whose action is tied to a date ("on or after", "≥ <date>",
-"review by", "<weekday> <date>: check …"); dates that only record when something happened were excluded:
+**Evidence that the problem is real (one maintainer workspace, 2026-11-30, 98 projects).**
 
-| What | Count |
-|---|---|
-| Open one-off date-bound lines | 15, in 9 projects |
-| Of those, due date already passed | **10, in 5 projects**, overdue by 2 to 52 days (5 of them by more than two weeks) |
-| Due in the next 4 weeks | 4 |
-| Open lines describing a **recurring** duty (weekly, monthly, every January) | 4, one of which literally asks the owner to "set a monthly reminder" |
-| Recurring-review idea with no cadence decided | 1 (open since 2026-06) |
-| One-off home-automation automation built to remind of one recurring check | 1 (the workaround the issue describes) |
+| What | Count | How counted |
+|---|---|---|
+| Open one-off date-bound lines | 15, in 9 projects | by hand, version 1 |
+| Of those, due date already passed | **10, in 5 projects**, overdue by 2 to 52 days | by hand, version 1 |
+| Cross-check: open lines with an explicit due phrase ("on or after", "≥ <date>", "review by", "not before", "after/around <date>") | 10, in 6 projects; **8 past their date** | keyword grep, revision 2 |
+| Open lines that carry any ISO date | 216 | grep, revision 2 |
+| Open lines describing a recurring duty | 4 by hand; 16 match a cadence keyword (upper bound) | version 1 / grep |
+| One-off home-automation automation built to remind of one recurring check | 1 (the workaround the issue describes) | — |
 
-Some of the 10 may be done but never ticked; either way nobody came back to the line on its date, which is the
-problem. The classification is by hand: **assumption (high)** that the counts are within ±2.
+Two findings matter for the store question. First, nobody came back to most dated lines on their date (some may be
+done but never ticked; either way the date was not acted on). Second, **216 open lines carry a date, but only about
+one in fifteen is a due date**; the rest record when something happened. A date in prose can't tell "due on" from
+"noted on", which is the owner's "unstructured" point in numbers: a tool can't query these lines without guessing.
+The by-hand counts are **assumption (high)**, within ±2.
 
-**Ways to reach an owner outside a session.** The owner's own setup was checked privately: they already receive
-phone pushes from a self-hosted home-automation system, and a calendar is reachable through a Claude connector but
-on a different account than the one reminders would belong to (write access not verified). The generic facts:
+**Ways to reach the owner outside a session** (version 1, unchanged; summarised in a maintainer note):
 
 | Channel | Reaches the phone with no session open? | Evidence |
 |---|---|---|
 | Home Assistant webhook trigger | An HTTP POST starts an automation (e.g. a phone push); no token, the webhook ID is the secret; `local_only` defaults to `true` | https://www.home-assistant.io/triggers/webhook/ |
-| Google Calendar | A popup/email reminder at a set offset; events support RRULE recurrence and up to 5 reminder overrides of 0–40320 min | Calendar API events reference |
-| Claude mobile push | Only "when Remote Control is active", i.e. while a session runs | remote-control.md |
-| Claude cloud scheduled tasks | Run with the laptop closed, clone private repos, once or on cron (≥ 1 h); **no documented push or email**; can act through connectors written into the prompt | routines.md, desktop-scheduled-tasks.md |
-| Claude Desktop scheduled tasks | Only while the app is open and the computer awake | desktop-scheduled-tasks.md |
-| macOS `launchd` | A `StartCalendarInterval` job missed during sleep runs "the next time the computer wakes up" (cron skips it) | launchd.plist(5) |
-| GitHub Actions `schedule` in the workspace repo | Runs on GitHub with no machine of the owner's awake; can call a push service or open/assign an issue (a GitHub notification) | **assumption (high)**, GitHub's documented `schedule` event; not re-read for this analysis |
+| Google Calendar events | A popup/email reminder at a set offset; RRULE recurrence | Calendar API events reference |
+| Claude mobile push | Only "when Remote Control is active", i.e. while a session runs | https://code.claude.com/docs/en/remote-control.md |
+| Claude cloud scheduled tasks | Run with the laptop closed; **no documented push or email**; minimum interval 1 h | https://code.claude.com/docs/en/routines.md |
+| macOS `launchd` | A `StartCalendarInterval` job missed during sleep runs on the next wake (cron skips it) | launchd.plist(5) |
+| systemd timer on an always-on Linux machine | Runs whether or not any laptop is awake; `Persistent=true` catches up a missed run | **assumption (high)**, systemd.timer(5), not re-read |
+| GitHub Actions `schedule` | Runs on GitHub with no machine of the owner's awake | **assumption (high)**, not re-read |
 
-The owner has already moved some phone pushes to digests to cut their volume: **assumption (high)** that the owner
-prefers one digest over a push per item.
+What this owner already has (checked privately, described generically): phone pushes from a self-hosted
+home-automation system (Home Assistant) that they already use for alerts and digests; a calendar reachable through a
+Claude connector, but signed into a different account than the one reminders would belong to (writing to the right
+calendar is not verified); email. They run an always-on home server. The owner has moved some phone pushes to
+digests to cut their volume: **assumption (high)** that one digest is preferred over a push per item.
 
-**An established line format exists.** Obsidian's Tasks plugin marks a todo line with `📅 YYYY-MM-DD` (due),
-`🔁 every …` (recurrence, `when done` makes it relative to completion), `✅ YYYY-MM-DD` (done), `🆔 <id>`
-(documented with task dependencies, which arrived in Tasks 6.1.0); on completing a recurring task it ticks the line and inserts the next occurrence as a new line
-(Tasks docs, Dates, Recurring Tasks, Task Dependencies). A Dataview-style form exists too (`[due:: …]`,
-`[repeat:: …]`, `[completion:: …]`). cg-extensions has an `obsidian` extension that makes a workspace an Obsidian
-vault; it doesn't touch tasks today (`obsidian/README.md`).
+**The candidate stores, checked against their docs** (each row cited in the Options below):
 
-**Recon checked:** consigliere templates, docs, commands and `EXTENSIONS.md` (no reminder support); cg-extensions
-(`shopping` as the concurrency precedent, `live-runs`, `obsidian`; no reminder extension); the extension registry
-(no reminder extension); the owner's installed plugins and skills (`/schedule`, `/loop`: session-bound or cloud,
-nothing workspace-aware); the owner's marketplace (nothing); the maintainer workspace's todo files, the two related
-ideas, and its notes on live runs and notifications; external: Claude Code scheduling and push, Google Calendar,
-Home Assistant calendar/webhook, launchd, Obsidian Tasks. Not checked: Todoist and other task apps (not in the
-owner's tool set; a third-party store is out of scope for a git-based workspace).
+| Store | Structured / queryable | Recurrence | In git with the workspace | Phone alerts without a runner | Extra dependency for every workspace |
+|---|---|---|---|---|---|
+| Structured files (one per reminder) | Yes, schema in frontmatter; queries by `cg` | Yes (a field) | Yes | No | None |
+| Dolt | Yes, SQL | Schema-defined | No: its own store; can push to a git host, but under its own ref, not in the workspace's commits | No | Dolt binary or embedded driver |
+| SQLite file | Yes, SQL | Schema-defined | Only as an unmergeable binary | No | SQLite library |
+| CalDAV `VTODO` (self-hosted server) | Standard fields; queries through the server or a client | `RRULE` | No (server) | **Yes** (phone task apps) | A CalDAV server and credentials |
+| Home Assistant to-do list | Fields: summary, status, due, description | **No** | No | Only through automations | Home Assistant |
+| Google Calendar / Tasks | Events or tasks | Events yes; Tasks API no | No | Yes | A Google account + OAuth |
+
+**Recon checked:** consigliere templates, docs, commands and `EXTENSIONS.md` at `d960fce` (no reminder support);
+cg-extensions (`shopping` as the structured-store and concurrency precedent, `live-runs`, `obsidian`; no reminder
+extension, no open issue about reminders); the extension registry (no reminder extension); the owner's installed
+plugins and skills (`/schedule`, `/loop`: cloud- or session-bound, not workspace-aware); the maintainer workspace's
+todo files, the two related ideas, and its notes on scheduling and notifications; external: Dolt, SQLite, CalDAV and
+iCalendar RFCs, Radicale, Home Assistant to-do/CalDAV/calendar/webhook, Android and iOS CalDAV task clients,
+Taskwarrior, Google Tasks API, Claude Code scheduling and push, launchd.
 
 ## Validity
 
 | Question | Answer | Evidence |
 |---|---|---|
 | Does the problem exist? | Yes: dated lines exist and nothing in cg reads them | grep at `d960fce`; 15 open dated lines, 10 overdue |
-| Is the expected behaviour right? | Yes: the owner wants to be reminded, one-off and recurring | owner's priority comment on #138 |
+| Is the expected behaviour right? | Yes: the owner wants to be reminded, one-off and recurring, from a structured store | owner's comments on #138 |
 | Is it still current? | Yes, and growing: the overdue lines are from the last two months | counts above |
-| Is it the right problem? | Partly: the dates aren't machine-readable **and** nothing reaches the owner; fixing only one leaves the other | — |
+| Is it the right problem? | Yes, with three halves: (a) a due date a tool can read and query, (b) recurrence, (c) a check that reaches the owner when no session is open and keeps reaching them while an item stays overdue | — |
 
-**Verdict:** valid. Two halves, both needed: (a) a due date a tool can read, without a second copy of the task;
-(b) a check that reaches the owner when no session is open, and keeps reaching the owner while an item stays overdue.
+**Verdict:** valid.
 
 ## Options
 
-### Recommended — the todo line is the reminder; a `reminders` extension reads it, surfaces it in sessions and sends a daily digest
+### Recommended — a reminder store of structured files in the workspace, with a `cg remind` query layer, a session hook and a daily digest (extension `cg/reminders`)
 
 - **What:**
-  1. **Record.** A reminder is an ordinary todo checklist line in the owning project's `todo.md` with a due marker
-     in the Obsidian Tasks emoji format: `- [ ] Delete the rollback copy 📅 2026-12-07`, recurring
-     `- [ ] Review the backups 🔁 every month 📅 2026-12-05`. Owner = the file's project (and its areas). Status =
-     the checkbox (`[ ]` open, `[x]` done with `✅ <date>`, `[-]` cancelled). Snooze = move the `📅` date. Date only,
-     no time of day. The link back to the source is trivial: the reminder **is** the source line. No second copy
-     of the task, so nothing to keep in sync (the DRY question in the issue).
-  2. **Commands** (`cg remind …`, manifest v2): `list` (due, overdue, coming up, across projects; computed on read),
-     `done <ref>` (ticks it; for a recurring line inserts the next occurrence, Tasks-compatible), `snooze <ref> <date|+Nd>`,
-     `digest` (what is due or overdue today, for a notifier), and `lint` (open lines with a date in prose but no `📅`,
-     the "on or after" lines of today, and duplicate open occurrences of the same recurring line).
-  3. **In session.** A `SessionStart` (`startup`) hook prints a short due/overdue list into the context, so the agent
+  1. **Store.** One markdown file per reminder, `reminders/<id>.md` at the root of the work tree (the `shopping`
+     layout and id scheme), with YAML frontmatter fields named after iCalendar `VTODO` properties
+     ([RFC 5545 §3.6.2](https://www.rfc-editor.org/rfc/rfc5545#section-3.6.2)):
+     `summary`, `due` (a date, or a date-time when a time matters), `rrule` (recurrence, an RFC 5545 subset),
+     `status` (`needs-action` / `completed` / `cancelled`), `project`, `areas`, `source` (link to the decision,
+     note or issue it came from), `created`, `completed`, and `last-done` for recurring ones. The body holds notes
+     and the completion history. A schema, so every field is typed and `lint` can reject a bad one.
+  2. **Query layer** (`cg remind …`, manifest v2): `add` (friendly input such as `--every month` turns into an
+     `rrule`), `list` with filters (`--project`, `--area`, `--status`, `--overdue`, `--due-before/--due-after`,
+     `--recurring`), sorting (due by default) and grouping (`--by project|area|week`), `--json` for anything the
+     filters don't cover, `show`, `done`, `snooze`, `cancel`, `digest`, and `lint` (schema errors; open todo lines
+     with a due phrase in prose that should be reminders). Views are computed on read; there is no index file.
+  3. **Recurring.** `done` on a recurring reminder records the completion in its file and moves `due` to the next
+     occurrence, either from the schedule or from the completion date (the "when done" mode). One file per
+     recurring duty, not one per occurrence. A standing project's cadence becomes a recurring reminder.
+  4. **Todo lines.** A date-bound follow-up **moves into a reminder** and leaves no dated todo line behind, as
+     purchases left `todo.md` for `shopping`. `cg remind list --project <slug>` is that project's follow-up view. A
+     `claude-md-sections` rule says so; `lint` lists the prose-dated lines still open. Converting a workspace's
+     existing lines is that workspace's work, not part of the extension.
+  5. **In session.** A `SessionStart` (`startup`) hook prints a short due/overdue list into the context, so the agent
      can tell the owner at the start of any session, whichever project it works on.
-  4. **Outside sessions.** A daily digest: an OS scheduler entry (launchd on macOS, a systemd timer or cron on
-     Linux, Task Scheduler on Windows) runs `cg remind digest` against the workspace's **landed** state and hands
-     the result to a **notify command the workspace configures** (any shell command reading the text on stdin).
-     Nothing due: nothing sent. An overdue item is in every digest until it is done, snoozed or cancelled: that
-     repetition is what a one-time calendar popup lacks. Each run records its time; when the last run is older than
-     about two days, the session hook (point 3) says so, so a dead scheduler can't pass for "nothing due". Where
-     the stamp lives depends on the runner (a local file for a local scheduler; the workflow's run history, read
-     with `gh`, for a GitHub Actions runner, cached so a session start makes no network call each time; a failed
-     refresh keeps the cached stamp, so it still ages into a warning, and with no stamp ever read the hook says
-     "digest status unknown"): a spec detail that follows decision 9. For this
-     owner: a webhook into the home-automation system they already get pushes from.
-  5. **Ships as an extension** in cg-extensions (`cg extension install cg/reminders`), with a `claude-md-sections`
-     rule ("a date-bound follow-up gets a `📅` date on its todo line; never only a date in prose") and a note.
-- **Why this shape:**
-  - **DRY:** the task stays where its project context is. A separate store would duplicate the task or leave a
-    pointer line in `todo.md` that can drift from it.
-  - **Parallel sessions:** no shared file; a session edits the lines of the project it works on, as today; the
-    digest only reads. Conflicts are the same as for any two sessions editing one `todo.md` line. **The cost:**
-    the session hook lists every project's reminders, so the owner will want to tick or snooze project X's line
-    from a session working on project Y. That edits X's `todo.md` in Y's worktree while X's own session may edit
-    it too (`done` on a recurring line also inserts a line): the cross-session write that `shopping`'s one file
-    per item avoids. A line conflict is resolvable by hand, never silent data loss; whether `done`/`snooze` on
-    another project's line is allowed or only queued for that project is decision 6.
-  - **Recurring:** the same line format; a standing project (`## Standard to Maintain`) gets its cadence as a
-    `🔁` line, which it lacks today.
-  - **Interop:** the format is readable as plain text and by Obsidian Tasks out of the box, which matters because
-    cg already has an Obsidian extension.
+  6. **Outside sessions.** A scheduler entry on a machine that is on (for this owner: their always-on home server, a
+     systemd timer; a laptop's `launchd` works too) runs `cg remind digest` against the workspace's **landed** state
+     and hands the text to a **notify command the workspace configures** (any shell command reading stdin). Nothing
+     due: nothing sent. Overdue items repeat in every digest until done, snoozed or cancelled. Timed reminders
+     (a `due` with a time) go out at their time when the runner runs often enough (hourly); what was already sent
+     is kept in a local, untracked state file. Each run records its time, and the session hook warns when the last
+     run is more than about two days old, so a dead scheduler can't pass for "nothing due". For this owner, the
+     notify command is a webhook into Home Assistant, which pushes to their phone.
+  7. **Ships as an extension** in cg-extensions (`cg extension install cg/reminders`) with the rule (point 4), a
+     note, and a template for writing a reminder by hand.
+- **Why this shape against the owner's requirements:**
+  - **Structured, queryable:** a typed schema per reminder; filters, sorting and grouping in `cg remind list`;
+    `--json` for ad-hoc queries (`jq`, a spreadsheet, a one-off SQLite import). The reminders of one workspace number
+    in the tens to low hundreds, which a read-everything query handles without a database engine.
+  - **Versioned and with the workspace:** reminders are committed like everything else, so they show in history,
+    travel with every clone and worktree, and are readable by any tool (editor, Obsidian, `grep`). No second
+    versioning system next to git (the Dolt question).
+  - **Parallel sessions:** creating a reminder is a new file with a random id, so two sessions never conflict on
+    creation; changing a reminder edits only its own file, so ticking project X's reminder from a session on
+    project Y touches nothing of X's. Two sessions changing the **same** reminder at once conflict at landing in one
+    small text file: visible and resolvable, never silent. `done` checks the reminder's landed state first, which
+    stops a second session that comes later.
+  - **DRY:** the reminder is the only place the date-bound task and its date live; no todo line repeats it.
+  - **Standard-shaped:** fields map one to one onto `VTODO`, so a later CalDAV export, mirror or migration is a
+    format conversion, not a redesign.
 - **Trade-off:**
-  - Only items with a todo line can be reminders. An area- or idea-level reminder needs its file scanned too, or a
-    project to hold it (a spec setting: which files are scanned).
-  - Emoji markers in a markdown line are less obvious to a human editor than a YAML field; the `lint` command and the
-    CLAUDE.md rule carry that.
-  - The digest depends on a machine that runs the scheduler: a laptop asleep for days sends nothing until it wakes
-    (launchd runs the missed job on wake; cron would skip it).
-  - Date only: "check at 19:25" can't be expressed; the digest's time is the reminder time for everything.
-- **Wrong choice when:** reminders need exact times of day, or must fire with no machine of the owner's running at
-  all (then a calendar or a cloud job is the store or the runner), or most reminders have no owning project.
+  - No phone app: the owner sees reminders through the digest push and sessions, and acts on them (done, snooze) in
+    a session or by editing the file, not from the phone. That is the main thing the CalDAV runner-up gives.
+  - Needs a runner: something has to run the digest; an always-on machine is needed for reliable delivery.
+  - A project's follow-ups are no longer in its `todo.md`; reading the project means reading `todo.md` and its
+    reminder view.
+  - A custom schema and query CLI to build and maintain, instead of adopting a server.
+- **Wrong choice when:** the owner wants to complete and snooze reminders on the phone, or exact-time phone alerts
+  with no runner of their own (then CalDAV is the store), or reminders must be shared with people outside the
+  workspace.
 - **Rabbit holes:**
-  - The full Tasks grammar (start/scheduled dates, priorities, dependencies, every recurrence phrase): support
-    `📅`, `🔁 every N day|week|month|year` (+ weekday and `when done`), `✅`, `🆔` and leave the rest untouched.
-  - Rewriting lines in place (`done`, `snooze`) without disturbing the rest of `todo.md`.
+  - Full RFC 5545 `RRULE` (every `BYxxx`, `EXDATE`, time zones): support `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`,
+    `INTERVAL`, `BYDAY`, `BYMONTHDAY`, and the "from completion" mode; refuse the rest.
+  - A query language: filters plus `--json`, no SQL engine in v1.
   - Reading "landed" state: with remote landing, fetch and read `origin/main` without touching a working tree; with
-    local landing, read local `main` (`docs/cg-subcommands.md:116-158`).
-  - A notifier zoo (ntfy, Pushover, email, Slack): ship one notify-command hook and document two examples, nothing more.
-  - A calendar mirror (see Alternative B): a later add-on if wanted, not v1.
+    local landing, read local `main` (`docs/cg-subcommands.md:116-158`); the runner needs read access to the repo.
+  - A notifier zoo (ntfy, Pushover, email, Slack): one notify-command hook and two documented examples.
+  - Two-way sync with a calendar: not in v1 (see Hidden constraints).
 
-### Alternative A — one file per reminder, the `shopping` pattern (runner-up)
+### Alternative A — a CalDAV task list (`VTODO`) on a self-hosted server is the store (runner-up)
 
-- **What:** `reminders/<date>-<slug>-<hex>.md` with YAML frontmatter (`title`, `due`, `repeat`, `project`, `areas`,
-  `status`, `source`), `cg remind add/list/done/snooze`, the same hook and digest as above.
-- **Trade-off:** clean structured fields, area- and idea-level reminders free, proven conflict-free by `shopping`'s
-  tests. But the task now lives in two places: either the project's `todo.md` keeps its line and the reminder
-  duplicates it (drift), or the line moves out and the project's todo no longer shows its own follow-ups. A
-  reminder file can't be ticked from Obsidian or an editor as a todo.
-- **Wrong choice when:** most reminders belong to a project's todo, as all 15 counted today do.
-- **Rabbit holes:** keeping a `source` link valid when the todo line is edited or moved.
-- **Wins instead if:** the owner wants reminders that are not project work (personal dates, renewals) as the main
-  use, or wants structured fields (time of day, notify channel per reminder) the line format can't carry well.
+- **What:** reminders are `VTODO` items on a CalDAV server (for this owner, a small self-hosted server on the home
+  server, e.g. Radicale). `cg remind` is a CalDAV client for the same commands; the phone syncs the list into a task
+  app (DAVx⁵ with Tasks.org or jtx Board on Android; iOS Reminders with a CalDAV account) and alerts at the due time.
+  Home Assistant's CalDAV integration can show the list on its dashboards.
+- **Facts:** CalDAV carries `VTODO` ([RFC 4791](https://www.rfc-editor.org/rfc/rfc4791)); `VTODO` has `DUE`,
+  `RRULE`, `STATUS`, `CATEGORIES`, `RELATED-TO`, `URL` and `VALARM` alarms (RFC 5545). Server concurrency uses ETags,
+  so parallel writers don't overwrite each other silently (**assumption (high)**, RFC 4791's precondition handling,
+  not re-read). Phone clients: DAVx⁵ syncs `VTODO` with jtx Board, OpenTasks and Tasks.org
+  ([DAVx⁵ manual](https://github.com/bitfireAT/davx5-manual/blob/main/tasks_notes.rst)); Tasks.org supports due time,
+  reminders and recurrence over CalDAV ([tasks.org/docs/sync](https://tasks.org/docs/sync/)); iOS Reminders takes a
+  CalDAV account ([Apple](https://support.apple.com/guide/iphone/add-or-remove-accounts-iph8739025dd/ios), with some
+  features missing for other providers). Home Assistant's CalDAV integration turns a `VTODO` calendar into a to-do
+  entity it can create, update, complete and delete items on, with due date/time and description but no recurrence
+  ([docs](https://www.home-assistant.io/integrations/caldav/),
+  [source `caldav/todo.py`](https://github.com/home-assistant/core/blob/dev/homeassistant/components/caldav/todo.py),
+  read 2026-11-30).
+- **Trade-off:** phone app, exact-time alerts and completion from the phone without a runner of the owner's own, and
+  a standard every task app speaks. But the store leaves git: no history with the workspace (unless the server's own
+  storage is versioned), sessions need network access and a credential for every write, headless and offline runs
+  lose access, and other cg workspaces need a CalDAV server before they can use the extension at all. A phone alarm
+  fires once; an overdue item then sits in the app until opened, which is today's failure in a new place unless the
+  digest runs too.
+- **Wrong choice when:** reminders should travel with the workspace and work for any cg workspace without a server,
+  or sessions often run where the server is unreachable.
+- **Rabbit holes:** credential handling in every session; reachability away from home; CalDAV client quirks per
+  server; `RRULE` completion semantics differ between apps (some advance the date, some create a new item).
+- **Durability:** Radicale: GPLv3, self-hosted, no cost; it stores each item as a file in a folder per collection and
+  documents versioning that storage with git through a storage hook ([radicale.org/v3](https://radicale.org/v3.html),
+  v3.9.1). CalDAV is an IETF standard with many servers and clients, so the exit
+  path is any other CalDAV server (export/import `.ics`).
+- **Wins instead if:** the owner wants to see, complete and snooze reminders on the phone and get exact-time alerts
+  there, more than they want reminders in git with the workspace. A **one-way export** of the recommended store to a
+  CalDAV list or an `.ics` feed (read-only on the phone) is a cheaper middle way, possible later because the fields
+  already match `VTODO`.
 
-### Alternative B — a calendar is the store (Google Calendar or Home Assistant calendar)
+### Alternative B — a versioned SQL database (Dolt) is the store
 
-- **What:** each reminder is a calendar event (RRULE for recurring, a popup reminder), created by the agent through
-  a calendar tool; the workspace keeps at most a link.
-- **Trade-off:** nothing to run, phone alerts at an exact time, recurrence native. But: the reminder leaves git and
-  the workspace (not visible to other tools or to sessions without the connector); a popup fires once, so an
-  overdue item silently disappears again (today's failure); cg can't own a calendar API credential, so it works
-  only through an agent's connector. For this owner the connector is on a different account than the one
-  reminders would belong to, and write access to the right calendar is unverified.
-- **Wrong choice when:** the point is to stop losing overdue items, and to keep one source of truth in the workspace.
-- **Wins instead if:** exact-time alerts matter more than repetition, and the owner accepts the calendar as the
-  source of truth. As a one-way **mirror** of the recommended format it can be added later.
+- **What:** a Dolt database holds a `reminders` table; `cg remind` runs SQL; Dolt's commits give history and its
+  branches/merges handle parallel sessions.
+- **Facts:** branch, merge and diff on SQL tables; merges are cell-wise, with conflicts recorded in `dolt_conflicts_*`
+  tables ([merge](https://www.dolthub.com/docs/concepts/dolt/git/merge),
+  [conflicts](https://www.dolthub.com/docs/concepts/dolt/git/conflicts)). Remotes: DoltHub, DoltLab, filesystem, SSH,
+  HTTPS, S3, GCS, and **a git repository**, where Dolt keeps its data under its own ref (default `refs/dolt/data`)
+  ([remotes](https://www.dolthub.com/docs/concepts/dolt/git/remotes)). An embedded Go `database/sql` driver opens a
+  local database with no server ([dolthub/driver](https://github.com/dolthub/driver), v2.4.1); concurrent writers are
+  documented only through `dolt sql-server`, and the driver retries on lock contention, so embedded use is one writing
+  process at a time (**assumption (high)**, inferred, not stated in the docs). Release archives are about 41–44 MB
+  (v2.7.7, 2026-11-25).
+- **Trade-off:** real SQL for queries and Dolt's versioning. Dolt can push to the same git host as the workspace, but
+  as its own ref with its own push, pull and merge commands: the reminders are not files in the workspace's commits,
+  a session's git worktree doesn't carry the database, and `cg worktree land` doesn't land it. Either every session
+  shares one database outside the worktrees (concurrent writers then need a running `dolt sql-server`), or each
+  session branches the database and merges it back at landing, a second landing flow beside `cg worktree land`.
+  Every workspace that installs the extension also takes on the Dolt dependency (a ~40 MB binary, or the embedded
+  driver in the extension's own binary). SQL is not needed for tens to hundreds of rows.
+- **Wrong choice when:** the workspace is meant to stay one git repository readable by any tool.
+- **Rabbit holes:** syncing the database between machines and the runner; landing a branched database; backups.
+- **Durability:** owned by DoltHub (company-backed open source), Apache-2.0, self-hosted, no cost
+  ([github.com/dolthub/dolt](https://github.com/dolthub/dolt)); exit path: export tables to CSV or SQL.
+- **Wins instead if:** reminders grow into a dataset that needs joins and aggregate queries across thousands of rows,
+  or other structured workspace data moves into the same database.
 
-### Alternative C — smallest thing that works: session-start surfacing only
+### Alternative C — smallest thing that works: the store and the session hook, no digest
 
-- **What:** points 1–3 of the recommendation (format, commands, hook), no digest outside sessions.
-- **Trade-off:** no scheduler, no credential, works on every platform. But it reaches the owner only when they
-  start a session, and only through the agent mentioning it; headless and orchestrated sessions get it too (noise
-  there, see Hidden constraints).
-- **Wins instead if:** the owner starts an interactive session every day anyway and doesn't want any process
-  outside Claude Code. It is also the natural **first milestone** of the recommendation.
+- **What:** points 1–5 of the recommendation, no runner outside sessions.
+- **Trade-off:** no scheduler, no credential, every platform. But it reaches the owner only when they start a
+  session, and only through the agent mentioning it.
+- **Wins instead if:** the owner starts an interactive session every day anyway. It is also the natural **first
+  milestone** of the recommendation.
 
-**Do nothing:** not credible: 10 overdue items in one workspace, and the owner raised it to High.
+**Also considered, not credible here:**
 
-**Other runners for the digest** (instead of a local OS scheduler) were considered; they change where decision 9
-runs, not the recommendation:
-
-- **A scheduled GitHub Actions workflow in the workspace repo:** runs with no machine of the owner's awake, reads
-  landed `main` natively (only for workspaces that land to `origin`; with local landing, landed work may never be
-  pushed and the digest would be stale), needs no SSH agent and no Claude plan usage. It can notify through a push service, or by
-  opening or assigning an issue (a GitHub notification). It works only for a workspace with a GitHub remote, puts
-  the notifier secret in the repo's Actions secrets, and a webhook into a home network must be reachable from the
-  internet. Wins over the local scheduler if the owner's machine is often off or asleep for days.
-- **A Claude cloud scheduled task:** runs with the laptop closed and can clone a private repo, but has no
-  documented way to notify (routines.md), would need the notifier secret in the cloud environment, and spends plan
-  usage daily on what a script does. Dominated by the Actions workflow.
+- **SQLite as the store:** a single binary file in git can't be merged, so two sessions' changes collide on every
+  write; outside git it is unversioned and stays on one machine (**assumption (high)**: sqlite.org documents no git
+  merge; its `sqldiff` tool produces diffs, not merges, https://sqlite.org/sqldiff.html). SQLite is public domain
+  (https://www.sqlite.org/copyright.html). It fits only as a **derived** query
+  cache built from the files, which the reminder count doesn't need.
+- **Home Assistant's to-do lists as the store:** items carry a summary, status (`needs_action` / `completed`), a due
+  date or date-time and a description, and the Local To-do list is an `.ics` file in Home Assistant's own storage;
+  there is **no recurrence**, and the to-do triggers fire on an item added, completed or removed, **not on an item
+  becoming due** ([to-do](https://www.home-assistant.io/integrations/todo/),
+  [`todo.add_item`](https://www.home-assistant.io/actions/todo.add_item/),
+  [Local To-do](https://www.home-assistant.io/integrations/local_todo/), read 2026-11-30). Without recurrence it fails requirement 2; Home
+  Assistant stays the delivery channel (and can display a CalDAV list under Alternative A).
+- **An existing calendar (Google Calendar / Google Tasks):** the connector is on a different account than the one
+  reminders would belong to; events are not tasks (no status, an overdue event disappears); Google Tasks' API can't read or write a due time and has no recurrence
+  ([Tasks API](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks)); cg
+  can't hold a Google OAuth credential, so it works only through an agent's connector.
+- **Taskwarrior:** MIT; version 3 keeps tasks in a local SQLite file and syncs through a self-hosted
+  taskchampion-sync-server or cloud storage; filters, reports, recurrence, tags, hooks
+  ([taskwarrior.org/docs](https://taskwarrior.org/docs/), [sync](https://taskwarrior.org/docs/sync/)). Structured and queryable, but the store is outside git, every workspace needs it
+  installed, and phone access needs a separate sync setup: the costs of Alternative A without its phone app.
+- **Version 1's "the todo line is the reminder"** (Obsidian Tasks markers on todo lines): rejected by the owner as
+  unstructured; the 216-dated-lines finding supports that.
+- **Do nothing:** not credible: 10 overdue items in one workspace, and the owner raised it to High.
 
 ## Hidden constraints
 
 - **Headless and orchestrated sessions.** A `SessionStart` hook fires in `claude -p` runs and author sessions too
-  (its matchers are `startup|resume|clear|compact|fork`), where a reminder list is noise in the context. Whether a
-  hook can tell a headless run from an interactive one is **not verified**: the hook input documented in hooks.md
-  has no such field. If it can't, the extension needs a signal from core (e.g. an environment variable that
-  `cg live run` or the session launcher sets), which would make decision 10's "core unchanged" a small core
-  change. The fallback without one: the hook prints one short line, not the list.
+  (matchers `startup|resume|clear|compact|fork`), where a reminder list is noise in the context. Whether a hook can
+  tell a headless run from an interactive one is **not verified**: the documented hook input has no such field. If it
+  can't, the extension needs a signal from core (an environment variable that `cg live run` or the session launcher
+  sets), which would make decision 12's "core unchanged" a small core change. The fallback without one: the hook
+  prints one short line, not the list.
 - **Credentials.** The notify command may need a secret (a webhook ID is one). It must never be in the repo or the
-  extension's config in git; the workspace's credential rules apply.
-- **A scheduler can't unlock things.** A launchd job runs with no one at the keyboard: an SSH agent that needs
-  unlocking can make `git fetch` fail. The digest must then read the last local state and say it's stale, not stay
-  silent: a silent failure here is the problem again. A scheduler entry that stopped running at all (unloaded,
-  broken by an update, `cg` not on its `PATH`) is caught by the last-run check in point 4.
-- **Which workspace a scheduled run serves.** Outside a session there is no session environment telling `cg`
-  which workspace it is; the scheduler entry has to name the workspace path and a `PATH` that finds `cg`. Spec detail.
-- **Webhook reachability.** Home Assistant's webhook trigger is local-network-only by default; a laptop away from
-  home can't reach it unless the owner allows internet access for that webhook. An owner setting, documented in the
-  note; it decides only how this owner's notifier is wired.
-- **Platforms.** The extension can't install a scheduler entry the same way on macOS, Linux and Windows. Printing
-  the entry (or installing it on macOS/Linux and documenting Windows) is a spec call; `cg remind` itself must work
-  on all three (CONTRIBUTING "Supported platforms": no shelling out to Unix tools from Go; the shopping extension's
-  binary is bash, which needs Git Bash on Windows).
-- **Reversibility.** High: lines with `📅` stay valid markdown if the extension is removed; the scheduler entry is
-  removable; nothing migrates data.
-- **Migration.** Existing prose-dated lines keep working as plain todos; `lint` lists them; converting them is
-  workspace work, not part of the extension PR.
-- **Privacy.** Digest text goes to a third-party push service in some setups (Home Assistant's cloud relay, ntfy);
-  task titles can be private. The note says so; the digest can send counts only (spec setting).
-- **Who else is affected.** Only workspaces that install the extension. Core is untouched, so no `cg sync` impact,
-  unless the headless signal above needs a small core change (decision 10).
+  extension's config in git; the workspace's credential rules apply. The runner needs read access to the workspace
+  repo (for this owner, a read-only deploy key on the home server), another credential to hold safely.
+- **Private data on another machine.** A runner on a home server holds a clone of the workspace (or of its
+  `reminders/` folder). Reminder titles and the workspace are private; the runner's clone is as sensitive as the
+  laptop's.
+- **A scheduler can't unlock things.** A job with no one at the keyboard can't unlock an SSH agent that needs a
+  person; `git fetch` then fails. The digest reads the last fetched state and says it is stale, never stays silent.
+  A runner that stopped altogether is caught by the last-run check.
+- **Which workspace a scheduled run serves.** Outside a session there is no session environment telling `cg` which
+  workspace it is; the scheduler entry names the workspace path and a `PATH` that finds `cg`. Spec detail.
+- **Webhook reachability.** Home Assistant's webhook trigger is local-network-only by default; a runner on the home
+  network reaches it, a laptop away from home or GitHub Actions doesn't unless the owner opens it to the internet.
+  This is why the home server is the proposed runner for this owner.
+- **Time zones and DST.** Timed reminders and the daily run need a defined time zone (the workspace's, stored or
+  configured once); a daily job scheduled in the hour that DST skips or repeats can run twice or not at all. Spec
+  detail.
+- **Platforms.** `cg remind` must work on macOS, Linux and Windows (CONTRIBUTING "Supported platforms": no shelling
+  out to Unix tools from Go; the `shopping` binary is bash, which needs Git Bash on Windows). Recurrence and date
+  arithmetic in bash is fragile; the implementation language is a spec call.
+- **Reversibility.** High: reminder files are plain markdown that stay readable if the extension is removed; the
+  `VTODO`-shaped fields make an export to CalDAV a conversion; the scheduler entry is removable. Moving date-bound
+  lines out of `todo.md` is the one step that changes how projects read; it can be undone by copying them back.
+- **Migration.** Existing prose-dated lines stay as they are until converted; `lint` lists them. The conversion is
+  workspace work (agent-assisted), not part of the extension PR.
+- **Privacy of the push.** Digest text may pass through a third-party push service in some setups (Home Assistant's
+  cloud relay, ntfy). The digest sends titles by default; counts only is a setting.
+- **Two-way sync, if added later.** A phone-side completion written back into git needs a writer outside sessions,
+  which re-opens the concurrency question. A one-way export doesn't.
+- **Who else is affected.** Only workspaces that install the extension. Core is untouched (no `cg sync` impact),
+  unless the headless signal needs a small core change.
 
 ## Open decisions
 
 | # | Decision | Recommended answer | Status |
 |---|---|---|---|
-| 1 | Where a reminder lives | **The todo line itself** (in the owning project's `todo.md`), not a separate store (Alt. A) and not a calendar (Alt. B) | open |
-| 2 | Line format | **Obsidian Tasks emoji format** (`📅`, `🔁 every …`, `✅`, `🆔`), the supported subset only; not Dataview fields, not a cg-own syntax | open |
-| 3 | Time of day | **Date only** in v1; the digest's time is the reminder time | open |
-| 4 | Recurring reminders | **`🔁` on the line; `cg remind done` ticks it and inserts the next occurrence** (Tasks behaviour, `when done` supported); a standing project's cadence uses it | open |
-| 5 | Status and snooze | **Checkbox states** (open / done / cancelled); **snooze moves the date**, no separate state | open |
-| 6 | In-session check, and acting on another project's reminder | **A `SessionStart` hook** listing due and overdue items into the context (one line only in headless runs, see Hidden constraints); **`done`/`snooze` may edit another project's line** from any session (a rare line conflict is acceptable), rather than only being queued for that project's next session; `done` on a recurring line checks the line's landed state first, which stops a second session that runs later; two unlanded sessions ticking the same line at once is the accepted rare line conflict (a rebase conflict, or two next lines that `cg remind lint` flags as a duplicate) | open |
-| 7 | Out-of-session check | **A daily digest** of due + overdue, run by a scheduler, repeating overdue items daily until done/snoozed, silent when nothing is due; **the session hook warns when the last digest run is older than about two days** | open |
-| 8 | How the owner is reached | **A notify command the workspace configures** (stdin text); for this owner, **a webhook into the home-automation system that already pushes to their phone**; the digest sends **titles** by default, counts only as a setting; calendar mirror not in v1 | open |
-| 9 | Where the digest runs for this owner | **The owner's own computer via its OS scheduler**; a **scheduled GitHub Actions workflow** if that computer is often off; a Claude cloud task not used | open |
-| 10 | Framework or extension | **A cg extension in cg-extensions** (`cg/reminders`, opt-in by `cg extension install`); core unchanged unless the headless signal (Hidden constraints) needs a small core change. #138 then moves to a cg-extensions issue (closed here with a link) | open |
-| 11 | Delivery order | **Two milestones:** (1) format + `cg remind` commands + session hook + `lint` (= Alt. C); (2) digest + notify command + scheduler entry | open |
+| 1 | Where reminders live | **Structured files in the workspace**: one `reminders/<id>.md` per reminder with a YAML schema, in git. Not a CalDAV server (Alt. A, runner-up), not Dolt (Alt. B), not SQLite, not Home Assistant's to-do lists, not an existing calendar | open |
+| 2 | What a reminder records | **`VTODO`-named fields:** `summary`, `due` (date, or date-time), `rrule`, `status`, `project`, `areas`, `source`, `created`, `completed`, `last-done`; notes and completion history in the body | open |
+| 3 | How the store is queried | **`cg remind list` filters, sorting and grouping, plus `--json`**; no SQL engine in v1 | open |
+| 4 | Dated todo lines and the store | **Move:** a date-bound follow-up lives only as a reminder, with no dated todo line; a rule says so; `lint` lists the prose-dated lines still open; each workspace converts its existing lines itself (not linked copies, not both) | open |
+| 5 | Recurring reminders | **One file per duty with an `rrule`; `done` records the completion and moves `due` to the next occurrence** (from the schedule, or from the completion date); a standing project's cadence becomes a recurring reminder | open |
+| 6 | Status and snooze | **`needs-action` / `completed` / `cancelled`; snooze moves `due`**; no separate snooze state | open |
+| 7 | Time of day | **Optional:** a date-only reminder goes in the daily digest; a reminder with a time is pushed at its time by an hourly runner | open |
+| 8 | In session, and parallel sessions | **A `SessionStart` hook** listing due and overdue items (one line only in headless runs); **`done`/`snooze` work from any session on any project's reminder** (one file per reminder, so only that file changes); two sessions changing the same reminder at once is an accepted, visible landing conflict; `done` checks the landed state first | open |
+| 9 | Outside sessions | **A daily digest** of due and overdue items, repeating overdue ones until done, snoozed or cancelled, silent when nothing is due, plus timed pushes (decision 7); **the session hook warns when the last run is more than about two days old** | open |
+| 10 | How the owner is reached | **A notify command the workspace configures**; for this owner, **the Home Assistant webhook that already pushes to their phone**; titles by default, counts only as a setting; no calendar mirror in v1 | open |
+| 11 | Where the runner runs for this owner | **The always-on home server** (a systemd timer, read-only access to the workspace repo), which also reaches the local-only webhook; the laptop's OS scheduler as the fallback; not GitHub Actions (can't reach a local-only webhook) and not a Claude cloud task (no push, plan usage) | open |
+| 12 | Framework or extension | **A cg extension in cg-extensions** (`cg/reminders`, opt-in with `cg extension install`; a workspace configures its notify command and runner); core unchanged unless the headless signal needs a small core change. #138 then moves to a cg-extensions issue (closed here with a link) | open |
+| 13 | Delivery order | **Two milestones:** (1) store, schema, `cg remind` commands with queries, session hook, `lint` (= Alt. C); (2) runner, digest, timed pushes, notify command. A one-way CalDAV/`.ics` export is a possible later add-on, not committed | open |
 
 ## Review
 
-**Review 1** — `specs/gh-138-dated-reminders/analysis.md` @ `6ec28e4` (content hash a5dd946) · 2026-11-30
-- Reviewers: doc-reviewer (builder check, claim check, missed option, hidden constraints, governing rules)
-- Tests: not applicable (document)
-- Findings: 1 blocker, 4 should-fix, 3 nit → fixed in `6fb5fe9`: owner-specific setup details made generic; headless-hook detection marked unverified with its possible core dependency; cross-project edits named as a cost (decision 6); GitHub Actions runner added (decision 9); dead-scheduler check (decision 7); citation nits. Owner's: none. Rejected: none.
-- Builder questions: 6; settled as spec details or folded into decisions 6–8.
-- Verified true: cg citations, shopping/obsidian READMEs, Home Assistant webhook, Google Calendar limits, launchd catch-up, Claude Code routines/desktop tasks/Remote Control/hook context.
-- Not verified: private workspace counts (taken as stated); GitHub Actions `schedule` facts (not re-read).
-
-**Review 2** — delta `6ec28e4..6fb5fe9` (content hash 15bd049) · 2026-11-30
-- Reviewers: doc-reviewer (same lenses; regression check of round 1)
-- Findings: 0 blocker, 3 should-fix, 1 nit → fixed in `4e483c0`: where the last-run stamp lives per runner; Actions reads landed `main` only with remote landing; "core untouched" made conditional; OS name dropped from decision 9. Round-1 findings 1–8 confirmed resolved.
-- Builder questions: 2; duplicate next occurrence folded into decision 6.
-
-**Review 3** — delta `6fb5fe9..4e483c0` (content hash 4b68c0f) · 2026-11-30
-- Reviewers: doc-reviewer (same lenses; regression check of round 2)
-- Findings: 0 blocker, 1 should-fix, 2 nit → fixed: the concurrent duplicate-occurrence case named in decision 6 (accepted conflict, `lint` flags duplicates); the Actions last-run read cached and silent on failure; this record. Round-2 findings confirmed resolved.
-- Builder questions: 1 (land-time handling), answered by the decision 6 wording.
-
-**Review 4** — delta `4e483c0..736ba72` (content hash 1ddef4d) · 2026-11-30
-- Reviewers: doc-reviewer (same lenses; regression check of round 3)
-- Findings: 0 blocker, 1 should-fix, 1 nit → fixed: duplicate occurrences added to `lint`'s scope; a failed stamp refresh keeps the cached stamp, "status unknown" when none was ever read. Round-3 findings confirmed resolved.
-- Builder questions: 2, answered by those fixes (duplicate matching: spec detail).
-
-**Review 5** — delta `736ba72..1c9a58e` (content hash d7ef169) · 2026-11-30
-- Reviewers: doc-reviewer (same lenses; regression check of round 4)
-- Findings: none. **Clean.** Round-4 findings confirmed resolved.
-- Builder questions: none open (how `lint` matches duplicates is a spec detail).
-- Not verified across all rounds: the private workspace counts (taken as stated); GitHub Actions `schedule` notification facts (assumption); a headless indicator further down the hooks reference.
+Version 1 was reviewed in 5 rounds (the last one clean, at `1c9a58e`); its record is in the git history of this file
+(`d355208`). Revision 2 is reviewed afresh below.
 
 ## Verdict
 
-**Needs clarification:** the problem is valid and the recommendation is reviewed clean, but decisions 1–11 are the
-owner's. One assumption could change decision 10 (whether a hook can tell a headless run from an interactive one);
-the spec checks it first.
+pending review
 
 ## Q→A log
 
 - 2026-11-30 — Q: priority and scope? → A: High; one-off and recurring both in scope (owner, on the issue).
+- 2026-11-30 — Q: version 1 (`d355208`, the todo line is the reminder; decisions 1–11)? → A: not decided; revise
+  around a structured store that can be queried, sorted, filtered and organised; weigh Dolt/SQLite, a CalDAV task
+  list (self-hosted or through the home-automation system), structured files, an existing calendar; settle how dated
+  todo lines relate to the store. Decisions 1–11 superseded (owner, on the issue,
+  https://github.com/mnemcik/consigliere/issues/138#issuecomment-7291570506). → Revision 2: this document.
