@@ -3,7 +3,7 @@ title: "Analysis — date-bound follow-ups live as todo lines nobody reads on th
 created: 2026-11-30
 item: "https://github.com/mnemcik/consigliere/issues/138"
 size: full
-verdict: pending review
+verdict: needs clarification (owner decisions 1-11)
 ---
 
 # Analysis — date-bound follow-ups live as todo lines nobody reads on the due date (#138)
@@ -307,9 +307,17 @@ runs, not the recommendation:
 - Findings: 0 blocker, 1 should-fix, 1 nit → fixed: duplicate occurrences added to `lint`'s scope; a failed stamp refresh keeps the cached stamp, "status unknown" when none was ever read. Round-3 findings confirmed resolved.
 - Builder questions: 2, answered by those fixes (duplicate matching: spec detail).
 
+**Review 5** — delta `736ba72..1c9a58e` (content hash d7ef169) · 2026-11-30
+- Reviewers: doc-reviewer (same lenses; regression check of round 4)
+- Findings: none. **Clean.** Round-4 findings confirmed resolved.
+- Builder questions: none open (how `lint` matches duplicates is a spec detail).
+- Not verified across all rounds: the private workspace counts (taken as stated); GitHub Actions `schedule` notification facts (assumption); a headless indicator further down the hooks reference.
+
 ## Verdict
 
-pending review
+**Needs clarification:** the problem is valid and the recommendation is reviewed clean, but decisions 1–11 are the
+owner's. One assumption could change decision 10 (whether a hook can tell a headless run from an interactive one);
+the spec checks it first.
 
 ## Q→A log
 
