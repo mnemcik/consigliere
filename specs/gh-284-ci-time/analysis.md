@@ -1,6 +1,7 @@
 ---
 title: "Analysis — CI time per PR run and per update from main"
 created: 2026-11-22
+refreshed: 2026-11-30
 item: "https://github.com/mnemcik/consigliere/issues/284"
 size: full
 verdict: needs clarification
@@ -16,6 +17,54 @@ again after its update from `main`. This slows every framework PR, and parallel 
 issue asks to measure first, then decide which changes to make and measure each one's effect.
 
 This is a **how** item: the cost is real and measured below. The question is which levers to pull, in what order.
+
+## Refresh — 2026-11-30
+
+Re-checked against `main` at `d960fce` (cg 2.0.0 and the extension-manifest v2, skills and hook-filter changes have
+landed: #303, #318, #323, #324; CI got a `workflow_dispatch` trigger in #316; CodeRabbit reviews only on request since
+#315; the `impact-review` workflow is gone and the maintainer sets the status on every PR, bot PRs included, #327).
+The recommendation stands and the case for it is stronger. What changed:
+
+- **CI time doubled.** Same API method, 87 `ci.yml` runs created 2026-11-23..29 (64 `pull_request`, 57 of them successful; 12 `push`; 11
+  `workflow_dispatch`):
+
+  | Job (successful) | p50 then → now | p90 now | n |
+  |---|---|---|---|
+  | Lint | 54 s → 32 s | 40 s | 82 |
+  | Test (ubuntu-latest) | 33 s → 77 s | 87 s | 86 |
+  | Test (macos-latest) | 100 s → 188 s | 240 s | 82 |
+  | **Test (windows-latest)** | **218 s → 457 s** | **615 s** | 80 |
+
+  Wall time to green required checks on PR runs: p50 223 s → **476 s**, p90 336 s → **625 s** (n=57). Windows is
+  the critical path in 53 of 57 runs, macOS in 4. An issue comment of 2026-11-26 reports the same from the other
+  side: 5–8 minutes of Windows tests on PRs that changed no Go code.
+- **`cmd` is now almost all of it.** Per package in the Windows `Run tests` step of three `main` runs
+  (`46065756181`, `46243529127`, `46264432917`): `cmd` 455–544 s, `internal/worktree` 95–120 s, `internal/share`
+  64–79 s, `internal/extension` 27–48 s, `internal/githooks` 26–45 s, the rest ≤ 22 s; on Ubuntu `cmd` takes 24–61 s
+  and on macOS 199 s (run `46264432917`). `cmd` has 312 top-level test functions (177 before) and 172 `t.Setenv`
+  calls; still no `t.Parallel()` anywhere. The growth came with #303 and the features after it.
+- **A side finding:** on Windows, seven light packages report `(cached)` (on macOS too), so `setup-go`'s cache carries Go's
+  test cache between runs. A shard that runs a test binary directly (recommended design, step 1) doesn't use that
+  cache; this matters only for the light packages and is a mechanic for the spec.
+- **macOS no-runner cancellations came back:** two more `Test (macos-latest)` jobs cancelled after ~901 s with no
+  runner and no steps (runs `45206358579` on 2026-11-23, `45414730335` on 2026-11-24). Still nothing in the repo
+  causes or fixes it; decision 5 stands.
+- **Round trips cost more and less:** a full run is now ~8 minutes, so each update from `main` costs twice as much CI;
+  but CodeRabbit no longer re-reviews on its own after an update (#315), so that part of the round-trip cost is gone.
+  The maintainer's `impact-review` re-check of the new head still applies (`CONTRIBUTING.md` "Impact review", "New
+  commits need a new review"). The 2026-11-22 PR-kind and round-trip counts were not recomputed.
+- **Unchanged on `main`:** `ci.yml`'s jobs and test command (`go test -v -race -coverprofile=coverage.out ./...`); no
+  `concurrency` group, no `paths` filter; branch protection (`strict: true`, the same six required checks, read
+  2026-11-30); the `CONTRIBUTING.md` rule against a job named like a required check (now under "How a PR gets to
+  merge", step 1, "Safety"), so decision 7 stays open.
+- **Merge queue for a user-owned repository:** still unverified. Re-read 2026-11-30: neither the merge-queue page,
+  "About protected branches" nor "Available rules for rulesets" states an account-type or visibility limit for it.
+  The assumption stays (med); the owner can check whether "Require merge queue" is offered in `main`'s settings.
+- **What moved in the options:** macOS (p50 188 s) is now the floor once Windows is sharded, so the old target of
+  ≤ 170 s (decision 6) can't be met by Windows shards alone. Decision 6 gets a new target, and a new decision 9 asks
+  whether macOS is sharded the same way. The docs-only skip saves ~7 minutes per docs-only run now instead of ~3.5.
+- **Settled since:** nothing among decisions 1–8. The in-flight work the analysis named (#303, #300, #301) has all
+  merged; its effect is the `cmd` growth above.
 
 ## Current state (evidence)
 
@@ -142,6 +191,9 @@ The issue reports macOS test jobs hitting a 15-minute timeout. The data says som
 
 ### In-flight work and how this relates
 
+*Refresh 2026-11-30: #303, #300 (as #318) and #301 (as #323) have all merged; what follows is the 2026-11-22 view. The
+predicted `cmd` slowdown happened (Refresh above).*
+
 - **#259 / PR #303** (`gh-259-extension-commands`) adds or changes 16 test files, 10 of them in `cmd`, with about 80
   new `t.Setenv` calls. It doesn't touch `.github/` or the `Makefile`. Two consequences for this item: `cmd` on Windows
   will get slower when it lands, and `t.Setenv` can't be combined with `t.Parallel()`, so making `cmd`'s tests parallel
@@ -163,9 +215,9 @@ runner image.
 
 | Question | Answer | Evidence |
 |---|---|---|
-| Does the problem exist? | Yes. Required checks take p50 223 s per PR run, the same for docs-only PRs, and 27 % of runs follow an update from `main`. | Run/job data above |
+| Does the problem exist? | Yes. Required checks take p50 223 s per PR run (476 s on 2026-11-23..29), the same for docs-only PRs, and 27 % of runs follow an update from `main`. | Run/job data above |
 | Is the expected behaviour right? | Yes, within the repo's rules: Windows is a supported platform whose test check is required (`CONTRIBUTING.md` "Supported platforms"), so it has to stay required; the aim is a faster run, not fewer platforms. | `CONTRIBUTING.md`, branch protection |
-| Is it still current? | Yes for run time (November p50 226 s, slightly above October). The macOS cancellations stopped after 2026-11-18. | Above |
+| Is it still current? | Yes, and worse: PR-run wall time p50 476 s for 2026-11-23..29, up from 226 s in November before that. The macOS no-runner cancellations recurred on 2026-11-23 and 11-24. | Above; Refresh |
 | Is it the right problem? | Partly. The issue frames run time and docs-only runs; the measurements show the cost is **one job** (Windows tests, the critical path in 91 % of runs), that docs-only runs are 6 % of runs, and that the macOS "timeouts" were jobs that never got a runner, not slow tests. | Above |
 
 **Verdict:** partly valid. Real problem: the Windows test job, mostly `cmd`, `internal/worktree` and
@@ -174,13 +226,13 @@ multiplies it. The macOS cancellations are a GitHub-side runner problem with no 
 
 ## Options
 
-Run time and round trips multiply, so options are judged by what they take off the ~223 s critical path and off the
+Run time and round trips multiply, so options are judged by what they take off the critical path (~223 s on 2026-11-22, ~476 s on 2026-11-30) and off the
 number of runs.
 
 ### Recommended — Shard the Windows tests, keep the required check name, measure in one experiment PR
 
 - **What:**
-  1. Split the Windows test job into N parallel shards (N between 4 and 6, picked by the experiment). The heavy
+  1. Split the Windows test job into N parallel shards (N between 6 and 8 at today's `cmd` size, picked by the experiment; 4–6 on 2026-11-22). The heavy
      packages (`cmd`, `internal/worktree`, `internal/share`) are each split by test name across shards; the light
      packages go into one shard. Each shard builds the test binary of each heavy package once **on its Windows
      runner** (`go test -c` with the run's flags), lists its tests with that binary (`-test.list`, filtered to `^Test`),
@@ -204,20 +256,31 @@ number of runs.
      jobs. It doesn't shorten a run, but it offsets the extra shard jobs against the 20-job cap.
   5. Measure: the same API method as above, over at least 10 runs before and after, per step and per shard; record it
      in the PR.
-- **Expected effect** (*assumption, med*, until the experiment measures it). A shard costs setup (~40 s: checkout,
+- **Expected effect, refreshed 2026-11-30** (*assumption, med*, until the experiment measures it). With `cmd` at
+  455–544 s on Windows, `cmd` alone needs about 5–6 shards to get each slice under ~100 s, and `internal/worktree`
+  (95–120 s) and `internal/share` (64–79 s) one or two each: roughly N = 6–8. A shard is then about 40 s setup +
+  20–70 s compile + ≤ 100 s of tests, so the Windows job drops from p50 457 s to roughly 160–210 s, and the run waits
+  on macOS (p50 188 s, p90 240 s) instead: required-check wall time from p50 476 s to roughly 190–220 s, about 4–5
+  minutes off every run, round trips included. Sharding macOS too (decision 9) would bring the floor down to Linux and
+  the shards. The 2026-11-22 estimate, kept for the record: A shard costs setup (~40 s: checkout,
   `setup-go`) plus compile (~20–70 s: the `Run tests` step minus `cmd` was 20–71 s in the three logged runs) plus its
   slowest slice of tests. A naive split that leaves `internal/worktree` (74–116 s) or `internal/share` (52–85 s) whole
   would land at ~130–200 s, hardly better than today; that is why the heavy packages are split too. With them split,
   a shard is roughly 40 + 20–70 + 40–60 s = 100–170 s, so the Windows job goes from p50 ~218 s to roughly that, macOS (p50
   100 s, p90 131 s) becomes the critical path more often, and required-check wall time (plus a few seconds for the
-  aggregate job) drops from ~223 s to roughly 110–175 s. That saving applies to every run, round trips included.
+  aggregate job) drops from ~223 s to roughly 110–175 s (2026-11-22 baseline; superseded by the refreshed estimate above). That saving applies to every run, round trips included.
 - **Trade-off:** N Windows jobs per run instead of 1 against the Free plan's 20 concurrent jobs; a run today has up to
-  5 jobs at once (lint, 3 tests, title lint; then 5 builds), with shards 8–10, so two or three PRs pushing at once
-  would start to queue (item 4 eases this). More YAML, and a test-list split that must not drop tests (the aggregate
+  5 jobs at once (lint, 3 tests, title lint; then 5 builds), with shards 8–10 (10–12 at N = 6–8, more with macOS
+  shards, which also count against the 5-job macOS cap), so two runs at once already reach the cap and a third
+  queues (on 2026-11-22 the estimate was two or three PRs; item 4 eases this). More YAML, and a test-list split that must not drop tests (the aggregate
   job and a count check guard that). The fixed ~40 s setup per shard limits how far more shards help.
-- **Wrong choice when:** parallel sessions regularly push 3+ PRs at the same minute; then the concurrency cap eats the
-  gain and the round-trip options matter more.
-- **Rabbit holes:** making `cmd`'s tests `t.Parallel()` (177 test functions, 37 `Setenv` calls, 17 chdirs, 31 uses of
+- **Wrong choice when:** parallel sessions regularly push 3+ PRs at the same minute (*refresh:* that already
+  happens: four runs in 86 s on 2026-11-27 17:58–17:59, two branches (one of them twice) plus a `main` push, three after the
+  `concurrency` group; four runs from one branch on
+  2026-11-29 12:11–12:14, which the `concurrency` group of item 4 would collapse); then the concurrency cap eats the
+  gain and the round-trip options matter more. With the gain now ~4–5 minutes per run against bursts of a minute or
+  two, queueing would eat part of it, not all (*assumption, med*; the experiment's queue p90 in decision 6 measures it).
+- **Rabbit holes:** making `cmd`'s tests `t.Parallel()` (177 test functions, 37 `Setenv` calls on 2026-11-22; 312 and 172 on 2026-11-30; 17 chdirs, 31 uses of
   the global `rootCmd`, and #303 adds ~80 more `t.Setenv`): a large refactor of shared state, not a CI change. Chasing
   single slow tests: the cost is spread over 100+ tests. Speeding up `git` on Windows (Defender, `core.fscache`):
   unmeasured, image-dependent.
@@ -237,7 +300,7 @@ number of runs.
   skipped by a job-level `if:` reports one check under its unexpanded name (`Test`), which would leave the three
   required `Test (…)` checks expected and block the PR. Everything under `templates/` counts as code. `Lint` skips
   the same way: with only Markdown changed it has no Go code to check.
-- **Trade-off:** a docs-only PR's required checks finish in roughly 20–30 s instead of ~4 minutes (about 55–65 s if
+- **Trade-off:** a docs-only PR's required checks finish in roughly 20–30 s instead of ~4 minutes (~8 minutes since 2026-11-23) (about 55–65 s if
   `Lint` were kept), on the 6 % of runs that are docs-only; one extra step of a few seconds in each job of every other
   PR. A wrong detector (a new
   embedded path outside `templates/`, a test that starts reading a root `*.md`) would let a breaking PR through
@@ -245,8 +308,8 @@ number of runs.
 - **Wrong choice when:** used alone: it doesn't touch the 94 % of runs that carry code or templates.
 - **Rabbit holes:** extending the skip to "Markdown under `templates/`" (PR #230 shows those break tests); a
   third-party paths-filter action (prefer `git diff --name-only` against the base in a shell step).
-- **Wins instead if:** the owner's main pain is docs PRs specifically, or the shard experiment saves less than ~40 s
-  per run (then drop the shards and keep only this and the `concurrency` group).
+- **Wins instead if:** the owner's main pain is docs PRs specifically, or the shard experiment saves less than ~60 s
+  per run (decision 6; ~40 s on 2026-11-22) (then drop the shards and keep only this and the `concurrency` group).
 
 ### Alternative — Fewer round trips: relax "up to date before merging"
 
@@ -271,7 +334,7 @@ number of runs.
 ### Do nothing
 
 Credible only as "re-run the stuck macOS jobs by hand", which is today's workaround for the one part with no repo fix.
-For run time it leaves ~4 minutes per run and per round trip, which the issue's priority says is not acceptable.
+For run time it leaves ~4 minutes (now ~8) per run and per round trip, which the issue's priority says is not acceptable.
 
 ### Rejected
 
@@ -310,9 +373,10 @@ For run time it leaves ~4 minutes per run and per round trip, which the issue's 
 | 3 | Try the Windows-only knobs (no `-race`, no coverage, `setup-go` cache variants, faster disk) in the experiment, adopting only measured wins | Yes; keep `-race` and coverage on Linux and macOS regardless | open |
 | 4 | Relax "up to date before merging" (`strict: false`) to cut round trips | No for now; revisit with the post-shard numbers | open |
 | 5 | Treat the 2026-11-16/18 macOS cancellations as out of scope (GitHub-side, no runner assigned; re-run is the workaround) | Yes; say so on the issue when the fix PR lands | open |
-| 6 | Success criterion for the experiment | Required-check wall time p50 ≤ 170 s over ≥ 10 PR runs, no test dropped, queue p90 for Windows shards ≤ 10 s; ≤ 170 s is the target, not the gate: shards that save ~40 s or more per run are kept even above it; if they save less, drop them and keep only the docs-only skip and the `concurrency` group | open |
+| 6 | Success criterion for the experiment (*revised 2026-11-30*: macOS p50 is now 188 s, so the old ≤ 170 s target is out of reach for Windows shards alone) | Required-check wall time p50 ≤ 240 s over ≥ 10 PR runs (today 476 s), no test dropped, queue p90 for Windows shards ≤ 10 s; the target, not the gate: shards that save ~60 s or more per run are kept even above it; if they save less, drop them and keep only the docs-only skip and the `concurrency` group | open |
 | 7 | How the required `Test (windows-latest)` check survives sharding, given `CONTRIBUTING.md`'s rule against jobs named like a required check | Keep it as an aggregate job and clarify the rule in the same PR (aggregates of the real test jobs allowed, `impact-review` never) | open |
 | 8 | Add a per-PR `concurrency` group with `cancel-in-progress` for `pull_request` runs | Yes, in the experiment PR | open |
+| 9 | *New 2026-11-30.* Shard the macOS tests the same way, now that macOS (p50 188 s) becomes the critical path once Windows is sharded | **No, not now:** with Windows sharded, required-check wall time is expected at ~190–220 s, inside decision 6's 240 s target. Revisit only if, after the experiment, required-check wall p50 stays above 240 s with macOS on the critical path; then a follow-up PR with its own ≥ 10-run measurement and the same queue p90 ≤ 10 s for the macOS shards. The 5-job macOS cap bounds it: bursts of three runs happen (one of them a `main` push, which no PR `concurrency` group collapses), so even 2 shards per run can queue a job | open |
 
 ## Review
 
@@ -358,11 +422,25 @@ For run time it leaves ~4 minutes per run and per round trip, which the issue's 
 - Not verified: `go test -c -race -cover` timing on Windows (for the experiment); merge-ref parent order from the
   reviewer's knowledge, not docs
 
+**Refresh review 1** — `specs/gh-284-ci-time/analysis.md` @ content hash bb6479a (delta from e37602c, sources at `main` `d960fce`, CI data 2026-11-23..29) · 2026-11-30
+- Reviewers: doc-reviewer (delta: builder check, claim check, missed option, hidden constraints, governing rules)
+- Findings: 0 blocker, 3 should-fix, 2 nit → fixed: the unchanged design text still said N = 4–6, ~40 s and 177/37 (now N = 6–8, ~60 s, 312/172); concurrency risk at N = 6–8 (two runs reach the 20-job cap; bursts of three or four runs observed); run counts (64 `pull_request`, 57 successful); nits: `(cached)` on macOS too, old 223 s critical-path line. Owner's: none. Rejected: none
+- Verified true: per-package Windows, Ubuntu and macOS times from the logs; seven cached packages per Windows log; the two no-runner macOS cancellations; `ci.yml` and `CONTRIBUTING.md` statements; no private data
+- Not verified: full-window p50/p90 and the 53-of-57 critical-path count (not recomputed by the reviewer)
+
+**Refresh reviews 2–4** — @ f7ea2c3, feb5a2a, 3c29c00 (deltas) · 2026-11-30
+- Findings: round 2: 1 should-fix, 2 nit (decision 9's case for decision 8; burst count; stale ~4-minute figures); round 3: 2 should-fix, 1 nit (decision 9's queue metric; three-run bursts with a `main` push); round 4: 1 should-fix, 1 nit (decision 9's trigger metric). All fixed; owner's: none; rejected: none
+- Regression checks: each earlier round's findings resolved
+
+**Refresh review 5** — @ b593bc3 (delta: decision 9) · 2026-11-30 — **clean**
+- Findings: 0 blocker, 0 should-fix, 2 nit, left to the follow-up PR that decision 9 would start (mechanics, not decisions): judge macOS shard queueing against today's macOS queue baseline, not a fixed 10 s; define "macOS on the critical path" as last required job in most measured runs
+- Regression check: round-4 findings resolved
+
 ## Verdict
 
-**Needs clarification:** the analysis is ready, but the owner decides decisions 1–8. Decision 7 (the
+**Needs clarification** (refreshed 2026-11-30, unchanged): the analysis is ready, but the owner decides decisions 1–9. Decision 7 (the
 `CONTRIBUTING.md` rule against a job named like a required check) blocks the recommended design as written, and the
-expected saving (110–175 s wall time) is an assumption that the experiment in decision 1 is there to measure; decision 6
+expected saving (wall time from 476 s to roughly 190–220 s, refreshed) is an assumption that the experiment in decision 1 is there to measure; decision 6
 says what happens if it falls short.
 
 ## Q→A log
