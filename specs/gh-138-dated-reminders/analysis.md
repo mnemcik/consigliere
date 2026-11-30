@@ -4,7 +4,7 @@ created: 2026-11-30
 revised: 2026-11-30
 item: "https://github.com/mnemcik/consigliere/issues/138"
 size: full
-verdict: pending review
+verdict: needs clarification (owner decisions 1-13)
 ---
 
 # Analysis — date-bound follow-ups live as todo lines nobody reads on the due date (#138)
@@ -147,8 +147,9 @@ Taskwarrior, Google Tasks API, Claude Code scheduling and push, launchd.
      `status` (`needs-action` / `completed` / `cancelled`), `project`, `areas`, `source` (link to the decision,
      note or issue it came from), `created`, `completed`, and for recurring ones `dtstart` (the series anchor the
      `rrule` counts from, as in `VTODO`, so a snooze that moves `due` doesn't shift the series), `recurrence-id`
-     (the original occurrence date, kept when a snooze moves `due`, as `VTODO`'s `RECURRENCE-ID`; "the occurrence
-     being completed" below means this date), `last-done` and
+     (the original occurrence date, kept when a snooze moves `due`; modelled on `VTODO`'s `RECURRENCE-ID`, which a
+     CalDAV export turns into an override instance of the series; "the occurrence being completed" below means
+     this date), `last-done` and
      `repeat-from` (`schedule` or `completion`; `RRULE` itself can't say "the next one counts from when it was
      done"). The body
      holds notes and the completion history. A schema, so every field is typed and `lint` can reject a bad one.
@@ -181,7 +182,7 @@ Taskwarrior, Google Tasks API, Claude Code scheduling and push, launchd.
      time when the runner runs often enough (hourly); what was already sent is kept in a local, untracked state
      file. The runner needs the landed state: when a workspace lands locally (cg's `local` landing strategy, even with a
      remote configured), landed work is only on the machine that holds the repository, so the runner runs there. Each run records its time when it completes: a run with nothing to send
-     counts as successful, and a run that tried to send **counts only once the notify command succeeds** (an
+     counts as successful (a run on stale data always has something to send: the stale notice), and a run that tried to send **counts only once the notify command succeeds** (an
      unsent digest or timed push is retried on the next run), and the session hook warns when the last
      successful run is more than about two days old, so a dead scheduler or an unreachable notifier can't pass for
      "nothing due". For this owner, the
@@ -458,9 +459,22 @@ Version 1 was reviewed in 5 rounds (the last one clean, at `1c9a58e`); its recor
   being completed". Round-4 findings confirmed resolved.
 - Builder questions: 1, minor, my call: the stamp is read through a configurable command, like the notify command.
 
+**Review 6 (revision 2)** — delta `3de80b0..f48eee8` (content hash 0b5d1ae) · 2026-11-30
+- Reviewers: doc-reviewer (same lenses; regression check of round 5)
+- Findings: none blocking or should-fix. **Clean.** 2 nits, fixed as wording: `recurrence-id` is "modelled on"
+  `RECURRENCE-ID` (an export makes an override instance); a run on stale data always sends the stale notice.
+  Round-5 findings confirmed resolved.
+- Builder questions: none open.
+- Not verified across all rounds: the private workspace counts (taken as stated); systemd, GitHub Actions and RFC
+  4791 ETag behaviour (marked assumptions); whether this owner's landed work reaches the remote (decision 11,
+  assumption); a headless indicator for hooks (Hidden constraints).
+
 ## Verdict
 
-pending review
+**Needs clarification:** the problem is valid and the revised recommendation is reviewed clean (6 rounds), but
+decisions 1–13 are the owner's. Two assumptions are checked first in the spec: whether a hook can tell a headless run
+from an interactive one (decision 12: core unchanged or a small core signal), and whether this owner's landed work
+reaches the remote the home server fetches (decision 11).
 
 ## Q→A log
 
