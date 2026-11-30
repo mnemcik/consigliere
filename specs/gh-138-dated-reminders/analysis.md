@@ -278,7 +278,15 @@ runs, not the recommendation:
 
 ## Review
 
-pending
+**Review 1** — `specs/gh-138-dated-reminders/analysis.md` @ `6ec28e4` (content hash a5dd946) · 2026-11-30
+- Reviewers: doc-reviewer (builder check, claim check, missed option, hidden constraints, governing rules)
+- Tests: not applicable (document)
+- Findings: 1 blocker, 4 should-fix, 3 nit → fixed in `6fb5fe9`: owner-specific setup details made generic; headless-hook detection marked unverified with its possible core dependency; cross-project edits named as a cost (decision 6); GitHub Actions runner added (decision 9); dead-scheduler check (decision 7); citation nits. Owner's: none. Rejected: none.
+- Builder questions: 6; settled as spec details or folded into decisions 6–8.
+- Verified true: cg citations, shopping/obsidian READMEs, Home Assistant webhook, Google Calendar limits, launchd catch-up, Claude Code routines/desktop tasks/Remote Control/hook context.
+- Not verified: private workspace counts (taken as stated); GitHub Actions `schedule` facts (not re-read).
+
+**Review 2** (delta on `6fb5fe9`, content hash 15bd049): **not run yet.**
 
 ## Verdict
 
