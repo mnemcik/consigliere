@@ -1,6 +1,7 @@
 ---
 title: "Analysis — session worktrees for repositories outside the workspace (#277)"
 created: 2026-11-22
+refreshed: 2026-11-30
 item: "https://github.com/mnemcik/consigliere/issues/277"
 size: full
 verdict: needs clarification
@@ -10,12 +11,51 @@ verdict: needs clarification
 
 - **Item:** https://github.com/mnemcik/consigliere/issues/277 (triaged 2026-11-22, Priority Low: scope not settled;
   analysed early by the owner's choice)
-- **Size:** full: several decisions, and part of the recommendation depends on #259's session state.
+- **Size:** full: several decisions, and part of the recommendation depended on #259's session state (*refresh: #259 has merged, so it no longer waits*).
 - **Evidence base:** consigliere `origin/main` at `61abdfd`; #259's spec on branch `gh-259-extension-commands` at
   `b939c7d` (PR #303, draft; S24, S31, S35-S40 and X4 unchanged in substance since `decbfc0`); #300's and #301's analyses on their branches; a cg binary built from `61abdfd` and run
   against throwaway local repositories (2026-11-22); Claude Code 2.1.330 and its hooks reference
   https://code.claude.com/docs/en/hooks (read 2026-11-22; the page shows no date).
 - **Status:** analysis only. Nothing is implemented.
+
+## Refresh — 2026-11-30
+
+Re-checked against consigliere `origin/main` at `d960fce` (cg 2.0.0 released; #259 merged as #303, #300 as #318, #301
+as #323) and the hooks reference (re-read 2026-11-30). **The recommendation stands; #259 landing removes Part 2's
+wait and settles decision 13.** Line numbers in the body are those of `61abdfd`; where code moved, the current place
+is given here.
+
+- **Decision 13 is settled by #303 (dropped).** `cg worktree create` records a worktree in the session's state only
+  when it is a linked worktree of the session's own workspace repo; one created in an external repo leaves the
+  record unchanged (`recordSessionWorktree`, `cmd/worktree.go:136-156`; `docs/cg-subcommands.md:262-265`). So an
+  external worktree can't overwrite the `worktree` key, and Part 2's separate key (decision 7) needs no change to
+  #259.
+- **Part 2's dependency is met.** `cg start` exports `CG_WORKSPACE` (`cmd/external.go:39`), and the badge commands
+  find the session's workspace through it (`sessionCommandRoots`, `cmd/session.go:723`). Part 2 no longer waits;
+  decisions 1 and 11 are updated below.
+- **Item 2b (start gate) is half done.** The gate now writes and names the badge file under the session's workspace
+  (`CG_WORKSPACE`, else the cwd's workspace, else the cwd's repo: `cmd/session.go:619-630`; one exception: a cwd inside another Consigliere workspace uses that workspace, S38c, `docs/cg-subcommands.md:227-242`, which matters only for an external repo with its own `.cg.json`), and judges the
+  main-worktree warning against the cwd's own repo (`internal/session/gate.go:98-107`). What is left: the warning is
+  the generic text (`gate.go:53`) and doesn't name the external repo. Decision 14 is narrowed to that.
+- **Unchanged, so items 1–3 stand as written:** the push-policy gate (`internal/pushpolicy/`, `cmd/pushpolicy.go`: no
+  change since `61abdfd`) still matches only `git push`, so `cg worktree land` still pushes past it; the landing branch
+  is still the fixed default `main` (`internal/workspace/workspace.go:22`), not the remote's default branch
+  (`gitx.DefaultBranch`, now `internal/gitx/gitx.go:457`); `cg active` (`internal/session/active.go`), `/wrap` and
+  every template, `settings.json` included, are unchanged.
+- **New since:** a repository with no `origin` and no configured strategy now lands with `local`, which doesn't push
+  (`EffectiveStrategy`, `internal/worktree/worktree.go:102-110`). With an `origin`, the default is still
+  `direct-to-main`, so item 1's `pr` default outside a workspace is still needed, for repos with an `origin`
+  (decision 5 updated).
+- **Extension hooks can now filter** (#323: `matcher` and `if` on extension hooks, manifest v2). The repo-gate could in
+  principle ship as an extension hook, but it reads and writes the session's state files, which an extension
+  doesn't own, so decision 12 (core) stands.
+- **Hook facts re-verified** (https://code.claude.com/docs/en/hooks, read 2026-11-30): Bash `tool_input` has no cwd
+  of its own; `deny` prevents the call and shows the reason to Claude; PreToolUse `additionalContext` is added
+  "alongside the tool result"; `if` holds exactly one permission rule; command hooks get `CLAUDE_PROJECT_DIR` in
+  their environment (this turns that assumption into a cited fact). The top-level `cwd` in PreToolUse input is shown
+  in the page's examples; its common-fields table wasn't re-read.
+- **Still assumptions:** Claude retries or moves to a worktree after a deny reason (med); Claude Code keeps a `cd`
+  only inside the working directories (med). Neither was re-tested.
 
 ## Question
 
@@ -98,6 +138,9 @@ defaults for the workspace only.
 
 ### #259 and the session state (in flight, not decided here)
 
+*Refresh 2026-11-30: #259 has merged (#303), with S35 limited to the session's own repo; this section is the
+2026-11-22 view.*
+
 #259's spec (branch `gh-259-extension-commands` at `decbfc0`, PR #303, draft; cg 2.0.0):
 
 - `cg start` exports `CG_WORKSPACE`, the session's root (S31), so a cg command run from an external directory can
@@ -174,13 +217,17 @@ already works there, but undocumented and with unsafe defaults (fixed `main`, di
 
 ### Recommended — reuse `cg worktree` outside the workspace, add a write-time prompt, record after #259
 
+*Refresh 2026-11-30: #259 has merged; Part 2 no longer waits (decision 1).*
+
 In two parts, so the prompt ships without waiting for cg 2.0.0.
 
 **Part 1 (independent of #259):**
 
-1. **Defaults outside a workspace.** When the repository has no `.cg.json`, `cg worktree` uses the remote's default
-   branch as the landing branch, and `land` defaults to `pr`, not `direct-to-main`; a direct land must be asked for
-   with `--strategy direct-to-main`. `land` itself can't find the workspace from a sibling repo (`cmd/worktree.go:49-53`
+1. **Defaults outside a workspace.** When the repository has no `.cg.json` and has an `origin`, `cg worktree` uses the
+   remote's default branch as the landing branch, and `land` defaults to `pr`, not `direct-to-main`; a direct land
+   must be asked for with `--strategy direct-to-main`. Without an `origin`, cg 2.0's existing `local` fallback stays
+   (*refreshed 2026-11-30*; which local branch it lands onto is the spec's call: today the literal default `main`, which a repo on `master`
+   doesn't have, so the repo's own current branch is the likely answer). `land` itself can't find the workspace from a sibling repo (`cmd/worktree.go:49-53`
    reads `.cg.json` in the cwd's repo), so the **policy check goes in the push-policy hook**, which finds the workspace from
    the hook's cwd, and from `$CLAUDE_PROJECT_DIR` when that cwd is outside any workspace (today it then returns
    silently, `cmd/pushpolicy.go:69-74`, which would leave a `cg worktree land` run from inside `<repo>--<slug>`
@@ -210,7 +257,7 @@ In two parts, so the prompt ships without waiting for cg 2.0.0.
    worktrees of external repos it finds by branch prefix (`git worktree list` in repos touched this session) and
    removes the ones an unforced `cg worktree remove` accepts.
 
-**Part 2 (after #259 merges):**
+**Part 2 (after #259 merges; *refresh: merged, so both parts can go now*):**
 
 4. **Record.** `cg worktree create`/`remove` run outside the workspace add/remove an entry in a **separate** key of
    the session state file (for example `repoWorktrees: [{repo, path, branch}]`), found through `CG_WORKSPACE` and
@@ -281,7 +328,7 @@ Keep the manual recipe. Credible only because the issue is Low; it leaves the pu
 - **Permissions (assumption, med):** a sibling `<repo>--<slug>` directory may sit outside the session's allowed
   working directories, so in Claude Code's default permission mode edits there can prompt. Docs should say so; cg
   doesn't change permissions.
-- **Dependencies:** part 2 needs #259's `CG_WORKSPACE` and session-ID handling (cg 2.0.0), and S35 scoped to the
+- **Dependencies** (*refresh: both met since #303*): part 2 needs #259's `CG_WORKSPACE` and session-ID handling (cg 2.0.0), and S35 scoped to the
   session's repository (decision 13). Part 1 needs nothing in flight: the policy check and the prompt's state find
   the workspace from the hook's context, not from `land` or `CG_WORKSPACE`.
 - **Hosting:** the `pr` strategy needs the GitHub CLI and opens GitHub PRs only (`internal/worktree/land.go:589-593`);
@@ -302,20 +349,20 @@ Keep the manual recipe. Credible only because the issue is Low; it leaves the pu
 
 | # | Decision | Recommended answer | Status |
 |---|---|---|---|
-| 1 | Scope | Recommended option: part 1 now, part 2 after #259 merges | open |
+| 1 | Scope | Recommended option, both parts (*refreshed 2026-11-30*: #259 has merged, so part 2 no longer waits; two PRs or one is the spec's call) | open |
 | 2 | Prompt strength | `deny` the first write per repo per session with a reason, then let calls through. (`additionalContext` only: never blocks, but arrives after the write; `ask`: the user decides each time; `deny` always: forces worktrees) | open |
 | 3 | What the prompt watches | `Write`/`Edit`/`NotebookEdit` plus Bash git commands that change the index or branch; best effort | open |
 | 4 | Command surface | Reuse `cg worktree` from the repo's directory; optionally `--repo <path>` so it runs from anywhere | open |
-| 5 | `land` outside a workspace | Landing branch = remote default branch; default strategy `pr`; `direct-to-main` only with the flag, and denied by the push-policy hook (workspace from hook cwd, else `$CLAUDE_PROJECT_DIR`) when the area files declare the repo `pr`. On a non-GitHub host `pr` fails (needs `gh`): the docs say to push the branch by hand | open |
+| 5 | `land` outside a workspace | Landing branch = remote default branch (without an `origin`: the spec's call, today `main`); default strategy `pr` when the repo has an `origin`, else the existing `local` fallback (*refreshed 2026-11-30*: cg 2.0 lands a repo without `origin` locally, and `pr` there is a usage error); `direct-to-main` only with the flag, and denied by the push-policy hook (workspace from hook cwd, else `$CLAUDE_PROJECT_DIR`) when the area files declare the repo `pr`. On a non-GitHub host `pr` fails (needs `gh`): the docs say to push the branch by hand | open |
 | 6 | Branch name in external repos | `session/<slug>` by default, `--branch <name>` to follow a repo's convention | open |
 | 7 | Where the record lives | A separate state-file key (name to agree, e.g. `repoWorktrees`); never #259's `worktree` | open |
 | 8 | Sessions not started with `cg` (no `CG_WORKSPACE`) | Create works, record skipped with a printed note; no `--workspace` flag | open |
 | 9 | `/wrap` cleanup when the PR is still open | Keep the worktree, report it; remove only what an unforced `cg worktree remove` accepts | open |
 | 10 | `cg active` output | Add to `--json` and warn at `create`; leave the default tab-separated output unchanged | open |
-| 11 | Release | Part 1 as `feat` (the old `land` default outside a workspace is undocumented); part 2 after 2.0.0. `feat!` if the owner counts the `land` default as public | open |
+| 11 | Release | `feat` (the old `land` default outside a workspace is undocumented), a 2.x minor; `feat!` if the owner counts the `land` default as public | open |
 | 12 | Layer | Core, not an extension | open |
-| 13 | Input for #259's owner (not decided here) | Raise on #259 before it merges: scope S35's `worktree` record to worktrees of the session's own repository, so a `cg worktree create` in an external repo doesn't replace it | open |
-| 14 | Start gate outside the workspace (item 2b) | In Part 1: name the repo, keep the badge path in the workspace | open |
+| 13 | ~~Input for #259's owner~~ | **Settled by #303** (2026-11-30): the `worktree` record is limited to the session repo's own linked worktrees | settled |
+| 14 | Start gate outside the workspace (item 2b) | In Part 1: name the repo in the warning (*refreshed*: the badge path already stays in the session's workspace since #303) | open |
 
 ## Review
 
@@ -361,12 +408,26 @@ Reviews cover content hash `72eda98` plus the wording-only nit fix; not verified
 only by the author), Claude Code's cwd after a `cd` outside the working directories, and Claude's behaviour after a
 deny reason.
 
+**Refresh review 1** — `specs/gh-277-external-repo-worktrees/analysis.md` @ content hash `a2fdfa4` (delta from `221c51d`, sources at `main` `d960fce`) · 2026-11-30
+- Reviewers: doc-reviewer (delta: builder check, claim check, missed option, hidden constraints, governing rules)
+- Findings: 0 blocker, 2 should-fix, 1 nit → fixed: decision 5's `pr` default conflicted with cg 2.0's `local` fallback for repos without `origin`; body lines still said Part 2 waits on #259; the S38c exception to the badge root. Owner's: none. Rejected: none
+- Builder questions: 2 → answered (no-`origin` repos keep `local`); a repo's own `.cg.json` strategy vs the default is a spec question
+- Verified true: decision 13 settled by `recordSessionWorktree` and the docs; `sessionCommandRoots`; gate badge root and generic warning (decision 14 narrowed); `DefaultLandingBranch`/`DefaultLandingStrategy`; `EffectiveStrategy`; no private data
+- Not verified: `cmd/external.go:39`, unchanged push-policy code and templates, the hooks facts (given, author-checked)
+
+**Refresh review 2** — @ `b0e94f0` (delta) · 2026-11-30
+- Findings: 0 blocker, 1 should-fix, 1 nit → fixed: Part 1 item 1 still set an unconditional `pr` default; no landing branch named for repos without `origin`
+- Regression check: round-1 findings resolved apart from item 1 (fixed here)
+
+**Refresh review 3** — @ `7a8fb26` (delta: item 1, decision 5) · 2026-11-30 — **clean**
+- Findings: 0 blocker, 0 should-fix, 1 nit → fixed after the round (text only): a literal `main` for a repo without `origin` may not exist; the spec should take the repo's own branch
+- Regression check: round-2 findings resolved
+
 ## Verdict
 
-**Needs clarification:** the item is partly valid and the recommendation is settled after three review rounds,
-but it waits on the owner. Decisions 1-14 are all open. Decision 2's recommended answer rests on an assumption
-(Claude retries after a deny reason, med). Decision 13 is input for #259's owner, and the record (part 2) depends on
-how #259 settles it.
+**Needs clarification** (refreshed 2026-11-30, unchanged): the item is partly valid and the recommendation is settled after three review rounds,
+but it waits on the owner. Decisions 1-12 and 14 are open; 13 was settled by #303. Decision 2's recommended answer rests on an assumption
+(Claude retries after a deny reason, med). Part 2 no longer waits on #259.
 
 ## Q→A log
 
