@@ -145,7 +145,8 @@ owner's tool set; a third-party store is out of scope for a git-based workspace)
      repetition is what a one-time calendar popup lacks. Each run records its time; when the last run is older than
      about two days, the session hook (point 3) says so, so a dead scheduler can't pass for "nothing due". Where
      the stamp lives depends on the runner (a local file for a local scheduler; the workflow's run history, read
-     with `gh`, for a GitHub Actions runner): a spec detail that follows decision 9. For this
+     with `gh`, for a GitHub Actions runner, cached so a session start makes no network call each time; the check
+     stays silent when it can't run): a spec detail that follows decision 9. For this
      owner: a webhook into the home-automation system they already get pushes from.
   5. **Ships as an extension** in cg-extensions (`cg extension install cg/reminders`), with a `claude-md-sections`
      rule ("a date-bound follow-up gets a `📅` date on its todo line; never only a date in prose") and a note.
@@ -273,7 +274,7 @@ runs, not the recommendation:
 | 3 | Time of day | **Date only** in v1; the digest's time is the reminder time | open |
 | 4 | Recurring reminders | **`🔁` on the line; `cg remind done` ticks it and inserts the next occurrence** (Tasks behaviour, `when done` supported); a standing project's cadence uses it | open |
 | 5 | Status and snooze | **Checkbox states** (open / done / cancelled); **snooze moves the date**, no separate state | open |
-| 6 | In-session check, and acting on another project's reminder | **A `SessionStart` hook** listing due and overdue items into the context (one line only in headless runs, see Hidden constraints); **`done`/`snooze` may edit another project's line** from any session (a rare line conflict is acceptable), rather than only being queued for that project's next session; `done` on a recurring line checks the line's landed state first, so two sessions don't each insert a next occurrence | open |
+| 6 | In-session check, and acting on another project's reminder | **A `SessionStart` hook** listing due and overdue items into the context (one line only in headless runs, see Hidden constraints); **`done`/`snooze` may edit another project's line** from any session (a rare line conflict is acceptable), rather than only being queued for that project's next session; `done` on a recurring line checks the line's landed state first, which stops a second session that runs later; two unlanded sessions ticking the same line at once is the accepted rare line conflict (a rebase conflict, or two next lines that `cg remind lint` flags as a duplicate) | open |
 | 7 | Out-of-session check | **A daily digest** of due + overdue, run by a scheduler, repeating overdue items daily until done/snoozed, silent when nothing is due; **the session hook warns when the last digest run is older than about two days** | open |
 | 8 | How the owner is reached | **A notify command the workspace configures** (stdin text); for this owner, **a webhook into the home-automation system that already pushes to their phone**; the digest sends **titles** by default, counts only as a setting; calendar mirror not in v1 | open |
 | 9 | Where the digest runs for this owner | **The owner's own computer via its OS scheduler**; a **scheduled GitHub Actions workflow** if that computer is often off; a Claude cloud task not used | open |
@@ -290,7 +291,15 @@ runs, not the recommendation:
 - Verified true: cg citations, shopping/obsidian READMEs, Home Assistant webhook, Google Calendar limits, launchd catch-up, Claude Code routines/desktop tasks/Remote Control/hook context.
 - Not verified: private workspace counts (taken as stated); GitHub Actions `schedule` facts (not re-read).
 
-**Review 2** (delta on `6fb5fe9`, content hash 15bd049): **not run yet.**
+**Review 2** — delta `6ec28e4..6fb5fe9` (content hash 15bd049) · 2026-11-30
+- Reviewers: doc-reviewer (same lenses; regression check of round 1)
+- Findings: 0 blocker, 3 should-fix, 1 nit → fixed in `4e483c0`: where the last-run stamp lives per runner; Actions reads landed `main` only with remote landing; "core untouched" made conditional; OS name dropped from decision 9. Round-1 findings 1–8 confirmed resolved.
+- Builder questions: 2; duplicate next occurrence folded into decision 6.
+
+**Review 3** — delta `6fb5fe9..4e483c0` (content hash 4b68c0f) · 2026-11-30
+- Reviewers: doc-reviewer (same lenses; regression check of round 2)
+- Findings: 0 blocker, 1 should-fix, 2 nit → fixed: the concurrent duplicate-occurrence case named in decision 6 (accepted conflict, `lint` flags duplicates); the Actions last-run read cached and silent on failure; this record. Round-2 findings confirmed resolved.
+- Builder questions: 1 (land-time handling), answered by the decision 6 wording.
 
 ## Verdict
 
