@@ -135,7 +135,7 @@ owner's tool set; a third-party store is out of scope for a git-based workspace)
   2. **Commands** (`cg remind …`, manifest v2): `list` (due, overdue, coming up, across projects; computed on read),
      `done <ref>` (ticks it; for a recurring line inserts the next occurrence, Tasks-compatible), `snooze <ref> <date|+Nd>`,
      `digest` (what is due or overdue today, for a notifier), and `lint` (open lines with a date in prose but no `📅`,
-     the "on or after" lines of today).
+     the "on or after" lines of today, and duplicate open occurrences of the same recurring line).
   3. **In session.** A `SessionStart` (`startup`) hook prints a short due/overdue list into the context, so the agent
      can tell the owner at the start of any session, whichever project it works on.
   4. **Outside sessions.** A daily digest: an OS scheduler entry (launchd on macOS, a systemd timer or cron on
@@ -145,8 +145,9 @@ owner's tool set; a third-party store is out of scope for a git-based workspace)
      repetition is what a one-time calendar popup lacks. Each run records its time; when the last run is older than
      about two days, the session hook (point 3) says so, so a dead scheduler can't pass for "nothing due". Where
      the stamp lives depends on the runner (a local file for a local scheduler; the workflow's run history, read
-     with `gh`, for a GitHub Actions runner, cached so a session start makes no network call each time; the check
-     stays silent when it can't run): a spec detail that follows decision 9. For this
+     with `gh`, for a GitHub Actions runner, cached so a session start makes no network call each time; a failed
+     refresh keeps the cached stamp, so it still ages into a warning, and with no stamp ever read the hook says
+     "digest status unknown"): a spec detail that follows decision 9. For this
      owner: a webhook into the home-automation system they already get pushes from.
   5. **Ships as an extension** in cg-extensions (`cg extension install cg/reminders`), with a `claude-md-sections`
      rule ("a date-bound follow-up gets a `📅` date on its todo line; never only a date in prose") and a note.
@@ -300,6 +301,11 @@ runs, not the recommendation:
 - Reviewers: doc-reviewer (same lenses; regression check of round 2)
 - Findings: 0 blocker, 1 should-fix, 2 nit → fixed: the concurrent duplicate-occurrence case named in decision 6 (accepted conflict, `lint` flags duplicates); the Actions last-run read cached and silent on failure; this record. Round-2 findings confirmed resolved.
 - Builder questions: 1 (land-time handling), answered by the decision 6 wording.
+
+**Review 4** — delta `4e483c0..736ba72` (content hash 1ddef4d) · 2026-11-30
+- Reviewers: doc-reviewer (same lenses; regression check of round 3)
+- Findings: 0 blocker, 1 should-fix, 1 nit → fixed: duplicate occurrences added to `lint`'s scope; a failed stamp refresh keeps the cached stamp, "status unknown" when none was ever read. Round-3 findings confirmed resolved.
+- Builder questions: 2, answered by those fixes (duplicate matching: spec detail).
 
 ## Verdict
 
