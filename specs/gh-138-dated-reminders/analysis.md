@@ -158,7 +158,9 @@ Taskwarrior, Google Tasks API, Claude Code scheduling and push, launchd.
      filters don't cover, `show`, `done`, `snooze`, `cancel`, `digest`, and `lint` (schema errors; open todo lines
      with a due phrase in prose that should be reminders). Views are computed on read; there is no index file.
   3. **Recurring.** `done` on a recurring reminder records the completion in its file and moves `due` to the next
-     occurrence, either from the schedule or from the completion date (the "when done" mode). One file per
+     occurrence, either from the schedule (the first `rrule` occurrence after both the done day and the occurrence
+     being completed, so finishing early or late never repeats or stacks one) or from the completion date (the
+     "when done" mode). One file per
      recurring duty, not one per occurrence. A standing project's cadence becomes a recurring reminder.
   4. **Todo lines.** A date-bound follow-up **moves into a reminder** and leaves no dated todo line behind, as
      purchases left `todo.md` for `shopping`. `cg remind list --project <slug>` is that project's follow-up view. A
@@ -169,14 +171,17 @@ Taskwarrior, Google Tasks API, Claude Code scheduling and push, launchd.
   5. **In session.** A `SessionStart` (`startup`) hook prints a short due/overdue list into the context, so the agent
      can tell the owner at the start of any session, whichever project it works on.
   6. **Outside sessions.** A scheduler entry on a machine that is on (for this owner: their always-on home server, a
-     systemd timer, if landed work reaches the remote it fetches, decision 11; a laptop's `launchd` works too) runs `cg remind digest` against the workspace's **landed** state
+     systemd timer, if landed work reaches the remote it fetches, decision 11; a laptop's `launchd` works too, with
+     the reach limits in decision 11) runs `cg remind digest` against the workspace's **landed** state
      and hands the text to a **notify command the workspace configures** (any shell command reading stdin). Nothing
      due: nothing sent. Overdue items repeat in every digest until done, snoozed or cancelled. Timed reminders
      (a `due` with a time, only where the owner gave one, so most reminders stay in the one digest) go out at their
      time when the runner runs often enough (hourly); what was already sent is kept in a local, untracked state
      file. The runner needs the landed state: when a workspace lands locally (cg's `local` landing strategy, even with a
-     remote configured), landed work is only on the machine that holds the repository, so the runner runs there. Each run records its time, and the session hook warns when the last
-     run is more than about two days old, so a dead scheduler can't pass for "nothing due". For this owner, the
+     remote configured), landed work is only on the machine that holds the repository, so the runner runs there. Each run records its time **only after the notify command succeeds**
+     (an unsent digest or timed push is retried on the next run), and the session hook warns when the last
+     successful run is more than about two days old, so a dead scheduler or an unreachable notifier can't pass for
+     "nothing due". For this owner, the
      notify command is a webhook into Home Assistant, which pushes to their phone.
   7. **Ships as an extension** in cg-extensions (`cg extension install cg/reminders`) with the rule (point 4), a
      note, and a template for writing a reminder by hand.
@@ -347,6 +352,11 @@ Taskwarrior, Google Tasks API, Claude Code scheduling and push, launchd.
   folder); the session hook and `cg remind list` read the landed state with the session's own unlanded changes on
   top, so a reminder ticked in this session is not listed again and one ticked in a landed session is not listed
   either; the digest reads only the landed state. Spec detail.
+- **Where the last-run stamp is read.** With the runner on the laptop the stamp is a local file. With the runner on
+  another machine (the home server), the session hook on the laptop can't read that file: the runner has to publish
+  its stamp somewhere the laptop can read (over the home network, or through the same home-automation system), cached
+  so a session start makes no blocking network call; a failed read keeps the cached stamp, which then ages into the
+  warning, and with no stamp ever read the hook says "digest status unknown". Spec detail, per runner.
 - **Which workspace a scheduled run serves.** Outside a session there is no session environment telling `cg` which
   workspace it is; the scheduler entry names the workspace path and a `PATH` that finds `cg`. Spec detail.
 - **Webhook reachability.** Home Assistant's webhook trigger is local-network-only by default; a runner on the home
@@ -379,12 +389,12 @@ Taskwarrior, Google Tasks API, Claude Code scheduling and push, launchd.
 | 3 | How the store is queried | **`cg remind list` filters, sorting and grouping, plus `--json`**; no SQL engine in v1 | open |
 | 4 | Dated todo lines and the store | **Move:** a date-bound follow-up lives only as a reminder, with no dated todo line; a rule says so, and that entering a project means reading its reminder view too; `lint` lists the prose-dated lines still open; each workspace converts its existing lines itself (not a linked todo line, not both) | open |
 | 5 | Recurring reminders | **One file per duty with an `rrule`; `done` records the completion and moves `due` to the next occurrence** (from the schedule, or from the completion date); a standing project's cadence becomes a recurring reminder | open |
-| 6 | Status and snooze | **`needs-action` / `completed` / `cancelled`; snooze moves `due`**; no separate snooze state; snoozing a recurring reminder moves only the current occurrence: with `repeat-from: schedule` the next one is the first `rrule` occurrence (from `dtstart`) after the day it is done, so occurrences missed during a snooze are skipped, not stacked; with `repeat-from: completion` it counts from the day it is done, wherever the snooze put it | open |
+| 6 | Status and snooze | **`needs-action` / `completed` / `cancelled`; snooze moves `due`**; no separate snooze state; snoozing a recurring reminder moves only the current occurrence: with `repeat-from: schedule` the next one is the first `rrule` occurrence (from `dtstart`) after both the day it is done and the occurrence being completed, so occurrences missed during a snooze are skipped, not stacked, and finishing early doesn't bring back the same occurrence; with `repeat-from: completion` it counts from the day it is done, wherever the snooze put it | open |
 | 7 | Time of day | **Optional:** a date-only reminder goes in the daily digest; a reminder with a time is pushed at its time by an hourly runner | open |
 | 8 | In session, and parallel sessions | **A `SessionStart` hook** listing due and overdue items (one line only in headless runs); **`done`/`snooze` work from any session on any project's reminder** (one file per reminder, so only that file changes); two sessions changing the same reminder at once is an accepted, visible landing conflict; `done` checks the landed state first | open |
-| 9 | Outside sessions | **A daily digest** of due and overdue items, repeating overdue ones until done, snoozed or cancelled, silent when nothing is due, plus timed pushes (decision 7); **the session hook warns when the last run is more than about two days old** | open |
+| 9 | Outside sessions | **A daily digest** of due and overdue items, repeating overdue ones until done, snoozed or cancelled, silent when nothing is due, plus timed pushes (decision 7); a run counts only once the notify command succeeds (a failed send is retried on the next run); **the session hook warns when the last successful run is more than about two days old** | open |
 | 10 | How the owner is reached | **A notify command the workspace configures**; for this owner, **the Home Assistant webhook that already pushes to their phone**; titles by default, counts only as a setting; no calendar mirror in v1 | open |
-| 11 | Where the runner runs for this owner (this owner's setup, not part of the extension) | **The always-on home server** (a systemd timer, read-only access to the workspace repo), which also reaches the local-only webhook, **provided landed work reaches the remote it fetches** (this owner's workspace pushes to its remote on landing: assumption (high), to confirm); otherwise the laptop's OS scheduler, which is also the fallback, and which reaches the local-only webhook only at home (away from home the owner opens that webhook to the internet or configures a notify path that isn't local-only; a failed send counts as a run that didn't happen, so it is retried next hour and the staleness warning still fires); not GitHub Actions (can't reach a local-only webhook) and not a Claude cloud task (no push, plan usage) | open |
+| 11 | Where the runner runs for this owner (this owner's setup, not part of the extension) | **The always-on home server** (a systemd timer, read-only access to the workspace repo), which also reaches the local-only webhook, **provided landed work reaches the remote it fetches** (this owner's workspace pushes to its remote on landing: assumption (high), to confirm); otherwise the laptop's OS scheduler, which is also the fallback, and which reaches the local-only webhook only at home (away from home the owner opens that webhook to the internet or configures a notify path that isn't local-only; failed sends are retried and age into the staleness warning, decision 9); not GitHub Actions (can't reach a local-only webhook) and not a Claude cloud task (no push, plan usage) | open |
 | 12 | Framework or extension | **A cg extension in cg-extensions** (`cg/reminders`, opt-in with `cg extension install`; a workspace configures its notify command and runner); core unchanged unless the headless signal needs a small core change. #138 then moves to a cg-extensions issue (closed here with a link); the spec is written there under the new issue's folder, and this analysis stays here as history | open |
 | 13 | Delivery order | **Two milestones:** (1) store, schema, `cg remind` commands with queries, session hook, `lint` (= Alt. C); (2) runner, digest, timed pushes, notify command. A one-way CalDAV/`.ics` export is a possible later add-on, not committed | open |
 
@@ -425,6 +435,15 @@ Version 1 was reviewed in 5 rounds (the last one clean, at `1c9a58e`); its recor
   names the decision-11 condition. Round-2 findings confirmed resolved (`dtstart` matches RFC 5545 §3.3.10).
 - Builder questions: 1, minor, my call: after a snooze past the next occurrence, `done` moves to the first
   occurrence after the done day (missed ones skipped), decision 6; no extra field needed.
+
+**Review 4 (revision 2)** — delta `1d9bf3d..41cf27f` (content hash 144513f) · 2026-11-30
+- Reviewers: doc-reviewer (same lenses; regression check of round 3)
+- Findings: 0 blocker, 2 should-fix, 1 nit → fixed: the next scheduled occurrence comes after both the done day and
+  the occurrence being completed (finishing early no longer repeats it), in point 3 and decision 6; the "run counts
+  only after a successful send, retried next run" rule moved into point 6 and decision 9 (decision 11 points to it);
+  point 6's laptop runner points to decision 11's reach limits. Round-3 findings confirmed resolved.
+- Builder questions: 2. Minor, my call: where a remote runner's last-run stamp is read (Hidden constraints); the
+  done-early case is answered by the first fix.
 
 ## Verdict
 
