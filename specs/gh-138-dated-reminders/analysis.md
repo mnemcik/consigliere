@@ -18,7 +18,8 @@ verdict: needs clarification (owner decisions 1-13)
   first version's decisions 1–11 are superseded (see the Q→A log).
 - **Size:** full analysis; on CONTRIBUTING's scale **L** (several milestones, a new extension, something that runs
   outside sessions)
-- **Status:** analysis only, waiting on the owner. No spec, plan or code.
+- **Status:** decided by the owner's direction of 2026-12-01 (see the Q→A log); the spec is [spec.md](spec.md),
+  the plan [plan.md](plan.md). This analysis stays as history.
 - **Evidence base:** consigliere `origin/main` at `d960fce` (re-checked 2026-11-30, unchanged since version 1);
   cg-extensions `origin/main` read 2026-11-30; one maintainer workspace read 2026-11-30 (counts only, nothing private
   quoted); external docs read 2026-11-30, cited where used.
@@ -484,3 +485,8 @@ reaches the remote the home server fetches (decision 11).
   list (self-hosted or through the home-automation system), structured files, an existing calendar; settle how dated
   todo lines relate to the store. Decisions 1–11 superseded (owner, on the issue,
   https://github.com/mnemcik/consigliere/issues/138#issuecomment-7291570506). → Revision 2: this document.
+- 2026-12-01 — Q: decisions 1–13? → A: owner's direction
+  (https://github.com/mnemcik/consigliere/issues/138#issuecomment-7308237909): decides 1 (schema-enforced files, every
+  write through `cg remind`, lint before landing, optional local index), 7 (the unit is a day), 8 (the session is the
+  default channel, with a spin-off per reminder), 10 and 12 (a generic, OS-agnostic extension; phone delivery from a
+  separate notifier behind a notify interface); replaces 9, 11 and 13; keeps 2–6 as proposed. → [spec.md](spec.md).
