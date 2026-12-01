@@ -10,8 +10,10 @@ the default channel, with phone delivery moved to a separate notifier
 - **cg-extensions:** the extension `reminders/` (manifest, `bin/cg-remind`, hook and git-hook wrappers, fragment,
   note, schema, tests, README, CHANGELOG), a row in the README's extension table, and a CI job running
   `reminders/tests/run.sh` on the same OS matrix as the `shopping` job. The job installs Python with `jsonschema`
-  (for L6, as the `manifests` job does) and a released cg 2.0 or later (for M3's tests, which install a fake notifier
-  extension and dispatch `cg notify send`); a test whose tool is missing locally skips and says so.
+  (for L6, as the `manifests` job does) and a released cg (for M3's tests, which install a fake notifier
+  extension and dispatch `cg notify send`): the job downloads the pinned release asset for the runner's OS and
+  architecture from the consigliere releases (`consigliere_<version>_<os>_<arch>.tar.gz`, v2.0.0 or later) and checks
+  it against that release's `checksums.txt`. A test whose tool is missing locally skips and says so.
 - **cg-extensions-registry:** the `index.json` entry (step R below).
 - **consigliere:** this folder, landed as a docs-only PR (Q4). No cg core change.
 
@@ -48,7 +50,7 @@ README parts.
 Steps: `cg remind session-start` and its `SessionStart` wrapper (`matcher: startup`); `CG_REMIND_SESSION=off`;
 `cg remind today`; `cg remind start` with the terminal check, the main-worktree change and `cg start`; tests feeding
 fixture hook input and checking the JSON output (something due, more than 10 due, nothing due, off, invalid files
-skipped), and `start` with a fake `cg start` (terminal and non-terminal paths, run from a linked worktree, `--print`).
+skipped, a second session the same day getting the full list again: A4), and `start` with a fake `cg start` (terminal and non-terminal paths, run from a linked worktree, `--print`).
 
 Acceptance: every M2 scenario has a passing test; in a scratch workspace a new Claude Code session shows the agenda
 to the user (checked by hand, reported in the PR); a follow-up issue is filed asking

@@ -65,12 +65,16 @@ hooks reference (https://code.claude.com/docs/en/hooks, read 2026-12-01). Facts 
   frontmatter. It is the reference: `cg-remind` implements the same rules itself (no JSON Schema validator at run
   time), and the test suite checks that both accept and reject the same fixtures (L6).
 - **Frontmatter subset:** the YAML `cg-remind` reads and writes is flat `key: value` lines, one per field; a value is
-  a plain scalar or a double-quoted string (`\"` and `\\` escapes; `cg remind` quotes `summary` and `source` always,
-  other values never); `areas` is a flow list (`areas: [a, b]`, `[]` for none). Comments, block lists, block scalars,
+  either a double-quoted string (`\"` and `\\` escapes) or a bare token matching its field's pattern (slug, date,
+  enum value, `1` for `schema`, the `rrule` subset), none of which contain YAML indicator characters. `summary` and
+  `source` must be double-quoted; an `x-…` value is a double-quoted string or a bare token of `[A-Za-z0-9._/-]`;
+  `areas` is a flow list of slugs (`areas: [a, b]`, `[]` for none). Every file in the subset is therefore also valid
+  YAML that means the same thing. Comments, block lists, block scalars,
   anchors, single quotes, multi-line values and repeated keys are outside the subset and are lint errors. For the
   schema, every scalar is read as a string and then typed by the schema (`schema` must be the string `1`, dates
   match `^\d{4}-\d{2}-\d{2}$` plus a calendar check in `cg-remind`), so a YAML parser that would turn `2026-12-07` into
-  a date object plays no part (L6).
+  a date object plays no part (L6). The README says that the schema applies to this all-strings reading, so a tool
+  that reads the files with a general YAML parser converts back to strings before validating.
 
 ## Store
 
@@ -247,8 +251,8 @@ answer.
   `cg remind done <id>` (or `cg remind snooze <id> --to <date>` if it has to wait). It refuses an id that isn't
   `needs-action`.
 - **P2** WHEN stdin and stdout are terminals THEN it changes to the **main worktree** of the workspace's repository
-  (the parent of `git rev-parse --path-format=absolute --git-common-dir`, so a session never inherits another
-  session's worktree, even when run from inside one) and runs `cg start <agent args>… <prompt>`: the agent from
+  (the first `worktree` line of `git worktree list --porcelain`, so a session never inherits another session's
+  worktree, even when run from inside one) and runs `cg start <agent args>… <prompt>`: the agent from
   `session.agent` (default `claude`, which takes a prompt as its argument), started through the installed launcher if
   there is one. The new session runs its own session-start rules (worktree, project), as any session does.
 - **P3** WHEN either is not a terminal (for example the agent runs it through its shell tool) THEN it starts nothing:
