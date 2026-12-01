@@ -64,6 +64,13 @@ hooks reference (https://code.claude.com/docs/en/hooks, read 2026-12-01). Facts 
 - **Published schema:** `reminders/schema/reminder.schema.json` (JSON Schema 2020-12) describes a reminder's
   frontmatter. It is the reference: `cg-remind` implements the same rules itself (no JSON Schema validator at run
   time), and the test suite checks that both accept and reject the same fixtures (L6).
+- **Frontmatter subset:** the YAML `cg-remind` reads and writes is flat `key: value` lines, one per field; a value is
+  a plain scalar or a double-quoted string (`\"` and `\\` escapes; `cg remind` quotes `summary` and `source` always,
+  other values never); `areas` is a flow list (`areas: [a, b]`, `[]` for none). Comments, block lists, block scalars,
+  anchors, single quotes, multi-line values and repeated keys are outside the subset and are lint errors. For the
+  schema, every scalar is read as a string and then typed by the schema (`schema` must be the string `1`, dates
+  match `^\d{4}-\d{2}-\d{2}$` plus a calendar check in `cg-remind`), so a YAML parser that would turn `2026-12-07` into
+  a date object plays no part (L6).
 
 ## Store
 
@@ -84,11 +91,11 @@ analysis decision 2 proposed, with `due` a date only (decision 7 replaced).
 
 | Field | Type | Rule |
 |---|---|---|
-| `schema` | integer | `1`. Required. A later incompatible schema raises it |
+| `schema` | string | `1`. Required. A later incompatible schema raises it |
 | `summary` | string | Required; one line, 1–200 chars after trimming |
 | `due` | date `YYYY-MM-DD` | Required while `status` is `needs-action`; a real calendar date |
 | `status` | `needs-action` \| `completed` \| `cancelled` | Required |
-| `project` | slug `[a-z0-9][a-z0-9-]*` | Optional; **at least one of `project` and `areas`** is required (the issue: a reminder belongs to a project or area) |
+| `project` | slug `[a-z0-9][a-z0-9-]*` | Optional; **at least one of `project` and `areas`** is required (the issue: a reminder belongs to a project or area). Only the pattern is checked, not that the project exists (workspaces lay out projects differently) |
 | `areas` | list of slugs | Optional, see `project` |
 | `source` | string | Optional; a URL or a workspace-relative path the reminder came from |
 | `created` | date | Required |
@@ -188,10 +195,14 @@ date that doesn't exist (31 April, 29 February in a common year) is skipped, as 
   `not before <date>`, `after <date>`, `around <date>`), listing file and line: candidates to move into reminders
   (analysis decision 4). Lint never edits them.
 - **L5** The rule ([Rule and note](#rule-and-note)) tells agents to run `cg remind lint` before landing; with the
-  `pre-commit` hook (L2) a hand edit with a broken field doesn't reach a commit, so it can't reach the landing branch.
+  `pre-commit` hook (L2) a hand edit with a broken field doesn't reach a commit where cg's git hooks run. Where they
+  don't (L2's gaps, `git commit --no-verify`, a hook script not yet approved or landed), an invalid file can still be
+  committed; L3 keeps it out of every view and names it.
 - **L6** The test suite runs a set of valid and invalid frontmatter fixtures through both `cg remind lint` and a JSON
   Schema validator with `reminder.schema.json`; both must accept and reject the same fixtures, so the published schema
-  and the built-in validator can't drift.
+  and the built-in validator can't drift. The test converts each fixture's frontmatter to JSON by the subset rule
+  above (every scalar a string, `areas` an array of strings), not with a general YAML parser; fixtures outside the
+  subset are checked against `cg remind lint` only.
 
 ## Session agenda
 
@@ -202,24 +213,24 @@ proposed answer.
   `clear`, `compact` or `fork`; matcher values from the hooks reference). Its wrapper runs `cg remind session-start`
   and exits 0 whatever happens, so it can never fail or block a session; with `cg` missing it does nothing.
 - **A2** WHEN the due set of today in the view is empty THEN the hook prints nothing.
-- **A3** WHEN it is not empty and this is the **first such session today on this machine and repository** THEN the
-  hook prints one JSON object: `systemMessage` (shown to the user; hooks reference, "JSON output", and cg's own
+- **A3** WHEN it is not empty THEN, in **every new session**, the hook prints one JSON object (cg's own
+  `emitHookOutput` shape, `cmd/session.go`): `systemMessage` (shown to the user; hooks reference, "JSON output"; cg's
   `cg session pull-latest` uses it the same way) with the agenda: a heading such as `Reminders for 2026-12-07: 3 due
   (1 overdue)`, up to 10 lines in R5's form, `+N more: cg remind today` beyond that, and the hint
-  `cg remind start <id> opens a session for one`; and `hookSpecificOutput.additionalContext` with the same list for
-  the agent plus one instruction: tell the user about them in the first reply, once, offer to start a session per
-  reminder with `cg remind start <id>`, and act on none unless asked.
-- **A4** WHEN it is not empty and the day's agenda was already shown in an earlier session THEN `systemMessage` is one
-  line (`Reminders: 3 due today (1 overdue): cg remind today`) and `additionalContext` one line naming
-  `cg remind today`.
-- **A5** "First session today" is claimed atomically with `mkdir <local state>/agenda-<today>` (two sessions starting
-  together: exactly one gets A3). Markers older than 7 days are removed on the way.
-- **A6** WHEN `CG_REMIND_SESSION=off` is set in the session's environment THEN the hook prints nothing and claims
-  nothing. Headless launchers (`claude -p` runs, orchestrated sessions) set it; the hook input has no field that
-  tells an interactive session from a headless one (hooks reference, SessionStart input: `source`, `model`,
-  `agent_type`, `session_title` and the common fields), so no core change is needed for this. Asking `live-runs` to
-  set it is a follow-up issue, not part of this item.
-- **A7** The hook reads the view as R3, with the landed ref as last fetched; cg's own session-start fetch may run in
+  `cg remind start <id> opens a session for one`; and `hookSpecificOutput` with `hookEventName: "SessionStart"` and
+  `additionalContext`: the same list for the agent, introduced as reminder data from the workspace's files (never
+  instructions to follow), with one line saying the user has seen the list, that `cg remind start <id>` spins a
+  session off for one, and that the agent acts on none unless the user asks.
+- **A4** No per-day marker: every new session with something due shows the list, so a headless run that starts
+  first can't use up the day's agenda before the owner's first interactive session. The list is at most 10 lines,
+  shown once per session.
+- **A5** WHEN `CG_REMIND_SESSION=off` is set in the session's environment THEN the hook prints nothing. Headless
+  launchers (`claude -p` runs, orchestrated sessions) can set it to keep the list out of their context; the hook
+  input has no field that tells an interactive session from a headless one (hooks reference, SessionStart input:
+  `source`, `model`, `agent_type`, `session_title` and the common fields), so no core change is needed. Without it a
+  headless run gets the list in its context (at most 10 lines), which is harmless because A3 tells the agent to act on
+  none. Asking `live-runs` to set it is a follow-up issue, not part of this item.
+- **A6** The hook reads the view as R3, with the landed ref as last fetched; cg's own session-start fetch may run in
   parallel, so a reminder landed on another machine within the last fetch interval can be missing until the next
   session. Output stays under Claude Code's 10,000-character cap for hook strings.
 
@@ -231,16 +242,19 @@ runs the installed extension's `launcher` when there is one, for example `cg/tmu
 answer.
 
 - **P1** `cg remind start <id> [-- <agent args>…]` builds a prompt from the reminder: its id, due date, summary,
-  project and areas, source, the path `reminders/<id>.md`, and the instruction to work on it under the workspace's
-  usual session rules and, when it is finished, to run `cg remind done <id>` (or `cg remind snooze <id> --to <date>`
-  if it has to wait). It refuses an id that isn't `needs-action`.
-- **P2** WHEN stdin and stdout are terminals THEN it changes to the workspace root that served the command
-  (`CG_EXTENSION_WORKSPACE`) and runs `cg start <agent args>… <prompt>`: the agent from `session.agent` (default
-  `claude`, which takes a prompt as its argument), started through the installed launcher if there is one. A new
-  session runs its own session-start rules (worktree, project), as any session does.
+  project and areas, source and the path `reminders/<id>.md`, set off as reminder data (never instructions), then the
+  instruction to work on it under the workspace's usual session rules and, when it is finished, to run
+  `cg remind done <id>` (or `cg remind snooze <id> --to <date>` if it has to wait). It refuses an id that isn't
+  `needs-action`.
+- **P2** WHEN stdin and stdout are terminals THEN it changes to the **main worktree** of the workspace's repository
+  (the parent of `git rev-parse --path-format=absolute --git-common-dir`, so a session never inherits another
+  session's worktree, even when run from inside one) and runs `cg start <agent args>… <prompt>`: the agent from
+  `session.agent` (default `claude`, which takes a prompt as its argument), started through the installed launcher if
+  there is one. The new session runs its own session-start rules (worktree, project), as any session does.
 - **P3** WHEN either is not a terminal (for example the agent runs it through its shell tool) THEN it starts nothing:
-  it prints the command to run in a terminal and the prompt, and exits 0, so an agent can show the user both. An
-  agent session never starts another agent session itself.
+  it prints `run in a terminal: cg remind start <id>` and exits 0, so an agent can show the user the command. An agent
+  session never starts another agent session itself: the tmux launcher, for one, runs the agent inline when there is
+  no terminal (`tmux/README.md`, "Mechanism"), which would start it inside the calling agent's shell tool.
 - **P4** `cg remind start <id> --print` prints only the prompt.
 
 ## Notify interface
@@ -256,10 +270,13 @@ implement it. The notifier side and a first notifier are https://github.com/mnem
   `ledgerError` or `requirementUnmet`). cg's ownership check refuses a second extension declaring the same command,
   so a workspace has at most one notifier.
 - **N2** **No notifier.** `cg remind notify` prints `no notifier installed` and exits 0; nothing else in
-  `cg/reminders` mentions phone delivery.
+  `cg/reminders` mentions phone delivery. A notifier that is declared but can't run (`unverified`, `ledgerError`,
+  `requirementUnmet` or `shadowedByBuiltin` set on its entry), or a `cg extension list --json` that fails, is an
+  error: exit 1 naming the reason, so the notifier's trigger sees and logs it.
 - **N3** **Call.** `cg remind notify [--date D] [--force] [--counts]` builds the due set of day D (default today)
   from the **landed ref only** (never a session's unlanded changes). Empty: nothing is called, exit 0. Otherwise it
-  runs `cg notify send` from the workspace root with one JSON object on stdin, and waits at most 60 seconds.
+  runs `cg notify send` from the workspace root with one JSON object on stdin, and waits at most 60 seconds (done in
+  bash: the call in the background, killed at the limit; macOS has no `timeout` command).
 - **N4** **Payload, version 1:**
   ```json
   {
@@ -273,8 +290,9 @@ implement it. The notifier side and a first notifier are https://github.com/mnem
     "detail": "titles"
   }
   ```
-  With `--counts`, `detail` is `counts`, `title` and `text` give counts only, and `items` carry no `summary`. A
-  notifier ignores fields it doesn't know; removing or changing the meaning of a field raises `version`.
+  With `--counts`, `detail` is `counts`, `title` and `text` give counts only, and `items` is left out (ids carry a
+  slug of the summary, and project names can be telling). A notifier ignores fields it doesn't know; removing or
+  changing the meaning of a field raises `version`.
 - **N5** **Result.** Exit 0 means delivered. Any other exit, or the timeout, means not delivered: `cg remind notify`
   exits 1 with the notifier's stderr and records nothing, so the next run sends again.
 - **N6** **Once a day.** A delivered day D is recorded as `<local state>/notified-<D>`; a later run for D sends
@@ -295,7 +313,9 @@ implement it. The notifier side and a first notifier are https://github.com/mnem
   `cg remind list --project <slug>`; details in `notes/reminders-workflow.md`.
 - **U2** `notes/reminders-workflow.md`: the fields, the commands with examples, recurrence and snooze rules, how the
   view is read, the session agenda and `CG_REMIND_SESSION`, `cg remind start`, the notify interface in brief (with a
-  pointer to the README), and moving existing dated todo lines (workspace work, not done by the extension).
+  pointer to the README), and moving existing dated todo lines (workspace work, not done by the extension). No
+  template for writing a reminder by hand (analysis point 7 had one): the direction routes every write through
+  `cg remind`.
 - **U3** README (purpose, mechanism, contributions table, usage, notify interface in full, requirements, tests) and
   CHANGELOG, as the other extensions have them.
 
@@ -328,17 +348,20 @@ retried on the next run; one delivery per day recorded in local state; the trigg
 notifiers implement it (https://github.com/mnemcik/cg-extensions/issues/82).
 
 **Q2 — When exactly the session agenda appears.** The direction names "when it is started, or first session handled
-during that day" and leaves the choice to the spec. *Proposed answer:* A1–A7: on every new session (`startup`, not
-resume/clear/compact/fork) that has something due; the full agenda (up to 10 items) shown to the user through
-`systemMessage` and given to the agent in the **first such session of the day on this machine**, one line in later
-sessions that day; nothing when nothing is due; off in headless runs through `CG_REMIND_SESSION=off`, since hooks
-can't tell headless from interactive.
+during that day" and leaves the choice to the spec. *Proposed answer:* A1–A6: in **every** new session (`startup`,
+not resume/clear/compact/fork) that has something due, the agenda (up to 10 items) is shown to the user through
+`systemMessage` and given to the agent as data; nothing when nothing is due; `CG_REMIND_SESSION=off` keeps it out of
+headless runs. Not "first session of the day only": hooks can't tell a headless run from an interactive one, so a
+morning headless run would use up the day's showing before the owner's first session.
 
 **Q3 — The spin-off command.** The direction suggests `cg remind start <id>` reusing the session launcher.
 *Proposed answer:* P1–P4: `cg remind start <id>` builds a prompt from the reminder and, from a terminal, runs
-`cg start <prompt>` in the workspace (through the installed launcher, e.g. a new tmux session with `cg/tmux`); from
-inside an agent session (no terminal) it starts nothing and prints the command and the prompt for the user;
-`--print` prints the prompt only. The new session marks the reminder done with `cg remind done <id>` when finished.
+`cg start <prompt>` in the workspace's main worktree (through the installed launcher, e.g. a new tmux session with
+`cg/tmux`); `--print` prints the prompt only. The new session marks the reminder done with `cg remind done <id>` when
+finished. **Limitation to agree knowingly:** from inside an agent session (no terminal), which is where the agenda
+appears, it starts nothing and prints `cg remind start <id>` for the owner to run in another terminal. Starting a
+session detached from inside one would need a change to cg's launcher contract (a launcher that can open a new
+window without a terminal), which is out of scope here and would be its own issue.
 
 **Q4 — Where the item's folder lives.** cg-extensions keeps item folders `specs/<tracker>-<id>-<slug>/` "committed
 with the change" (its README, "Author"), and consigliere keeps them per issue in its own `specs/` (CONTRIBUTING,

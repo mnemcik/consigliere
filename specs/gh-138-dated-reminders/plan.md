@@ -9,7 +9,9 @@ the default channel, with phone delivery moved to a separate notifier
 
 - **cg-extensions:** the extension `reminders/` (manifest, `bin/cg-remind`, hook and git-hook wrappers, fragment,
   note, schema, tests, README, CHANGELOG), a row in the README's extension table, and a CI job running
-  `reminders/tests/run.sh` on the same OS matrix as the `shopping` job.
+  `reminders/tests/run.sh` on the same OS matrix as the `shopping` job. The job installs Python with `jsonschema`
+  (for L6, as the `manifests` job does) and a released cg 2.0 or later (for M3's tests, which install a fake notifier
+  extension and dispatch `cg notify send`); a test whose tool is missing locally skips and says so.
 - **cg-extensions-registry:** the `index.json` entry (step R below).
 - **consigliere:** this folder, landed as a docs-only PR (Q4). No cg core change.
 
@@ -22,7 +24,7 @@ One PR per milestone in cg-extensions, each opened when its milestone is done an
 ### M1 — Store, schema, commands, lint (`0.1.0`)
 
 Scope: spec Terms, Extension shape (commands, `pre-commit` git hook, fragment, note; no session hook yet), Store
-(S1–S6), Writes (W1–W8), Recurrence (R1–R2), Reading (R3–R7), Lint (L1–L5), Rule and note (U1–U3, the parts that
+(S1–S6), Writes (W1–W8), Recurrence (R1–R2), Reading (R3–R4, R6–R7), Lint (L1–L6), Rule and note (U1–U3, the parts that
 exist at M1).
 
 Steps:
@@ -40,15 +42,16 @@ scratch workspace applies cleanly and `cg remind add`/`list`/`done` work there.
 
 ### M2 — Session agenda and spin-off (`0.2.0`)
 
-Scope: Session agenda (A1–A7), Spin-off (P1–P4), `today` (R5) if not already in M1, the note and README parts.
+Scope: Session agenda (A1–A6), Spin-off (P1–P4), `today` (R5, whose hint names `cg remind start`), the note and
+README parts.
 
-Steps: `cg remind session-start` and its `SessionStart` wrapper (`matcher: startup`); the day marker in local state;
-`CG_REMIND_SESSION=off`; `cg remind start` with the terminal check and `cg start`; tests feeding fixture hook input
-and checking the JSON output (first session, later session, nothing due, off, two sessions racing for the marker),
-and `start` with a fake `cg start` (terminal and non-terminal paths, `--print`).
+Steps: `cg remind session-start` and its `SessionStart` wrapper (`matcher: startup`); `CG_REMIND_SESSION=off`;
+`cg remind today`; `cg remind start` with the terminal check, the main-worktree change and `cg start`; tests feeding
+fixture hook input and checking the JSON output (something due, more than 10 due, nothing due, off, invalid files
+skipped), and `start` with a fake `cg start` (terminal and non-terminal paths, run from a linked worktree, `--print`).
 
 Acceptance: every M2 scenario has a passing test; in a scratch workspace a new Claude Code session shows the agenda
-once per day and one line afterwards (checked by hand, reported in the PR); a follow-up issue is filed asking
+to the user (checked by hand, reported in the PR); a follow-up issue is filed asking
 `live-runs` to set `CG_REMIND_SESSION=off` for its headless runs.
 
 ### R — Registry entry (after M2 merges)
