@@ -68,13 +68,15 @@ hooks reference (https://code.claude.com/docs/en/hooks, read 2026-12-01). Facts 
   either a double-quoted string (`\"` and `\\` escapes) or a bare token matching its field's pattern (slug, date,
   enum value, `1` for `schema`, the `rrule` subset), none of which contain YAML indicator characters. `summary` and
   `source` must be double-quoted; an `x-…` value is a double-quoted string or a bare token of `[A-Za-z0-9._/-]`;
-  `areas` is a flow list of slugs (`areas: [a, b]`, `[]` for none). Every file in the subset is therefore also valid
-  YAML that means the same thing. Comments, block lists, block scalars,
+  `areas` is a flow list of slugs (`areas: [a, b]`, `[]` for none). Every file in the subset is valid YAML, but a
+  general YAML resolver may type some bare tokens (`on`, `null`, `007`, `1e3`, `1.10`), so the files are read with
+  every scalar as its source text. Comments, block lists, block scalars,
   anchors, single quotes, multi-line values and repeated keys are outside the subset and are lint errors. For the
   schema, every scalar is read as a string and then typed by the schema (`schema` must be the string `1`, dates
   match `^\d{4}-\d{2}-\d{2}$` plus a calendar check in `cg-remind`), so a YAML parser that would turn `2026-12-07` into
-  a date object plays no part (L6). The README says that the schema applies to this all-strings reading, so a tool
-  that reads the files with a general YAML parser converts back to strings before validating.
+  a date object plays no part (L6). The README says that the schema applies to this source-text reading, and that a
+  tool reading the files with a YAML library must load scalars as their source text (for example PyYAML's
+  `BaseLoader`), not resolve types and convert back, which loses the original text.
 
 ## Store
 
@@ -205,8 +207,9 @@ date that doesn't exist (31 April, 29 February in a common year) is skipped, as 
 - **L6** The test suite runs a set of valid and invalid frontmatter fixtures through both `cg remind lint` and a JSON
   Schema validator with `reminder.schema.json`; both must accept and reject the same fixtures, so the published schema
   and the built-in validator can't drift. The test converts each fixture's frontmatter to JSON by the subset rule
-  above (every scalar a string, `areas` an array of strings), not with a general YAML parser; fixtures outside the
-  subset are checked against `cg remind lint` only.
+  above (every scalar its source text, `areas` an array of strings), not with a type-resolving YAML loader; fixtures
+  include tokens a resolver would type (`areas: [on]`, `project: 007`, `x-v: 1.10`); fixtures outside the subset are
+  checked against `cg remind lint` only.
 
 ## Session agenda
 

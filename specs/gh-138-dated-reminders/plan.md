@@ -11,9 +11,9 @@ the default channel, with phone delivery moved to a separate notifier
   note, schema, tests, README, CHANGELOG), a row in the README's extension table, and a CI job running
   `reminders/tests/run.sh` on the same OS matrix as the `shopping` job. The job installs Python with `jsonschema`
   (for L6, as the `manifests` job does) and a released cg (for M3's tests, which install a fake notifier
-  extension and dispatch `cg notify send`): the job downloads the pinned release asset for the runner's OS and
-  architecture from the consigliere releases (`consigliere_<version>_<os>_<arch>.tar.gz`, v2.0.0 or later) and checks
-  it against that release's `checksums.txt`. A test whose tool is missing locally skips and says so.
+  extension and dispatch `cg notify send`): the job pins one exact cg release (v2.0.0 when this was written; a later
+  version only by a deliberate bump, never below 2.0.0), downloads its asset for the runner's OS and architecture
+  (`consigliere_<version>_<os>_<arch>.tar.gz`) and checks it against that release's `checksums.txt`. A test whose tool is missing locally skips and says so.
 - **cg-extensions-registry:** the `index.json` entry (step R below).
 - **consigliere:** this folder, landed as a docs-only PR (Q4). No cg core change.
 
