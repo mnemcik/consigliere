@@ -70,7 +70,8 @@ hooks reference (https://code.claude.com/docs/en/hooks, read 2026-12-01). Facts 
   `source` must be double-quoted; an `x-…` value is a double-quoted string or a bare token of `[A-Za-z0-9._/-]`;
   `areas` is a flow list of slugs (`areas: [a, b]`, `[]` for none). Every file in the subset is valid YAML, but a
   general YAML resolver may type some bare tokens (`on`, `null`, `007`, `1e3`, `1.10`), so the files are read with
-  every scalar as its source text. Comments, block lists, block scalars,
+  every scalar as its **source text**: for a bare token, the characters as written; for a double-quoted string, its
+  content with the quotes removed and `\"` / `\\` decoded; never type-resolved. Comments, block lists, block scalars,
   anchors, single quotes, multi-line values and repeated keys are outside the subset and are lint errors. For the
   schema, every scalar is read as a string and then typed by the schema (`schema` must be the string `1`, dates
   match `^\d{4}-\d{2}-\d{2}$` plus a calendar check in `cg-remind`), so a YAML parser that would turn `2026-12-07` into
@@ -208,7 +209,8 @@ date that doesn't exist (31 April, 29 February in a common year) is skipped, as 
   Schema validator with `reminder.schema.json`; both must accept and reject the same fixtures, so the published schema
   and the built-in validator can't drift. The test converts each fixture's frontmatter to JSON by the subset rule
   above (every scalar its source text, `areas` an array of strings), not with a type-resolving YAML loader; fixtures
-  include tokens a resolver would type (`areas: [on]`, `project: 007`, `x-v: 1.10`); fixtures outside the subset are
+  include tokens a resolver would type (`areas: [on]`, `project: 007`, `x-v: 1.10`) and a `summary` with an escaped
+  quote; fixtures outside the subset are
   checked against `cg remind lint` only.
 
 ## Session agenda
