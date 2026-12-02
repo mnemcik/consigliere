@@ -39,13 +39,14 @@ split() {
 
   # Build once, with the run's flags, from the package directory (where `go test` runs a test binary).
   cd "$dir"
-  go test -c "${build_flags[@]}" -o "$(native "$bin")" .
+  go test -c ${build_flags[@]+"${build_flags[@]}"} -o "$(native "$bin")" .
 
-  # Every test, fuzz target and example: what a plain `go test` runs. Anything else the binary prints
-  # (benchmarks, output from a TestMain) is dropped and logged.
+  # Every test, fuzz target and example: what a plain `go test` runs. Other lines (benchmarks) are
+  # dropped and logged. The match is on the prefix alone, so a name with non-ASCII letters is kept;
+  # a line a TestMain printed that starts the same way is kept too, and then fails the ran check.
   "$bin" -test.list '.*' | tr -d '\r' >"$tmp/list.raw"
-  grep -E '^(Test|Fuzz|Example)[[:alnum:]_]*$' "$tmp/list.raw" | sort -u >"$out/full.txt" || true
-  if grep -vE '^(Test|Fuzz|Example)[[:alnum:]_]*$' "$tmp/list.raw" >"$tmp/dropped.txt"; then
+  grep -E '^(Test|Fuzz|Example)[^[:space:]]*$' "$tmp/list.raw" | sort -u >"$out/full.txt" || true
+  if grep -vE '^(Test|Fuzz|Example)[^[:space:]]*$' "$tmp/list.raw" >"$tmp/dropped.txt"; then
     echo "Dropped from the test list:"; cat "$tmp/dropped.txt"
   fi
   awk -v i="$index" -v k="$count" '(NR - 1) % k == i - 1' "$out/full.txt" >"$out/slice.txt"

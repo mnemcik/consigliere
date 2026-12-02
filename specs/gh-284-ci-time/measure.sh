@@ -29,7 +29,7 @@ attempt_line() {
       | [ .[] | select(.name | startswith("Windows shard")) ] as $shards
       | ($reqjobs | map(select(.completed_at)) | max_by(.completed_at|t)) as $last
       | [ $id, $n, $event, $concl,
-          (if ($reqjobs|length) == 4 and $last then (($last.completed_at|t) - ($start|t)) else "NA" end),
+          (if ($reqjobs | map(select(.completed_at)) | length) == 4 then (($last.completed_at|t) - ($start|t)) else "NA" end),
           ($req[] as $r | ($reqjobs | map(select(.name == $r)) | first | if . then (dur // "NA") else "NA" end)),
           (if ($shards|length) > 0 then ($shards | map(dur // 0) | max) else "NA" end),
           (if ($shards|length) > 0 then ($shards | map(queue // 0) | max) else "NA" end),
