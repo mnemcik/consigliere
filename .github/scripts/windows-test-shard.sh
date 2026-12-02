@@ -53,7 +53,8 @@ split() {
   [ -s "$out/slice.txt" ] || die "empty slice $index/$count of $dir ($(wc -l <"$out/full.txt") tests)"
   echo "Shard $index/$count of $dir: $(wc -l <"$out/slice.txt") of $(wc -l <"$out/full.txt") tests"
 
-  # Test names are Go identifiers, so they need no escaping in the pattern.
+  # Names go into the pattern as listed (Go identifiers need no escaping). A listed line that isn't
+  # one changes what the pattern selects, and then fails the ran check below; it never runs as code.
   pattern="^($(awk '{printf "%s%s", (NR > 1 ? "|" : ""), $0}' "$out/slice.txt"))\$"
   local args=(-test.run "$pattern" -test.v -test.timeout=10m -test.paniconexit0)
   [ "$cover" = true ] && args+=("-test.coverprofile=$(native "${COVER_OUT:?}")")

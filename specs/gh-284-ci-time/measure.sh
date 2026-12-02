@@ -33,7 +33,7 @@ attempt_line() {
           ($req[] as $r | ($reqjobs | map(select(.name == $r)) | first | if . then (dur // "NA") else "NA" end)),
           (if ($shards|length) > 0 then ($shards | map(dur // 0) | max) else "NA" end),
           (if ($shards|length) > 0 then ($shards | map(queue // 0) | max) else "NA" end),
-          (if $last then $last.name else "NA" end)
+          (if ($reqjobs | map(select(.completed_at)) | length) == 4 then $last.name else "NA" end)
         ] | @tsv'
 }
 
