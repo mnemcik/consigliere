@@ -8,12 +8,6 @@ on:
   # Lets an author run the full matrix on a branch before its PR exists:
   # gh workflow run ci.yml --ref <branch>
   workflow_dispatch:
-    # TEMPORARY (#284 A/B runs before the PR; removed before it opens).
-    inputs:
-      race: { type: choice, options: ["true", "false"], default: "true" }
-      cover: { type: choice, options: ["true", "false"], default: "true" }
-      cache: { type: choice, options: ["true", "false"], default: "true" }
-      disk: { type: choice, options: ["default", "D"], default: "default" }
 
 permissions:
   contents: read
@@ -112,28 +106,17 @@ jobs:
           - { dir: rest }
     env:
       SPLIT_PLAN: cmd:5 internal/worktree:1 internal/share:1
-      RACE: ${{ inputs.race || 'true' }}
-      COVER: ${{ inputs.cover || 'true' }}
+      # -race and coverage stay on: dropping either, or moving the Go and temp
+      # directories to D:, or turning off setup-go's cache, didn't make the
+      # slowest shard measurably faster (#284).
+      RACE: "true"
+      COVER: "true"
     steps:
       - uses: actions/checkout@v7
-
-      # TEMPORARY (#284 A/B): drives, and the Go and temp directories on D: when asked.
-      - name: Drives
-        shell: bash
-        env:
-          DISK: ${{ inputs.disk || 'default' }}
-        run: |
-          df -h || true
-          if [ "$DISK" = D ] && [ -d /d ]; then
-            mkdir -p /d/go-cache /d/go-tmp /d/tmp
-            { echo 'GOCACHE=D:\go-cache'; echo 'GOTMPDIR=D:\go-tmp'; echo 'TMP=D:\tmp'; echo 'TEMP=D:\tmp'; echo 'TMPDIR=/d/tmp'; } >>"$GITHUB_ENV"
-            echo "Go and temp directories on D:"
-          fi
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: ${{ inputs.cache != 'false' }}
 
       - name: Name the shard
         id: shard
@@ -161,12 +144,6 @@ jobs:
             .github/scripts/windows-test-shard.sh split "$DIR" "$INDEX" "$COUNT" "$OUT"
           fi
 
-      # TEMPORARY (#284 A3): fail one shard on a run's first attempt.
-      - name: Fail on purpose
-        if: matrix.dir == 'cmd' && matrix.index == 2 && github.run_attempt == '1'
-        shell: bash
-        run: exit 1
-
       # Uploaded only after the tests passed; the aggregate job checks them.
       - name: Upload shard lists
         uses: actions/upload-artifact@v7
@@ -189,7 +166,8 @@ jobs:
   # the run was cancelled (always(): a skipped required job would count as
   # passed), and fails unless all of them succeeded and their lists prove that
   # every package and every test of a split package ran exactly once. It checks
-  # nothing out and runs no repository code.
+  # nothing out and runs no repository code. "Re-run failed jobs" works: the
+  # re-run aggregate sees the lists the passing shards uploaded earlier.
   test-windows:
     name: Test (windows-latest)
     runs-on: ubuntu-latest
