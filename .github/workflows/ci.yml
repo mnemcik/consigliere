@@ -102,15 +102,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { dir: cmd, index: 1, count: 4 }
-          - { dir: cmd, index: 2, count: 4 }
-          - { dir: cmd, index: 3, count: 4 }
-          - { dir: cmd, index: 4, count: 4 }
+          - { dir: cmd, index: 1, count: 5 }
+          - { dir: cmd, index: 2, count: 5 }
+          - { dir: cmd, index: 3, count: 5 }
+          - { dir: cmd, index: 4, count: 5 }
+          - { dir: cmd, index: 5, count: 5 }
           - { dir: internal/worktree, index: 1, count: 1 }
           - { dir: internal/share, index: 1, count: 1 }
           - { dir: rest }
     env:
-      SPLIT_PLAN: cmd:4 internal/worktree:1 internal/share:1
+      SPLIT_PLAN: cmd:5 internal/worktree:1 internal/share:1
       RACE: ${{ inputs.race || 'true' }}
       COVER: ${{ inputs.cover || 'true' }}
     steps:
@@ -159,6 +160,12 @@ jobs:
           else
             .github/scripts/windows-test-shard.sh split "$DIR" "$INDEX" "$COUNT" "$OUT"
           fi
+
+      # TEMPORARY (#284 A3): fail one shard on a run's first attempt.
+      - name: Fail on purpose
+        if: matrix.dir == 'cmd' && matrix.index == 2 && github.run_attempt == '1'
+        shell: bash
+        run: exit 1
 
       # Uploaded only after the tests passed; the aggregate job checks them.
       - name: Upload shard lists
