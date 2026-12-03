@@ -197,3 +197,21 @@ func TestPathStatesIgnoredDirectoryAbove(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralPathspec(t *testing.T) {
+	saved := foldsCase
+	defer func() { foldsCase = saved }()
+	for _, tc := range []struct {
+		folds, fold bool
+		want        string
+	}{
+		{false, false, ":(literal)a*.json"},
+		{false, true, icaseMagic + "a*.json"},
+		{true, false, icaseMagic + "a*.json"},
+	} {
+		foldsCase = tc.folds
+		if got := LiteralPathspec("a*.json", tc.fold); got != tc.want {
+			t.Errorf("foldsCase %v, fold %v: %q, want %q", tc.folds, tc.fold, got, tc.want)
+		}
+	}
+}

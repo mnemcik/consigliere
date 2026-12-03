@@ -99,7 +99,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 		if err := syncLineEndings(commandContext(cmd), dir, false); err != nil {
 			return err
 		}
-		return nil
+		return syncLocalConfigIgnore(dir, false)
 	}
 
 	frameworkNoteBytes, err := embeddedNoteContents()
@@ -132,7 +132,10 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("normalizing hook command paths: %w", herr)
 	}
 	printHookNormalizeApplied(normalized)
-	return syncLineEndings(commandContext(cmd), dir, true)
+	if err := syncLineEndings(commandContext(cmd), dir, true); err != nil {
+		return err
+	}
+	return syncLocalConfigIgnore(dir, true)
 }
 
 // syncLineEndings keeps cg's block in .gitattributes, which checks shell

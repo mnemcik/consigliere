@@ -273,10 +273,24 @@ func runInit(cmd *cobra.Command, args []string) error {
 		skipped = append(skipped, s...)
 	}
 
-	// .gitignore
-	c, s := copyEmbeddedFile(dir, "workspace/.gitignore", ".gitignore", false)
-	created = append(created, c...)
-	skipped = append(skipped, s...)
+	// .gitignore (a link, even a dangling one, isn't written through: see
+	// ensureGitignoreEntry)
+	if info, lerr := os.Lstat(filepath.Join(dir, ".gitignore")); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		skipped = append(skipped, ".gitignore")
+	} else {
+		c, s := copyEmbeddedFile(dir, "workspace/.gitignore", ".gitignore", false)
+		created = append(created, c...)
+		skipped = append(skipped, s...)
+	}
+	// An existing .gitignore (a clone, or a workspace from before the file
+	// existed) gets the machine-local settings file added.
+	if changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, true); gitignoreLeftAlone(err) {
+		fmt.Fprintf(os.Stderr, "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
+	} else if err != nil {
+		return fmt.Errorf("writing .gitignore: %w", err)
+	} else if changed {
+		created = append(created, ".gitignore entry for "+workspace.LocalConfigFile)
+	}
 
 	// .gitattributes: cg's block checks shell scripts out with LF on every OS.
 	if changed, err := extension.EnsureGitattributes(dir, true); err != nil {

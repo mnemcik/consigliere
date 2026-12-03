@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -435,5 +436,160 @@ func TestInitForceDefaultsMissingSettings(t *testing.T) {
 	fresh := initConfig(nil, t.TempDir())
 	if !reflect.DeepEqual(got, fresh) {
 		t.Errorf("sparse re-init = %+v, want fresh defaults %+v", got, fresh)
+	}
+}
+
+func TestInitGitignoreExcludesLocalConfig(t *testing.T) {
+	dir := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer chdir(t, origDir)
+	chdir(t, dir)
+	// An existing .gitignore (a clone, or an older workspace) gets the entry.
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("node_modules/"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runInit(nil, nil); err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "node_modules/\n\n" + localConfigIgnoreComment + "\n.cg.local.json\n"; string(data) != want {
+		t.Errorf(".gitignore = %q, want %q", data, want)
+	}
+}
+
+func TestInitTemplateGitignoreExcludesLocalConfig(t *testing.T) {
+	data, err := embeddedFS.ReadFile("workspace/.gitignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := ensureGitignoreEntry(writeTemp(t, ".gitignore", string(data)), ".cg.local.json", "#", true); err != nil || changed {
+		t.Errorf("the template .gitignore should already ignore .cg.local.json (changed %v, err %v)", changed, err)
+	}
+}
+
+func writeTemp(t *testing.T, name, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestEnsureGitignoreEntry(t *testing.T) {
+	for _, tc := range []struct{ name, before, after string }{
+		{"no file", "", "# c\nx.json\n"},
+		{"trailing newline", "a\n", "a\n\n# c\nx.json\n"},
+		{"blank line at end", "a\n\n", "a\n\n# c\nx.json\n"},
+		{"no trailing newline", "a", "a\n\n# c\nx.json\n"},
+		{"CRLF", "a\r\nb\r\n", "a\r\nb\r\n\r\n# c\r\nx.json\r\n"},
+		{"already there", "a\nx.json\n", "a\nx.json\n"},
+		{"anchored", "/x.json\r\n", "/x.json\r\n"},
+		{"trailing space", "x.json  \n", "x.json  \n"},
+		{"trailing tab is another pattern", "x.json\t\n", "x.json\t\n\n# c\nx.json\n"},
+		{"leading space is another pattern", " x.json\n", " x.json\n\n# c\nx.json\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, ".gitignore")
+			if tc.before != "" {
+				if err := os.WriteFile(path, []byte(tc.before), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The dry run reports the same answer and writes nothing.
+			would, err := ensureGitignoreEntry(dir, "x.json", "# c", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(path); string(got) != tc.before {
+				t.Fatalf("dry run wrote %q", got)
+			}
+			changed, err := ensureGitignoreEntry(dir, "x.json", "# c", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(path)
+			if string(got) != tc.after || changed != (tc.before != tc.after) || would != changed {
+				t.Errorf("got %q (changed %v), want %q", got, changed, tc.after)
+			}
+		})
+	}
+}
+
+// A .gitignore that is a link is left alone, wherever it points: inside the
+// workspace it could name .git/config.
+func TestEnsureGitignoreEntryLeavesLinkAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	dir := t.TempDir()
+	for _, target := range []string{filepath.Join(t.TempDir(), "elsewhere"), filepath.Join(dir, "inside")} {
+		if err := os.WriteFile(target, []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gi := filepath.Join(dir, ".gitignore")
+		_ = os.Remove(gi)
+		if err := os.Symlink(target, gi); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ensureGitignoreEntry(dir, "x.json", "# c", true); !errors.Is(err, errGitignoreLink) {
+			t.Errorf("%s: err = %v, want errGitignoreLink", target, err)
+		}
+		if got, _ := os.ReadFile(target); string(got) != "a\n" {
+			t.Errorf("%s changed: %q", target, got)
+		}
+	}
+}
+
+// cg init doesn't create the target of a dangling .gitignore link.
+func TestInitLeavesDanglingGitignoreLinkAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "nowhere")
+	if err := os.Symlink(target, filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	origDir, _ := os.Getwd()
+	defer chdir(t, origDir)
+	chdir(t, dir)
+
+	if err := runInit(nil, nil); err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Errorf("init created the link's target %s (err %v)", target, err)
+	}
+}
+
+// cg init leaves a .gitignore it may not write alone, with a warning.
+func TestInitLeavesReadOnlyGitignoreAlone(t *testing.T) {
+	dir := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer chdir(t, origDir)
+	chdir(t, dir)
+	gi := filepath.Join(dir, ".gitignore")
+	if err := os.WriteFile(gi, []byte("node_modules/\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gi, 0o600) })
+
+	if err := runInit(nil, nil); err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	if data, _ := os.ReadFile(gi); string(data) != "node_modules/\n" {
+		t.Errorf(".gitignore changed: %q", data)
 	}
 }

@@ -121,9 +121,14 @@ func RunCleanRaw(ctx context.Context, dir string, args ...string) ([]byte, error
 // so they can't affect the listing itself.
 var repoEnvSeed = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
 
+// pathspecEnv are the variables that change how git reads every pathspec;
+// cg builds its pathspecs itself, so they are removed too.
+var pathspecEnv = []string{"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"}
+
 // cleanEnv returns the process environment without git's repository
-// variables. The list comes from git itself, so a newer git's additions are
-// covered; failing to get it is an error rather than a partial clean.
+// variables and the pathspec ones (pathspecEnv). The repository list comes
+// from git itself, so a newer git's additions are covered; failing to get it
+// is an error rather than a partial clean.
 func cleanEnv(ctx context.Context) ([]string, error) {
 	env := os.Environ()
 	if !hasGitVar(env) {
@@ -134,7 +139,8 @@ func cleanEnv(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return withoutVars(seeded, vars), nil
+	// A copy: vars is git's cached list, which must stay as it is.
+	return withoutVars(seeded, append(append([]string(nil), vars...), pathspecEnv...)), nil
 }
 
 // hasGitVar reports whether env sets any GIT_* variable (all of git's
@@ -150,7 +156,8 @@ func hasGitVar(env []string) bool {
 }
 
 // ClearRepoEnv removes git's repository variables (GIT_DIR, GIT_WORK_TREE,
-// …, as cleanEnv lists them) from this process's environment, so every git
+// …, as git lists them for cleanEnv; not the pathspec ones) from this
+// process's environment, so every git
 // call after it, in any directory, sees that directory's own repository. It
 // does nothing, and starts no git, when no GIT_* variable is set.
 func ClearRepoEnv(ctx context.Context) error {
