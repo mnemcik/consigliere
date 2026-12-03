@@ -106,7 +106,7 @@ func TestTokenize(t *testing.T) {
 
 // projectRow renders a parsed project as name|status|areas|folder@section,
 // so a table test can compare every field at once.
-func projectRow(p project) string {
+func projectRow(p *project) string {
 	return p.Name + "|" + p.Status + "|" + p.Areas + "|" + p.Folder + "@" + p.Section
 }
 
@@ -246,8 +246,8 @@ func TestParseProjectIndexColumns(t *testing.T) {
 				t.Fatalf("parse failed: %v", err)
 			}
 			got := make([]string, 0, len(projects))
-			for _, p := range projects {
-				got = append(got, projectRow(p))
+			for i := range projects {
+				got = append(got, projectRow(&projects[i]))
 			}
 			if strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
 				t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.want, "\n"))
