@@ -345,8 +345,8 @@ skipped; only an error in the caller's own checkout is reported.
 
 `cg active` never lists the caller's own session (except with `--all`,
 below). It lists the pausing session's badge as `paused` while its project
-has a `resume.md`, whatever the badge's age. The pausing session is the one whose badge carries the pause
-marker. Any other badge for the project is `live`, including a parallel
+has a `resume.md`, whatever the badge's age. The pausing session is the one
+whose badge carries the pause marker. Any other badge for the project is `live`, including a parallel
 session that never paused and a session resuming it before it has deleted
 `resume.md`. A pause made with a cg release that predates the marker has no
 marked badge: its badge counts as `live` until its window expires. A paused project with no badge, and no live session
@@ -370,9 +370,9 @@ project or area as an empty field.
 Each `cg active --json` record, with or without `--all`, has the keys
 `project`, `area`, `dirty`, `mtime` (`2006-01-02 15:04`), `session_id` and
 `state`, then `mtime_rfc3339` (the same time in RFC 3339 with the local offset,
-`2026-12-03T17:12:42+01:00`, or `Z` when the local zone is UTC) and `worktree` (the badge's recorded worktree, in
-the OS's path form, or `""`). A paused entry without a badge has `session_id`
-and `worktree` `""`.
+`2026-12-03T17:12:42+01:00`, or `Z` when the local zone is UTC) and `worktree`
+(the badge's recorded worktree, in the OS's path form, or `""`). A paused entry
+without a badge has `session_id` and `worktree` `""`.
 
 ### Claude Code adapter: the `SessionEnd` hook
 

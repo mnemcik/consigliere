@@ -28,8 +28,9 @@ func init() {
 
 var activeCmd = &cobra.Command{
 	Use:   "active",
-	Short: "List projects with a live session, and paused projects",
-	Long: `List sessions that still claim a project, plus paused projects.
+	Short: "List projects with a live session, and paused projects (--all: every badge)",
+	Long: `List sessions that still claim a project, plus paused projects; with --all,
+every session badge.
 
 A session claims a project with cg session set-context and releases it with
 cg session release (the end-mode wrap does this), so a wrapped session is no
