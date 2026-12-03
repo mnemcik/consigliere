@@ -453,3 +453,31 @@ func TestTrackedFileWithPathspecEnv(t *testing.T) {
 		})
 	}
 }
+
+// A .cg.local.json that is a link is not followed: it could lead to a file the
+// repository holds (here, a tracked file in a subfolder), and a dangling one
+// is no setting either.
+func TestLinkedLocalFileIsSetAside(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	ctx := context.Background()
+	repo, _ := seatWorkspace(t)
+	writeFile(t, repo, filepath.Join("sub", "seat.json"), seatJSON(t.TempDir()))
+	mustGit(t, ctx, repo, "add", filepath.Join("sub", "seat.json"))
+	link := filepath.Join(repo, workspace.LocalConfigFile)
+	for _, target := range []string{filepath.Join("sub", "seat.json"), filepath.Join("sub", "nowhere.json")} {
+		_ = os.Remove(link)
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		var warn bytes.Buffer
+		got, err := localClaudeConfigDir(ctx, repo, &warn)
+		if err != nil || got != "" {
+			t.Fatalf("%s: = (%q, %v), want no folder and no error", target, got, err)
+		}
+		if !strings.Contains(warn.String(), "is a link") {
+			t.Errorf("%s: want the link warning, got %q", target, warn.String())
+		}
+	}
+}

@@ -210,6 +210,8 @@ workspace made before that (listed by the dry run, added by `--apply`). `cg star
 file. A file **git tracks** (under any name that is the same file on this file system, such as another case) can only have come with the repository, so `cg start` warns and doesn't use it, as for a
 folder that doesn't exist; it isn't even read, so its content can't stop the session. Inside a repository, when git
 can't tell (it isn't installed, refuses the repository, fails, or takes longer than 10 seconds), cg treats the file the same way.
+A `.cg.local.json` that is a **link** is not followed (it could lead to a file the repository holds): `cg start` warns
+and starts without it.
 
 ```jsonc
 {

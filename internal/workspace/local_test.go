@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -112,5 +113,19 @@ func TestLoadLocalRefusesLargeFile(t *testing.T) {
 	dir := writeLocal(t, `{"session": {"claudeConfigDir": "/x"}}`+strings.Repeat(" ", maxLocalConfigSize))
 	if _, err := LoadLocal(dir); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("err = %v, want larger than", err)
+	}
+}
+
+func TestLoadLocalRefusesLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	target := filepath.Join(writeLocal(t, `{"session": {"claudeConfigDir": "/x"}}`), LocalConfigFile)
+	dir := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(dir, LocalConfigFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLocal(dir); err == nil || !strings.Contains(err.Error(), "is a link") {
+		t.Errorf("err = %v, want is a link", err)
 	}
 }

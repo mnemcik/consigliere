@@ -84,7 +84,14 @@ func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (str
 	defer cancel()
 	dir := localConfigRoot(ctx, root)
 	path := filepath.Join(dir, workspace.LocalConfigFile)
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+	pre, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err == nil && pre.Mode()&os.ModeSymlink != 0 {
+		// A link can lead to a file the repository holds, under a name git's
+		// checks below don't see: not followed.
+		_, _ = fmt.Fprintf(warn, "cg start: %s is a link, which cg doesn't follow; starting the agent without it\n", path)
 		return "", nil
 	}
 	// A tracked copy can only have come with the repository: it is set aside
@@ -181,7 +188,10 @@ func localConfigGitState(ctx context.Context, dir string) (state localConfigStat
 // this file system, the same file as dir's .cg.local.json; ok is false when
 // git or the file system couldn't answer.
 func tracksSameFile(ctx context.Context, dir string) (tracked, ok bool) {
-	local, err := os.Stat(filepath.Join(dir, workspace.LocalConfigFile))
+	local, err := os.Lstat(filepath.Join(dir, workspace.LocalConfigFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, true // gone since: nothing to use either
+	}
 	if err != nil {
 		return false, false
 	}

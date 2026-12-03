@@ -52,18 +52,22 @@ func (c *LocalConfig) ClaudeConfigDir() string {
 // claudeConfigDir is expanded ("~" replaced by the home folder) and cleaned.
 func LoadLocal(dir string) (*LocalConfig, error) {
 	path := filepath.Join(dir, LocalConfigFile)
-	// Only a regular file is opened (a FIFO or device would block or never
-	// end, and opening some devices does something). The open looks the path
+	// Only a regular file is opened, never a link (it could lead to a file the
+	// repository holds), a FIFO or a device (one would block or never end,
+	// and opening some devices does something). The open looks the path
 	// up again, so an entry swapped in between is opened, without blocking on
 	// a FIFO (see openNoBlock), but never read: the opened file must be
 	// regular, and on Unix the same file the check saw (os.SameFile; on
 	// Windows it looks the path up once more, so only the type check holds).
-	pre, err := os.Stat(path)
+	pre, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if pre.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%s: is a link, which cg doesn't follow", path)
 	}
 	if !pre.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", path)
