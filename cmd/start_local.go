@@ -197,7 +197,7 @@ func findRepoMarker(dir string) string {
 }
 
 // looksLikeRepo reports whether the .git entry at path is a repository's: a
-// folder with a HEAD file, or a file that starts with "gitdir:".
+// folder with a HEAD file, or a regular file that starts with "gitdir:".
 func looksLikeRepo(path string) bool {
 	info, err := os.Stat(path) //nolint:gosec // only stats a .git entry in or above the workspace
 	if err != nil {
@@ -206,6 +206,10 @@ func looksLikeRepo(path string) bool {
 	if info.IsDir() {
 		_, err := os.Stat(filepath.Join(path, "HEAD")) //nolint:gosec // as above, read only
 		return err == nil
+	}
+	if !info.Mode().IsRegular() {
+		// Git skips anything else too; opening a FIFO would block.
+		return false
 	}
 	f, err := os.Open(path) //nolint:gosec // a .git file in or above the workspace, read only
 	if err != nil {

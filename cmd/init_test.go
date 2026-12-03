@@ -548,3 +548,25 @@ func TestEnsureGitignoreEntryLeavesLinkAlone(t *testing.T) {
 		}
 	}
 }
+
+// cg init doesn't create the target of a dangling .gitignore link.
+func TestInitLeavesDanglingGitignoreLinkAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "nowhere")
+	if err := os.Symlink(target, filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	origDir, _ := os.Getwd()
+	defer chdir(t, origDir)
+	chdir(t, dir)
+
+	if err := runInit(nil, nil); err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Errorf("init created the link's target %s (err %v)", target, err)
+	}
+}
