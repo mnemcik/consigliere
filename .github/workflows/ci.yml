@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's run still in progress (#284). Every other run (push to main,
+# workflow_dispatch) gets a group of its own, so it is never cancelled or replaced by this.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     name: Lint
@@ -50,17 +56,14 @@ jobs:
 
   test:
     name: Test
-    # Windows is a supported platform, so its tests run like the others'. Linux
-    # and macOS together exercise both Unix filesystems (notably macOS's /var →
-    # /private/var symlinks, which the worktree path matching has to
-    # canonicalize); Windows exercises drive-letter paths, CRLF checkouts
-    # (core.autocrlf is on by default there), file locking and replacing files
-    # that are open.
+    # Linux and macOS together exercise both Unix filesystems (notably macOS's
+    # /var → /private/var symlinks, which the worktree path matching has to
+    # canonicalize). Windows runs in the shards below.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -79,10 +82,161 @@ jobs:
           name: coverage-${{ matrix.os }}
           path: coverage.out
 
+  # Windows is a supported platform, so its tests run like the others': they
+  # exercise drive-letter paths, CRLF checkouts (core.autocrlf is on by default
+  # there), file locking and replacing files that are open. They take several
+  # times longer there (mostly the git-heavy cmd tests), so they run as shards
+  # (#284): each split package's tests are spread over <count> shards by name,
+  # and one shard runs every other package. To change the plan, edit both the
+  # matrix and SPLIT_PLAN; the aggregate job fails if they disagree.
+  test-windows-shard:
+    name: ${{ matrix.dir == 'rest' && 'Windows shard (rest)' || format('Windows shard ({0} {1}/{2})', matrix.dir, matrix.index, matrix.count) }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: cmd, index: 1, count: 5 }
+          - { dir: cmd, index: 2, count: 5 }
+          - { dir: cmd, index: 3, count: 5 }
+          - { dir: cmd, index: 4, count: 5 }
+          - { dir: cmd, index: 5, count: 5 }
+          - { dir: internal/worktree, index: 1, count: 1 }
+          - { dir: internal/share, index: 1, count: 1 }
+          - { dir: rest }
+    env:
+      SPLIT_PLAN: cmd:5 internal/worktree:1 internal/share:1
+      # -race and coverage stay on: dropping either, or moving the Go and temp
+      # directories to D:, or turning off setup-go's cache, didn't make the
+      # slowest shard measurably faster (#284).
+      RACE: "true"
+      COVER: "true"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Name the shard
+        id: shard
+        shell: bash
+        env:
+          DIR: ${{ matrix.dir }}
+          INDEX: ${{ matrix.index }}
+        run: |
+          if [ "$DIR" = rest ]; then key=rest; else key="${DIR//\//_}-$INDEX"; fi
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+
+      - name: Run tests
+        # bash on every OS: PowerShell splits -coverprofile=coverage.out at the dot.
+        shell: bash
+        env:
+          DIR: ${{ matrix.dir }}
+          INDEX: ${{ matrix.index }}
+          COUNT: ${{ matrix.count }}
+          OUT: ${{ runner.temp }}/shard
+          COVER_OUT: ${{ runner.temp }}/coverage.out
+        run: |
+          if [ "$DIR" = rest ]; then
+            .github/scripts/windows-test-shard.sh rest "$OUT"
+          else
+            .github/scripts/windows-test-shard.sh split "$DIR" "$INDEX" "$COUNT" "$OUT"
+          fi
+
+      # Uploaded only after the tests passed; the aggregate job checks them.
+      - name: Upload shard lists
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-shard-${{ steps.shard.outputs.key }}
+          path: ${{ runner.temp }}/shard
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload coverage
+        if: env.COVER == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-windows-${{ steps.shard.outputs.key }}
+          path: ${{ runner.temp }}/coverage.out
+
+  # Carries the required check name `Test (windows-latest)` for the shards, so
+  # branch protection doesn't change with the plan. CONTRIBUTING.md (Safety)
+  # allows this aggregate: it needs every shard, runs even when one failed or
+  # the run was cancelled (always(): a skipped required job would count as
+  # passed), and fails unless all of them succeeded and their lists prove that
+  # every package and every test of a split package ran exactly once. It checks
+  # nothing out and runs no repository code. "Re-run failed jobs" works: the
+  # re-run aggregate sees the lists the passing shards uploaded earlier.
+  test-windows:
+    name: Test (windows-latest)
+    runs-on: ubuntu-latest
+    needs: [test-windows-shard]
+    if: always()
+    steps:
+      - name: Download shard lists
+        uses: actions/download-artifact@v8
+        with:
+          pattern: windows-shard-*
+          path: shards
+
+      - name: Check the shards
+        shell: bash
+        env:
+          SHARDS_RESULT: ${{ needs.test-windows-shard.result }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          fail() { echo "::error::$*"; exit 1; }
+          # comm fails on a missing file with empty output, so check its status too.
+          same() { local d; d=$(comm -3 "$1" "$2") && [ -z "$d" ]; }
+          [ "$SHARDS_RESULT" = success ] || fail "Windows shards: $SHARDS_RESULT"
+          rest=shards/windows-shard-rest
+          [ -f "$rest/plan.txt" ] || fail "no rest shard artifact"
+          module=$(cat "$rest/module.txt")
+          t=$(mktemp -d)
+
+          # Exactly the artifacts the plan names.
+          echo windows-shard-rest >"$t/expected"
+          : >"$t/split"
+          while read -r dir count; do
+            [[ $count =~ ^[1-9][0-9]*$ ]] || fail "bad plan entry: $dir $count"
+            echo "$module/$dir" >>"$t/split"
+            for i in $(seq 1 "$count"); do echo "windows-shard-${dir//\//_}-$i" >>"$t/expected"; done
+          done <"$rest/plan.txt"
+          sort -o "$t/expected" "$t/expected"
+          ls shards | sort >"$t/actual"
+          same "$t/expected" "$t/actual" || { comm -3 "$t/expected" "$t/actual" || true; fail "shard artifacts don't match the plan"; }
+
+          # The split packages and the rest partition go list ./...
+          sort -o "$t/split" "$t/split"
+          [ -z "$(comm -12 "$t/split" "$rest/rest.txt")" ] || fail "a package is both split and in the rest shard"
+          sort -m "$t/split" "$rest/rest.txt" >"$t/union"
+          same "$t/union" "$rest/all.txt" || { comm -3 "$t/union" "$rest/all.txt" || true; fail "packages don't match go list ./..."; }
+          [ "$(wc -l <"$t/union")" -eq "$(wc -l <"$rest/all.txt")" ] || fail "a package is listed twice"
+
+          # Per split package: one full list, disjoint slices, and what ran covers it.
+          while read -r dir count; do
+            key=${dir//\//_}
+            first=shards/windows-shard-$key-1
+            : >"$t/slices"; : >"$t/ran"
+            for i in $(seq 1 "$count"); do
+              d=shards/windows-shard-$key-$i
+              same "$d/full.txt" "$first/full.txt" || fail "$dir: shard $i listed different tests"
+              cat "$d/slice.txt" >>"$t/slices"
+              cat "$d/ran.txt" >>"$t/ran"
+            done
+            [ -z "$(sort "$t/slices" | uniq -d)" ] || fail "$dir: a test is in two slices"
+            sort -u -o "$t/ran" "$t/ran"
+            same "$t/ran" "$first/full.txt" || { comm -3 "$t/ran" "$first/full.txt" || true; fail "$dir: the tests that ran don't match its test list"; }
+            echo "$dir: $(wc -l <"$first/full.txt") tests over $count shard(s), all ran"
+          done <"$rest/plan.txt"
+          echo "rest: $(wc -l <"$rest/rest.txt") packages"
+
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    needs: [lint, test, test-windows]
     strategy:
       matrix:
         goos: [linux, darwin, windows]
