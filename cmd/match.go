@@ -208,7 +208,11 @@ func parseProjectIndex(path string) ([]project, error) {
 			continue
 		}
 
-		cells := splitTableRow(line)
+		// Under a named header a row keeps its empty edge cells, so a row
+		// written with an empty first cell and no space (|| Alpha | ...)
+		// still has its columns in place. A table read by position splits
+		// as before.
+		cells := splitTableCells(line)
 
 		// The table's first line decides its mode.
 		if !inTable {
@@ -237,6 +241,7 @@ func parseProjectIndex(path string) ([]project, error) {
 		}
 
 		// By position.
+		cells = splitTableRow(line)
 		if len(cells) < 5 {
 			continue
 		}
@@ -298,8 +303,21 @@ func newProject(name, status, areas, folder, section string) project {
 	}
 }
 
+// splitTableCells splits a table row into its trimmed cells, removing one
+// leading and one trailing pipe, so an empty first or last cell (||) is kept.
+func splitTableCells(line string) []string {
+	line = strings.TrimSuffix(strings.TrimPrefix(line, "|"), "|")
+	parts := strings.Split(line, "|")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
+}
+
+// splitTableRow splits a table row the way a table read by position always
+// has: every leading and trailing pipe is removed, so an empty edge cell
+// written as || is dropped.
 func splitTableRow(line string) []string {
-	// Remove leading/trailing pipes and split
 	line = strings.Trim(line, "|")
 	parts := strings.Split(line, "|")
 	for i := range parts {

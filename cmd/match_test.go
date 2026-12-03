@@ -217,6 +217,20 @@ func TestParseProjectIndexColumns(t *testing.T) {
 |---|---|
 | 1 | Alpha | Defining | a | alpha | high |
 `, []string{"Alpha|Defining|a|alpha@"}},
+		// An empty first cell written with no space (||) keeps the columns
+		// in place under a named header, also with extra columns after.
+		{"empty hash cell without space", `| # | Project | Status | Areas | Folder | Priority |
+|---|---|---|---|---|---|
+|| Alpha | Defining | a | alpha | high |
+| | Beta | Done | b | beta ||
+`, []string{"Alpha|Defining|a|alpha@", "Beta|Done|b|beta@"}},
+		// A table read by position splits as before: the || row loses its
+		// empty first cell and is skipped as short.
+		{"empty first cell by position", `| N | Name | State | Tags | Dir |
+|---|---|---|---|---|
+|| Alpha | Defining | a | alpha |
+| 2 | Beta | Done | b | beta |
+`, []string{"Beta|Done|b|beta@"}},
 		// S9: one file, one table with # and one without.
 		{"mixed shapes", `## Active Projects
 
