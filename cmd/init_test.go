@@ -491,6 +491,8 @@ func TestEnsureGitignoreEntry(t *testing.T) {
 		{"CRLF", "a\r\nb\r\n", "a\r\nb\r\n\r\n# c\r\nx.json\r\n"},
 		{"already there", "a\nx.json\n", "a\nx.json\n"},
 		{"anchored", "/x.json\r\n", "/x.json\r\n"},
+		{"trailing space", "x.json  \n", "x.json  \n"},
+		{"leading space is another pattern", " x.json\n", " x.json\n\n# c\nx.json\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

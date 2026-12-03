@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -230,5 +231,19 @@ func TestStartInvalidLocalFile(t *testing.T) {
 	stdout, stderr, err := executeRoot(t, []string{"--no-auto-update"})
 	if err != nil || s.called || !strings.Contains(stdout, "Usage:") || !strings.Contains(stderr, noAgentHint) {
 		t.Errorf("bare cg: err %v, agent started %v, stdout %q, stderr %q", err, s.called, stdout, stderr)
+	}
+}
+
+// Paths can end in a space; git's output must not be trimmed.
+func TestLocalConfigRootWithTrailingSpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file names can't end in a space")
+	}
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws "), ".", `{"type":"consigliere"}`)
+	wt := filepath.Join(filepath.Dir(repo), "wt ")
+	mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "session/wt", wt)
+
+	if got, want := evalOr(localConfigRoot(context.Background(), wt)), evalOr(repo); got != want {
+		t.Errorf("localConfigRoot(%q) = %q, want %q", wt, got, want)
 	}
 }

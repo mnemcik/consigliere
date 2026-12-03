@@ -203,7 +203,7 @@ unchanged.
 Some settings belong to one person on one machine, such as a path in their home folder, and so can't go in the
 committed `.cg.json`. They go in `.cg.local.json`, next to `.cg.json` in the workspace's **main checkout**. A session
 started in a worktree of the workspace reads the main checkout's file (found through `git rev-parse --git-common-dir`),
-so one file serves every worktree. `cg init` adds the file to `.gitignore`; `cg start` warns when git tracks it or
+so one file serves every worktree. (A worktree of a bare repository has no main checkout: it reads its own.) `cg init` adds the file to `.gitignore`; `cg start` warns when git tracks it or
 doesn't ignore it.
 
 ```jsonc

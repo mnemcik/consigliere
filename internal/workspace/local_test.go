@@ -71,6 +71,10 @@ func TestLoadLocalErrorsNameTheFile(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"unknown top-level key", `{"worktree": {}}`, "only key allowed"},
 		{"unknown session key", `{"session": {"agent": ["x"]}}`, "only key allowed"},
+		{"key in another case", `{"SESSION": {"claudeConfigDir": "/x"}}`, "only key allowed"},
+		{"session key in another case", `{"session": {"ClaudeConfigDir": "/x"}}`, "only key allowed"},
+		{"session not an object", `{"session": "x"}`, "must be a JSON object"},
+		{"not an object", `["x"]`, "must be a JSON object"},
 		{"invalid JSON", `{"session": `, "invalid JSON"},
 		{"empty file", ``, "invalid JSON"},
 		{"two values", `{} {}`, "more than one value"},

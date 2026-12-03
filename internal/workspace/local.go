@@ -52,10 +52,17 @@ func (c *LocalConfig) ClaudeConfigDir() string {
 // claudeConfigDir is expanded ("~" replaced by the home folder) and cleaned.
 func LoadLocal(dir string) (*LocalConfig, error) {
 	path := filepath.Join(dir, LocalConfigFile)
-	info, err := os.Stat(path)
+	// Open, then check and read the opened file, so the entry checked is the
+	// one read. The open doesn't block on a FIFO (see openNoBlock).
+	f, err := openNoBlock(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -63,12 +70,7 @@ func LoadLocal(dir string) (*LocalConfig, error) {
 		// A FIFO or device would block or never end; a folder isn't a file.
 		return nil, fmt.Errorf("%s: not a regular file", path)
 	}
-	f, err := os.Open(path) //nolint:gosec // fixed name in the workspace's main checkout
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
 	data, err := io.ReadAll(io.LimitReader(f, maxLocalConfigSize+1))
-	_ = f.Close()
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -84,21 +86,12 @@ func LoadLocal(dir string) (*LocalConfig, error) {
 
 // parseLocal decodes and checks the content of .cg.local.json.
 func parseLocal(data []byte) (*LocalConfig, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	var c LocalConfig
-	if err := dec.Decode(&c); err != nil {
-		var syn *json.SyntaxError
-		switch {
-		case strings.HasPrefix(err.Error(), "json: unknown field "):
-			return nil, fmt.Errorf("%w (the only key allowed is session.claudeConfigDir)", err)
-		case errors.As(err, &syn), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-			return nil, fmt.Errorf("invalid JSON: %w", err)
-		}
+	if err := checkLocalKeys(data); err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("invalid JSON: more than one value")
+	var c LocalConfig
+	if err := json.Unmarshal(data, &c); err != nil {
+		return nil, err
 	}
 	if c.Session == nil || c.Session.ClaudeConfigDir == nil {
 		return &c, nil
@@ -109,6 +102,46 @@ func parseLocal(data []byte) (*LocalConfig, error) {
 	}
 	c.Session.ClaudeConfigDir = &dir
 	return &c, nil
+}
+
+// checkLocalKeys checks that data is one JSON value whose keys are exactly the
+// allowed ones. encoding/json matches field names without regard to case, so
+// DisallowUnknownFields alone would accept "SESSION"; the keys are compared
+// here as written.
+func checkLocalKeys(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var top map[string]json.RawMessage
+	if err := dec.Decode(&top); err != nil {
+		var syn *json.SyntaxError
+		if errors.As(err, &syn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return fmt.Errorf("invalid JSON: %w", err)
+		}
+		return fmt.Errorf("must be a JSON object: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("invalid JSON: more than one value")
+	}
+	unknown := func(key string) error {
+		return fmt.Errorf("unknown key %q (the only key allowed is session.claudeConfigDir)", key)
+	}
+	for k, v := range top {
+		if k != "session" {
+			return unknown(k)
+		}
+		if string(bytes.TrimSpace(v)) == "null" {
+			continue
+		}
+		var session map[string]json.RawMessage
+		if err := json.Unmarshal(v, &session); err != nil {
+			return fmt.Errorf("session: must be a JSON object: %w", err)
+		}
+		for sk := range session {
+			if sk != "claudeConfigDir" {
+				return unknown("session." + sk)
+			}
+		}
+	}
+	return nil
 }
 
 // expandConfigDir turns a configured folder into an absolute, clean path: "~"

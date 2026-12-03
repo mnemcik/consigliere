@@ -7,11 +7,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
+
+// localGitTimeout bounds the git calls that find and check .cg.local.json, so
+// a hung git can't hold up the session's start.
+const localGitTimeout = 10 * time.Second
 
 // envClaudeConfigDir is the variable that chooses Claude Code's config folder,
 // and with it the account a session runs on.
@@ -26,15 +31,19 @@ func localConfigRoot(ctx context.Context, root string) string {
 	if !gitx.Available() {
 		return root
 	}
-	out, err := gitx.RunClean(ctx, root, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	// Raw output: a path can begin or end with a space, so only the line
+	// endings are cut.
+	out, err := gitx.RunCleanRaw(ctx, root, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
 	if err != nil {
 		return root
 	}
-	lines := strings.Split(out, "\n")
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
 	if len(lines) != 2 {
+		// git older than 2.31 doesn't know --path-format: the workspace's own
+		// folder is the best answer left.
 		return root
 	}
-	top, common := gitx.OSPath(strings.TrimSpace(lines[0])), gitx.OSPath(strings.TrimSpace(lines[1]))
+	top, common := gitx.OSPath(lines[0]), gitx.OSPath(lines[1])
 	if filepath.Base(common) != ".git" {
 		// A submodule's common dir is .git/modules/<name> of its parent: its
 		// parent folder is no checkout.
@@ -63,6 +72,8 @@ func evalOr(p string) string {
 // and a file git tracks or doesn't ignore. A file that can't be read or isn't
 // valid is an error naming it.
 func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, localGitTimeout)
+	defer cancel()
 	dir := localConfigRoot(ctx, root)
 	cfg, err := workspace.LoadLocal(dir)
 	if err != nil {
