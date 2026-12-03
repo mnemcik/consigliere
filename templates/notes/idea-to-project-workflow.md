@@ -12,7 +12,7 @@ Ideas move through a lightweight lifecycle from first capture to being acted on 
 
 ## Lifecycle
 
-1. Capture an idea in `ideas/` using `templates/idea.md`. Add it to `ideas/BACKLOG.md` with status `raw`.
+1. Capture an idea in `ideas/` using `templates/idea.md`. Add it to `ideas/BACKLOG.md` with status `raw`; leave any `#` empty, the slug identifies it (see [Index Rows](project-structure.md#index-rows--identity-numbering-conflicts)).
 2. When exploring, update status to `exploring` and flesh out the idea file.
 3. When the idea is mature enough, mark it `ready`, then act on it: create a project folder in `projects/` using `templates/project/` and link the idea file as its origin in README.md, or, for a small change, make the change directly.
 4. Once the idea is acted on, update it: set status `promoted`, set `promoted_to:` in its frontmatter to what it became (the project's README path, such as `projects/<slug>/README.md`, or the PR or commit when the change was made directly), and change the `ideas/BACKLOG.md` row to `promoted`. When it became a project, the project links back with its `origin:` key, so both directions resolve.

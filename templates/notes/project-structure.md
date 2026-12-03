@@ -8,7 +8,7 @@
 
 ## Summary
 
-Each project lives in its own folder under `projects/`, named for the project slug, and contains four standard files. This note holds the full mechanics: the file-purpose tables, the rules for working with project files, projects with no finish line, the new-project workflow, and the per-session update checklist. The one-line overview and the two load-bearing rules (read `README.md` first; keep files current) stay inline in `CLAUDE.md`.
+Each project lives in its own folder under `projects/`, named for the project slug, and contains four standard files. This note holds the full mechanics: the file-purpose tables, the rules for working with project files, projects with no finish line, index rows (identity, numbering, conflicts), the new-project workflow, and the per-session update checklist. The one-line overview and the two load-bearing rules (read `README.md` first; keep files current) stay inline in `CLAUDE.md`.
 
 ## Standard Files
 
@@ -56,12 +56,22 @@ A README with neither heading has not been classified yet. That is a gap to fix,
 
 **The guard.** If you can write a real finish line, it is a normal project. `## Standard to Maintain` is not a way to avoid defining goals, and it is not for long-running work that does eventually end.
 
+## Index Rows — Identity, Numbering, Conflicts
+
+These rules hold for both indexes: the project index and the idea backlog.
+
+1. **An item is identified by its slug**: the project's folder, the idea's file. Refer to it by slug or link, never by a row number. Rank in the project index is row order.
+2. **Leave any `#` column empty in a new row, and never renumber.** An index may have a `#` column. Idea numbers that records cite must keep pointing at their idea, and project numbers are not the rank (row order is) and go stale once rows move. Existing project numbers may be cleared where nothing in the workspace's records cites them: a session clears them when the owner says so, never on its own, and never renumbers. Before clearing, it searches its checkout's tracked files (the index itself excluded) for citations of those numbers; it tells the owner what the search covered, and if it finds any, it shows the owner what it found and clears only if the owner, having seen it, still says so. For branches not yet landed it takes the owner's word.
+3. **An index's own note wins until the owner changes it.** The note is the text above the index's tables. A session about to add or move a row in an index whose note asks for numbering or renumbering follows the note and, unless the index carries the line `<!-- cg: index numbering kept deliberately -->`, tells the owner once in that session that the note conflicts with this rule; once the note is dropped or the marker added, the notice stops. A session never edits an index's note on its own; it proposes the change, and makes it when the owner says so.
+4. **On a conflict, keep both rows.** When a rebase or merge conflicts on an index because both sides added rows, keep both rows (in the project index, in rank order). There is no number to fix up.
+5. **The columns cg reads from the project index** are `Project`, `Status`, `Areas` and `Folder`, by header name, in any order and any case; other columns are ignored. A table whose header doesn't name all four is read by position as `# | Project | Status | Areas | Folder`. Keep the four names in the header. A cg older than the one that brought this note reads every table by position: it reads a table without `#` as no projects and a table with reordered columns into the wrong fields. So don't drop the `#` column or reorder the four columns while any machine that reads the workspace runs an older cg.
+
 ## Creating a New Project
 
 1. Create the folder: `projects/{slug}/`
 2. Copy the 4 standard templates (`README.md`, `decisions.md`, `todo.md`, `log.md`) from `templates/project/` into the folder
 3. Fill in README.md with project details. Keep `## Goals` if the project terminates; replace it with `## Standard to Maintain` if it is a recurring duty with no finish line (see above)
-4. Add the project to `projects/TODO.md`: the `## Active Projects` table, or `## Standing Commitments` for a project whose README carries `## Standard to Maintain`
+4. Add the project to `projects/TODO.md`: the `## Active Projects` table, or `## Standing Commitments` for a project whose README carries `## Standard to Maintain`; leave any `#` empty, the slug identifies it (see [Index Rows](#index-rows--identity-numbering-conflicts))
 5. Create an initial entry in `log.md` recording when and why the project was started
 
 ## Keeping Project Files Up to Date
