@@ -126,7 +126,8 @@ Scenarios R1–R6, V1–V3, C1–C2, U3.
 - `cmd/worktree.go`: after `create` in an external repo, record (R1–R4) and warn (V1, reading the badge root's state
   files with `cg active`'s windows, Q10); `remove` clears records (R5); `list --session` (V3).
 - `cmd/active.go`, `internal/session/active.go`: `repo_worktrees` in `--json` only (V2).
-- `templates/skills/wrap/SKILL.md` Phase 8: C1 and C2 (Q11, Q17, Q18); `docs/cg-subcommands.md`: the state
+- `templates/skills/wrap/SKILL.md` Phase 8: C1 and C2 (Q11, Q17–Q19), and C2's exception in Phase 8's confirmation
+  and `--force` rules; `docs/cg-subcommands.md`: the state
   file section gains the key, `cg active --json` and `list --session`; `go generate ./cmd`.
 - Tests: record from an external repo with `CLAUDE_CODE_SESSION_ID` and `CG_WORKSPACE`; with `--repo` from the
   workspace and no `CG_WORKSPACE`; no session ID / no workspace → note, no record, exit 0 (R3); a record write

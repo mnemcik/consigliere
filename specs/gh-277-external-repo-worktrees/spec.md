@@ -4,7 +4,7 @@ Implements the owner's decisions on the refreshed analysis
 ([issue comment](https://github.com/mnemcik/consigliere/issues/277#issuecomment-7343404944)): decisions 1–12 and 14 of
 [analysis.md](analysis.md#open-decisions) as proposed, 13 settled by #303. Both parts; `deny` the first primary-clone
 write per repo per session; core; released as `feat`. Each scenario below is one behaviour and maps to at least one
-test; [plan.md](plan.md) says how it is delivered (two PRs, Q13). Q1–Q18 at the end are gaps the decisions don't
+test; [plan.md](plan.md) says how it is delivered (two PRs, Q13). Q1–Q19 at the end are gaps the decisions don't
 settle, or places where `main` differs from what the analysis says; each has a proposed answer for the owner's
 agreement. Nothing in the scenarios that depends on a question is decided until the owner answers it.
 
@@ -175,8 +175,8 @@ tables; `if` has no minimum-version note there.
 - **D3** `templates/skills/wrap/SKILL.md`, Phase 8 (end mode): for each external repo this session worked in, list
   its session worktrees (`cg worktree list --repo <repo>`) and offer to remove this session's with an unforced
   `cg worktree remove --repo <repo> <slug>`; a refusal (unlanded commits, an open PR, a dirty tree) is reported and
-  the worktree kept (decision 9; PR 2 adds the removal without asking of C2, Q11, Q18). Phase 7's "fall back to the repo's default:
-  branch-and-PR" points to `cg worktree land`'s `pr` default.
+  the worktree kept (decision 9; PR 2 adds C2's removal without asking, Q11, Q18). Phase 7's "fall back to the
+  repo's default: branch-and-PR" points to `cg worktree land`'s `pr` default.
 - **D4** `docs/workspace-sync.md`, "Hooks need wiring": the repo-gate entry to add (E1's target).
 
 ## Part 2 — record, show, clean up (decisions 7–10)
@@ -210,11 +210,16 @@ tables; `if` has no minimum-version note there.
   D3's listing that aren't recorded, removes without asking those C2 covers, and offers the unforced removal of
   each of the others (decision 9 as amended by Q11). It runs before Phase 9's `cg session release`, which deletes the
   state file and with it the record (Q12).
-- **C2** WHEN `/wrap` Phase 8 (end mode) comes to an external worktree of this session AND its tree is clean
-  (`git status --porcelain` in it prints nothing, untracked files included) AND its PR is verified `MERGED` (Q17)
-  THEN `/wrap` removes it without asking: `cg worktree remove --repo <repo> <slug>`, and only when that refuses for
-  unlanded commits (the squash-merge case), the same command with `--force`. Any other refusal is reported and the
-  worktree kept. In every other case `/wrap` asks the user, as C1 says (Q11).
+- **C2** WHEN `/wrap` Phase 8 (end mode) comes to an external worktree recorded for this session (V3; Q19) AND its
+  tree is clean (`git status --porcelain --untracked-files=all` in it prints nothing, as cg's own dirty check runs
+  it) AND its PR is verified `MERGED` (Q17) THEN `/wrap` removes it without asking: `cg worktree remove --repo
+  <repo> <slug>`, and only when that refuses for unlanded commits (exit 2, the message names "unlanded commits"; the
+  squash-merge case, and a rebase merge alike), the same command with `--force`, after checking the tree is still
+  clean the same way. The unforced command checks unlanded commits before the tree, so in that case it is no
+  dirty-tree guard and the `/wrap` check is the only one. Any other refusal is reported and the worktree kept. In
+  every other case `/wrap` asks the user, as C1 says: it offers the unforced removal only, never `--force` (Q11).
+  Phase 8's rules that every destructive action is confirmed and that `--force` is never used without asking are
+  rescoped to say "except C2's case".
 
 ## Unchanged
 
@@ -319,13 +324,18 @@ sections), and the `internal/workspace` package (this spec only reads it, Q1). W
 
 - **Q17 — what "verified `MERGED`" checks** (forced by Q11: removing without asking, with `--force`, discards any
   commit the check misses). **Proposed:** in the worktree, `gh pr view <branch> --json state,headRefOid` reports
-  `state` `MERGED` and a `headRefOid` equal to the local branch tip (`git rev-parse HEAD` there), so no commit made
-  after the merge is lost. Anything else counts as not verified and `/wrap` asks: `gh` missing or not
+  `state` `MERGED` and a `headRefOid` equal to the tip of the branch `cg worktree remove` deletes
+  (`git rev-parse refs/heads/<branch>`), and the worktree has that branch checked out (`git symbolic-ref HEAD`), so
+  no commit made after the merge is lost. Anything else counts as not verified and `/wrap` asks: `gh` missing or not
   authenticated, no PR for the branch, `OPEN` or `CLOSED`, a different head, or any error. *Alternative:* the state
   alone, as the earlier Q11 text had it.
 - **Q18 — which PR carries Q11** (forced by Q11: the removal without asking is new behaviour of `/wrap`).
   **Proposed:** PR 2, in C1 and C2, where the plan already put Q11's offer; until PR 2 merges, D3 offers every
   removal and asks. *Alternative:* PR 1, in D3, for the worktrees D3's listing finds.
+- **Q19 — which worktrees C2 covers** (forced by Q11: C1 also takes worktrees from D3's listing that no session
+  recorded, and such a worktree may be another live session's, which `cg worktree remove` doesn't detect).
+  **Proposed:** C2 covers only the worktrees recorded for this session (`cg worktree list --session`); for one found
+  only by D3's listing, `/wrap` asks, as C1 says. *Alternative:* every worktree C1 takes, recorded or not.
 
 ## Size
 
