@@ -82,6 +82,8 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   removed from its environment, so cg reads that workspace's badges whatever the caller's `CG_WORKSPACE` says
   (A7), lists the workspace checkouts with `git -C <workspace> worktree list --porcelain`, and runs
   `claude agents --json --all` with the caller's environment. Both run once per draw.
+  The script's own git calls (the work-tree top in Terms, the worktree list) run with `GIT_DIR`, `GIT_WORK_TREE`
+  and `GIT_COMMON_DIR` unset, as cg clears them for itself.
 - **B4** Agent sessions join badges on `sessionId` = `session_id`. An agent session without `sessionId` joins no
   badge; it is kept only by its `cwd` (B5).
 - **B5** **Which sessions** (decision 2): an agent session is kept when it joins a badge, or when its `cwd` is at
@@ -204,7 +206,8 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
 15. The caller's session row is marked `this session` (B10); unknown arguments exit 2 (B2). Run with no
     `CG_EXTENSION_WORKSPACE`, from inside workspace X while `CG_WORKSPACE` names workspace W, the fake cg is called
     from X without `CG_WORKSPACE` and `git worktree list` runs in X; from a directory in no workspace with no
-    usable `CG_WORKSPACE`, exit 1 with the Terms message (Terms, B3).
+    usable `CG_WORKSPACE`, exit 1 with the Terms message; from a directory in no workspace with `CG_WORKSPACE`
+    naming W, both run in W (Terms, B3).
 16. The manifest validates against the registry schema in cg-extensions CI, declares exactly one command
     `overview` and `requires.cg` (B1).
 
@@ -299,3 +302,13 @@ PR): a scratch session with an open permission dialog appears in **Waiting on yo
   cg run there without `CG_WORKSPACE`, criterion 15); nit: the criterion-13 fake prints usage lines after the error.
   Owner's: none. Rejected: none. Dropped: none
 - Regression check: round-2 B13 text and Q10 resolved
+
+**Review 4** — `spec.md` @ 7df6c45, `plan.md` @ 3b05667 (commit c354d79), delta from round 3 · 2026-12-03 — **clean**
+- Reviewers: doc-reviewer (delta scope, regression check of round 3)
+- Findings: 0 blocker, 0 should-fix, 2 nit → fixed after the round (text only, no re-review): the script's git
+  calls unset `GIT_DIR` / `GIT_WORK_TREE` / `GIT_COMMON_DIR` (B3); criterion 15 covers `CG_WORKSPACE` used from
+  outside any workspace
+- Regression check: round-3 findings resolved
+- Verified true: cg run from the settled root without `CG_WORKSPACE` reads that workspace's badges, also from a
+  linked worktree (`sessionCommandsRoot`, `rootsOf`); a `$PATH` fallback program gets no `CG_EXTENSION_WORKSPACE`
+- Not verified: `gitx.CommonRootClean` itself; a `.cg.json` of another tool (the script checks presence only)
