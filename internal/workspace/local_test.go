@@ -78,6 +78,8 @@ func TestLoadLocalErrorsNameTheFile(t *testing.T) {
 		{"invalid JSON", `{"session": `, "invalid JSON"},
 		{"empty file", ``, "invalid JSON"},
 		{"two values", `{} {}`, "more than one value"},
+		{"session twice", `{"session": {"agent": ["x"]}, "session": {}}`, "more than once"},
+		{"key twice in session", `{"session": {"claudeConfigDir": "/x", "claudeConfigDir": "/y"}}`, "more than once"},
 		{"wrong type", `{"session": {"claudeConfigDir": 5}}`, "claudeConfigDir"},
 		{"empty value", `{"session": {"claudeConfigDir": ""}}`, "empty"},
 		{"relative path", `{"session": {"claudeConfigDir": "seat"}}`, "absolute"},

@@ -417,3 +417,33 @@ func TestTrackedCaseVariantIsSetAside(t *testing.T) {
 		t.Errorf("want the tracked warning, got %q", warn.String())
 	}
 }
+
+// A tracked entry that is the same file under another name (as on a file
+// system that maps more spellings to one file than git folds; here, a hard
+// link) counts as tracked.
+func TestTrackedSameFileIsSetAside(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := seatWorkspace(t)
+	other := filepath.Join(repo, "seat.json")
+	writeFile(t, repo, "seat.json", seatJSON(t.TempDir()))
+	mustGit(t, ctx, repo, "add", "seat.json")
+	if err := os.Link(other, filepath.Join(repo, workspace.LocalConfigFile)); err != nil {
+		t.Skipf("hard link: %v", err)
+	}
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(ctx, repo, &warn)
+	if err != nil || got != "" {
+		t.Fatalf("= (%q, %v), want no folder and no error", got, err)
+	}
+	if !strings.Contains(warn.String(), "tracked") {
+		t.Errorf("want the tracked warning, got %q", warn.String())
+	}
+}
+
+// GIT_LITERAL_PATHSPECS in the environment doesn't hide a tracked file.
+func TestTrackedFileWithLiteralPathspecsEnv(t *testing.T) {
+	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+	TestTrackedInvalidLocalFileIsSetAside(t)
+	TestTrackedSameFileIsSetAside(t)
+}

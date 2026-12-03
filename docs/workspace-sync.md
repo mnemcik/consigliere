@@ -190,8 +190,8 @@ Git for Windows checks text files out with CRLF line endings by default
 there names it already (`.cg.local.json` or `/.cg.local.json`): the file holds
 one person's settings on one machine and is never committed. `cg init` adds the
 line to new workspaces; the dry run lists it for older ones and `--apply` adds
-it. A `.gitignore` that is a symbolic link, or that cg may not write, is left
-alone, with a warning to add the line by hand. See [Machine-local settings](cg-subcommands.md#machine-local-settings-cglocaljson).
+it. A `.gitignore` that is a symbolic link, isn't a regular file, or that cg may
+not write, is left alone, with a warning to add the line by hand. See [Machine-local settings](cg-subcommands.md#machine-local-settings-cglocaljson).
 
 The optional `/cg-sync` Claude skill reads the report plus the user's
 `user:section` rules to flag *semantic* contradictions (a new framework rule

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,13 +145,24 @@ func localConfigGitState(ctx context.Context, dir string) (state localConfigStat
 			// this file: match the name as git finds it.
 			fold, _ := gitx.RunClean(ctx, dir, "config", "--bool", "core.ignorecase")
 			spec := gitx.LiteralPathspec(workspace.LocalConfigFile, fold == "true")
-			_, err := gitx.RunClean(ctx, dir, "ls-files", "--error-unmatch", "--", spec)
+			// --no-literal-pathspecs: GIT_LITERAL_PATHSPECS in the environment
+			// would read the pathspec magic as part of the name.
+			_, err := gitx.RunClean(ctx, dir, "--no-literal-pathspecs", "ls-files", "--error-unmatch", "--", spec)
 			if err == nil {
 				return gitTracked, ""
 			}
 			var ee *exec.ExitError
 			if !errors.As(err, &ee) || ee.ExitCode() != 1 || ctx.Err() != nil {
 				return gitUnknown, ""
+			}
+			// A file system can map more spellings to one file than git's
+			// case folding does (Unicode case, ignored code points): a tracked
+			// entry that is the same file counts too.
+			switch tracked, ok := tracksSameFile(ctx, dir); {
+			case !ok:
+				return gitUnknown, ""
+			case tracked:
+				return gitTracked, ""
 			}
 			if _, err := gitx.RunClean(ctx, dir, "check-ignore", "-q", "--", workspace.LocalConfigFile); err != nil {
 				return gitUnignored, ""
@@ -162,6 +174,31 @@ func localConfigGitState(ctx context.Context, dir string) (state localConfigStat
 		return gitUnknown, marker
 	}
 	return gitIgnored, "" // nothing to commit it to
+}
+
+// tracksSameFile reports whether a file git tracks directly in dir is, on
+// this file system, the same file as dir's .cg.local.json; ok is false when
+// git or the file system couldn't answer.
+func tracksSameFile(ctx context.Context, dir string) (tracked, ok bool) {
+	local, err := os.Stat(filepath.Join(dir, workspace.LocalConfigFile))
+	if err != nil {
+		return false, false
+	}
+	// ":(glob)*" matches no "/": only the entries directly in dir.
+	out, err := gitx.RunCleanRaw(ctx, dir, "--no-literal-pathspecs", "ls-files", "-z", "--", ":(glob)*")
+	if err != nil {
+		return false, false
+	}
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name == "" {
+			continue
+		}
+		// Lstat: a tracked link to the file is not the file.
+		if info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name))); err == nil && os.SameFile(info, local) {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // findRepoMarker looks for a repository git would find from dir without
@@ -201,15 +238,17 @@ func findRepoMarker(dir string) string {
 }
 
 // looksLikeRepo reports whether the .git entry at path is a repository's: a
-// folder with a HEAD file, or a regular file that starts with "gitdir:".
+// folder with a HEAD file, or a regular file that starts with "gitdir:". Only
+// an entry that isn't there says no: one cg can't read (no permission) may be
+// a repository, so it counts as one.
 func looksLikeRepo(path string) bool {
 	info, err := os.Stat(path) //nolint:gosec // only stats a .git entry in or above the workspace
 	if err != nil {
-		return false
+		return !errors.Is(err, fs.ErrNotExist)
 	}
 	if info.IsDir() {
 		_, err := os.Stat(filepath.Join(path, "HEAD")) //nolint:gosec // as above, read only
-		return err == nil
+		return err == nil || !errors.Is(err, fs.ErrNotExist)
 	}
 	if !info.Mode().IsRegular() {
 		// Git skips anything else too; opening a FIFO would block.
@@ -217,7 +256,7 @@ func looksLikeRepo(path string) bool {
 	}
 	f, err := os.Open(path) //nolint:gosec // a .git file in or above the workspace, read only
 	if err != nil {
-		return false
+		return !errors.Is(err, fs.ErrNotExist)
 	}
 	defer func() { _ = f.Close() }()
 	head := make([]byte, len("gitdir:"))

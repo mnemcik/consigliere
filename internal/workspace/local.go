@@ -115,18 +115,15 @@ func parseLocal(data []byte) (*LocalConfig, error) {
 }
 
 // checkLocalKeys checks that data is one JSON value whose keys are exactly the
-// allowed ones. encoding/json matches field names without regard to case, so
-// DisallowUnknownFields alone would accept "SESSION"; the keys are compared
-// here as written.
+// allowed ones, each at most once. encoding/json matches field names without
+// regard to case, so DisallowUnknownFields alone would accept "SESSION", and a
+// repeated key would replace the value checked before it; the keys are read
+// here as written, every occurrence.
 func checkLocalKeys(data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	var top map[string]json.RawMessage
+	var top json.RawMessage
 	if err := dec.Decode(&top); err != nil {
-		var syn *json.SyntaxError
-		if errors.As(err, &syn) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return fmt.Errorf("invalid JSON: %w", err)
-		}
-		return fmt.Errorf("must be a JSON object: %w", err)
+		return fmt.Errorf("invalid JSON: %w", err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errors.New("invalid JSON: more than one value")
@@ -134,24 +131,71 @@ func checkLocalKeys(data []byte) error {
 	unknown := func(key string) error {
 		return fmt.Errorf("unknown key %q (the only key allowed is session.claudeConfigDir)", key)
 	}
-	for k, v := range top {
-		if k != "session" {
-			return unknown(k)
+	members, err := objectMembers(top)
+	if errors.Is(err, errRepeatedKey) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("must be a JSON object: %w", err)
+	}
+	for _, m := range members {
+		if m.key != "session" {
+			return unknown(m.key)
 		}
-		if string(bytes.TrimSpace(v)) == "null" {
+		if string(bytes.TrimSpace(m.value)) == "null" {
 			continue
 		}
-		var session map[string]json.RawMessage
-		if err := json.Unmarshal(v, &session); err != nil {
+		session, err := objectMembers(m.value)
+		if errors.Is(err, errRepeatedKey) {
+			return fmt.Errorf("session: %w", err)
+		}
+		if err != nil {
 			return fmt.Errorf("session: must be a JSON object: %w", err)
 		}
-		for sk := range session {
-			if sk != "claudeConfigDir" {
-				return unknown("session." + sk)
+		for _, sm := range session {
+			if sm.key != "claudeConfigDir" {
+				return unknown("session." + sm.key)
 			}
 		}
 	}
 	return nil
+}
+
+// member is one key of a JSON object, as written, and its raw value.
+type member struct {
+	key   string
+	value json.RawMessage
+}
+
+// errRepeatedKey is a key written twice in one object.
+var errRepeatedKey = errors.New("a key appears more than once")
+
+// objectMembers returns the members of the JSON object raw, in order. A key
+// that appears twice is an error: decoding would keep only its last value.
+func objectMembers(raw json.RawMessage) ([]member, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errors.New("not an object")
+	}
+	var out []member
+	seen := map[string]bool{}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := tok.(string) // an object key is always a string
+		if seen[key] {
+			return nil, fmt.Errorf("%w: %q", errRepeatedKey, key)
+		}
+		seen[key] = true
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, member{key, v})
+	}
+	return out, nil
 }
 
 // expandConfigDir turns a configured folder into an absolute, clean path: "~"

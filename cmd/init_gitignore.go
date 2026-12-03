@@ -24,11 +24,18 @@ const localConfigIgnoreComment = "# cg machine-local settings (one person, one m
 //
 // A .gitignore that is a link is left alone (errGitignoreLink): a cloned
 // workspace could point it at any file, its own .git/config included, and git
-// doesn't read a .gitignore that is a link in the working tree either.
+// doesn't read a .gitignore that is a link in the working tree either. So is
+// one that isn't a regular file (errGitignoreNotFile).
 func ensureGitignoreEntry(dir, pattern, comment string, apply bool) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return false, errGitignoreLink
+	if info, err := os.Lstat(path); err == nil {
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			return false, errGitignoreLink
+		case !info.Mode().IsRegular():
+			// A folder, or a FIFO, whose open would block.
+			return false, errGitignoreNotFile
+		}
 	}
 	raw, err := os.ReadFile(path) //nolint:gosec // fixed name under the workspace root
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -66,11 +73,16 @@ func ensureGitignoreEntry(dir, pattern, comment string, apply bool) (bool, error
 // doesn't write through.
 var errGitignoreLink = errors.New(".gitignore is a link; not changed")
 
+// errGitignoreNotFile means the workspace's .gitignore is something other than
+// a regular file (a folder, a FIFO), which cg doesn't read or write.
+var errGitignoreNotFile = errors.New(".gitignore is not a regular file; not changed")
+
 // gitignoreLeftAlone reports whether err from ensureGitignoreEntry means the
 // .gitignore was left as it is for a reason the user settles by hand (a link,
-// or a file or folder cg may not write), so the caller warns and carries on.
+// not a regular file, or a file or folder cg may not write), so the caller
+// warns and carries on.
 func gitignoreLeftAlone(err error) bool {
-	return errors.Is(err, errGitignoreLink) || errors.Is(err, fs.ErrPermission)
+	return errors.Is(err, errGitignoreLink) || errors.Is(err, errGitignoreNotFile) || errors.Is(err, fs.ErrPermission)
 }
 
 // syncLocalConfigIgnore is `cg sync`'s part of keeping .cg.local.json out of
