@@ -444,6 +444,7 @@ func TestTrackedSameFileIsSetAside(t *testing.T) {
 // GIT_LITERAL_PATHSPECS in the environment doesn't hide a tracked file.
 func TestTrackedFileWithLiteralPathspecsEnv(t *testing.T) {
 	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+	TestLocalClaudeConfigDirFromWorktree(t) // an ignored file: no warning
 	TestTrackedInvalidLocalFileIsSetAside(t)
 	TestTrackedSameFileIsSetAside(t)
 }
