@@ -55,16 +55,18 @@ summary() {
       printf "summary\t%s\tn=%d\tp50=%s\tp90=%s\n", name, NR, p50, p90 }'
 }
 
+# report [all]: times count successful attempts only (M1, M2, M3). The queue counts
+# successful attempts too, or every attempt with "all" (queue mode, M4).
 report() {
-  local tmp
+  local tmp queue_rows=success
+  [ "${1:-}" = all ] && queue_rows=all
   tmp=$(mktemp)
   header
   while read -r id n; do attempt_line "$id" "$n"; done | tee "$tmp"
-  # Times count successful attempts only (M1, M2, M3); the queue counts every attempt (M4).
   summary 5 wall_s success <"$tmp"
   summary 9 windows_s success <"$tmp"
   summary 10 slowest_shard_s success <"$tmp"
-  summary 11 shard_queue_max_s <"$tmp"
+  summary 11 shard_queue_max_s "$queue_rows" <"$tmp"
   rm -f "$tmp"
 }
 
@@ -85,7 +87,7 @@ case ${1:-} in
     since=$2 until=$3 exclude=${4:-}
     gh api --paginate "repos/$repo/actions/workflows/ci.yml/runs?per_page=100&created=$since..$until" \
       --jq ".workflow_runs[] | select(.head_branch != \"$exclude\") | \"\(.id) \(.run_attempt)\"" |
-      while read -r id last; do for n in $(seq 1 "$last"); do echo "$id $n"; done; done | report
+      while read -r id last; do for n in $(seq 1 "$last"); do echo "$id $n"; done; done | report all
     ;;
   *)
     sed -n '2,12p' "$0" >&2

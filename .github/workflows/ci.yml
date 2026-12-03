@@ -206,13 +206,13 @@ jobs:
           done <"$rest/plan.txt"
           sort -o "$t/expected" "$t/expected"
           ls shards | sort >"$t/actual"
-          same "$t/expected" "$t/actual" || { comm -3 "$t/expected" "$t/actual"; fail "shard artifacts don't match the plan"; }
+          same "$t/expected" "$t/actual" || { comm -3 "$t/expected" "$t/actual" || true; fail "shard artifacts don't match the plan"; }
 
           # The split packages and the rest partition go list ./...
           sort -o "$t/split" "$t/split"
           [ -z "$(comm -12 "$t/split" "$rest/rest.txt")" ] || fail "a package is both split and in the rest shard"
           sort -m "$t/split" "$rest/rest.txt" >"$t/union"
-          same "$t/union" "$rest/all.txt" || { comm -3 "$t/union" "$rest/all.txt"; fail "packages don't match go list ./..."; }
+          same "$t/union" "$rest/all.txt" || { comm -3 "$t/union" "$rest/all.txt" || true; fail "packages don't match go list ./..."; }
           [ "$(wc -l <"$t/union")" -eq "$(wc -l <"$rest/all.txt")" ] || fail "a package is listed twice"
 
           # Per split package: one full list, disjoint slices, and what ran covers it.
@@ -228,7 +228,7 @@ jobs:
             done
             [ -z "$(sort "$t/slices" | uniq -d)" ] || fail "$dir: a test is in two slices"
             sort -u -o "$t/ran" "$t/ran"
-            same "$t/ran" "$first/full.txt" || { comm -3 "$t/ran" "$first/full.txt"; fail "$dir: the tests that ran don't match its test list"; }
+            same "$t/ran" "$first/full.txt" || { comm -3 "$t/ran" "$first/full.txt" || true; fail "$dir: the tests that ran don't match its test list"; }
             echo "$dir: $(wc -l <"$first/full.txt") tests over $count shard(s), all ran"
           done <"$rest/plan.txt"
           echo "rest: $(wc -l <"$rest/rest.txt") packages"

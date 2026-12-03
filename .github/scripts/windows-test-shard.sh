@@ -68,8 +68,8 @@ split() {
   # What ran: top-level results only (subtests have a / in their name and are indented).
   tr -d '\r' <"$tmp/test.log" | sed -nE 's/^--- (PASS|SKIP): ([^ /]+) .*/\2/p' | sort -u >"$out/ran.txt"
   if ! same "$out/slice.txt" "$out/ran.txt"; then
-    echo "Planned but not run:"; comm -23 "$out/slice.txt" "$out/ran.txt"
-    echo "Run but not planned:"; comm -13 "$out/slice.txt" "$out/ran.txt"
+    echo "Planned but not run:"; comm -23 "$out/slice.txt" "$out/ran.txt" || true
+    echo "Run but not planned:"; comm -13 "$out/slice.txt" "$out/ran.txt" || true
     die "shard $index/$count of $dir didn't run exactly its slice"
   fi
   rm -rf "$tmp"
