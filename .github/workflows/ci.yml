@@ -24,8 +24,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: docs-only.sh self-test
+        shell: bash
+        run: .github/scripts/docs-only.sh --self-test
+
+      # On a pull_request run that changes only documentation, every step below that lints, tests
+      # or builds is skipped and the job passes (#284). This is safe only while main requires
+      # branches to be up to date before merging: the merge commit checked here is then what
+      # lands. push and workflow_dispatch runs always run everything; the push run on main is the
+      # backstop. The head SHA is the only event field read, and it goes through env.
+      - name: Docs-only?
+        id: docs
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          d=$(.github/scripts/docs-only.sh decide "$HEAD_SHA" "$RUNNER_TEMP/docs-diff.txt") || d=code
+          [ "$d" = docs-only ] || d=code
+          echo "Decision: $d"
+          echo "decision=$d" >>"$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v7
+        if: steps.docs.outputs.decision != 'docs-only'
         with:
           go-version-file: go.mod
 
@@ -42,12 +66,14 @@ jobs:
       # written only here: CONTRIBUTING.md reads the first unquoted
       # `version: v...` line of this file, so keep these two steps first.
       - name: golangci-lint
+        if: steps.docs.outputs.decision != 'docs-only'
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
 
       # The _windows.go files only compile for Windows, so lint them there too.
       - name: golangci-lint (Windows build)
+        if: steps.docs.outputs.decision != 'docs-only'
         uses: golangci/golangci-lint-action@v9
         env:
           GOOS: windows
@@ -66,17 +92,39 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # HEAD, the merge commit of a pull_request run, and both its parents
+
+      # On a pull_request run that changes only documentation, every step below that lints, tests
+      # or builds is skipped and the job passes (#284). This is safe only while main requires
+      # branches to be up to date before merging: the merge commit checked here is then what
+      # lands. push and workflow_dispatch runs always run everything; the push run on main is the
+      # backstop. The head SHA is the only event field read, and it goes through env.
+      - name: Docs-only?
+        id: docs
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          d=$(.github/scripts/docs-only.sh decide "$HEAD_SHA" "$RUNNER_TEMP/docs-diff.txt") || d=code
+          [ "$d" = docs-only ] || d=code
+          echo "Decision: $d"
+          echo "decision=$d" >>"$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v7
+        if: steps.docs.outputs.decision != 'docs-only'
         with:
           go-version-file: go.mod
 
       - name: Run tests
+        if: steps.docs.outputs.decision != 'docs-only'
         # bash on every OS: PowerShell splits -coverprofile=coverage.out at the dot.
         shell: bash
         run: go test -v -race -coverprofile=coverage.out ./...
 
       - name: Upload coverage
+        if: steps.docs.outputs.decision != 'docs-only'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.os }}
@@ -113,8 +161,28 @@ jobs:
       COVER: "true"
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # HEAD, the merge commit of a pull_request run, and both its parents
+
+      # On a pull_request run that changes only documentation, every step below that lints, tests
+      # or builds is skipped and the job passes (#284). This is safe only while main requires
+      # branches to be up to date before merging: the merge commit checked here is then what
+      # lands. push and workflow_dispatch runs always run everything; the push run on main is the
+      # backstop. The head SHA is the only event field read, and it goes through env.
+      - name: Docs-only?
+        id: docs
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          d=$(.github/scripts/docs-only.sh decide "$HEAD_SHA" "$RUNNER_TEMP/docs-diff.txt") || d=code
+          [ "$d" = docs-only ] || d=code
+          echo "Decision: $d"
+          echo "decision=$d" >>"$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v7
+        if: steps.docs.outputs.decision != 'docs-only'
         with:
           go-version-file: go.mod
 
@@ -129,6 +197,7 @@ jobs:
           echo "key=$key" >>"$GITHUB_OUTPUT"
 
       - name: Run tests
+        if: steps.docs.outputs.decision != 'docs-only'
         # bash on every OS: PowerShell splits -coverprofile=coverage.out at the dot.
         shell: bash
         env:
@@ -144,7 +213,24 @@ jobs:
             .github/scripts/windows-test-shard.sh split "$DIR" "$INDEX" "$COUNT" "$OUT"
           fi
 
-      # Uploaded only after the tests passed; the aggregate job checks them.
+      # Docs-only: the shard's artifact holds a marker with the diff it read instead of lists, and
+      # the rest shard's also the plan, so the aggregate can check that every shard decided alike.
+      - name: Write the docs-only marker
+        if: steps.docs.outputs.decision == 'docs-only'
+        shell: bash
+        env:
+          DIR: ${{ matrix.dir }}
+          OUT: ${{ runner.temp }}/shard
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          cp "$RUNNER_TEMP/docs-diff.txt" "$OUT/docs-only.txt"
+          if [ "$DIR" = rest ]; then
+            : >"$OUT/plan.txt"
+            for entry in $SPLIT_PLAN; do echo "${entry%%:*} ${entry#*:}" >>"$OUT/plan.txt"; done
+          fi
+
+      # Uploaded only after the tests passed (or the marker was written); the aggregate job checks them.
       - name: Upload shard lists
         uses: actions/upload-artifact@v7
         with:
@@ -154,7 +240,7 @@ jobs:
           retention-days: 7
 
       - name: Upload coverage
-        if: env.COVER == 'true'
+        if: env.COVER == 'true' && steps.docs.outputs.decision != 'docs-only'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-windows-${{ steps.shard.outputs.key }}
@@ -193,23 +279,38 @@ jobs:
           [ "$SHARDS_RESULT" = success ] || fail "Windows shards: $SHARDS_RESULT"
           rest=shards/windows-shard-rest
           [ -f "$rest/plan.txt" ] || fail "no rest shard artifact"
-          module=$(cat "$rest/module.txt")
           t=$(mktemp -d)
 
           # Exactly the artifacts the plan names.
           echo windows-shard-rest >"$t/expected"
-          : >"$t/split"
           while read -r dir count; do
             [[ $count =~ ^[1-9][0-9]*$ ]] || fail "bad plan entry: $dir $count"
-            echo "$module/$dir" >>"$t/split"
             for i in $(seq 1 "$count"); do echo "windows-shard-${dir//\//_}-$i" >>"$t/expected"; done
           done <"$rest/plan.txt"
           sort -o "$t/expected" "$t/expected"
           ls shards | sort >"$t/actual"
           same "$t/expected" "$t/actual" || { comm -3 "$t/expected" "$t/actual" || true; fail "shard artifacts don't match the plan"; }
 
+          # A docs-only pull_request run: every shard skipped its tests and left a marker with the
+          # diff it read. Either every artifact is a marker, all with the same diff, or none is.
+          markers=0 total=0
+          while read -r a; do
+            total=$((total + 1))
+            if [ -f "shards/$a/docs-only.txt" ]; then markers=$((markers + 1)); fi
+          done <"$t/actual"
+          if [ "$markers" -gt 0 ]; then
+            [ "$markers" -eq "$total" ] || fail "only $markers of $total shards decided docs-only"
+            while read -r a; do
+              cmp -s "shards/$a/docs-only.txt" "$rest/docs-only.txt" || fail "$a decided docs-only on a different diff than the rest shard"
+            done <"$t/actual"
+            echo "docs-only: all $markers shards skipped their tests on the same diff:"
+            cat "$rest/docs-only.txt"
+            exit 0
+          fi
+
           # The split packages and the rest partition go list ./...
-          sort -o "$t/split" "$t/split"
+          module=$(cat "$rest/module.txt")
+          while read -r dir _; do echo "$module/$dir"; done <"$rest/plan.txt" | sort >"$t/split"
           [ -z "$(comm -12 "$t/split" "$rest/rest.txt")" ] || fail "a package is both split and in the rest shard"
           sort -m "$t/split" "$rest/rest.txt" >"$t/union"
           same "$t/union" "$rest/all.txt" || { comm -3 "$t/union" "$rest/all.txt" || true; fail "packages don't match go list ./..."; }
@@ -246,12 +347,33 @@ jobs:
             goarch: arm64
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # HEAD, the merge commit of a pull_request run, and both its parents
+
+      # On a pull_request run that changes only documentation, every step below that lints, tests
+      # or builds is skipped and the job passes (#284). This is safe only while main requires
+      # branches to be up to date before merging: the merge commit checked here is then what
+      # lands. push and workflow_dispatch runs always run everything; the push run on main is the
+      # backstop. The head SHA is the only event field read, and it goes through env.
+      - name: Docs-only?
+        id: docs
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          d=$(.github/scripts/docs-only.sh decide "$HEAD_SHA" "$RUNNER_TEMP/docs-diff.txt") || d=code
+          [ "$d" = docs-only ] || d=code
+          echo "Decision: $d"
+          echo "decision=$d" >>"$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v7
+        if: steps.docs.outputs.decision != 'docs-only'
         with:
           go-version-file: go.mod
 
       - name: Build
+        if: steps.docs.outputs.decision != 'docs-only'
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
