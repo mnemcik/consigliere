@@ -224,6 +224,13 @@ func TestParseProjectIndexColumns(t *testing.T) {
 || Alpha | Defining | a | alpha | high |
 | | Beta | Done | b | beta ||
 `, []string{"Alpha|Defining|a|alpha@", "Beta|Done|b|beta@"}},
+		// An empty last cell written as || is dropped, as before: a row
+		// whose Folder is left empty that way is too short and skipped.
+		{"empty folder without space", `| # | Project | Status | Areas | Folder |
+|---|---|---|---|---|
+| 1 | Alpha | Defining | a ||
+|| Beta | Done | b | beta |
+`, []string{"Beta|Done|b|beta@"}},
 		// A table read by position splits as before: the || row loses its
 		// empty first cell and is skipped as short.
 		{"empty first cell by position", `| N | Name | State | Tags | Dir |

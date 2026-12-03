@@ -208,10 +208,9 @@ func parseProjectIndex(path string) ([]project, error) {
 			continue
 		}
 
-		// Under a named header a row keeps its empty edge cells, so a row
-		// written with an empty first cell and no space (|| Alpha | ...)
-		// still has its columns in place. A table read by position splits
-		// as before.
+		// Under a named header a row keeps an empty first cell, so a row
+		// written with an empty # and no space (|| Alpha | ...) still has
+		// its columns in place. A table read by position splits as before.
 		cells := splitTableCells(line)
 
 		// The table's first line decides its mode.
@@ -304,9 +303,10 @@ func newProject(name, status, areas, folder, section string) project {
 }
 
 // splitTableCells splits a table row into its trimmed cells, removing one
-// leading and one trailing pipe, so an empty first or last cell (||) is kept.
+// leading pipe, so an empty first cell written as || is kept, and every
+// trailing pipe, as splitTableRow does.
 func splitTableCells(line string) []string {
-	line = strings.TrimSuffix(strings.TrimPrefix(line, "|"), "|")
+	line = strings.TrimRight(strings.TrimPrefix(line, "|"), "|")
 	parts := strings.Split(line, "|")
 	for i := range parts {
 		parts[i] = strings.TrimSpace(parts[i])
