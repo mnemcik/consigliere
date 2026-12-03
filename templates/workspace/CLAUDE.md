@@ -310,6 +310,7 @@ For the full preference order, the gap-handling rule, and the reasoning, load [`
 - Project statuses: `defining` → `in-progress` → `done` | `on-hold`
 - Project priorities: `high` | `medium` | `low` — stored in each project's README.md frontmatter (`priority:`) and in `projects/TODO.md` (sorted by priority)
 - **Rank within a priority bucket** in `projects/TODO.md` is the row order and is **user-owned** — suggest re-ranking, but never silently reorder rows.
+- **Index rows are identified by slug** (the project folder, the idea file), never by a row number: refer to items by slug or link; in the project index and the idea backlog, leave any `#` column empty in a new row and never renumber. If an index's own note asks for numbering or renumbering, follow it, and unless that index carries `<!-- cg: index numbering kept deliberately -->`, load [`notes/project-structure.md`](notes/project-structure.md) first: it says to tell the owner.
 - Area tags: free-form, multi-valued. The current tag vocabulary is listed in the **Area Tags** section above. **Reuse an existing tag before inventing a near-duplicate.**
 - Tags on ideas are free-form. Use them to group and filter; reuse existing values where they fit.
 - Areas on all items are mandatory. Use area slugs from `areas/INDEX.md`.

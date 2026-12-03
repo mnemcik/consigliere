@@ -181,25 +181,66 @@ func parseProjectIndex(path string) ([]project, error) {
 	var projects []project
 	scanner := bufio.NewScanner(f)
 
-	// Table row pattern: | # | Name | Status | Areas | Folder |
-	// We look for rows with at least 5 pipe-separated fields after the header.
-	// A markdown table cannot contain a non-table line, so any other line
-	// ends the current table and the next one starts with its own header.
+	// A table is read in one of two modes, chosen from its first line. A
+	// named header (one that names Project, Status, Areas and Folder) is read
+	// by those names, in any order, ignoring other columns; the template's
+	// | # | Project | Status | Areas | Folder | is such a header. Any other
+	// table is read by position, as if it had the template's columns: rows
+	// with fewer than 5 cells are skipped, the first remaining row is the
+	// header and cells 1-4 are read. A markdown table cannot
+	// contain a non-table line, so any other line ends the current table and
+	// the next one starts with its own header.
+	inTable := false
 	headerFound := false
 	separatorFound := false
+	named := false
+	var cols [4]int
+	minCells := 0
 	section := ""
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "|") {
-			headerFound, separatorFound = false, false
+			inTable, headerFound, separatorFound, named = false, false, false, false
 			if strings.HasPrefix(line, "## ") {
 				section = strings.TrimSpace(strings.TrimPrefix(line, "## "))
 			}
 			continue
 		}
 
-		cells := splitTableRow(line)
+		// Under a named header a row keeps an empty first cell written with
+		// no space, such as an empty # (|| Alpha | ...), so its columns stay
+		// in place. A table read by position splits as before.
+		cells := splitTableCells(line)
+
+		// The table's first line decides its mode.
+		if !inTable {
+			inTable = true
+			if idx, ok := projectColumns(cells); ok {
+				named, cols, headerFound = true, idx, true
+				minCells = 1 + max(idx[0], idx[1], idx[2], idx[3])
+				continue
+			}
+		}
+
+		if named {
+			// Separator row (|---|---|...), whatever its cell count; rows
+			// between the header and it are skipped.
+			if !separatorFound {
+				if strings.Contains(cells[0], "---") {
+					separatorFound = true
+				}
+				continue
+			}
+			if len(cells) < minCells {
+				continue
+			}
+			projects = append(projects, newProject(cells[cols[0]], cells[cols[1]], cells[cols[2]], cells[cols[3]], section))
+			continue
+		}
+
+		// By position.
+		cells = splitTableRow(line)
 		if len(cells) < 5 {
 			continue
 		}
@@ -218,30 +259,65 @@ func parseProjectIndex(path string) ([]project, error) {
 			continue
 		}
 
-		// Parse data row
-		// Expected: | # | Project | Status | Areas | Folder |
-		name := strings.TrimSpace(cells[1])
-		status := strings.TrimSpace(cells[2])
-		areas := strings.TrimSpace(cells[3])
-		folder := strings.TrimSpace(cells[4])
-
-		// Extract folder slug from markdown link if present: [name](path/)
-		folder = extractFolderSlug(folder)
-
-		projects = append(projects, project{
-			Name:    name,
-			Status:  status,
-			Areas:   areas,
-			Folder:  folder,
-			Section: section,
-		})
+		// Data row: | # | Project | Status | Areas | Folder |
+		projects = append(projects, newProject(cells[1], cells[2], cells[3], cells[4], section))
 	}
 
 	return projects, scanner.Err()
 }
 
+// projectColumnNames are the header names a named header must carry, in the
+// order projectColumns returns their positions.
+var projectColumnNames = [4]string{"Project", "Status", "Areas", "Folder"}
+
+// projectColumns returns the positions of the Project, Status, Areas and
+// Folder columns in a table's header cells. Names are compared trimmed and
+// case-insensitively; the first occurrence of a name wins. ok is true only
+// when all four are found.
+func projectColumns(cells []string) (idx [4]int, ok bool) {
+	found := 0
+	seen := [4]bool{}
+	for i, c := range cells {
+		c = strings.TrimSpace(c)
+		for n, name := range projectColumnNames {
+			if !seen[n] && strings.EqualFold(c, name) {
+				idx[n], seen[n] = i, true
+				found++
+				break
+			}
+		}
+	}
+	return idx, found == len(projectColumnNames)
+}
+
+// newProject builds a project from a data row's cells. The folder cell may be
+// a markdown link: [name](path/).
+func newProject(name, status, areas, folder, section string) project {
+	return project{
+		Name:    strings.TrimSpace(name),
+		Status:  strings.TrimSpace(status),
+		Areas:   strings.TrimSpace(areas),
+		Folder:  extractFolderSlug(strings.TrimSpace(folder)),
+		Section: section,
+	}
+}
+
+// splitTableCells splits a table row into its trimmed cells, removing one
+// leading pipe, so an empty first cell written as || is kept, and every
+// trailing pipe, as splitTableRow does.
+func splitTableCells(line string) []string {
+	line = strings.TrimRight(strings.TrimPrefix(line, "|"), "|")
+	parts := strings.Split(line, "|")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
+}
+
+// splitTableRow splits a table row the way a table read by position always
+// has: every leading and trailing pipe is removed, so an empty edge cell
+// written as || is dropped.
 func splitTableRow(line string) []string {
-	// Remove leading/trailing pipes and split
 	line = strings.Trim(line, "|")
 	parts := strings.Split(line, "|")
 	for i := range parts {
