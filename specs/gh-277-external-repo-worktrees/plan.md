@@ -75,7 +75,8 @@ Scenarios G1–G8, S1–S2, E1, U3, U4.
 - `cmd/session.go`: hidden `cg session repo-gate` (G1). Input: `session_id`, `cwd`, `tool_name`,
   `tool_input.{file_path,notebook_path}`. Finds the session workspace and its badge root (Terms, Q15), resolves the
   target (G4), decides (G2, G3, G8), fails open (G7). `cmd/pushpolicy.go` and `internal/pushpolicy`: the same
-  workspace lookup (L5, Q15), and for a Bash command with no push or land decision, the shared Bash check (G1, G4).
+  workspace lookup (L5, Q15), and for every Bash command, before the push and land decisions, the shared Bash check;
+  its deny is the only output (G1, G4). `pushGateInput` gains `session_id` (G5 needs it; the push decision doesn't).
 - `internal/session/repogate.go` (new): the Bash parsing (segments, git subcommand from Q6's list after git's
   global options, `-C`, `cd`), the "primary clone of an external repo" check (two `git rev-parse` calls, as
   `inMainWorktree`), the `<id>.repogate` state read and append under `withBadgeLock` (G5), and the deny JSON (the
@@ -97,7 +98,9 @@ Scenarios G1–G8, S1–S2, E1, U3, U4.
   push decision; a hook whose `cwd` is inside another workspace while `CG_WORKSPACE` or
   `CLAUDE_PROJECT_DIR` names the session's (G8, Q15); state under the badge root when the `cwd` is a session
   worktree of the workspace (G5); two concurrent calls for one repo deny once (the
-  lock); malformed input, no session ID, unwritable state directory → no output (G7); pruning of an old
+  lock); malformed input, no session ID, unwritable state directory → no output (G7); inside `cg push-policy gate`,
+  an unwritable state directory with `git add x && git push` to a `pr` repo's default branch still gets the push
+  deny (G7); pruning of an old
   `.repogate` with and without its badge (G6); the gate variant and the unchanged text (S1, S2) with the default
   template and a template without the token; the sync notice for a wrapper `settings.json` doesn't call, and none
   when it does, in both the dry run and `--apply` (E1); the template `settings.json` parses and its new group has the
@@ -153,4 +156,7 @@ None: no extension, registry or schema change. A follow-up issue for a squash-aw
   `Write|Edit|NotebookEdit` entry extends it to file edits. The template keeps the shell form, as every other entry;
   the docs (D1) name the case and Git Bash as the requirement.
 - **Hook latency:** the repo-gate adds up to two `git rev-parse` calls per write and per watched git command (in the
-  push gate's process for Bash); the 5-second timeout fails open (G7). The push gate's timeout stays 5 seconds.
+  push gate's process for Bash); the 5-second timeout fails open (G7). The push gate's timeout stays 5 seconds and now
+  also covers the repo-gate's `rev-parse` calls and up to 1 second of lock wait (G5): if that budget runs out, the
+  push decision is lost too and the call goes to the normal permission flow (unlikely; the push gate's own work is a
+  few git calls).

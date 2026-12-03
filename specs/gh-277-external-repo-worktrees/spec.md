@@ -145,7 +145,8 @@ tables; `if` has no minimum-version note there.
 - **G6** Pruning removes a `*.repogate` file with the lock files' rule: older than `pruneDays` and its badge gone.
 - **G7** The hook fails open: malformed input, no `session_id`, no session workspace found, a git or file error, or
   a state file that can't be written all mean no output and exit 0, never a deny (a deny without state would repeat
-  on every call).
+  on every call). Inside `cg push-policy gate` (G1), failing open means no repo-gate output only: the push and land
+  decisions still run.
 - **G8** WHEN the external repo is itself another Consigliere workspace THEN it counts as external (Q14).
 
 ### The start gate names the external repo (decision 14)
