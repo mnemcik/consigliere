@@ -12,7 +12,8 @@ the owner), and **decision 2 amended to the analysis's alternative: drop the `#`
 
 Each scenario is one behaviour and maps to at least one test or check; [plan.md](plan.md) names the PR and
 milestone that delivers it. The [questions](#questions-for-the-owner) at the end are gaps the decisions don't
-settle; each has a proposed answer for the owner's agreement and is not decided here. **Where a scenario depends
+settle; each has a proposed answer for the owner's agreement and is not decided here, except Q5, which carries
+the owner's amended answer. **Where a scenario depends
 on a question, it is written with the proposed answer and marks the question.**
 
 Written against `main` at `21ff738` (#335 merged; the brief named `b9ae9a7`, #331, one commit earlier: #335
@@ -112,7 +113,9 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
   2. An index may have a `#` column. Leave it empty in a new row. Never renumber: idea numbers that records cite
      must keep pointing at their idea, and project numbers are not the rank (row order is) and go stale once rows
      move. Existing project numbers may be cleared where nothing in the workspace's records cites them: a session
-     clears them when the owner says so, never on its own, and never renumbers (decision 1a, [Q9](#q9)).
+     clears them when the owner says so, never on its own, and never renumbers (decision 1a, [Q9](#q9)). Before
+     clearing, it searches the workspace's records for citations of those numbers; if it finds any, it leaves the
+     numbers and tells the owner what it found ([Q10](#q10)).
   3. An index's own note (the text above its tables) wins until the owner changes it. A session about to add or
      move a row in an index whose note asks for numbering or renumbering follows the note and, unless the index
      carries the marker, tells the owner once in that session that the note conflicts with this rule; once the note
@@ -152,7 +155,10 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
   - In an index that still has it, a session drops it when the owner says so, once every cg that reads the
     workspace, on every machine, is R1 or newer: an older cg reads a project index without `#` as no projects at
     all. In the idea backlog, only where no record cites an idea number, or once those citations name the idea's
-    slug. No session drops the column without the owner's word, and cg never drops it.
+    slug. No session drops the column without the owner's word, and cg never drops it. Before dropping, the
+    session checks what it can: that its own cg is R1 or newer, and, for the idea backlog, that no record cites an
+    idea number. If a check fails, it leaves the column and tells the owner what it found. For other machines it
+    takes the owner's word ([Q10](#q10)).
 - **S22** S12's bullet and S13 item 2 already say "any `#` column", so they read right for indexes with and without
   it; PR 2 doesn't change them.
 
@@ -253,6 +259,14 @@ Each has a proposed answer and is not decided here, except Q5, which carries the
   milestones, or new behaviour across components); the agreement fixes it. *Proposed:* L for the item (M1, M2 in
   PR 1, M3 in PR 2), each PR small on its own; no `tasks.md`, since the plan already lists each
   milestone's files and tests.
+- <a id="q10"></a>**Q10 — who checks the conditions when a session drops the column or clears numbers.** Before
+  Q5's answer the owner made these edits, so the owner checked the conditions (every cg R1 or newer; no record
+  citing an idea number; for project numbers, nothing citing them). Now a session makes them on the owner's word,
+  and the text doesn't say whether that word is enough or the session checks first. A session can check its own cg
+  version and search the records; it can't see other machines. *Proposed:* the session checks what it can (its
+  own cg version against R1, and records citing the numbers concerned); if a check fails it doesn't make the edit
+  and tells the owner what it found; for other machines it takes the owner's word. S13 item 2 and S21 are written
+  that way.
 - <a id="q9"></a>**Q9 — the other owner actions on an index, after Q5.** Q5's answer says the owner doesn't edit
   the indexes by hand, but S13 item 2 said "the owner may clear existing project numbers" (decision 1a) and item 3
   "the owner drops the note or adds the marker" (decision 4), which read as edits by the owner. *Proposed:* word
