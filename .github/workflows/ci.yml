@@ -305,7 +305,11 @@ jobs:
               cmp -s "shards/$a/docs-only.txt" "$rest/docs-only.txt" || fail "$a decided docs-only on a different diff than the rest shard"
             done <"$t/actual"
             echo "docs-only: all $markers shards skipped their tests on the same diff:"
+            # Path names come from the PR: the runner reads no workflow command in them.
+            token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+            echo "::stop-commands::$token"
             sed 's/^/  /' "$rest/docs-only.txt"
+            echo "::$token::"
             exit 0
           fi
 

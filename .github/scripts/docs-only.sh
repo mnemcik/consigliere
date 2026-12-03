@@ -19,13 +19,16 @@
 set -uo pipefail
 export LC_ALL=C
 
+# The .md check is case-sensitive (README.MD decides code); the code paths are matched without
+# case, since macOS and Windows checkouts put Templates/x.md into templates/.
 classify() {
-  local p n=0
+  local p lower n=0
   while IFS= read -r p || [ -n "$p" ]; do
     n=$((n + 1))
     case $p in *.md) ;; *) echo code; return ;; esac
-    case $p in templates/* | docs/templates/* | EXTENSIONS.md) echo code; return ;; esac
-    case /$p in */testdata/*) echo code; return ;; esac
+    lower=$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')
+    case $lower in templates/* | docs/templates/* | extensions.md) echo code; return ;; esac
+    case /$lower in */testdata/*) echo code; return ;; esac
   done
   if [ "$n" -gt 0 ]; then echo docs-only; else echo code; fi
 }
@@ -44,8 +47,10 @@ decide() {
     return
   fi
   git diff --name-only --no-renames HEAD^1 HEAD >"$out" || { echo code; return; }
-  echo "Changed paths:" >&2
-  sed 's/^/  /' "$out" >&2
+  # Path names come from the PR: the runner reads no workflow command in them.
+  local token
+  token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  { echo "Changed paths:"; echo "::stop-commands::$token"; sed 's/^/  /' "$out"; echo "::$token::"; } >&2
   classify <"$out"
 }
 
@@ -69,6 +74,10 @@ self_test() {
   check code "$(cls "cmd/root.go$nl")" "non-Markdown"
   check code "$(cls ".github/workflows/ci.yml$nl")" "workflow"
   check code "$(cls "README.MD$nl")" "upper-case extension"
+  check code "$(cls "Templates/workspace/x.md$nl")" "Templates/ (same directory on macOS and Windows)"
+  check code "$(cls "docs/Templates/x.md$nl")" "docs/Templates/"
+  check code "$(cls "a/TestData/x.md$nl")" "TestData/"
+  check code "$(cls "extensions.md$nl")" "extensions.md"
   check code "$(cls "README.md${nl}cmd/root.go$nl")" "mixed list"
   check code "$(cls "")" "empty list"
   check code "$(cls "$nl")" "an empty line"
