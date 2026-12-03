@@ -36,7 +36,13 @@ Hook facts the spec relies on (same reading): PreToolUse input carries top-level
 `Write`/`Edit` carry `tool_input.file_path`; output `hookSpecificOutput.permissionDecision: "deny"` prevents the call
 and shows `permissionDecisionReason` to Claude; exit 0 with no output leaves the call to the normal permission flow;
 a timed-out or failing (non-2) hook doesn't block; when several PreToolUse hooks decide, `deny` wins; command hooks
-get `CLAUDE_PROJECT_DIR` in their environment; a matcher of letters and `|` is a list of exact tool names.
+get `CLAUDE_PROJECT_DIR` in their environment; a matcher of letters and `|` is a list of exact tool names; `if` holds
+one permission rule (`Bash(git *)`) on a handler; the default command-hook timeout is 600 seconds, set per handler in
+seconds. Two more facts bear on failing open (G7): a hook that fails or times out lets the call through unless the
+handler sets `"onFailure": "block"` (Claude Code v2.1.295 or later), which the template never sets; and on Windows
+without Git Bash a failing shell-form PreToolUse hook with `onFailure` unset can block the call, as the existing
+push-policy hook already can (plan, Risks). The Write and Edit field lists come from the reference's tool-input
+tables; `if` has no minimum-version note there.
 
 ## Terms
 
@@ -201,11 +207,15 @@ get `CLAUDE_PROJECT_DIR` in their environment; a matcher of letters and `|` is a
 
 ## Overlap with #334
 
-#334 (`cg start` seat setting, branch `gh-334-cg-local-seat`) changes `cmd/start.go`, adds
-`internal/workspace/local.go` and the `.cg.local.json` docs in `docs/cg-subcommands.md`, and adds a line to
-`templates/workspace/.gitignore`. This spec doesn't touch `cg start` or the session hooks #334 touches; the shared
-files are `docs/cg-subcommands.md` (different sections) and the `internal/workspace` package (this spec only reads
-it, Q1). Whichever merges second rebases; no behaviour clash.
+#334 (`cg start` seat setting, branch `gh-334-cg-local-seat`, no PR open on 2026-12-03) changes `cmd/start.go`, adds
+`cmd/start_local.go`, `cmd/init_gitignore.go` and `internal/workspace/local*.go`, and edits `cmd/init.go` (the
+`.gitignore` step), `cmd/sync.go` (a `.gitignore` step at the end of `runSync`), `docs/cg-subcommands.md` (a
+`.cg.local.json` section), `docs/workspace-sync.md` (a "Machine-local settings" section), `README.md` and
+`templates/workspace/.gitignore`. This spec doesn't touch `cg start` or the session hooks #334 touches. Shared files:
+`cmd/sync.go` (E1 adds its notice at the end of `runSync`, next to #334's step: a textual conflict likely, no
+behaviour clash; E1 runs in the same `--apply` and dry-run paths), `cmd/init.go` (PR 1 adds a line to
+`frameworkClaudeFiles`, a different hunk), `docs/cg-subcommands.md` and `docs/workspace-sync.md` (different
+sections), and the `internal/workspace` package (this spec only reads it, Q1). Whichever merges second rebases.
 
 ## Questions for the owner (gaps and drift, each with a proposed answer)
 

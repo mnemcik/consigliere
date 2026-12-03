@@ -12,7 +12,7 @@ opens and after each substantive push. Both are `feat` (decision 11), not breaki
 **Order and base.** PR 1 starts after the agreement, on this branch (the specs folder is committed with it). PR 2
 starts from `main` once PR 1 has merged (it builds on `--repo` and the outside-workspace defaults); it could be
 stacked on PR 1 earlier, but a stacked PR retargets and re-reviews when PR 1 changes, so it waits. If #334 merges
-first, the branch rebases onto it (overlap: `docs/cg-subcommands.md`, different sections). After every rebase or
+first, the branch rebases onto it (overlap: spec, "Overlap with #334"). After every rebase or
 update from `main`: compare `git diff <base>...<head> | git patch-id --stable` before and after, list the files that
 landed since and overlap the branch, and say both on the PR.
 
@@ -133,6 +133,11 @@ None: no extension, registry or schema change. A follow-up issue for a squash-aw
   By design (it is a primary clone); the docs name it.
 - **Existing workspaces won't get the prompt until they wire it** (correction 3, Q7). The push-policy fix reaches
   them without wiring.
-- **Overlap with #334** in `docs/cg-subcommands.md`: a rebase, not a behaviour clash.
+- **Overlap with #334** in `cmd/sync.go`, `cmd/init.go`, `docs/cg-subcommands.md` and `docs/workspace-sync.md`
+  (spec, "Overlap with #334"): a rebase, not a behaviour clash.
+- **Windows without Git Bash:** a shell-form PreToolUse hook that fails there can block the call when `onFailure`
+  is unset (hooks reference). The existing push-policy hook already carries this for Bash; the repo-gate's
+  `Write|Edit|NotebookEdit` entry extends it to file edits. The template keeps the shell form, as every other entry;
+  the docs (D1) name the case and Git Bash as the requirement.
 - **Hook latency:** the repo-gate adds up to two `git rev-parse` calls per write and per watched git command; the
   5-second timeout fails open (G7).
