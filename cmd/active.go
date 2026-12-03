@@ -15,23 +15,26 @@ var (
 	activeSlugs     bool
 	activeJSON      bool
 	activeSessionID string
+	activeAll       bool
 )
 
 func init() {
 	activeCmd.Flags().BoolVar(&activeSlugs, "slugs", false, "print only distinct active project slugs")
 	activeCmd.Flags().BoolVar(&activeJSON, "json", false, "print a JSON array of active sessions")
-	activeCmd.Flags().StringVar(&activeSessionID, "session-id", "", "the caller's session ID, excluded from the listing (see below for defaults)")
+	activeCmd.Flags().StringVar(&activeSessionID, "session-id", "", "the caller's session ID, excluded from the listing (see below for defaults; no effect with --all)")
+	activeCmd.Flags().BoolVar(&activeAll, "all", false, "list every badge: without a project, the caller's own, and outside its window (state \"stale\")")
 	rootCmd.AddCommand(activeCmd)
 }
 
 var activeCmd = &cobra.Command{
 	Use:   "active",
-	Short: "List projects with a live session, and paused projects",
-	Long: `List sessions that still claim a project, plus paused projects.
+	Short: "List projects with a live session, and paused projects (--all: every badge)",
+	Long: `List sessions that still claim a project, plus paused projects; with --all,
+every session badge.
 
 A session claims a project with cg session set-context and releases it with
 cg session release (the end-mode wrap does this), so a wrapped session is no
-longer listed. The caller's own session is always excluded.
+longer listed. The caller's own session is excluded, except with --all.
 
 A project with projects/<slug>/resume.md is paused. The pausing session's
 badge (the one cg session pause marked) is listed with state "paused",
@@ -45,9 +48,17 @@ live while its badge file was written recently: within dirtyWindow (default
 48h) when dirty, within activeWindow (default 4h) when clean. Windows come from
 .cg.json (session.activeWindowMin / dirtyWindowMin).
 
+--all lists every badge instead: badges without a project, the caller's own
+session, and badges outside their window, which get the state "stale". Paused
+projects are listed as without --all; a stale badge doesn't hide its project's
+paused entry. --all can't be combined with --slugs.
+
 Default output is one tab-separated line per entry: project, area, dirty,
-mtime, session, state. Use --slugs for distinct live project slugs or --json
-for records.
+mtime, session, state (an empty project or area is an empty field). Use
+--slugs for distinct live project slugs or --json for records. Each JSON
+record has the keys project, area, dirty, mtime, session_id and state, then
+mtime_rfc3339 (the same time in RFC 3339 with the local offset, Z in UTC) and
+worktree (the session's recorded worktree, or "").
 
 ` + sessionIDHelp,
 	Args: cobra.NoArgs,
@@ -60,6 +71,9 @@ func runActive(cmd *cobra.Command, _ []string) error {
 	if activeSlugs && activeJSON {
 		return fmt.Errorf("--slugs and --json are mutually exclusive")
 	}
+	if activeAll && activeSlugs {
+		return fmt.Errorf("--all and --slugs are mutually exclusive")
+	}
 
 	ctx := cmd.Context()
 	cwd, err := os.Getwd()
@@ -69,13 +83,17 @@ func runActive(cmd *cobra.Command, _ []string) error {
 	root, wsRoot, cfg := sessionCommandRoots(ctx, cwd)
 	s := cfg.SessionSettings()
 
-	sessions, err := session.ActiveProjects(root, session.ActiveOptions{
-		WorkspaceRoot:    wsRoot,
-		Now:              time.Now(),
-		ActiveWindow:     time.Duration(s.ActiveWindowMin) * time.Minute,
-		DirtyWindow:      time.Duration(s.DirtyWindowMin) * time.Minute,
-		ExcludeSessionID: resolveSessionID(activeSessionID),
-	})
+	opts := session.ActiveOptions{
+		WorkspaceRoot: wsRoot,
+		Now:           time.Now(),
+		ActiveWindow:  time.Duration(s.ActiveWindowMin) * time.Minute,
+		DirtyWindow:   time.Duration(s.DirtyWindowMin) * time.Minute,
+		All:           activeAll,
+	}
+	if !activeAll {
+		opts.ExcludeSessionID = resolveSessionID(activeSessionID)
+	}
+	sessions, err := session.ActiveProjects(root, opts)
 	if err != nil {
 		return err
 	}
@@ -90,10 +108,15 @@ func runActive(cmd *cobra.Command, _ []string) error {
 			MTime     string `json:"mtime"`
 			SessionID string `json:"session_id"`
 			State     string `json:"state"`
+			MTimeRFC  string `json:"mtime_rfc3339"`
+			Worktree  string `json:"worktree"`
 		}
 		recs := make([]rec, 0, len(sessions))
 		for _, s := range sessions {
-			recs = append(recs, rec{s.Project, s.Area, s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State})
+			recs = append(recs, rec{
+				s.Project, s.Area, s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State,
+				s.MTime.Format(time.RFC3339), s.Worktree,
+			})
 		}
 		data, merr := json.MarshalIndent(recs, "", "  ")
 		if merr != nil {

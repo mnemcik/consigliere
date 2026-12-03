@@ -12,6 +12,7 @@ import (
 const (
 	StateLive   = "live"   // a claimed badge within its liveness window
 	StatePaused = "paused" // the project has a resume.md; nobody is on it now
+	StateStale  = "stale"  // a badge outside its liveness window (listed only with All)
 )
 
 // ActiveSession is one entry in the active-work listing: a live session
@@ -24,6 +25,8 @@ type ActiveSession struct {
 	MTime     time.Time
 	SessionID string
 	State     string
+	// Worktree is the badge's recorded worktree (OS path form), or "".
+	Worktree string
 }
 
 // ActiveOptions configures ActiveProjects.
@@ -40,7 +43,13 @@ type ActiveOptions struct {
 	// end-mode wrap releases the claim and deletes the badge.
 	ActiveWindow, DirtyWindow time.Duration
 	// ExcludeSessionID drops the caller's own session from the listing.
+	// It has no effect with All.
 	ExcludeSessionID string
+	// All lists every readable badge: badges without a project and badges
+	// outside their window too (the latter with StateStale), and no session
+	// is excluded. Paused detection is unchanged, and only a live or paused
+	// badge covers its project's paused entry.
+	All bool
 }
 
 // ActiveProjects lists live sessions and paused projects. While a project has
@@ -48,8 +57,11 @@ type ActiveOptions struct {
 // it) is reported as paused, whatever its age. Other badges for the project,
 // such as a session resuming it, are treated as live. A paused
 // project with no badge left, and no live session resuming it, is listed from
-// its resume.md. Badges without a project are skipped. Results are sorted by
-// project, then state, then session ID.
+// its resume.md. Badges without a project, and badges outside their window,
+// are skipped unless opts.All is set. Results are sorted by project, then
+// state, then session ID.
+//
+//nolint:gocritic // by value on purpose: one call per command, and the caller's options are never changed
 func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 	matches, err := filepath.Glob(filepath.Join(ContextDir(root), "*.json"))
 	if err != nil {
@@ -60,7 +72,7 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 	covered := map[string]bool{} // projects already reported by a badge
 	for _, f := range matches {
 		sid := strings.TrimSuffix(filepath.Base(f), ".json")
-		if sid == opts.ExcludeSessionID {
+		if !opts.All && sid == opts.ExcludeSessionID {
 			continue
 		}
 		fi, serr := os.Stat(f)
@@ -68,31 +80,40 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 			continue
 		}
 		c, rerr := ReadContext(root, sid)
-		if rerr != nil || c == nil || c.Project == "" {
+		if rerr != nil || c == nil || (c.Project == "" && !opts.All) {
 			continue
 		}
 		s := ActiveSession{
 			Project: c.Project, Area: c.Area, Dirty: c.Dirty,
 			MTime: fi.ModTime(), SessionID: sid, State: StateLive,
+			Worktree: c.Worktree,
 		}
-		paused, perr := pausedIn(checkouts, c.Project)
-		if perr != nil {
-			return nil, perr
-		}
-		if paused && c.Paused {
-			s.State = StatePaused
-			covered[c.Project] = true
-			out = append(out, s)
-			continue
+		if c.Project != "" {
+			paused, perr := pausedIn(checkouts, c.Project)
+			if perr != nil {
+				return nil, perr
+			}
+			if paused && c.Paused {
+				s.State = StatePaused
+				covered[c.Project] = true
+				out = append(out, s)
+				continue
+			}
 		}
 		window := opts.ActiveWindow
 		if c.Dirty {
 			window = opts.DirtyWindow
 		}
 		if opts.Now.Sub(fi.ModTime()) > window {
-			continue // stale
+			if opts.All {
+				s.State = StateStale // listed, but covers no paused project
+				out = append(out, s)
+			}
+			continue
 		}
-		covered[c.Project] = true
+		if c.Project != "" {
+			covered[c.Project] = true
+		}
 		out = append(out, s)
 	}
 	out = append(out, pausedWithoutBadge(checkouts, covered)...)
