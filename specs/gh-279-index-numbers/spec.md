@@ -111,13 +111,13 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
      by a row number. Rank in the project index is row order.
   2. An index may have a `#` column. Leave it empty in a new row. Never renumber: idea numbers that records cite
      must keep pointing at their idea, and project numbers are not the rank (row order is) and go stale once rows
-     move. The owner may clear existing project numbers where nothing in the workspace's records cites them;
-     Claude doesn't clear or renumber them on its own (decision 1a).
+     move. Existing project numbers may be cleared where nothing in the workspace's records cites them: a session
+     clears them when the owner says so, never on its own, and never renumbers (decision 1a, [Q9](#q9)).
   3. An index's own note (the text above its tables) wins until the owner changes it. A session about to add or
      move a row in an index whose note asks for numbering or renumbering follows the note and, unless the index
-     carries the marker, tells the owner once in that session that the note conflicts with this rule; the owner
-     drops the note or adds the marker, and the notice stops. A session never edits an index's note on its own; it
-     proposes the change (decision 4).
+     carries the marker, tells the owner once in that session that the note conflicts with this rule; once the note
+     is dropped or the marker added, the notice stops. A session never edits an index's note on its own; it
+     proposes the change, and makes it when the owner says so (decision 4, [Q9](#q9)).
   4. When a rebase or merge conflicts on an index because both sides added rows, keep both rows (in the project
      index, in rank order). There is no number to fix up.
   5. The columns cg reads from the project index: `Project`, `Status`, `Areas` and `Folder`, by header name, in any
@@ -149,10 +149,10 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
   brought this note" with R1's version ([Q5](#q5), [Q6](#q6)):
   - cg reads the project index by column name since R1, so the `#` column isn't needed; `cg init` from R2 creates
     both indexes without it.
-  - In an index that still has it, the owner may drop it once every cg that reads the workspace, on every machine,
-    is R1 or newer: an older cg reads a project index without `#` as no projects at all. In the idea backlog, only
-    where no record cites an idea number, or once those citations name the idea's slug. Claude doesn't drop the
-    column on its own.
+  - In an index that still has it, a session drops it when the owner says so, once every cg that reads the
+    workspace, on every machine, is R1 or newer: an older cg reads a project index without `#` as no projects at
+    all. In the idea backlog, only where no record cites an idea number, or once those citations name the idea's
+    slug. No session drops the column without the owner's word, and cg never drops it.
 - **S22** S12's bullet and S13 item 2 already say "any `#` column", so they read right for indexes with and without
   it; PR 2 doesn't change them.
 
@@ -205,7 +205,8 @@ Release 2 (PR 2):
 
 ## Questions for the owner
 
-Each has a proposed answer; none is decided here.
+Each has a proposed answer and is not decided here, except Q5, which carries the owner's amended answer
+(posted on #279).
 
 - <a id="q1"></a>**Q1 — headers that don't name all four columns.** The decision says "finds columns by header
   name"; it doesn't say what happens to a table whose header lacks a name (for example `Name` instead of
@@ -234,10 +235,11 @@ Each has a proposed answer; none is decided here.
   release 2 adds only what needs R1's version (S21).
 - <a id="q5"></a>**Q5 — who drops the column in an existing workspace, and cited idea numbers.** "Drops it only
   after it runs release 1" doesn't say who drops it, or what happens to idea numbers that records cite (decision 1a
-  kept them because records cite them). *Proposed:* the owner, by hand; Claude never on its own and cg never (no
-  migration, no `cg sync` change, S19). The note says "every cg that reads the workspace, on every machine, is R1
-  or newer", and for the idea backlog adds "only where no record cites an idea number, or once those citations name
-  the slug" (S21). No enforcement beyond the text.
+  kept them because records cite them). **Answered by the owner (amended):** a session drops it when the owner
+  says so, once every cg that reads that workspace (on every machine) is R1 or newer; in the idea backlog only
+  where no record cites an idea number. cg never drops it on its own (no migration, no `cg sync` change, S19), and
+  no session drops it without the owner's word; the owner doesn't edit the indexes by hand. The note says this
+  (S21), and for the idea backlog adds "or once those citations name the slug". No enforcement beyond the text.
 - <a id="q6"></a>**Q6 — when release 2 goes.** *Proposed:* PR 2 opens after a published release contains PR 1, so
   R1's version is known for S21 and release-please can't put both PRs in one release; no further wait. A workspace
   `cg init` creates with R2 is read by R2 on that machine; another machine on an older cg is the window the note
@@ -251,6 +253,11 @@ Each has a proposed answer; none is decided here.
   milestones, or new behaviour across components); the agreement fixes it. *Proposed:* L for the item (M1, M2 in
   PR 1, M3 in PR 2), each PR small on its own; no `tasks.md`, since the plan already lists each
   milestone's files and tests.
+- <a id="q9"></a>**Q9 — the other owner actions on an index, after Q5.** Q5's answer says the owner doesn't edit
+  the indexes by hand, but S13 item 2 said "the owner may clear existing project numbers" (decision 1a) and item 3
+  "the owner drops the note or adds the marker" (decision 4), which read as edits by the owner. *Proposed:* word
+  both like Q5: the owner decides and a session makes the edit when the owner says so, never on its own; S13 items
+  2 and 3 are written that way. Decisions 1a and 4 are otherwise unchanged.
 
 ## Review
 
