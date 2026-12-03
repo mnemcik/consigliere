@@ -247,3 +247,18 @@ func TestLocalConfigRootWithTrailingSpace(t *testing.T) {
 		t.Errorf("localConfigRoot(%q) = %q, want %q", wt, got, want)
 	}
 }
+
+// A bare repository in a folder named .git has no main checkout: its
+// worktrees read their own file.
+func TestLocalConfigRootBareRepoNamedDotGit(t *testing.T) {
+	ctx := context.Background()
+	src := newGitRepo(t, filepath.Join(t.TempDir(), "src"), "", "")
+	proj := filepath.Join(t.TempDir(), "proj")
+	mustGit(t, ctx, src, "clone", "--quiet", "--bare", src, filepath.Join(proj, ".git"))
+	wt := filepath.Join(proj, "wt")
+	mustGit(t, ctx, filepath.Join(proj, ".git"), "worktree", "add", "--quiet", wt)
+
+	if got := localConfigRoot(ctx, wt); got != wt {
+		t.Errorf("localConfigRoot(bare worktree) = %q, want its own %q", got, wt)
+	}
+}

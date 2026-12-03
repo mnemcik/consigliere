@@ -26,9 +26,9 @@ func ensureGitignoreEntry(dir, pattern, comment string) (bool, error) {
 	}
 	content := string(raw)
 	for _, line := range strings.Split(content, "\n") {
-		// Git ignores trailing spaces (unless escaped) but not leading ones:
-		// " x.json" is another pattern.
-		line = strings.TrimRight(line, " \t\r")
+		// Git ignores trailing spaces (unless escaped), but not leading ones
+		// or tabs: " x.json" is another pattern.
+		line = strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
 		if line == pattern || line == "/"+pattern {
 			return false, nil
 		}

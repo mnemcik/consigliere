@@ -492,6 +492,7 @@ func TestEnsureGitignoreEntry(t *testing.T) {
 		{"already there", "a\nx.json\n", "a\nx.json\n"},
 		{"anchored", "/x.json\r\n", "/x.json\r\n"},
 		{"trailing space", "x.json  \n", "x.json  \n"},
+		{"trailing tab is another pattern", "x.json\t\n", "x.json\t\n\n# c\nx.json\n"},
 		{"leading space is another pattern", " x.json\n", " x.json\n\n# c\nx.json\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

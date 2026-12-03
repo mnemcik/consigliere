@@ -52,12 +52,21 @@ func (c *LocalConfig) ClaudeConfigDir() string {
 // claudeConfigDir is expanded ("~" replaced by the home folder) and cleaned.
 func LoadLocal(dir string) (*LocalConfig, error) {
 	path := filepath.Join(dir, LocalConfigFile)
-	// Open, then check and read the opened file, so the entry checked is the
-	// one read. The open doesn't block on a FIFO (see openNoBlock).
-	f, err := openNoBlock(path)
+	// Only a regular file is opened (a FIFO or device would block or never
+	// end, and opening some devices does something); the opened file is then
+	// checked to be that same file, so the entry checked is the one read. The
+	// open doesn't block on a FIFO swapped in between (see openNoBlock).
+	pre, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if !pre.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", path)
+	}
+	f, err := openNoBlock(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -66,9 +75,8 @@ func LoadLocal(dir string) (*LocalConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if !info.Mode().IsRegular() {
-		// A FIFO or device would block or never end; a folder isn't a file.
-		return nil, fmt.Errorf("%s: not a regular file", path)
+	if !info.Mode().IsRegular() || !os.SameFile(pre, info) {
+		return nil, fmt.Errorf("%s: changed while being read", path)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxLocalConfigSize+1))
 	if err != nil {

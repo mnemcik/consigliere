@@ -49,6 +49,10 @@ func localConfigRoot(ctx context.Context, root string) string {
 		// parent folder is no checkout.
 		return root
 	}
+	if bare, berr := gitx.RunClean(ctx, common, "config", "--bool", "core.bare"); berr == nil && bare == "true" {
+		// A bare repository kept in a folder named .git: no main checkout.
+		return root
+	}
 	// The workspace can sit below the repository's top level: keep its place.
 	rel, err := filepath.Rel(evalOr(top), evalOr(root))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
