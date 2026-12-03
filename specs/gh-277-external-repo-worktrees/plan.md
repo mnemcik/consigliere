@@ -1,8 +1,12 @@
 # Plan — #277
 
 Size **L**, delivered as **two PRs** (Q13), each one milestone of review, each with an independent review before it
-opens and after each substantive push. Both are `feat` (decision 11), not breaking: the only changed default
-(`land` outside a workspace, W2) was undocumented.
+opens and after each substantive push. Both are `feat` (decision 11, as the owner decided). The one changed
+default, `land` outside a workspace (W2), is documented today (`--strategy` help, `cmd/worktree.go:32`;
+`docs/cg-subcommands.md`); the owner chose not to count it as breaking. Each PR description has the "Impact on
+workspaces" section CONTRIBUTING asks for: PR 1 says the push-policy fix and the Bash half of the prompt reach
+existing workspaces on upgrade, the `Write|Edit|NotebookEdit` entry needs adding by hand (E1, D4), and `land`
+outside a workspace now opens a PR; PR 2 says `/wrap` changes on `cg sync` (drift where it was edited).
 
 | PR | Branch | Title | Scenarios | Description says |
 |---|---|---|---|---|
@@ -54,20 +58,24 @@ Scenarios W1–W8, L1–L6, U1, U2.
     the hint; no `origin` on `master` lands locally onto `master`; detached main worktree refused (Q3); land
     defaults to `pr` (a fake `gh` on `PATH` records its arguments; no network); `--strategy direct-to-main` lands
     directly; `--strategy local` refused; `--branch feat/x` created, landed and removed; `--branch` refused inside a
-    workspace and for the landing branch; `--repo` from an unrelated cwd; a nested workspace counts as inside (Q1).
+    workspace and for the landing branch; `remove` of a `--branch` worktree refused with unlanded commits and with a
+    dirty tree (Q4); `land` with `pr` and no `gh` on `PATH` (W4); path and branch prefix outside a workspace (W6);
+    `--repo` from an unrelated cwd, the badge root unchanged (W7); a nested workspace counts as inside (Q1).
   - inside a workspace: the existing tests pass unchanged (U1).
   - push gate: `cg worktree land`, `cd <repo> && cg worktree land`, `--strategy direct-to-main` and
     `--strategy=direct-to-main`, `cg --no-auto-update worktree land`, against repos declared `pr`, `direct`, and
     undeclared; a target repo whose `.cg.json` sets `direct-to-main`; hook `cwd` outside a workspace with
-    `CLAUDE_PROJECT_DIR` set and unset; existing `git push` tests unchanged (U2).
+    `CLAUDE_PROJECT_DIR` set and unset, for `cg worktree land` and for `git push` (L5, Q16); `CG_WORKSPACE` taking
+    precedence (Q15); existing `git push` tests unchanged (U2).
 
 ### M2 — the repo-gate hook, the start-gate variant, the sync notice
 
 Scenarios G1–G8, S1–S2, E1, U3, U4.
 
 - `cmd/session.go`: hidden `cg session repo-gate` (G1). Input: `session_id`, `cwd`, `tool_name`,
-  `tool_input.{file_path,notebook_path,command}`. Finds the session workspace (hook `cwd`, else
-  `$CLAUDE_PROJECT_DIR`), resolves the target (G4), decides (G2, G3, G8), fails open (G7).
+  `tool_input.{file_path,notebook_path}`. Finds the session workspace and its badge root (Terms, Q15), resolves the
+  target (G4), decides (G2, G3, G8), fails open (G7). `cmd/pushpolicy.go` and `internal/pushpolicy`: the same
+  workspace lookup (L5, Q15), and for a Bash command with no push or land decision, the shared Bash check (G1, G4).
 - `internal/session/repogate.go` (new): the Bash parsing (segments, git subcommand from Q6's list after git's
   global options, `-C`, `cd`), the "primary clone of an external repo" check (two `git rev-parse` calls, as
   `inMainWorktree`), the `<id>.repogate` state read and append under `withBadgeLock` (G5), and the deny JSON (the
@@ -75,17 +83,23 @@ Scenarios G1–G8, S1–S2, E1, U3, U4.
 - `internal/session/gate.go`: S1's warning variant when the cwd's common root is not the badge root's repo; S2's
   text unchanged.
 - Templates: `templates/workspace/.claude/hooks/repo-gate.sh` (new, mode 0755, in `frameworkClaudeFiles`);
-  `templates/workspace/.claude/settings.json` gains the two PreToolUse groups (G1).
+  `templates/workspace/.claude/settings.json` gains one PreToolUse group, matcher `Write|Edit|NotebookEdit` (G1).
 - `cmd/sync.go`: E1's notice (Q7): after reconciling, list framework hook wrappers whose install path no command in
   `.claude/settings.json` references.
 - Tests: Write, Edit, NotebookEdit and Bash targets in a primary clone, a linked worktree, the workspace's main
   worktree, a non-repo directory, a bare repo, another workspace (G8); a file whose directory doesn't exist yet;
   deny then allow for the same repo, and a second repo denied separately; `git -C rel/path add`, `cd x && git
-  commit`, `git status` (not watched), `git push` (not watched); two concurrent calls for one repo deny once (the
+  commit`, `cd rel && git -C sub add`, `cd ~/x && git add`, `git -C C:\repo add` and `cd C:/repo && git add` (path
+  parsing; drive paths in a Windows-only test), `git stash list` and `git apply --check` (not watched), `git status`
+  (not watched), `git push` (the push decision, not the prompt), the Bash check reached through
+  `cg push-policy gate`; a hook whose `cwd` is inside another workspace while `CG_WORKSPACE` or
+  `CLAUDE_PROJECT_DIR` names the session's (G8, Q15); state under the badge root when the `cwd` is a session
+  worktree of the workspace (G5); two concurrent calls for one repo deny once (the
   lock); malformed input, no session ID, unwritable state directory → no output (G7); pruning of an old
   `.repogate` with and without its badge (G6); the gate variant and the unchanged text (S1, S2) with the default
   template and a template without the token; the sync notice for a wrapper `settings.json` doesn't call, and none
-  when it does; the template `settings.json` parses and its two groups have the expected matcher and `if`.
+  when it does, in both the dry run and `--apply` (E1); the template `settings.json` parses and its new group has the
+  expected matcher and timeout.
 
 ### M3 — docs, note, `/wrap`
 
@@ -126,9 +140,6 @@ None: no extension, registry or schema change. A follow-up issue for a squash-aw
 - **Claude may stop instead of retrying after the deny** (assumption, med, from the analysis). The reason says
   retrying is allowed; a subagent or scripted run sees one refusal per repo. Observable in the first sessions after
   release; the fix would be wording, not mechanism.
-- **Older Claude Code without `if`** runs the Bash entry on every Bash call: still correct (cg filters, G4), one
-  more short process per call. Not checked which versions ignore or reject the field; the `pr-workflow` plugin
-  already writes `if` today.
 - **A home directory that is a git repository** (dotfiles) makes the first write under it deny once per session.
   By design (it is a primary clone); the docs name it.
 - **Existing workspaces won't get the prompt until they wire it** (correction 3, Q7). The push-policy fix reaches
@@ -139,5 +150,5 @@ None: no extension, registry or schema change. A follow-up issue for a squash-aw
   is unset (hooks reference). The existing push-policy hook already carries this for Bash; the repo-gate's
   `Write|Edit|NotebookEdit` entry extends it to file edits. The template keeps the shell form, as every other entry;
   the docs (D1) name the case and Git Bash as the requirement.
-- **Hook latency:** the repo-gate adds up to two `git rev-parse` calls per write and per watched git command; the
-  5-second timeout fails open (G7).
+- **Hook latency:** the repo-gate adds up to two `git rev-parse` calls per write and per watched git command (in the
+  push gate's process for Bash); the 5-second timeout fails open (G7). The push gate's timeout stays 5 seconds.

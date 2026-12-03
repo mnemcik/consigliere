@@ -4,7 +4,7 @@ Implements the owner's decisions on the refreshed analysis
 ([issue comment](https://github.com/mnemcik/consigliere/issues/277#issuecomment-7343404944)): decisions 1–12 and 14 of
 [analysis.md](analysis.md#open-decisions) as proposed, 13 settled by #303. Both parts; `deny` the first primary-clone
 write per repo per session; core; released as `feat`. Each scenario below is one behaviour and maps to at least one
-test; [plan.md](plan.md) says how it is delivered (two PRs, Q13). Q1–Q14 at the end are gaps the decisions don't
+test; [plan.md](plan.md) says how it is delivered (two PRs, Q13). Q1–Q16 at the end are gaps the decisions don't
 settle, or places where `main` differs from what the analysis says; each has a proposed answer for the owner's
 agreement. Nothing in the scenarios that depends on a question is decided until the owner answers it.
 
@@ -19,7 +19,7 @@ shows no date or version of its own):
 1. **`if` does match compound commands.** The analysis says an `if` rule such as `Bash(git *)` won't match
    `cd x && git add`. The reference says each subcommand of a compound command is checked (`npm test && git push`
    matches `Bash(git *)`), and that a hook whose input Claude Code can't split runs regardless of the pattern. So
-   `if: "Bash(git *)"` can narrow the Bash side of the prompt (G1) without missing `cd … && git …`; cg still decides
+   `if: "Bash(git *)"` could narrow a separate Bash entry (Q7's alternative) without missing `cd … && git …`; cg still decides
    which git commands count (G4).
 2. **Bash input has no `cwd`.** The reference lists `command`, `description`, `timeout` and `run_in_background` for
    Bash; the top-level `cwd` is the only one. The analysis's "else `tool_input.cwd`" step is dropped for the new
@@ -46,9 +46,11 @@ tables; `if` has no minimum-version note there.
 
 ## Terms
 
-- **Workspace repo:** the git repository of the session's workspace. The **session's workspace** is the workspace of
-  the hook's `cwd` (`workspace.FindRoot`), else of `$CLAUDE_PROJECT_DIR` (decision 5's lookup, used by the hooks below:
-  L5, G1–G8). Commands that aren't hooks use the session repo root as today (`CG_WORKSPACE`, else the cwd's workspace).
+- **Workspace repo:** the git repository of the session's workspace. For the hooks below (L1–L6, G1–G8) the
+  **session's workspace** is `CG_WORKSPACE` as `sessionRepoRoot` reads it (`cmd/external.go:495-505`), else the
+  workspace of `$CLAUDE_PROJECT_DIR`, else the workspace of the hook's `cwd` (Q15). Its **badge root** is its common
+  root (`rootsOf`, `cmd/session.go:785-798`), where badges, locks and pruning already live. Commands that aren't
+  hooks use the session repo root as today (`CG_WORKSPACE`, else the cwd's workspace).
 - **External repo:** a git repository other than the workspace repo (different common root).
 - **Outside a workspace:** a repository with no Consigliere workspace of its own (Q1). Inside a workspace,
   `cg worktree` behaves as today.
@@ -79,8 +81,9 @@ tables; `if` has no minimum-version note there.
 ### Command surface (decisions 4, 6)
 
 - **W7** WHEN `cg worktree create|remove|list` get `--repo <path>` THEN they act on the repository containing
-  `<path>` (its common root) as if run from there, from any cwd (Q5). A `<path>` outside any git repository is a
-  usage error. `land` takes no `--repo`: it runs from inside the worktree it lands.
+  `<path>` (its common root), from any cwd (Q5). They don't change directory: the session repo root and its badge
+  root (`sessionBadgeRoot`, R1, R5) still come from `CG_WORKSPACE` or the real cwd. A `<path>` outside any git
+  repository is a usage error. `land` takes no `--repo`: it runs from inside the worktree it lands.
 - **W8** WHEN `cg worktree create <slug> --branch <name>` runs outside a workspace THEN the worktree at
   `<repo>--<slug>` is on `<name>` instead of `session/<slug>`, created off the landing branch as today; `<name>` must
   pass `git check-ref-format --branch` and differ from the landing branch, else a usage error. Inside a workspace
@@ -96,12 +99,16 @@ tables; `if` has no minimum-version note there.
   outside a workspace; today's inside one).
 - **L3** WHEN the effective strategy is `pr` or `local`, or the repo is declared `direct`, or not declared THEN the
   hook emits nothing for the land and the call goes through the normal permission flow.
-- **L4** The target repo is the directory of the last `cd <dir>` before `cg worktree land` in the command, else the
-  hook's `cwd` (the same rule the push gate uses for `git push`). A land run from inside `<repo>--<slug>` resolves
+- **L4** The target repo is found with the push gate's existing rule (`resolveTargetCwd`,
+  `internal/pushpolicy/pushpolicy.go:116-132`): the first `cd <dir>` in the command (`~/` expanded; a relative dir
+  resolves against the hook's `cwd`), else the hook's `cwd`. That rule is unchanged for `git push`. A land run from inside `<repo>--<slug>` resolves
   the repo by its `origin` URL, as the push gate does from a linked worktree.
-- **L5** WHEN the hook's `cwd` is outside any workspace THEN the policy tables are read from the workspace of
-  `$CLAUDE_PROJECT_DIR`; only when neither has one does the hook stay silent. This applies to `git push` too: today
-  it returns silently there (`cmd/pushpolicy.go:69-74`).
+- **L5** The policy tables are read from the session's workspace (Terms); only when none is found does the hook
+  stay silent. Today the hook reads only the hook `cwd`'s workspace and returns silently outside one
+  (`cmd/pushpolicy.go:69-74`). For `git push` this is a change (Q16): a push run with the hook's `cwd` outside the
+  workspace then gets the push gate's existing decisions, including its `allow` for a repo declared `direct` and for
+  a feature branch of a repo declared `pr` (`internal/pushpolicy/pushpolicy.go:107,177`), where today it gets the
+  normal permission flow.
 - **L6** Matching is best effort, as for `git push`: `cg worktree land` with root flags between `cg` and `worktree`
   (`cg --no-auto-update worktree land`) matches; aliases, scripts and quoted forms don't. The `git push` decisions
   are unchanged.
@@ -109,9 +116,10 @@ tables; `if` has no minimum-version note there.
 ### The prompt at write time (decisions 2, 3, 12)
 
 - **G1** A new hidden command `cg session repo-gate` runs as a PreToolUse hook through a new wrapper
-  `.claude/hooks/repo-gate.sh` (same shape as the other wrappers: no-op without `cg`). The workspace template's
-  `settings.json` registers it twice: matcher `Write|Edit|NotebookEdit`, and matcher `Bash` with
-  `"if": "Bash(git *)"`, each with a 5-second timeout.
+  `.claude/hooks/repo-gate.sh` (same shape as the other wrappers: no-op without `cg`), registered in the workspace
+  template's `settings.json` with matcher `Write|Edit|NotebookEdit` and a 5-second timeout. The Bash half of the
+  prompt runs inside the existing `cg push-policy gate` (Q7): after the push and land decisions, a Bash command with
+  no decision is checked against G2–G4, sharing the code of `cg session repo-gate`. No new Bash entry.
 - **G2** WHEN a watched call's target is inside the primary clone of an external repo AND the session has not been
   told about that repo THEN the hook denies the call. The reason names the repo's path, says that another session
   may share this checkout's index, gives `cg worktree create --repo <repo> <slug>` (then work in the printed path),
@@ -124,12 +132,14 @@ tables; `if` has no minimum-version note there.
   `notebook_path`; the nearest existing ancestor when the file or its directory doesn't exist yet); and Bash commands
   with a git subcommand that changes the index, the branch or the working tree (Q6), in any segment of the command.
   The Bash target is the `-C <dir>` of that git invocation, else the last `cd <dir>` before it, else the hook's
-  `cwd`; a relative `-C` resolves against the directory before it. Best effort, as the push gate: unparsable forms
-  are not watched.
-- **G5** "Told" state is per session, in `<id>.repogate` under the session workspace's
-  `.claude/session-context/` (outside the `*.json` and `*.lock` globs badge readers and pruning use), one repo common
-  root per line with `/` separators. It is read and appended under the session's badge lock, so parallel calls to one
-  repo deny once. Paths compare after `EvalSymlinks`, case-insensitively where `sameRecord` does.
+  `cwd`. A relative `cd` or `-C` resolves against the directory in effect before it (the hook's `cwd`, then each
+  earlier `cd` in order); `~/` is expanded; Windows drive paths (`C:\…`, `C:/…`) are absolute. Best effort, as the
+  push gate: unparsable forms are not watched.
+- **G5** "Told" state is per session, in `<id>.repogate` under the badge root's `.claude/session-context/`
+  (outside the `*.json` and `*.lock` globs badge readers and pruning use), one repo common root per line with `/`
+  separators. The hook creates that directory if missing, then reads and appends under the session's badge lock, so
+  parallel calls to one repo deny once; best effort, because the lock runs unlocked after its 1-second wait
+  (`internal/session/lock.go:21-40`), when two denies for one repo are possible. Paths compare after `EvalSymlinks`, case-insensitively where `sameRecord` does.
 - **G6** Pruning removes a `*.repogate` file with the lock files' rule: older than `pruneDays` and its badge gone.
 - **G7** The hook fails open: malformed input, no `session_id`, no session workspace found, a git or file error, or
   a state file that can't be written all mean no output and exit 0, never a deny (a deny without state would repeat
@@ -164,7 +174,7 @@ tables; `if` has no minimum-version note there.
   `cg worktree remove --repo <repo> <slug>`; a refusal (unlanded commits, an open PR, a dirty tree) is reported and
   the worktree kept (decision 9; for a squash-merged PR see Q11). Phase 7's "fall back to the repo's default:
   branch-and-PR" points to `cg worktree land`'s `pr` default.
-- **D4** `docs/workspace-sync.md`, "Hooks need wiring": the repo-gate entries to add (E1's target).
+- **D4** `docs/workspace-sync.md`, "Hooks need wiring": the repo-gate entry to add (E1's target).
 
 ## Part 2 — record, show, clean up (decisions 7–10)
 
@@ -201,7 +211,8 @@ tables; `if` has no minimum-version note there.
 
 - **U1** Inside a workspace, `cg worktree` create/land/remove/list, the `worktree` record and `CG_SESSION_WORKTREE`
   behave as today.
-- **U2** The push gate's `git push` decisions are unchanged (L5 only adds where the policy tables are found).
+- **U2** The push gate's `git push` decisions and target rule are unchanged; only where the policy tables are found
+  changes (L5, Q15, Q16).
 - **U3** The start gate for the workspace's own checkout, the badge, `cg active`'s default output and `--slugs`.
 - **U4** No change to `cg start` or the session-start and session-end hooks' inputs.
 
@@ -211,9 +222,9 @@ tables; `if` has no minimum-version note there.
 `cmd/start_local.go`, `cmd/init_gitignore.go` and `internal/workspace/local*.go`, and edits `cmd/init.go` (the
 `.gitignore` step), `cmd/sync.go` (a `.gitignore` step at the end of `runSync`), `docs/cg-subcommands.md` (a
 `.cg.local.json` section), `docs/workspace-sync.md` (a "Machine-local settings" section), `README.md` and
-`templates/workspace/.gitignore`. This spec doesn't touch `cg start` or the session hooks #334 touches. Shared files:
-`cmd/sync.go` (E1 adds its notice at the end of `runSync`, next to #334's step: a textual conflict likely, no
-behaviour clash; E1 runs in the same `--apply` and dry-run paths), `cmd/init.go` (PR 1 adds a line to
+`templates/workspace/.gitignore`. #334 touches no session hook; this spec doesn't touch `cg start`. Shared files:
+`cmd/sync.go` and `cmd/sync_files_test.go` (E1 adds its notice at the end of `runSync`, next to #334's step, and its
+tests: a textual conflict likely, no behaviour clash; E1 runs in both the dry-run and `--apply` paths), `cmd/init.go` (PR 1 adds a line to
 `frameworkClaudeFiles`, a different hunk), `docs/cg-subcommands.md` and `docs/workspace-sync.md` (different
 sections), and the `internal/workspace` package (this spec only reads it, Q1). Whichever merges second rebases.
 
@@ -243,11 +254,17 @@ sections), and the `internal/workspace` package (this spec only reads it, Q1). W
   from the workspace, which is where the agent usually is. *Alternative:* no flag; the reasons say to `cd` first.
 - **Q6 — which git subcommands the prompt watches** ("change the index or branch", decision 3). **Proposed:** `add`,
   `rm`, `mv`, `restore`, `reset`, `commit`, `switch`, `checkout`, `stash`, `rebase`, `merge`, `cherry-pick`,
-  `revert`, `pull`, `am`, `apply`, `clean`. Not `push` (the push gate's), not read-only ones. *Alternative:* the
+  `revert`, `pull`, `am`, `apply`, `clean`. Not `push` (the push gate's), not read-only ones or read-only forms of
+  these (`stash list`, `stash show`, `apply --check`, `apply --stat`), not `branch` (it changes no checkout's index or
+  working tree). *Alternative:* the
   analysis's shorter list (`add`, `commit`, `switch`/`checkout`, `stash`, `rebase`, `merge`, `reset`).
-- **Q7 — wiring in existing workspaces** (correction 3). **Proposed:** E1, a general `cg sync` notice for any
-  framework hook wrapper `settings.json` doesn't reference, plus the entries in the docs (D4). *Alternative:* docs
-  and the release notes only.
+- **Q7 — wiring in existing workspaces** (correction 3). **Proposed:** the Bash half of the prompt runs in the
+  existing `cg push-policy gate`, which every workspace already wires to Bash (G1), so existing workspaces get it on
+  upgrade with no wiring and each Bash call still starts one cg process; only the `Write|Edit|NotebookEdit` entry
+  needs wiring, announced by E1, a general `cg sync` notice for any framework hook wrapper `settings.json` doesn't
+  reference, plus the entry in the docs (D4). E1 repeats on every sync while a wrapper stays unwired, also when that
+  is deliberate. *Alternatives:* a separate Bash entry for `repo-gate.sh` with `"if": "Bash(git *)"` (needs wiring
+  too); docs and the release notes only, no E1.
 - **Q8 — the record's key and shape** (decision 7, "name to agree"). **Proposed:** `repoWorktrees`, an array of
   `{"repo": <external repo's common root>, "path": <worktree>, "branch": <branch>}`.
 - **Q9 — how `/wrap` reads its own record.** `cg active` always excludes the caller's session, and nothing else
@@ -262,7 +279,8 @@ sections), and the `internal/workspace` package (this spec only reads it, Q1). W
   scope only in `/wrap`: for a refused worktree whose tree is clean and whose PR `gh pr view <branch>` reports
   `MERGED`, `/wrap` offers `--force` and runs it only on the user's confirmation, as Phase 8 already does for
   `git branch -D` on squash-merged branches; a squash-aware landed check in `cg worktree remove` is a follow-up
-  issue. *Alternative:* report and keep, nothing more.
+  issue. This goes beyond decision 9 ("remove only what an unforced `cg worktree remove` accepts"), so agreeing it
+  amends decision 9. *Alternative:* report and keep, nothing more, as decision 9 says.
 - **Q12 — the record when the state file goes.** `cg session release` and the SessionEnd release delete the whole
   state file, so worktrees not cleaned before that are no longer recorded. **Proposed:** unchanged (as for the
   `worktree` key); `/wrap` cleans up before it releases (C1), and D3's listing still finds unrecorded ones in repos
@@ -274,6 +292,17 @@ sections), and the `internal/workspace` package (this spec only reads it, Q1). W
 - **Q14 — another Consigliere workspace as the target.** **Proposed:** it counts as an external repo for the prompt
   (G8) and the record; its own `.cg.json` still sets its worktree defaults (Q1). *Alternative:* the prompt skips
   repos that are workspaces.
+- **Q15 — which workspace a hook uses** (the analysis's lookup was the hook `cwd`, else `$CLAUDE_PROJECT_DIR`). With
+  the `cwd` first, a session whose `cwd` is inside another workspace takes that one as its own, so G8 never fires
+  and L5 reads the wrong policy tables. **Proposed:** `CG_WORKSPACE`, else `$CLAUDE_PROJECT_DIR`'s workspace, else
+  the `cwd`'s (Terms), for the repo-gate and the push gate alike; the push gate then reads a workspace's main
+  checkout's area files when the `cwd` is one of its session worktrees (same tables once landed). *Alternative:* the
+  `cwd` first, and G8 dropped.
+- **Q16 — L5 for `git push`.** Decision 5 is about `land`; reading the policy tables from the session's workspace
+  also changes what a `git push` gets when the hook's `cwd` is outside a workspace (L5). **Proposed:** apply it to
+  `git push` too: the same bypass (an agent whose `cwd` is in the external repo pushes to its default branch without
+  the policy) closes, and the auto-`allow`s it brings are the decisions the area files already make for that repo.
+  *Alternative:* only `cg worktree land` reads the session's workspace; `git push` outside one stays silent.
 
 ## Size
 
