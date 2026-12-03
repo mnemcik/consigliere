@@ -218,8 +218,9 @@ tables; `if` has no minimum-version note there.
   clean the same way. The unforced command checks unlanded commits before the tree, so in that case it is no
   dirty-tree guard and the `/wrap` check is the only one. Any other refusal is reported and the worktree kept. In
   every other case `/wrap` asks the user, as C1 says: it offers the unforced removal only, never `--force` (Q11).
-  Phase 8's rules that every destructive action is confirmed and that `--force` is never used without asking are
-  rescoped to say "except C2's case".
+  Phase 8's rules that every destructive action is confirmed, that `--force` is never used without asking, and that
+  `--force` never replaces the proof of an unforced exit 0 are rescoped to say "except C2's case", where the
+  `/wrap` check above is the proof.
 
 ## Unchanged
 
