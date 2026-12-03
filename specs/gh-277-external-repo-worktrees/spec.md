@@ -118,8 +118,10 @@ tables; `if` has no minimum-version note there.
 - **G1** A new hidden command `cg session repo-gate` runs as a PreToolUse hook through a new wrapper
   `.claude/hooks/repo-gate.sh` (same shape as the other wrappers: no-op without `cg`), registered in the workspace
   template's `settings.json` with matcher `Write|Edit|NotebookEdit` and a 5-second timeout. The Bash half of the
-  prompt runs inside the existing `cg push-policy gate` (Q7): after the push and land decisions, a Bash command with
-  no decision is checked against G2–G4, sharing the code of `cg session repo-gate`. No new Bash entry.
+  prompt runs inside the existing `cg push-policy gate` (Q7), sharing the code of `cg session repo-gate`, and runs
+  **before** the push and land decisions: when it denies (G2), that deny is the hook's only output, so a push gate
+  `allow` can't let `git add -A && git commit && git push` through to a primary clone unprompted; otherwise the
+  push and land decisions run as today. No new Bash entry.
 - **G2** WHEN a watched call's target is inside the primary clone of an external repo AND the session has not been
   told about that repo THEN the hook denies the call. The reason names the repo's path, says that another session
   may share this checkout's index, gives `cg worktree create --repo <repo> <slug>` (then work in the printed path),
@@ -211,8 +213,9 @@ tables; `if` has no minimum-version note there.
 
 - **U1** Inside a workspace, `cg worktree` create/land/remove/list, the `worktree` record and `CG_SESSION_WORKTREE`
   behave as today.
-- **U2** The push gate's `git push` decisions and target rule are unchanged; only where the policy tables are found
-  changes (L5, Q15, Q16).
+- **U2** The push gate's `git push` decisions for given tables, and its target rule, are unchanged; which tables it
+  reads changes (L5, Q15, Q16): from outside a workspace, and for a `cwd` inside a workspace other than the
+  session's. A command the repo-gate denies (G1) gets that deny instead of the push decision.
 - **U3** The start gate for the workspace's own checkout, the badge, `cg active`'s default output and `--slugs`.
 - **U4** No change to `cg start` or the session-start and session-end hooks' inputs.
 
@@ -297,7 +300,9 @@ sections), and the `internal/workspace` package (this spec only reads it, Q1). W
   and L5 reads the wrong policy tables. **Proposed:** `CG_WORKSPACE`, else `$CLAUDE_PROJECT_DIR`'s workspace, else
   the `cwd`'s (Terms), for the repo-gate and the push gate alike; the push gate then reads a workspace's main
   checkout's area files when the `cwd` is one of its session worktrees (same tables once landed). *Alternative:* the
-  `cwd` first, and G8 dropped.
+  `cwd` first, and G8 dropped. Either way the change reaches sessions inside a workspace too: a session whose `cwd`
+  is inside another workspace B while its own is A today gets B's tables for `git push` and would get A's, so a
+  repo declared only in B (or only in A) moves between a decision and silence.
 - **Q16 — L5 for `git push`.** Decision 5 is about `land`; reading the policy tables from the session's workspace
   also changes what a `git push` gets when the hook's `cwd` is outside a workspace (L5). **Proposed:** apply it to
   `git push` too: the same bypass (an agent whose `cwd` is in the external repo pushes to its default branch without

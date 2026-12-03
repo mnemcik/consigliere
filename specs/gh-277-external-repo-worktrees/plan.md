@@ -92,7 +92,9 @@ Scenarios G1–G8, S1–S2, E1, U3, U4.
   commit`, `cd rel && git -C sub add`, `cd ~/x && git add`, `git -C C:\repo add` and `cd C:/repo && git add` (path
   parsing; drive paths in a Windows-only test), `git stash list` and `git apply --check` (not watched), `git status`
   (not watched), `git push` (the push decision, not the prompt), the Bash check reached through
-  `cg push-policy gate`; a hook whose `cwd` is inside another workspace while `CG_WORKSPACE` or
+  `cg push-policy gate`; `git add -A && git commit -m x && git push` in a primary clone of a repo declared `direct`
+  and on a feature branch of one declared `pr` denied by the repo-gate, not allowed (G1), then on retry given the
+  push decision; a hook whose `cwd` is inside another workspace while `CG_WORKSPACE` or
   `CLAUDE_PROJECT_DIR` names the session's (G8, Q15); state under the badge root when the `cwd` is a session
   worktree of the workspace (G5); two concurrent calls for one repo deny once (the
   lock); malformed input, no session ID, unwritable state directory → no output (G7); pruning of an old
@@ -142,8 +144,8 @@ None: no extension, registry or schema change. A follow-up issue for a squash-aw
   release; the fix would be wording, not mechanism.
 - **A home directory that is a git repository** (dotfiles) makes the first write under it deny once per session.
   By design (it is a primary clone); the docs name it.
-- **Existing workspaces won't get the prompt until they wire it** (correction 3, Q7). The push-policy fix reaches
-  them without wiring.
+- **Existing workspaces won't get the write half of the prompt until they wire it** (correction 3, Q7). The
+  push-policy fix and the Bash half reach them without wiring.
 - **Overlap with #334** in `cmd/sync.go`, `cmd/init.go`, `docs/cg-subcommands.md` and `docs/workspace-sync.md`
   (spec, "Overlap with #334"): a rebase, not a behaviour clash.
 - **Windows without Git Bash:** a shell-form PreToolUse hook that fails there can block the call when `onFailure`
