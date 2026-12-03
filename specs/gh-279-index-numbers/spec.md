@@ -114,9 +114,10 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
      must keep pointing at their idea, and project numbers are not the rank (row order is) and go stale once rows
      move. Existing project numbers may be cleared where nothing in the workspace's records cites them: a session
      clears them when the owner says so, never on its own, and never renumbers (decision 1a, [Q9](#q9)). Before
-     clearing, it searches the records (the tracked files of its checkout, the index itself excluded) for citations
-     of those numbers; it tells the owner what the search covered, and if it finds any, it shows the owner what it
-     found and clears only if the owner, having seen it, still says so ([Q10](#q10)).
+     clearing, it searches its checkout's tracked files (the index itself excluded) for citations of those numbers;
+     it tells the owner what the search covered, and if it finds any, it shows the owner what it found and clears
+     only if the owner, having seen it, still says so. For branches not yet landed it takes the owner's word
+     ([Q10](#q10)).
   3. An index's own note (the text above its tables) wins until the owner changes it. A session about to add or
      move a row in an index whose note asks for numbering or renumbering follows the note and, unless the index
      carries the marker, tells the owner once in that session that the note conflicts with this rule; once the note
@@ -157,8 +158,8 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
     workspace, on every machine, is R1 or newer: an older cg reads a project index without `#` as no projects at
     all. In the idea backlog, only where no record cites an idea number, or once those citations name the idea's
     slug. No session drops the column without the owner's word, and cg never drops it. Before dropping, the
-    session checks what it can: that its own cg is R1 or newer, and, for the idea backlog, that no record (the
-    tracked files of its checkout, the index itself excluded) cites an idea number without also naming the idea's
+    session checks what it can: that its own cg is R1 or newer, and, for the idea backlog, that none of its
+    checkout's tracked files (the index itself excluded) cites an idea number without also naming the idea's
     slug. It tells the owner what the search covered. If a check fails, it shows the owner what it found and drops
     the column only if the owner, having seen it, still says so. For other machines, and for branches not yet
     landed, it takes the owner's word ([Q10](#q10)).
@@ -266,10 +267,9 @@ Each has a proposed answer and is not decided here, except Q5, which carries the
   Q5's answer the owner made these edits, so the owner checked the conditions (every cg R1 or newer; no record
   citing an idea number; for project numbers, nothing citing them). Now a session makes them on the owner's word,
   and the text doesn't say whether that word is enough or the session checks first. A session can check its own cg
-  version and search the records; it can't see other machines or work on branches not yet landed (a paused or
-  concurrent session's). *Proposed:* the session checks what it can: its own cg version against R1, and the
-  records, meaning the tracked files of its checkout with the index itself excluded, for citations of the numbers
-  concerned (for idea numbers, a citation that doesn't also name the idea's slug). It tells the owner what the
+  version and search its checkout's files; it can't see other machines or work on branches not yet landed (a paused or
+  concurrent session's). *Proposed:* the session checks what it can: its own cg version against R1, and its
+  checkout's tracked files (the index itself excluded) for citations of the numbers concerned (for idea numbers, a citation that doesn't also name the idea's slug). It tells the owner what the
   search covered. If a check fails, it shows the owner what it found (a hit may be a false positive, such as an
   issue reference) and makes the edit only if the owner, having seen it, still says so; the owner's word decides.
   For other machines and unlanded branches it takes the owner's word. S13 item 2 and S21 are written that way.
@@ -302,3 +302,23 @@ Each has a proposed answer and is not decided here, except Q5, which carries the
 - Findings: none
 - Regression check: both round-2 findings resolved
 - After this round: only this record added
+
+**Review 4** — `spec.md` @ `ce00432c`, `plan.md` @ `1da0579c` unchanged (commit `4ee1d6d`; delta from `0fb5d5a`: the owner's Q5 amendment, new Q9) · 2026-12-03
+- Reviewers: doc-reviewer (delta, all lenses, decision fidelity)
+- Findings: 0 blocker, 1 should-fix, 1 nit → fixed: who checks the conditions before a session drops the column or clears numbers raised as Q10 with a proposed answer, S13 item 2 and S21 marked; the intro names Q5's exception. Owner's: Q10. Rejected: none. Dropped in validation: none
+- Verified true: Q5 matches the owner's answer point by point; Q9 is forced by it and changes only who makes the edit; no "by hand" wording left in spec or plan; no private data
+
+**Review 5** — `spec.md` @ `10e41d27` (commit `809aac2`; delta from round 4) · 2026-12-03
+- Reviewers: doc-reviewer (delta)
+- Findings: 0 blocker, 2 should-fix → fixed: the idea-backlog check now passes citations that also name the slug (matching S21's condition); a failed check is shown to the owner, whose word after seeing it decides. Rejected: none. Dropped in validation: none
+- Builder questions: 1 → answered: the search covers tracked files
+
+**Review 6** — `spec.md` @ `67fc3c6d` (commit `725974e`; delta from round 5) · 2026-12-03
+- Reviewers: doc-reviewer (delta)
+- Findings: 0 blocker, 1 should-fix, 1 nit → fixed: the search covers the checkout only, the session says what it covered and takes the owner's word for unlanded branches; one term for the searched set. Rejected: none. Dropped in validation: none
+- Builder questions: 2, minor (my call): the exact pattern of a citation is left to the note's wording, since the owner sees every hit
+
+**Review 7** — `spec.md` @ `414524b1` (commit `2ee5daf`; delta from round 6) · 2026-12-03 — **clean**
+- Reviewers: doc-reviewer (delta)
+- Findings: 0 blocker, 0 should-fix, 2 nit → fixed after the round: the searched set named "its checkout's tracked files", leaving "records" for the condition; S13 item 2 gains S21's unlanded-branches clause
+- After this round: those two wording nits and this record only
