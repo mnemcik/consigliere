@@ -87,9 +87,8 @@ func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (str
 		return "", nil
 	}
 	path := filepath.Join(dir, workspace.LocalConfigFile)
-	warnUnignored(ctx, dir, path, warn)
 	seat := cfg.ClaudeConfigDir()
-	if seat == "" {
+	if tracked := warnUnignored(ctx, dir, path, seat != "", warn); tracked || seat == "" {
 		return "", nil
 	}
 	if info, serr := os.Stat(seat); serr != nil || !info.IsDir() {
@@ -101,19 +100,26 @@ func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (str
 
 // warnUnignored warns when git tracks the workspace's .cg.local.json or
 // doesn't ignore it: it holds one machine's settings, and committing it would
-// hand them to every clone.
-func warnUnignored(ctx context.Context, dir, path string, warn io.Writer) {
+// hand them to every clone. It reports whether git tracks it: a tracked copy
+// can only have come with the repository, so its setting is not used (the
+// warning says so when it has one, as hasSetting tells).
+func warnUnignored(ctx context.Context, dir, path string, hasSetting bool, warn io.Writer) (tracked bool) {
 	if !gitx.Available() {
-		return
+		return false
 	}
 	if _, err := gitx.RunClean(ctx, dir, "rev-parse", "--git-dir"); err != nil {
-		return // not in a repository: nothing to commit it to
+		return false // not in a repository: nothing to commit it to
 	}
 	if _, err := gitx.RunClean(ctx, dir, "ls-files", "--error-unmatch", "--", workspace.LocalConfigFile); err == nil {
-		_, _ = fmt.Fprintf(warn, "cg start: %s is tracked by git; it holds this machine's settings: `git rm --cached %s` and add it to .gitignore\n", path, workspace.LocalConfigFile)
-		return
+		without := ""
+		if hasSetting {
+			without = "; starting the agent without its setting"
+		}
+		_, _ = fmt.Fprintf(warn, "cg start: %s is tracked by git, but holds one machine's settings%s: `git rm --cached %s` and add it to .gitignore\n", path, without, workspace.LocalConfigFile)
+		return true
 	}
 	if _, err := gitx.RunClean(ctx, dir, "check-ignore", "-q", "--", workspace.LocalConfigFile); err != nil {
 		_, _ = fmt.Fprintf(warn, "cg start: %s is not ignored by git; add it to .gitignore so it isn't committed\n", path)
 	}
+	return false
 }

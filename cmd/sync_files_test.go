@@ -509,3 +509,25 @@ func TestSyncApplyWarnsWhenVersionIsNotAString(t *testing.T) {
 		t.Errorf("sync did not complete: %+v, %v", mf, err)
 	}
 }
+
+// A workspace made before `cg init` ignored .cg.local.json gets the entry
+// from `cg sync`: listed by the dry run, added by --apply.
+func TestSyncAddsLocalConfigIgnore(t *testing.T) {
+	dir := initForVersionTest(t)
+	gi := filepath.Join(dir, ".gitignore")
+	before := strings.Replace(readFile(t, gi), ".cg.local.json\n", "", 1)
+	if err := os.WriteFile(gi, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runSync(nil, nil); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if got := readFile(t, gi); got != before {
+		t.Fatalf("the dry run changed .gitignore:\n%s", got)
+	}
+	runSyncApply(t)
+	if got := readFile(t, gi); !strings.Contains(got, "\n.cg.local.json\n") {
+		t.Errorf("sync --apply did not add the entry:\n%s", got)
+	}
+}

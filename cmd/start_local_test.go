@@ -206,11 +206,30 @@ func TestLocalClaudeConfigDirWarnsWhenNotIgnoredOrTracked(t *testing.T) {
 	mustGit(t, ctx, repo, "add", workspace.LocalConfigFile)
 	writeFile(t, repo, ".gitignore", workspace.LocalConfigFile+"\n")
 	warn.Reset()
-	if _, err := localClaudeConfigDir(ctx, repo, &warn); err != nil {
+	// A tracked copy can only have come with the repository: not used.
+	got, err := localClaudeConfigDir(ctx, repo, &warn)
+	if err != nil || got != "" {
+		t.Fatalf("tracked file = (%q, %v), want no folder", got, err)
+	}
+	if !strings.Contains(warn.String(), "tracked") || !strings.Contains(warn.String(), "without its setting") || strings.Count(warn.String(), "\n") != 1 {
+		t.Errorf("tracked file: want one warning saying tracked and not used, got %q", warn.String())
+	}
+}
+
+func TestStartIgnoresTrackedLocalFile(t *testing.T) {
+	repo, _ := seatWorkspace(t)
+	writeFile(t, repo, workspace.LocalConfigFile, seatJSON(t.TempDir()))
+	mustGit(t, context.Background(), repo, "add", "--force", workspace.LocalConfigFile)
+	inherited := filepath.Join(t.TempDir(), "inherited")
+	t.Setenv(envClaudeConfigDir, inherited)
+	t.Chdir(repo)
+	s := newStubStart(t, true)
+
+	if err := startCmd.RunE(startCmd, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(warn.String(), "tracked") || strings.Count(warn.String(), "\n") != 1 {
-		t.Errorf("tracked file: want one warning saying tracked, got %q", warn.String())
+	if got := seatIn(s.env); got != inherited {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q, want the inherited %q (a tracked file isn't used)", got, inherited)
 	}
 }
 

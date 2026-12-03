@@ -35,3 +35,14 @@ acceptance criteria below are the spec, plan: none.
 - The docs (README / configuration reference, `cg help start`) describe the file, its one key, the precedence and the fallback.
 
 **Size:** S–M (new file and lookup, one key, init and docs). **Decisions for the owner:** the file name, the key name, and the precedence above.
+
+## Amendments
+
+Owner's answers to the author's two questions
+(https://github.com/mnemcik/consigliere/issues/334#issuecomment-7376690528), agreed as proposed on 2026-12-03:
+https://github.com/mnemcik/consigliere/issues/334#issuecomment-7381571777.
+
+1. **A `.cg.local.json` that git tracks:** fail closed. When git tracks the file, cg warns and starts the agent
+   **without** the setting, as for a missing folder. An unignored but untracked file keeps the plain warning.
+2. **Existing workspaces:** `cg sync` adds the `.gitignore` entry too, the way it adds cg's `.gitattributes` block
+   (listed in the dry run and the summary; an existing `.cg.local.json` or `/.cg.local.json` line counts as present).

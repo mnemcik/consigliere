@@ -2,12 +2,14 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // localConfigIgnoreComment explains the .gitignore entry `cg init` adds for
@@ -17,8 +19,8 @@ const localConfigIgnoreComment = "# cg machine-local settings (one person, one m
 // ensureGitignoreEntry adds pattern, under comment, to dir's .gitignore when no
 // line of it is pattern or /pattern already (as git reads the line), creating
 // the file if there is none. A CRLF file gets CRLF lines. It reports whether it
-// changed the file.
-func ensureGitignoreEntry(dir, pattern, comment string) (bool, error) {
+// changed the file (with apply false: whether it would).
+func ensureGitignoreEntry(dir, pattern, comment string, apply bool) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")
 	raw, err := os.ReadFile(path) //nolint:gosec // fixed name under the workspace root
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -32,6 +34,9 @@ func ensureGitignoreEntry(dir, pattern, comment string) (bool, error) {
 		if line == pattern || line == "/"+pattern {
 			return false, nil
 		}
+	}
+	if !apply {
+		return true, nil
 	}
 	crlf := manifest.AllCRLF(content)
 	add := comment + "\n" + pattern + "\n"
@@ -47,4 +52,23 @@ func ensureGitignoreEntry(dir, pattern, comment string) (bool, error) {
 		add = manifest.CRLF(add)
 	}
 	return true, extension.WriteFileAtomic(path, []byte(content+add), 0o644)
+}
+
+// syncLocalConfigIgnore is `cg sync`'s part of keeping .cg.local.json out of
+// git: a workspace made before `cg init` added the entry gets it here (listed
+// by the dry run, added by --apply).
+func syncLocalConfigIgnore(dir string, apply bool) error {
+	changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, apply)
+	if err != nil {
+		return fmt.Errorf("updating .gitignore: %w", err)
+	}
+	if !changed {
+		return nil
+	}
+	if apply {
+		fmt.Printf("\n.gitignore:\n  - Added %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
+	} else {
+		fmt.Printf("\n.gitignore (run `cg sync --apply` to fix):\n  - Would add %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
+	}
+	return nil
 }

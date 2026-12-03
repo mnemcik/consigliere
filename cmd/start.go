@@ -36,12 +36,13 @@ var startCmd = &cobra.Command{
 		"another directory, such as an external repository.\n\n" +
 		"A workspace can choose the Claude config folder (and with it the account) its\n" +
 		"sessions use in .cg.local.json, a file in the workspace's main checkout that is\n" +
-		"never committed (`cg init` adds it to .gitignore) and serves its worktrees too:\n" +
+		"never committed (`cg init` and `cg sync` add it to .gitignore) and serves its\n" +
+		"worktrees too:\n" +
 		"  {\"session\": {\"claudeConfigDir\": \"~/.claude-other\"}}\n" +
 		"The session then gets CLAUDE_CONFIG_DIR set to that folder, replacing any value\n" +
-		"it would inherit. When the folder doesn't exist, cg warns and starts the agent\n" +
-		"without it. That key is the only one allowed; any other, or invalid JSON, is an\n" +
-		"error.\n\n" +
+		"it would inherit. When the folder doesn't exist, or git tracks the file (it can\n" +
+		"then only have come with the repository), cg warns and starts the agent without\n" +
+		"it. That key is the only one allowed; any other, or invalid JSON, is an error.\n\n" +
 		"Bare `cg` does the same inside a workspace when run from a terminal; outside a\n" +
 		"workspace, without a terminal, or when the agent can't be started, it prints\n" +
 		"this help instead.\n\n" +

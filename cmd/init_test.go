@@ -468,7 +468,7 @@ func TestInitTemplateGitignoreExcludesLocalConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := ensureGitignoreEntry(writeTemp(t, ".gitignore", string(data)), ".cg.local.json", "#"); err != nil || changed {
+	if changed, err := ensureGitignoreEntry(writeTemp(t, ".gitignore", string(data)), ".cg.local.json", "#", true); err != nil || changed {
 		t.Errorf("the template .gitignore should already ignore .cg.local.json (changed %v, err %v)", changed, err)
 	}
 }
@@ -503,12 +503,20 @@ func TestEnsureGitignoreEntry(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			changed, err := ensureGitignoreEntry(dir, "x.json", "# c")
+			// The dry run reports the same answer and writes nothing.
+			would, err := ensureGitignoreEntry(dir, "x.json", "# c", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(path); string(got) != tc.before {
+				t.Fatalf("dry run wrote %q", got)
+			}
+			changed, err := ensureGitignoreEntry(dir, "x.json", "# c", true)
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, _ := os.ReadFile(path)
-			if string(got) != tc.after || changed != (tc.before != tc.after) {
+			if string(got) != tc.after || changed != (tc.before != tc.after) || would != changed {
 				t.Errorf("got %q (changed %v), want %q", got, changed, tc.after)
 			}
 		})
