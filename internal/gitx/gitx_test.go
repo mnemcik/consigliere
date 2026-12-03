@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -175,5 +176,27 @@ func TestHasGitVar(t *testing.T) {
 	}
 	if got, want := hasGitVar([]string{"Git_Dir=/x"}), runtime.GOOS == "windows"; got != want {
 		t.Errorf("Git_Dir seen = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+}
+
+// cleanEnv drops git's pathspec variables: cg's own pathspecs mean what they
+// say whatever the caller's environment.
+func TestCleanEnvDropsPathspecVars(t *testing.T) {
+	if !Available() {
+		t.Skip("git not available on PATH")
+	}
+	for _, v := range pathspecEnv {
+		t.Setenv(v, "1")
+	}
+	env, err := cleanEnv(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range env {
+		for _, v := range pathspecEnv {
+			if strings.HasPrefix(kv, v+"=") {
+				t.Errorf("%s kept", v)
+			}
+		}
 	}
 }

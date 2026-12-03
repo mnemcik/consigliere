@@ -441,10 +441,15 @@ func TestTrackedSameFileIsSetAside(t *testing.T) {
 	}
 }
 
-// GIT_LITERAL_PATHSPECS in the environment doesn't hide a tracked file.
-func TestTrackedFileWithLiteralPathspecsEnv(t *testing.T) {
-	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
-	TestLocalClaudeConfigDirFromWorktree(t) // an ignored file: no warning
-	TestTrackedInvalidLocalFileIsSetAside(t)
-	TestTrackedSameFileIsSetAside(t)
+// git's pathspec variables in the environment neither hide a tracked file nor
+// give a spurious warning for an ignored one.
+func TestTrackedFileWithPathspecEnv(t *testing.T) {
+	for _, v := range []string{"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"} {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv(v, "1")
+			TestLocalClaudeConfigDirFromWorktree(t) // an ignored file: no warning
+			TestTrackedInvalidLocalFileIsSetAside(t)
+			TestTrackedSameFileIsSetAside(t)
+		})
+	}
 }
