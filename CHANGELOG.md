@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.1.0](https://github.com/mnemcik/consigliere/compare/v2.0.0...v2.1.0) (2026-12-03)
+
+
+### Features
+
+* **start:** choose the Claude config folder from an uncommitted .cg.local.json ([#336](https://github.com/mnemcik/consigliere/issues/336)) ([3fed44b](https://github.com/mnemcik/consigliere/commit/3fed44bd06c72e42063c9d419212f1737852399b))
+
 ## [2.0.0](https://github.com/mnemcik/consigliere/compare/v1.32.1...v2.0.0) (2026-11-27)
 
 
