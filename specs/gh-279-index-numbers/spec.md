@@ -185,10 +185,11 @@ Release 2 (PR 2):
 
 **L by CONTRIBUTING's sizes** (three milestones across two PRs and two releases; [Q8](#q8)). Each PR is small:
 
-- **PR 1 (release 1): M.** About 40 lines in `parseProjectIndex` (a header-to-column map and the fallback), about
+- **PR 1 (release 1), milestones M1 and M2.** About 40 lines in `parseProjectIndex` (a header-to-column map and the fallback), about
   150 lines of table tests, one `CLAUDE.md` template bullet, one note section of about 15 lines, two pointer
   phrases. One milestone each for the parser and the text.
-- **PR 2 (release 2): S.** Two header lines in each index constant, one test, three sentences in the note.
+- **PR 2 (release 2), milestone M3.** Two header lines in each index constant, one test, the S21 sentences in the
+  note, and item 5's "the one that brought this note" replaced with R1's version.
 - **`tasks.md`:** none; the plan lists the work per milestone ([Q8](#q8)).
 - **Type:** both `feat:` (a 2.x minor each: release 1 changes what cg accepts and how Claude maintains the
   indexes; release 2 changes what `cg init` creates). No major: nothing that parses today stops parsing.
@@ -248,7 +249,7 @@ Each has a proposed answer; none is decided here.
   creates the indexes without the # column`) with `Fixes #279`. The issue stays open between them.
 - <a id="q8"></a>**Q8 — the size.** CONTRIBUTING sizes an item S (a few lines), M (one milestone) or L (several
   milestones, or new behaviour across components); the agreement fixes it. *Proposed:* L for the item (M1, M2 in
-  PR 1, M3 in PR 2), with PR 1 at M and PR 2 at S on their own; no `tasks.md`, since the plan already lists each
+  PR 1, M3 in PR 2), each PR small on its own; no `tasks.md`, since the plan already lists each
   milestone's files and tests.
 
 ## Review
@@ -261,3 +262,10 @@ Each has a proposed answer; none is decided here.
 - Verified true: parser lines and callers; init templates and write-if-missing; existing test fixtures use the `#` shape; text anchors; `cg sync` touches only unedited content; #270 undecided; CONTRIBUTING `Fixes`, `feat:` minor; decisions 1a, 1b, 2, 3, 4 each mapped; no private data
 - Not verified: `git log d960fce..21ff738` and the repo-wide grep (author only); release-please changelog behaviour
 
+
+**Review 2** — `spec.md` @ `ef45e9a0`, `plan.md` @ `8ecd0ecd` (commit `3713419`; delta from round 1) · 2026-12-03
+- Reviewers: doc-reviewer (delta, all six lenses)
+- Findings: 0 blocker, 1 should-fix, 1 nit → fixed: plan M3 and the PR 2 size line now include S21's replacement of item 5's phrase; per-PR M/S labels dropped (milestones named instead). Owner's: none. Rejected: none. Dropped in validation: none
+- Builder questions: none
+- Regression check: all round-1 findings and both builder questions resolved
+- Verified true: separator check on cell 0 after `splitTableRow`; today's short-row skip precedes it; Q3's account of the analysis and the amendment; CONTRIBUTING sizes; no private data

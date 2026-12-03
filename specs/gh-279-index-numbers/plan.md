@@ -80,7 +80,8 @@ Scenarios: S17–S22.
 - `cmd/init.go`: `indexProjectsTODO` both tables `| Project | Status | Areas | Folder |` /
   `|---------|--------|-------|--------|`; `indexIdeas` `| Idea | Status | Areas | Tags | One-liner |` /
   `|------|--------|-------|------|-----------|` (S17, S18).
-- `templates/notes/project-structure.md`: the S21 sentences in the S13 section, R1's version filled in.
+- `templates/notes/project-structure.md`: the S21 sentences in the S13 section, and item 5's "the one that brought
+  this note" replaced, both with R1's version filled in.
 - Tests: `cmd/init_test.go` reads both created indexes and checks the header lines (S17, S18) and that an existing
   index is left unchanged (S19, if not already covered); one test appends a row to the created project index and
   runs `parseProjectIndex` and `projectsSummary` on it (S20).
