@@ -69,6 +69,7 @@ validated by the registry CI.
 - **Step 2 waits on a cg release.** Only the extension's merge waits; its code and tests can be written earlier
   against fakes, but the PR opens after the release (Q3).
 - **`cg active` readers that compare whole JSON records** would see two new keys (A3). None in this repo or
-  cg-extensions does (checked at implementation with a search for `active --json`); the PR lists what was searched.
+  cg-extensions does (searched for `active --json` and `cg active` at `21ff738` / `c13c4f9`: only the
+  note's table row); searched again at implementation and listed on the PR.
 - **Badges outside their window pile up** in `--all` output on machines where sessions crash often; they show only
   with `--all` and in the overview only with `--stale`.
