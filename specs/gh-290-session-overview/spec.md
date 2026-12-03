@@ -7,7 +7,7 @@ done and confirms the data source (https://github.com/mnemcik/consigliere/issues
 
 Size **M** overall: a small core change in this repo (**S**) and a new extension in mnemcik/cg-extensions (**M**),
 plus its registry entry. How it is built and in which order: [plan.md](plan.md). Each criterion below is one
-observable result and says how it is shown. Q1–Q9 at the end are gaps the decisions don't settle; each has a
+observable result and says how it is shown. Q1–Q10 at the end are gaps the decisions don't settle; each has a
 proposed answer for the owner's agreement.
 
 Written against `main` at `21ff738` (cg 2.0.0 is the latest release) and mnemcik/cg-extensions `main` at `c13c4f9`.
@@ -23,9 +23,14 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
 - **Agent session:** one element of the JSON array `claude agents --json --all` prints. Fields used: `sessionId`,
   `kind` (`interactive` / `background`), `status` (`busy` / `waiting` / `idle`, while the process is alive),
   `waitingFor` (only while `status` is `waiting`), `state` (background sessions: `working` / `blocked` / `done` /
-  `failed` / `stopped`), `cwd`, `name`, `startedAt` (epoch milliseconds). Nothing else is read (analysis, rabbit holes).
+  `failed` / `stopped`), `cwd`, and for the row label only `name` and the background short `id`. The documented
+  presence rules hold: `sessionId` and `name` only "when set", `id` and `state` for background sessions only. These
+  extend the analysis's rabbit-hole list (`sessionId`, `status`, `waitingFor`, `cwd`) by the fields grouping and
+  labels need; nothing else is read.
 - **The workspace:** the workspace that serves the command, `CG_EXTENSION_WORKSPACE` (docs/extensions.md, "What the
-  binary is told"); when that is unset (run through the `$PATH` fallback), the work tree of the current directory.
+  binary is told"); when that is unset (run through the `$PATH` fallback), the workspace root `cg active` itself
+  resolves (A7: `CG_WORKSPACE` when set, else the current directory's), so the badges and the checkouts always
+  come from the same workspace.
 - **Workspace checkouts:** the workspace's main checkout and its linked worktrees, as `git worktree list` in the
   workspace prints them.
 - **At or under:** a path equals a directory or lies inside it, compared on whole path components after resolving
@@ -35,13 +40,15 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
 
 - **A1** `cg active` gains a flag `--all` (Q2). With it, every badge in the badge root is listed, including badges
   without a project, the caller's own badge (no session is excluded; `--session-id` has no effect), and badges
-  outside their window. Paused projects without a badge are listed as today.
+  outside their window. Badges that can't be read are skipped, as today. Paused projects without a badge are
+  listed as today: only a `live` or `paused` badge counts as covering its project, so a `stale` badge on a paused
+  project doesn't hide the project's paused entry.
 - **A2** With `--all`, each badge entry's `state` is `paused` under today's rule (the badge carries the pause marker
   and its project has a `resume.md`), else `live` when within its window, else `stale`. A badge without a project
   follows the same window rule (dirty → dirty window). Today's `live` / `paused` rules are unchanged.
 - **A3** Every `--json` record, with or without `--all`, gains two keys (Q2): `mtime_rfc3339`, the badge file's (or
   `resume.md`'s) modification time in RFC 3339 with the local offset and seconds (`2026-12-03T17:12:42+01:00`),
-  and `worktree`, the badge's `worktree` value or `""`. The six existing keys keep their names, order and formats
+  and `worktree`, the badge's `worktree` value as `ReadContext` returns it (OS path form) or `""`. The six existing keys keep their names, order and formats
   (`mtime` stays `2006-01-02 15:04`). A paused entry without a badge has `session_id` and `worktree` `""`.
 - **A4** Without `--all`, the default text output, `--slugs` and the set of `--json` records are unchanged: same
   entries, same order, same six values (decision 5: default output unchanged).
@@ -72,7 +79,8 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
 
 - **B3** It runs `cg active --all --json` with the current directory set to the workspace (A7), and
   `claude agents --json --all` with the caller's environment. Both run once per draw.
-- **B4** Agent sessions join badges on `sessionId` = `session_id`.
+- **B4** Agent sessions join badges on `sessionId` = `session_id`. An agent session without `sessionId` joins no
+  badge; it is kept only by its `cwd` (B5).
 - **B5** **Which sessions** (decision 2): an agent session is kept when it joins a badge, or when its `cwd` is at
   or under one of the workspace checkouts. With `--everywhere`, every agent session is kept. Badges are always this
   workspace's. When agent sessions were left out, the last line says how many and names `--everywhere`.
@@ -102,28 +110,33 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
 
 ### Rows
 
-- **B10** One line per row: the session's `name` (else the first 8 characters of the session ID), the project and
+- **B10** One line per row: the session's `name`, else the first 8 characters of `sessionId`, else the background
+  `id`, else the last component of `cwd` (a badge-only row: the first 8 characters of its session ID); the project and
   area from the badge (`no project` when there is no badge or the badge has none), the badge's `worktree` when set,
   else the agent's `cwd`, and the detail: `waitingFor` in **Waiting on you** (none when the agent gives none), the
   badge's age from `mtime_rfc3339` in **Claim only** and **Paused**, `background` for background sessions, `stale` /
   `paused` / `this session` marks where they apply. `this session` marks the row whose session ID is the caller's
   (`CG_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`).
 - **B11** Paths under the user's home directory print with `~`. Nothing is printed that the two sources don't give.
+  Control characters in any printed value (`name`, `cwd`, `waitingFor`, badge fields) are replaced with `?`, so
+  no source can send terminal escape sequences.
 
 ### Stale, not zero
 
 - **B12** When the agent status can't be read (`claude` not on `PATH`, the call fails or times out after 10 s, or
-  its output isn't a JSON array), the first line is `agent status unavailable: <reason>`, and every badge that
-  would have been joined is listed in one group **Agent status unknown** with its project, worktree, state and age,
-  instead of in **Claim only**. Paused projects print as usual. Exit 0.
-- **B13** When `cg active --all --json` fails (an older cg run through the `$PATH` fallback, where dispatch's
-  `requires.cg` check doesn't apply), it prints `cg overview needs cg <version> or later (cg active --all)` on
-  stderr and exits 1.
+  its output isn't a JSON array), the first line is `agent status unavailable: <reason>`, and the badges that
+  **Claim only** would list (`live`, and `stale` with `--stale`) are listed in one group **Agent status unknown**
+  with their project, worktree, state and age instead. `paused` entries print in **Paused** only, as usual. Exit 0.
+- **B13** When `cg active --all --json` fails, it exits 1. When cg's error is the unknown `--all` flag (an older cg
+  run through the `$PATH` fallback, where dispatch's `requires.cg` check doesn't apply), it prints
+  `cg overview needs cg <version> or later (cg active --all)` on stderr; on any other failure (not in a
+  workspace, an unreadable `.cg.json`) it passes cg's own stderr through.
 
 ### Watch
 
-- **B14** `--watch [SECONDS]` redraws the whole list every SECONDS (default 5, an integer 2–3600; anything else
-  exits 2), starting with a clear screen, until interrupted; Ctrl-C exits 0 without a stack of partial output.
+- **B14** `--watch [SECONDS]` redraws the whole list every SECONDS (default 5). The next argument is taken as
+  SECONDS only when it is all digits (`--watch --stale` uses the default); a number outside 2–3600 exits 2. It
+  starts each draw with a clear screen and runs until interrupted; Ctrl-C exits 0 without a stack of partial output.
 - **B15** In watch mode a row in **Waiting on you** shows `waiting <duration>` counted from the first draw in which
   that session was waiting; the count restarts when it leaves the group. A one-shot run shows no waiting duration
   (the agent gives no start time for it).
@@ -135,7 +148,8 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   tests), `CHANGELOG.md`, and a row in the repo's README table. Requirements: macOS or Linux, not Windows until
   consigliere#239 is fixed (decision 7); `bash`, `jq`, `git`; Claude Code with `claude agents --json` (checked with
   2.1.335); cg at the `requires.cg` version. The README also says what the overview can't see (Q5, Q6, Q9).
-- **B18** `tests/run.sh` runs `cg-overview` against fake `claude` and `cg` executables on `PATH` that print fixture
+- **B18** The script runs on bash 3.2 (macOS's `/bin/bash`, used by the repo's macOS CI jobs): no associative
+  arrays, no `timeout` command (B12's limit is a background job and `kill`). `tests/run.sh` runs `cg-overview` against fake `claude` and `cg` executables on `PATH` that print fixture
   JSON, and a CI job in `.github/workflows/validate.yml` runs it, like the other extensions' test jobs.
 
 ## Part C — registry (mnemcik/cg-extensions-registry)
@@ -150,7 +164,8 @@ Core (shown by Go tests in this repo, run by `make check` and CI on Linux, macOS
 1. With badges for: a project within its window, a project outside it, no project within its window, no project
    outside it, the caller's session, a paused project's marked badge, and one paused project without a badge,
    `cg active --all --json` lists all seven with states `live`, `stale`, `live`, `stale`, `live`, `paused`, `paused`
-   (A1, A2).
+   (A1, A2). A `stale` badge without the pause marker on a project that has a `resume.md` and no other badge is
+   listed as `stale` and the project still has its `paused` entry (A1).
 2. The same badges without `--all` give exactly today's records and order, each with the two added keys; the text
    output and `--slugs` are byte-for-byte today's (A3, A4). Today's `cg active` tests pass unchanged apart from the
    added keys.
@@ -174,11 +189,14 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
     `paused` (B8).
 12. An agent session whose `cwd` is a workspace linked worktree, or a subdirectory of the main checkout, is kept; one
     in a sibling directory whose name starts with the workspace's (`<root>-other`), or another repo, is left out and
-    counted in the last line; with `--everywhere` it is listed (B5).
+    counted in the last line; with `--everywhere` it is listed (B5). A background session without `sessionId` or
+    `name` is labelled by its `id` and joins no badge (B4, B10).
 13. With `claude` missing, failing, or printing non-JSON, the first line is `agent status unavailable: …`, badges
-    are in **Agent status unknown**, exit 0 (B12). With `cg active --all` failing, exit 1 with the B13 message.
+    are in **Agent status unknown**, exit 0 (B12). With the fake cg refusing `--all` as an unknown flag, exit 1 with
+    the B13 message; with it failing otherwise, exit 1 with its own stderr.
 14. `--watch 2` with a fixture that turns a session from `busy` to `waiting` shows `waiting 0s`-style durations that
-    grow on later draws and restart when it leaves the group (B14, B15); `--watch 1` and `--watch x` exit 2.
+    grow on later draws and restart when it leaves the group (B14, B15); `--watch 1` exits 2; `--watch --stale`
+    uses the default interval. A `name` holding an escape sequence prints with `?` in its place (B11).
 15. The caller's session row is marked `this session` (B10); unknown arguments exit 2 (B2).
 16. The manifest validates against the registry schema in cg-extensions CI, declares exactly one command
     `overview` and `requires.cg` (B1).
@@ -207,7 +225,9 @@ PR): a scratch session with an open permission dialog appears in **Waiting on yo
   letter from the built-in `cg session`. **Proposed: as written.**
 - **Q2 — Core flag and keys.** The flag is `--all` (A1), and the two keys are added to every `--json` record, not
   only with `--all` (A3): additive keys don't break a reader that picks fields by name, and one record shape is
-  simpler. `mtime` keeps its format. **Proposed: as written.**
+  simpler. `mtime` keeps its format. This reads decision 5's "default output unchanged" as the text output,
+  `--slugs` and the set of records; if it is meant to cover the JSON shape too, the keys appear only with `--all`.
+  **Proposed: as written.**
 - **Q3 — `requires.cg` and order.** Part A ships in the next cg release after its PR merges (a `feat`, so
   expected `2.1.0`; release-please decides). The extension's PR opens only after that release exists and sets
   `requires.cg` to it; its tests don't need the release (fakes). **Proposed: as written; the release follows the
@@ -231,7 +251,25 @@ PR): a scratch session with an open permission dialog appears in **Waiting on yo
 - **Q9 — Trust prompt.** A session stopped at Claude Code's folder trust prompt isn't listed by `claude agents` at
   all (check), and has no badge yet, so the overview can't show it. **Proposed: accept; the README says so.
   Sessions in a workspace already trusted don't get the prompt.**
+- **Q10 — The cg-extensions item folder.** cg-extensions' Author rules want the item's folder
+  (`specs/<tracker>-<id>-<slug>/`) committed with the change and an agreement naming it. The extension PR carries
+  `specs/consigliere-290-session-overview/` with byte-identical copies of this folder's `analysis.md`, `spec.md`
+  and `plan.md` (same blob SHAs, so the agreement on #290 names them both), and the PR description links the
+  agreement comment. **Proposed: as written; the agreement on #290 covers all three PRs.**
 
 ## Review
 
-(none yet)
+**Review 1** — `spec.md` @ 4874c70, `plan.md` @ 8dac6f6 (commit bf140c4) · 2026-12-03
+- Reviewers: doc-reviewer (builder check, claim check, missed option, hidden constraints, governing rules, fidelity
+  to decisions, testability, public repo)
+- Findings: 0 blocker, 5 should-fix, 3 nit → fixed: `sessionId` / `name` only when set (B4, B10, Terms); a `stale`
+  badge must not hide a paused project (A1, criterion 1); bash 3.2 and no `timeout` on the macOS CI runners (B18,
+  plan); B13 blamed an old cg for every failure; cg-extensions' item-folder rule (Q10, plan). Nits fixed: Q2 names
+  its reading of "default output unchanged"; field list vs the analysis's rabbit holes; control characters (B11).
+  Owner's: none beyond Q2, Q10. Rejected: none. Dropped in validation: none
+- Builder questions: 5 answered (B12's badge set; the `$PATH`-fallback workspace; `--watch` parsing; unreadable
+  badges; `worktree` path form), 0 owner's
+- Verified true: `cg active` keys, formats, filters and sort; session ID order; badge `worktree`; manifest,
+  `requires.cg`, naming and built-in rules; `$PATH` fallback env; cg-extensions CI checks; agent-view fields and
+  values; decisions 1–7 traced; no private details
+- Not verified: the registry schema; Claude Code behaviour beyond the check comment

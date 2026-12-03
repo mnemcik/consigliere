@@ -42,11 +42,14 @@ After the step-1 release exists. Its own worktree of cg-extensions on a fresh br
 `origin/main`; PR title `feat(session-overview): cg overview, sessions grouped by who acts next (0.1.0)`; description
 `Fixes mnemcik/consigliere#290`.
 
-- `session-overview/cg-extension.json` (B1), `bin/cg-overview` (B2–B16), `README.md`, `CHANGELOG.md` (B17), the row
+- `specs/consigliere-290-session-overview/` with byte-identical copies of the agreed `analysis.md`, `spec.md` and
+  `plan.md` (Q10), `session-overview/cg-extension.json` (B1), `bin/cg-overview` (B2–B16), `README.md`, `CHANGELOG.md` (B17), the row
   in the repo README, `tests/run.sh` and its CI job (B18).
 - `bin/cg-overview` structure: argument parsing; one `draw` function that runs both sources (B3) into temp files
   removed on exit, joins and groups them with one `jq` program (B4–B10), and prints; `--watch` loops over `draw` with
-  a per-session "first seen waiting" map kept in the shell between draws (B14–B16). Workspace checkouts come from
+  a per-session "first seen waiting" record kept as a JSON object in a temp file that each draw's `jq` reads and
+  rewrites (bash 3.2 has no associative arrays; B18). The 10 s limit on `claude agents` is a background job killed
+  after 10 s (no `timeout` on macOS). Workspace checkouts come from
   `git -C <workspace> worktree list --porcelain`; paths are canonicalised with `cd -P` before the at-or-under test
   (B5, the check saw `cwd` reported with symlinks resolved).
 - `tests/run.sh`: fake `claude` and `cg` print fixtures chosen by environment variables; a fake workspace with a
