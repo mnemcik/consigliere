@@ -218,7 +218,8 @@ func TestParseProjectIndexColumns(t *testing.T) {
 | 1 | Alpha | Defining | a | alpha | high |
 `, []string{"Alpha|Defining|a|alpha@"}},
 		// An empty first cell written with no space (||) keeps the columns
-		// in place under a named header, also with extra columns after.
+		// in place under a named header, also with an extra column after
+		// Folder; a trailing || (an empty Priority) is dropped.
 		{"empty hash cell without space", `| # | Project | Status | Areas | Folder | Priority |
 |---|---|---|---|---|---|
 || Alpha | Defining | a | alpha | high |

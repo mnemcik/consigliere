@@ -208,9 +208,9 @@ func parseProjectIndex(path string) ([]project, error) {
 			continue
 		}
 
-		// Under a named header a row keeps an empty first cell, so a row
-		// written with an empty # and no space (|| Alpha | ...) still has
-		// its columns in place. A table read by position splits as before.
+		// Under a named header a row keeps an empty first cell written with
+		// no space, such as an empty # (|| Alpha | ...), so its columns stay
+		// in place. A table read by position splits as before.
 		cells := splitTableCells(line)
 
 		// The table's first line decides its mode.
