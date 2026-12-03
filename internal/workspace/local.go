@@ -53,9 +53,11 @@ func (c *LocalConfig) ClaudeConfigDir() string {
 func LoadLocal(dir string) (*LocalConfig, error) {
 	path := filepath.Join(dir, LocalConfigFile)
 	// Only a regular file is opened (a FIFO or device would block or never
-	// end, and opening some devices does something); the opened file is then
-	// checked to be that same file, so the entry checked is the one read. The
-	// open doesn't block on a FIFO swapped in between (see openNoBlock).
+	// end, and opening some devices does something). The open looks the path
+	// up again, so an entry swapped in between is opened, without blocking on
+	// a FIFO (see openNoBlock), but never read: the opened file must be
+	// regular, and on Unix the same file the check saw (os.SameFile; on
+	// Windows it looks the path up once more, so only the type check holds).
 	pre, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
