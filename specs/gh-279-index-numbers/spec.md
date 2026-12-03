@@ -269,3 +269,9 @@ Each has a proposed answer; none is decided here.
 - Builder questions: none
 - Regression check: all round-1 findings and both builder questions resolved
 - Verified true: separator check on cell 0 after `splitTableRow`; today's short-row skip precedes it; Q3's account of the analysis and the amendment; CONTRIBUTING sizes; no private data
+
+**Review 3** — `spec.md` @ `06813024`, `plan.md` @ `1da0579c` (commit `9579b21`; delta from round 2) · 2026-12-03 — **clean**
+- Reviewers: doc-reviewer (delta)
+- Findings: none
+- Regression check: both round-2 findings resolved
+- After this round: only this record added
