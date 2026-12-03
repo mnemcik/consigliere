@@ -28,9 +28,10 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   extend the analysis's rabbit-hole list (`sessionId`, `status`, `waitingFor`, `cwd`) by the fields grouping and
   labels need; nothing else is read.
 - **The workspace:** the workspace that serves the command, `CG_EXTENSION_WORKSPACE` (docs/extensions.md, "What the
-  binary is told"); when that is unset (run through the `$PATH` fallback), `cg active` runs from the caller's
-  directory with `CG_WORKSPACE` passed through (A7 resolves the root), and the checkouts come from
-  `git -C "${CG_WORKSPACE:-$PWD}" worktree list` (any checkout of a repository lists them all).
+  binary is told"); when that is unset (run through the `$PATH` fallback), the top of the current directory's git
+  work tree when it holds a `.cg.json`, else `CG_WORKSPACE` when it is an absolute path to a directory holding a
+  `.cg.json`; else the script exits 1 with `cg overview: not in a Consigliere workspace`. The script settles this
+  root first and runs both calls from it (B3), so badges and checkouts always come from the same workspace.
 - **Workspace checkouts:** the workspace's main checkout and its linked worktrees, as `git worktree list` in the
   workspace prints them.
 - **At or under:** a path equals a directory or lies inside it, compared on whole path components after resolving
@@ -77,7 +78,9 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
 
 ### Data
 
-- **B3** It runs `cg active --all --json` with the current directory set to the workspace (A7), and
+- **B3** It runs `cg active --all --json` with the current directory set to the workspace and `CG_WORKSPACE`
+  removed from its environment, so cg reads that workspace's badges whatever the caller's `CG_WORKSPACE` says
+  (A7), lists the workspace checkouts with `git -C <workspace> worktree list --porcelain`, and runs
   `claude agents --json --all` with the caller's environment. Both run once per draw.
 - **B4** Agent sessions join badges on `sessionId` = `session_id`. An agent session without `sessionId` joins no
   badge; it is kept only by its `cwd` (B5).
@@ -193,12 +196,15 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
     counted in the last line; with `--everywhere` it is listed (B5). A background session without `sessionId` or
     `name` is labelled by its `id` and joins no badge (B4, B10).
 13. With `claude` missing, failing, or printing non-JSON, the first line is `agent status unavailable: …`, badges
-    are in **Agent status unknown**, exit 0 (B12). With the fake cg printing `Error: unknown flag: --all` on stderr, exit 1 with
+    are in **Agent status unknown**, exit 0 (B12). With the fake cg printing `Error: unknown flag: --all` followed by usage lines on stderr, exit 1 with
     the B13 message; with it failing otherwise, exit 1 with its own stderr.
 14. `--watch 2` with a fixture that turns a session from `busy` to `waiting` shows `waiting 0s`-style durations that
     grow on later draws and restart when it leaves the group (B14, B15); `--watch 1` exits 2; `--watch --stale`
     uses the default interval. A `name` holding an escape sequence prints with `?` in its place (B11).
-15. The caller's session row is marked `this session` (B10); unknown arguments exit 2 (B2).
+15. The caller's session row is marked `this session` (B10); unknown arguments exit 2 (B2). Run with no
+    `CG_EXTENSION_WORKSPACE`, from inside workspace X while `CG_WORKSPACE` names workspace W, the fake cg is called
+    from X without `CG_WORKSPACE` and `git worktree list` runs in X; from a directory in no workspace with no
+    usable `CG_WORKSPACE`, exit 1 with the Terms message (Terms, B3).
 16. The manifest validates against the registry schema in cg-extensions CI, declares exactly one command
     `overview` and `requires.cg` (B1).
 
@@ -285,3 +291,11 @@ PR): a scratch session with an open permission dialog appears in **Waiting on yo
 - Regression check: all round-1 findings and nits resolved; builder questions answered
 - Verified true: macOS CI bash 3.2; cg-extensions item-folder rule; agent-view presence rules; the copies' links are
   relative within the folder
+
+**Review 3** — `spec.md` @ 43c4362 (commit a2bfc19), delta from round 2 · 2026-12-03
+- Reviewers: doc-reviewer (delta scope, regression check of round 2)
+- Findings: 0 blocker, 1 should-fix, 1 nit → fixed: in the `$PATH` fallback cg's own root rule could read another
+  workspace's badges than the checkouts git lists, and Terms contradicted B3 (now one root settled by the script,
+  cg run there without `CG_WORKSPACE`, criterion 15); nit: the criterion-13 fake prints usage lines after the error.
+  Owner's: none. Rejected: none. Dropped: none
+- Regression check: round-2 B13 text and Q10 resolved

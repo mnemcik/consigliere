@@ -49,8 +49,8 @@ After the step-1 release exists. Its own worktree of cg-extensions on a fresh br
   removed on exit, joins and groups them with one `jq` program (B4–B10), and prints; `--watch` loops over `draw` with
   a per-session "first seen waiting" record kept as a JSON object in a temp file that each draw's `jq` reads and
   rewrites (bash 3.2 has no associative arrays; B18). The 10 s limit on `claude agents` is a background job killed
-  after 10 s (no `timeout` on macOS). Workspace checkouts come from
-  `git -C <workspace> worktree list --porcelain`; paths are canonicalised with `cd -P` before the at-or-under test
+  after 10 s (no `timeout` on macOS). The workspace root is settled first (Terms) and
+  both `cg active` (without `CG_WORKSPACE`) and `git -C <workspace> worktree list --porcelain` run there; paths are canonicalised with `cd -P` before the at-or-under test
   (B5, the check saw `cwd` reported with symlinks resolved).
 - `tests/run.sh`: fake `claude` and `cg` print fixtures chosen by environment variables; a fake workspace with a
   linked worktree for B5; criteria 8–16. Each test fails before its code exists.
