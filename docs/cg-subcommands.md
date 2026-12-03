@@ -48,6 +48,7 @@ template.
 - **Exit code and output.** On Unix the agent replaces the cg process, so its exit code and signals are its own. On Windows cg waits for it and exits with its code, printing nothing of its own.
 - **Root hooks.** Bare `cg` now runs the root pre-run hook (the one-time "cg updated" notice and the background update check), also when it falls back to help. The post-run notice (a new major version) runs only when cg is still there afterwards: not on Unix, where the agent replaces cg, but on Windows it can print after the session ends.
 - **The session carries its workspace.** The agent (or launcher) runs with `CG_WORKSPACE` set to the absolute workspace root `cg start` resolved (a worktree's root when started in one), and without `CG_COMMAND`, `CG_EXTENSION_WORKSPACE` and `CG_SESSION_WORKTREE`, which describe one extension-command run. Extension commands use it to find the workspace from other directories: see [Extension commands](extensions.md#which-workspace-serves).
+- **The session's Claude config folder.** A workspace can choose the Claude config folder, and with it the Claude account, its sessions use, in an uncommitted `.cg.local.json` (see [Machine-local settings](#machine-local-settings-cglocaljson)). The agent (or launcher) then runs with `CLAUDE_CONFIG_DIR` set to that folder, replacing any value it would inherit.
 - **`start` is a built-in verb.** It takes precedence over an extension subcommand with the namespace `start` and over a `cg-start` executable on `PATH`.
 - **Flags.** Root flags go before `start` (`cg --no-auto-update start`); everything after `start` goes to the agent unchanged. A root flag before `start` that doesn't parse is an error; `cg --help start` shows `start`'s help and `cg --version start` the version.
 
@@ -196,6 +197,32 @@ unchanged.
 | `session.badgeFormat` | `[{area}/{project}]` |
 | `session.agent` | `["claude"]` |
 | `pushPolicy.source` | `areas` |
+
+### Machine-local settings (`.cg.local.json`)
+
+Some settings belong to one person on one machine, such as a path in their home folder, and so can't go in the
+committed `.cg.json`. They go in `.cg.local.json`, next to `.cg.json` in the workspace's **main checkout**. A session
+started in a worktree of the workspace reads the main checkout's file (found through `git rev-parse --git-common-dir`),
+so one file serves every worktree. `cg init` adds the file to `.gitignore`; `cg start` warns when git tracks it or
+doesn't ignore it.
+
+```jsonc
+{
+  "session": {
+    "claudeConfigDir": "~/.claude-other"  // CLAUDE_CONFIG_DIR for the sessions `cg start` starts:
+                                          //   an absolute path, or one starting with ~/
+  }
+}
+```
+
+- **`session.claudeConfigDir`** is the only key allowed for now. Any other key, or a file that isn't valid JSON, is an
+  error naming the file: `cg start` stops, and bare `cg` prints help with its hint.
+- **It wins over the environment.** The session gets `CLAUDE_CONFIG_DIR` set to the folder even when `cg` was started
+  with another value, which can be left over from a parent session.
+- **A folder that doesn't exist** (a temporary account that ended, say) gives one warning, and the session starts
+  without the setting, as if the file named none. Deleting the folder is enough to stop using it.
+- **A launcher** (such as the `tmux` extension's) gets the value in its environment, and passes it on to the agent it
+  starts.
 
 Workspace-specific gate wording and status-line behavior stay **out of the
 binary**: the binary emits framework-neutral defaults, and a workspace supplies

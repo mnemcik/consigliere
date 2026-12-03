@@ -1,0 +1,104 @@
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mnemcik/consigliere/internal/cgerr"
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
+)
+
+// envClaudeConfigDir is the variable that chooses Claude Code's config folder,
+// and with it the account a session runs on.
+const envClaudeConfigDir = "CLAUDE_CONFIG_DIR"
+
+// localConfigRoot returns the folder whose .cg.local.json applies to the
+// workspace at root: the same place in the repository's main checkout, so
+// every worktree of a workspace shares one file. A root outside git, in a
+// repository without a main checkout (bare, or a submodule's), or when git
+// can't answer, is its own.
+func localConfigRoot(ctx context.Context, root string) string {
+	if !gitx.Available() {
+		return root
+	}
+	out, err := gitx.RunClean(ctx, root, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	if err != nil {
+		return root
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 2 {
+		return root
+	}
+	top, common := gitx.OSPath(strings.TrimSpace(lines[0])), gitx.OSPath(strings.TrimSpace(lines[1]))
+	if filepath.Base(common) != ".git" {
+		// A submodule's common dir is .git/modules/<name> of its parent: its
+		// parent folder is no checkout.
+		return root
+	}
+	// The workspace can sit below the repository's top level: keep its place.
+	rel, err := filepath.Rel(evalOr(top), evalOr(root))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return root
+	}
+	return filepath.Join(filepath.Dir(common), rel)
+}
+
+// evalOr resolves symlinks in p, or returns p when that fails, so paths git
+// prints (resolved) and paths cg built compare equal.
+func evalOr(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
+}
+
+// localClaudeConfigDir returns the Claude config folder the workspace at root
+// chooses in its .cg.local.json, "" when it chooses none. Warnings go to warn:
+// a configured folder that doesn't exist (the session then starts without it),
+// and a file git tracks or doesn't ignore. A file that can't be read or isn't
+// valid is an error naming it.
+func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (string, error) {
+	dir := localConfigRoot(ctx, root)
+	cfg, err := workspace.LoadLocal(dir)
+	if err != nil {
+		return "", cgerr.New(cgerr.ExitUsage, "cg start: %v", err)
+	}
+	if cfg == nil {
+		return "", nil
+	}
+	path := filepath.Join(dir, workspace.LocalConfigFile)
+	warnUnignored(ctx, dir, path, warn)
+	seat := cfg.ClaudeConfigDir()
+	if seat == "" {
+		return "", nil
+	}
+	if info, serr := os.Stat(seat); serr != nil || !info.IsDir() {
+		_, _ = fmt.Fprintf(warn, "cg start: %s: session.claudeConfigDir %s is not a folder; starting the agent without it\n", path, seat)
+		return "", nil
+	}
+	return seat, nil
+}
+
+// warnUnignored warns when git tracks the workspace's .cg.local.json or
+// doesn't ignore it: it holds one machine's settings, and committing it would
+// hand them to every clone.
+func warnUnignored(ctx context.Context, dir, path string, warn io.Writer) {
+	if !gitx.Available() {
+		return
+	}
+	if _, err := gitx.RunClean(ctx, dir, "rev-parse", "--git-dir"); err != nil {
+		return // not in a repository: nothing to commit it to
+	}
+	if _, err := gitx.RunClean(ctx, dir, "ls-files", "--error-unmatch", "--", workspace.LocalConfigFile); err == nil {
+		_, _ = fmt.Fprintf(warn, "cg start: %s is tracked by git; it holds this machine's settings: `git rm --cached %s` and add it to .gitignore\n", path, workspace.LocalConfigFile)
+		return
+	}
+	if _, err := gitx.RunClean(ctx, dir, "check-ignore", "-q", "--", workspace.LocalConfigFile); err != nil {
+		_, _ = fmt.Fprintf(warn, "cg start: %s is not ignored by git; add it to .gitignore so it isn't committed\n", path)
+	}
+}

@@ -131,7 +131,7 @@ The CLAUDE.md rules instruct AI assistants to:
 |---|---|
 | `cg init` | 🏗️ Bootstrap a new workspace |
 | `cg init --force` | 🔄 Re-initialize (preserves CLAUDE.md and PROFILE.md) |
-| `cg` / `cg start [args…]` | 🤖 Start the workspace's AI session (`session.agent`, default `claude`); bare `cg` does this only inside a workspace from a terminal, otherwise prints help |
+| `cg` / `cg start [args…]` | 🤖 Start the workspace's AI session (`session.agent`, default `claude`); bare `cg` does this only inside a workspace from a terminal, otherwise prints help. An uncommitted `.cg.local.json` can choose the session's Claude config folder ([details](docs/cg-subcommands.md#machine-local-settings-cglocaljson)) |
 | `cg match <prompt>` | 🔍 Find a project matching your description |
 | `cg status` | 📊 Workspace overview |
 | `cg migrate [--apply]` | 🗂️ Convert items from `## Meta` blocks to YAML frontmatter; dry run unless `--apply`, and refreshes unedited item templates |

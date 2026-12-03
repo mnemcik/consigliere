@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,14 @@ var startCmd = &cobra.Command{
 		"The session gets CG_WORKSPACE set to the workspace root (a worktree's root when\n" +
 		"started in one), so extension commands keep working after the session moves to\n" +
 		"another directory, such as an external repository.\n\n" +
+		"A workspace can choose the Claude config folder (and with it the account) its\n" +
+		"sessions use in .cg.local.json, a file in the workspace's main checkout that is\n" +
+		"never committed (`cg init` adds it to .gitignore) and serves its worktrees too:\n" +
+		"  {\"session\": {\"claudeConfigDir\": \"~/.claude-other\"}}\n" +
+		"The session then gets CLAUDE_CONFIG_DIR set to that folder, replacing any value\n" +
+		"it would inherit. When the folder doesn't exist, cg warns and starts the agent\n" +
+		"without it. That key is the only one allowed; any other, or invalid JSON, is an\n" +
+		"error.\n\n" +
 		"Bare `cg` does the same inside a workspace when run from a terminal; outside a\n" +
 		"workspace, without a terminal, or when the agent can't be started, it prints\n" +
 		"this help instead.\n\n" +
@@ -134,13 +143,16 @@ type agentRun struct {
 	launcher string
 	// root is the absolute workspace root the session serves: CG_WORKSPACE.
 	root string
+	// claudeConfigDir is the Claude config folder from the workspace's
+	// .cg.local.json: CLAUDE_CONFIG_DIR. "" leaves the inherited value alone.
+	claudeConfigDir string
 }
 
 // exec runs it. A launcher that fails to start is named in the error; an exit
 // code passed through from the agent or launcher (a CodedError without a
 // message) is returned as is, so cg prints nothing of its own.
-func (r agentRun) exec() error {
-	err := runAgent(r.path, r.argv, sessionEnv(r.root))
+func (r *agentRun) exec() error {
+	err := runAgent(r.path, r.argv, sessionEnv(r.root, r.claudeConfigDir))
 	if err == nil || r.launcher == "" {
 		return err
 	}
@@ -156,10 +168,19 @@ func (r agentRun) exec() error {
 // variables, which describe one dispatched run and mustn't leak into a
 // session started from inside an extension's binary. (A workspace found only
 // by its folder markers gets it too, as S31 says; dispatch ignores it there,
-// S25, since there is no .cg.json.)
-func sessionEnv(root string) []string {
-	env := withoutEnv(os.Environ(), append([]string{envWorkspace}, perRunVars...)...)
-	return append(env, envWorkspace+"="+root)
+// S25, since there is no .cg.json.) A non-empty claudeConfigDir replaces any
+// inherited CLAUDE_CONFIG_DIR: the workspace's .cg.local.json is its stated
+// choice, and an inherited value can leak from a parent session.
+func sessionEnv(root, claudeConfigDir string) []string {
+	drop := append([]string{envWorkspace}, perRunVars...)
+	if claudeConfigDir != "" {
+		drop = append(drop, envClaudeConfigDir)
+	}
+	env := append(withoutEnv(os.Environ(), drop...), envWorkspace+"="+root)
+	if claudeConfigDir != "" {
+		env = append(env, envClaudeConfigDir+"="+claudeConfigDir)
+	}
+	return env
 }
 
 // resolveAgent works out what `cg start` runs for the workspace at root with
@@ -188,17 +209,21 @@ func resolveAgent(root string, extra []string) (agentRun, error) {
 			agent[0], workspace.DefaultAgentCommand)
 	}
 	argv := append(append([]string{agent[0]}, agent[1:]...), extra...)
+	seat, err := localClaudeConfigDir(context.Background(), root, os.Stderr)
+	if err != nil {
+		return agentRun{}, err
+	}
 	l, err := findLauncher(root, cfg)
 	if err != nil {
 		return agentRun{}, err
 	}
 	if l == nil {
-		return agentRun{path: path, argv: argv, root: root}, nil
+		return agentRun{path: path, argv: argv, root: root, claudeConfigDir: seat}, nil
 	}
 	// The launcher gets its own args, "--", then the agent argv as configured
 	// (agent[0] as written, not the resolved path, so it can name sessions).
 	largv := append(append(append([]string{l.bin}, l.args...), "--"), argv...)
-	return agentRun{path: l.bin, argv: largv, launcher: l.ext, root: root}, nil
+	return agentRun{path: l.bin, argv: largv, launcher: l.ext, root: root, claudeConfigDir: seat}, nil
 }
 
 // launcher is an installed extension's launcher contribution, resolved.

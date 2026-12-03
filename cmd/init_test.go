@@ -437,3 +437,77 @@ func TestInitForceDefaultsMissingSettings(t *testing.T) {
 		t.Errorf("sparse re-init = %+v, want fresh defaults %+v", got, fresh)
 	}
 }
+
+func TestInitGitignoreExcludesLocalConfig(t *testing.T) {
+	dir := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer chdir(t, origDir)
+	chdir(t, dir)
+	// An existing .gitignore (a clone, or an older workspace) gets the entry.
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("node_modules/"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runInit(nil, nil); err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "node_modules/\n\n" + localConfigIgnoreComment + "\n.cg.local.json\n"; string(data) != want {
+		t.Errorf(".gitignore = %q, want %q", data, want)
+	}
+}
+
+func TestInitTemplateGitignoreExcludesLocalConfig(t *testing.T) {
+	data, err := embeddedFS.ReadFile("workspace/.gitignore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := ensureGitignoreEntry(writeTemp(t, ".gitignore", string(data)), ".cg.local.json", "#"); err != nil || changed {
+		t.Errorf("the template .gitignore should already ignore .cg.local.json (changed %v, err %v)", changed, err)
+	}
+}
+
+func writeTemp(t *testing.T, name, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestEnsureGitignoreEntry(t *testing.T) {
+	for _, tc := range []struct{ name, before, after string }{
+		{"no file", "", "# c\nx.json\n"},
+		{"trailing newline", "a\n", "a\n\n# c\nx.json\n"},
+		{"blank line at end", "a\n\n", "a\n\n# c\nx.json\n"},
+		{"no trailing newline", "a", "a\n\n# c\nx.json\n"},
+		{"CRLF", "a\r\nb\r\n", "a\r\nb\r\n\r\n# c\r\nx.json\r\n"},
+		{"already there", "a\nx.json\n", "a\nx.json\n"},
+		{"anchored", "/x.json\r\n", "/x.json\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, ".gitignore")
+			if tc.before != "" {
+				if err := os.WriteFile(path, []byte(tc.before), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			changed, err := ensureGitignoreEntry(dir, "x.json", "# c")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := os.ReadFile(path)
+			if string(got) != tc.after || changed != (tc.before != tc.after) {
+				t.Errorf("got %q (changed %v), want %q", got, changed, tc.after)
+			}
+		})
+	}
+}

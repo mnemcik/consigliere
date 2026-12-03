@@ -1,0 +1,234 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/workspace"
+)
+
+// seatIn returns the value of CLAUDE_CONFIG_DIR in env, "" when unset.
+func seatIn(env []string) string {
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && envKeyEqual(k, envClaudeConfigDir) {
+			return v
+		}
+	}
+	return ""
+}
+
+// seatJSON is a .cg.local.json naming dir as the Claude config folder.
+func seatJSON(dir string) string {
+	return `{"session": {"claudeConfigDir": "` + strings.ReplaceAll(dir, `\`, `\\`) + `"}}` + "\n"
+}
+
+// seatWorkspace is a committed git repository with a workspace at its top
+// level, .cg.local.json ignored, and the test binary as its agent.
+func seatWorkspace(t *testing.T) (repo, exe string) {
+	t.Helper()
+	exe = testAgent(t)
+	cfg := `{"type": "consigliere", "version": "1.3.0", "session": {"agent": [` + quoteJSON(exe) + `]}}`
+	repo = filepath.Join(t.TempDir(), "ws")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, ".gitignore", workspace.LocalConfigFile+"\n")
+	return newGitRepo(t, repo, ".", cfg), exe
+}
+
+func quoteJSON(s string) string {
+	return `"` + strings.ReplaceAll(s, `\`, `\\`) + `"`
+}
+
+func TestStartSetsClaudeConfigDirFromLocalFile(t *testing.T) {
+	ws, _ := launcherWorkspace(t)
+	seat := t.TempDir()
+	writeFile(t, ws, workspace.LocalConfigFile, seatJSON(seat))
+	t.Setenv(envClaudeConfigDir, filepath.Join(t.TempDir(), "inherited"))
+	s := newStubStart(t, true)
+
+	if err := startCmd.RunE(startCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := seatIn(s.env); got != seat {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q, want %q (the file wins over the inherited value)", got, seat)
+	}
+	n := 0
+	for _, kv := range s.env {
+		if k, _, _ := strings.Cut(kv, "="); envKeyEqual(k, envClaudeConfigDir) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("CLAUDE_CONFIG_DIR set %d times, want once", n)
+	}
+}
+
+func TestStartWithoutLocalFileLeavesClaudeConfigDirAlone(t *testing.T) {
+	launcherWorkspace(t)
+	inherited := filepath.Join(t.TempDir(), "inherited")
+	t.Setenv(envClaudeConfigDir, inherited)
+	s := newStubStart(t, true)
+
+	if err := startCmd.RunE(startCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := seatIn(s.env); got != inherited {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q, want the inherited %q", got, inherited)
+	}
+}
+
+func TestStartWithLauncherPassesClaudeConfigDir(t *testing.T) {
+	ws, _ := launcherWorkspace(t)
+	bin := installLauncher(t, ws, "tmux", "cg-tmux", "cg-tmux", nil, true)
+	seat := t.TempDir()
+	writeFile(t, ws, workspace.LocalConfigFile, seatJSON(seat))
+	s := newStubStart(t, true)
+
+	if err := runRoot(rootCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s.path != bin {
+		t.Fatalf("ran %q, want the launcher %q", s.path, bin)
+	}
+	if got := seatIn(s.env); got != seat {
+		t.Errorf("launcher's CLAUDE_CONFIG_DIR = %q, want %q", got, seat)
+	}
+}
+
+func TestLocalClaudeConfigDirMissingFolderWarns(t *testing.T) {
+	repo, _ := seatWorkspace(t)
+	gone := filepath.Join(t.TempDir(), "ended-seat")
+	writeFile(t, repo, workspace.LocalConfigFile, seatJSON(gone))
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(context.Background(), repo, &warn)
+	if err != nil || got != "" {
+		t.Fatalf("= (%q, %v), want no folder and no error", got, err)
+	}
+	if lines := strings.Count(warn.String(), "\n"); lines != 1 || !strings.Contains(warn.String(), gone) {
+		t.Errorf("want one warning naming %s, got %q", gone, warn.String())
+	}
+}
+
+func TestStartMissingFolderKeepsInheritedValue(t *testing.T) {
+	ws, _ := launcherWorkspace(t)
+	writeFile(t, ws, workspace.LocalConfigFile, seatJSON(filepath.Join(t.TempDir(), "gone")))
+	inherited := filepath.Join(t.TempDir(), "inherited")
+	t.Setenv(envClaudeConfigDir, inherited)
+	s := newStubStart(t, true)
+
+	if err := startCmd.RunE(startCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := seatIn(s.env); got != inherited {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q, want the inherited %q", got, inherited)
+	}
+}
+
+func TestLocalClaudeConfigDirFromWorktree(t *testing.T) {
+	repo, _ := seatWorkspace(t)
+	seat := t.TempDir()
+	writeFile(t, repo, workspace.LocalConfigFile, seatJSON(seat))
+	wt := addWorktree(t, repo)
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(context.Background(), wt, &warn)
+	if err != nil || got != seat {
+		t.Fatalf("from a worktree = (%q, %v), want %q", got, err, seat)
+	}
+	if warn.Len() != 0 {
+		t.Errorf("unexpected warning: %q", warn.String())
+	}
+}
+
+func TestStartFromWorktreeUsesMainCheckoutFile(t *testing.T) {
+	repo, exe := seatWorkspace(t)
+	seat := t.TempDir()
+	writeFile(t, repo, workspace.LocalConfigFile, seatJSON(seat))
+	wt := addWorktree(t, repo)
+	t.Chdir(wt)
+	s := newStubStart(t, true)
+
+	if err := runRoot(rootCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !s.called || s.path != exe {
+		t.Fatalf("agent not started: %+v", s)
+	}
+	if got := seatIn(s.env); got != seat {
+		t.Errorf("CLAUDE_CONFIG_DIR = %q, want %q", got, seat)
+	}
+}
+
+func TestLocalConfigRootForWorkspaceBelowTopLevel(t *testing.T) {
+	ctx := context.Background()
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "repo"), "sub", `{"type":"consigliere"}`)
+	wt := addWorktree(t, repo)
+
+	if got, want := evalOr(localConfigRoot(ctx, filepath.Join(wt, "sub"))), evalOr(filepath.Join(repo, "sub")); got != want {
+		t.Errorf("localConfigRoot(worktree/sub) = %q, want %q", got, want)
+	}
+	if got, want := evalOr(localConfigRoot(ctx, filepath.Join(repo, "sub"))), evalOr(filepath.Join(repo, "sub")); got != want {
+		t.Errorf("localConfigRoot(main/sub) = %q, want %q", got, want)
+	}
+}
+
+func TestLocalConfigRootOutsideGit(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	if got := localConfigRoot(context.Background(), dir); got != dir {
+		t.Errorf("localConfigRoot(no repo) = %q, want %q", got, dir)
+	}
+}
+
+func TestLocalClaudeConfigDirWarnsWhenNotIgnoredOrTracked(t *testing.T) {
+	ctx := context.Background()
+	exe := testAgent(t)
+	cfg := `{"type": "consigliere", "session": {"agent": [` + quoteJSON(exe) + `]}}`
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", cfg)
+	seat := t.TempDir()
+	writeFile(t, repo, workspace.LocalConfigFile, seatJSON(seat))
+
+	var warn bytes.Buffer
+	if got, err := localClaudeConfigDir(ctx, repo, &warn); err != nil || got != seat {
+		t.Fatalf("= (%q, %v)", got, err)
+	}
+	if !strings.Contains(warn.String(), "not ignored") {
+		t.Errorf("unignored file: warning = %q", warn.String())
+	}
+
+	mustGit(t, ctx, repo, "add", workspace.LocalConfigFile)
+	writeFile(t, repo, ".gitignore", workspace.LocalConfigFile+"\n")
+	warn.Reset()
+	if _, err := localClaudeConfigDir(ctx, repo, &warn); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(warn.String(), "tracked") || strings.Count(warn.String(), "\n") != 1 {
+		t.Errorf("tracked file: want one warning saying tracked, got %q", warn.String())
+	}
+}
+
+func TestStartInvalidLocalFile(t *testing.T) {
+	ws, _ := launcherWorkspace(t)
+	writeFile(t, ws, workspace.LocalConfigFile, `{"session": {"agent": ["x"]}}`)
+	s := newStubStart(t, true)
+
+	_, stderr, err := executeRoot(t, []string{"start"})
+	if err == nil || s.called {
+		t.Fatalf("cg start ran the agent with an invalid %s (err %v)", workspace.LocalConfigFile, err)
+	}
+	if !strings.Contains(stderr, workspace.LocalConfigFile) {
+		t.Errorf("error should name the file: %q", stderr)
+	}
+
+	// Bare cg falls back to help, as for any agent that can't be resolved.
+	stdout, stderr, err := executeRoot(t, []string{"--no-auto-update"})
+	if err != nil || s.called || !strings.Contains(stdout, "Usage:") || !strings.Contains(stderr, noAgentHint) {
+		t.Errorf("bare cg: err %v, agent started %v, stdout %q, stderr %q", err, s.called, stdout, stderr)
+	}
+}

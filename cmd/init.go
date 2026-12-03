@@ -277,6 +277,13 @@ func runInit(cmd *cobra.Command, args []string) error {
 	c, s := copyEmbeddedFile(dir, "workspace/.gitignore", ".gitignore", false)
 	created = append(created, c...)
 	skipped = append(skipped, s...)
+	// An existing .gitignore (a clone, or a workspace from before the file
+	// existed) gets the machine-local settings file added.
+	if changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment); err != nil {
+		return fmt.Errorf("writing .gitignore: %w", err)
+	} else if changed {
+		created = append(created, ".gitignore entry for "+workspace.LocalConfigFile)
+	}
 
 	// .gitattributes: cg's block checks shell scripts out with LF on every OS.
 	if changed, err := extension.EnsureGitattributes(dir, true); err != nil {
