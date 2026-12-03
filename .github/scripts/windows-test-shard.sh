@@ -25,7 +25,8 @@ die() { echo "::error::$*" >&2; exit 1; }
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s\n' "$1"; fi; }
 
 # Two sorted files hold the same lines.
-same() { [ -z "$(comm -3 "$1" "$2")" ]; }
+# comm fails on a missing file with empty output, so check its status too.
+same() { local d; d=$(comm -3 "$1" "$2") && [ -z "$d" ]; }
 
 split() {
   local dir=$1 index=$2 count=$3 out=$4

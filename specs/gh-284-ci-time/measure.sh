@@ -31,8 +31,9 @@ attempt_line() {
       | [ $id, $n, $event, $concl,
           (if ($reqjobs | map(select(.completed_at)) | length) == 4 then (($last.completed_at|t) - ($start|t)) else "NA" end),
           ($req[] as $r | ($reqjobs | map(select(.name == $r)) | first | if . then (dur // "NA") else "NA" end)),
-          (if ($shards|length) > 0 then ($shards | map(dur // 0) | max) else "NA" end),
-          (if ($shards|length) > 0 then ($shards | map(queue // 0) | max) else "NA" end),
+          # A shard not started or not finished makes the maximum unknown: NA, never 0.
+          (if ($shards|length) > 0 and ($shards | all(dur != null)) then ($shards | map(dur) | max) else "NA" end),
+          (if ($shards|length) > 0 and ($shards | all(queue != null)) then ($shards | map(queue) | max) else "NA" end),
           (if ($reqjobs | map(select(.completed_at)) | length) == 4 then $last.name else "NA" end)
         ] | @tsv'
 }
@@ -41,10 +42,11 @@ header() {
   printf 'run\tattempt\tevent\tconclusion\twall_s\tlint_s\tubuntu_s\tmacos_s\twindows_s\tslowest_shard_s\tshard_queue_max_s\tlast_required\n'
 }
 
-# p50/p90 (nearest rank) of column $1 over the TSV on stdin, numeric rows only.
+# p50/p90 (nearest rank) of column $1 over the TSV on stdin, numeric rows only;
+# with a third argument "success", only rows of successful attempts.
 summary() {
-  local col=$1 name=$2
-  awk -F'\t' -v c="$col" '$c ~ /^[0-9.]+$/ {print $c}' | sort -n |
+  local col=$1 name=$2 only=${3:-}
+  awk -F'\t' -v c="$col" -v only="$only" '$c ~ /^[0-9.]+$/ && (only != "success" || $4 == "success") {print $c}' | sort -n |
     awk -v name="$name" '{a[NR]=$1} END {
       if (NR == 0) { print "summary\t" name "\tn=0"; exit }
       p50 = a[int((NR*50+99)/100)]; p90 = a[int((NR*90+99)/100)]
@@ -56,9 +58,10 @@ report() {
   tmp=$(mktemp)
   header
   while read -r id n; do attempt_line "$id" "$n"; done | tee "$tmp"
-  summary 5 wall_s <"$tmp"
-  summary 9 windows_s <"$tmp"
-  summary 10 slowest_shard_s <"$tmp"
+  # Times count successful attempts only (M1, M2, M3); the queue counts every attempt (M4).
+  summary 5 wall_s success <"$tmp"
+  summary 9 windows_s success <"$tmp"
+  summary 10 slowest_shard_s success <"$tmp"
   summary 11 shard_queue_max_s <"$tmp"
   rm -f "$tmp"
 }

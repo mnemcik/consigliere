@@ -188,7 +188,8 @@ jobs:
           set -euo pipefail
           export LC_ALL=C
           fail() { echo "::error::$*"; exit 1; }
-          same() { [ -z "$(comm -3 "$1" "$2")" ]; }
+          # comm fails on a missing file with empty output, so check its status too.
+          same() { local d; d=$(comm -3 "$1" "$2") && [ -z "$d" ]; }
           [ "$SHARDS_RESULT" = success ] || fail "Windows shards: $SHARDS_RESULT"
           rest=shards/windows-shard-rest
           [ -f "$rest/plan.txt" ] || fail "no rest shard artifact"
