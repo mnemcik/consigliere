@@ -99,8 +99,8 @@ Scenarios G1–G8, S1–S2, E1, U3, U4.
   `CLAUDE_PROJECT_DIR` names the session's (G8, Q15); state under the badge root when the `cwd` is a session
   worktree of the workspace (G5); two concurrent calls for one repo deny once (the
   lock); malformed input, no session ID, unwritable state directory → no output (G7); inside `cg push-policy gate`,
-  an unwritable state directory with `git add x && git push` to a `pr` repo's default branch still gets the push
-  deny (G7); pruning of an old
+  in the primary clone of an external repo with no `.repogate` entry yet, an unwritable state directory with
+  `git add x && git push` to a `pr` repo's default branch gets the push deny and no repo-gate deny (G7); pruning of an old
   `.repogate` with and without its badge (G6); the gate variant and the unchanged text (S1, S2) with the default
   template and a template without the token; the sync notice for a wrapper `settings.json` doesn't call, and none
   when it does, in both the dry run and `--apply` (E1); the template `settings.json` parses and its new group has the
