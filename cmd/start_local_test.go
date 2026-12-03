@@ -319,7 +319,7 @@ func TestLocalFileUnusedWhenGitCantTell(t *testing.T) {
 func TestLocalFileUsedOutsideGit(t *testing.T) {
 	ws := t.TempDir()
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(ws))
-	if inGitRepo(ws) {
+	if findRepoMarker(ws) != "" {
 		t.Skip("the temp folder is inside a git repository")
 	}
 	seat := t.TempDir()
@@ -329,5 +329,68 @@ func TestLocalFileUsedOutsideGit(t *testing.T) {
 	got, err := localClaudeConfigDir(context.Background(), ws, &warn)
 	if err != nil || got != seat || warn.Len() != 0 {
 		t.Errorf("= (%q, %v), warnings %q; want %q and no warning", got, err, warn.String(), seat)
+	}
+}
+
+// A .git that isn't a repository, or one above GIT_CEILING_DIRECTORIES,
+// doesn't count: git sees no repository there, and the file is used.
+func TestLocalFileUsedWhenGitSeesNoRepository(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, parent, ws string)
+	}{
+		{"empty .git folder above", func(t *testing.T, parent, _ string) {
+			if err := os.Mkdir(filepath.Join(parent, ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"repository above the ceiling", func(t *testing.T, parent, ws string) {
+			mustGit(t, context.Background(), parent, "init", "--quiet")
+			t.Setenv("GIT_CEILING_DIRECTORIES", parent)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := evalOr(t.TempDir())
+			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(parent))
+			ws := filepath.Join(parent, "ws")
+			if err := os.Mkdir(ws, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, parent, ws)
+			seat := t.TempDir()
+			writeFile(t, ws, workspace.LocalConfigFile, seatJSON(seat))
+			var warn bytes.Buffer
+
+			got, err := localClaudeConfigDir(context.Background(), ws, &warn)
+			if err != nil || got != seat || warn.Len() != 0 {
+				t.Errorf("= (%q, %v), warnings %q; want %q and no warning", got, err, warn.String(), seat)
+			}
+		})
+	}
+}
+
+// Reached through a link, a repository git can't read still sets the file
+// aside: the walk also follows the resolved path.
+func TestLocalFileUnusedThroughLinkWhenGitFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	repo, _ := seatWorkspace(t)
+	sub := filepath.Join(repo, "sub")
+	writeFile(t, sub, workspace.LocalConfigFile, seatJSON(t.TempDir()))
+	mustGit(t, context.Background(), repo, "add", "--force", "sub/"+workspace.LocalConfigFile)
+	writeFile(t, repo, ".git/config", "[broken\n")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Fatal(err)
+	}
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(context.Background(), link, &warn)
+	if err != nil || got != "" {
+		t.Fatalf("= (%q, %v), want no folder", got, err)
+	}
+	if !strings.Contains(warn.String(), "couldn't tell") {
+		t.Errorf("want the couldn't-tell warning, got %q", warn.String())
 	}
 }

@@ -89,12 +89,17 @@ func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (str
 	// A tracked copy can only have come with the repository: it is set aside
 	// before its content counts for anything, so it can't stop the session
 	// either.
-	switch localConfigGitState(ctx, dir) {
+	state, marker := localConfigGitState(ctx, dir)
+	switch state {
 	case gitTracked:
 		_, _ = fmt.Fprintf(warn, "cg start: %s is tracked by git, but holds one machine's settings; starting the agent without it: `git rm --cached %s` and add it to .gitignore\n", path, workspace.LocalConfigFile)
 		return "", nil
 	case gitUnknown:
-		_, _ = fmt.Fprintf(warn, "cg start: %s: git couldn't tell whether it tracks the file; starting the agent without it\n", path)
+		found := ""
+		if marker != "" {
+			found = " (repository " + marker + ")"
+		}
+		_, _ = fmt.Fprintf(warn, "cg start: %s: git couldn't tell whether it tracks the file%s; starting the agent without it\n", path, found)
 		return "", nil
 	case gitUnignored:
 		_, _ = fmt.Fprintf(warn, "cg start: %s is not ignored by git; add it to .gitignore so it isn't committed\n", path)
@@ -126,43 +131,88 @@ const (
 )
 
 // localConfigGitState asks git about the .cg.local.json in dir. It fails
-// closed: inside a repository (a .git entry in dir or above it), any answer
-// but git's own "no such file in the index" (exit 1 from ls-files
-// --error-unmatch) is gitUnknown, whether git is missing, refuses the
-// repository, fails or runs out of time, since a tracked copy must never be
-// used.
-func localConfigGitState(ctx context.Context, dir string) localConfigState {
-	if !inGitRepo(dir) {
-		return gitIgnored // nothing to commit it to
+// closed: when git answers for a repository, any answer but its own "no such
+// file in the index" (exit 1 from ls-files --error-unmatch) is gitUnknown; when
+// git can't answer at all (it is missing, refuses or can't read the
+// repository, or runs out of time) and a repository sits at dir or above it,
+// that is gitUnknown too, with the repository's .git as the second result. A
+// tracked copy must never be used.
+func localConfigGitState(ctx context.Context, dir string) (state localConfigState, marker string) {
+	if gitx.Available() {
+		if _, err := gitx.RunClean(ctx, dir, "rev-parse", "--git-dir"); err == nil {
+			_, err := gitx.RunClean(ctx, dir, "ls-files", "--error-unmatch", "--", workspace.LocalConfigFile)
+			if err == nil {
+				return gitTracked, ""
+			}
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != 1 || ctx.Err() != nil {
+				return gitUnknown, ""
+			}
+			if _, err := gitx.RunClean(ctx, dir, "check-ignore", "-q", "--", workspace.LocalConfigFile); err != nil {
+				return gitUnignored, ""
+			}
+			return gitIgnored, ""
+		}
 	}
-	if !gitx.Available() {
-		return gitUnknown
+	if marker := findRepoMarker(dir); marker != "" {
+		return gitUnknown, marker
 	}
-	_, err := gitx.RunClean(ctx, dir, "ls-files", "--error-unmatch", "--", workspace.LocalConfigFile)
-	if err == nil {
-		return gitTracked
-	}
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 1 || ctx.Err() != nil {
-		return gitUnknown
-	}
-	if _, err := gitx.RunClean(ctx, dir, "check-ignore", "-q", "--", workspace.LocalConfigFile); err != nil {
-		return gitUnignored
-	}
-	return gitIgnored
+	return gitIgnored, "" // nothing to commit it to
 }
 
-// inGitRepo reports whether dir or a folder above it has a .git entry (a
-// folder, or a worktree's .git file).
-func inGitRepo(dir string) bool {
-	for d := dir; ; {
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
-			return true
+// findRepoMarker looks for a repository git would find from dir without
+// asking git: a .git folder holding HEAD, or a .git file naming its git
+// directory ("gitdir: …", as in a linked worktree), in dir or a folder above
+// it, stopping at the folders GIT_CEILING_DIRECTORIES lists, as git does. It
+// walks the path as given and with links resolved (git starts from the
+// resolved one), and returns the .git path it found, or "".
+func findRepoMarker(dir string) string {
+	var ceilings []string
+	for _, c := range filepath.SplitList(os.Getenv("GIT_CEILING_DIRECTORIES")) {
+		if c != "" && filepath.IsAbs(c) {
+			ceilings = append(ceilings, filepath.Clean(c), evalOr(filepath.Clean(c)))
 		}
-		parent := filepath.Dir(d)
-		if parent == d {
-			return false
-		}
-		d = parent
 	}
+	isCeiling := func(d string) bool {
+		for _, c := range ceilings {
+			if d == c {
+				return true
+			}
+		}
+		return false
+	}
+	for _, start := range []string{filepath.Clean(dir), evalOr(dir)} {
+		for d := start; ; {
+			if m := filepath.Join(d, ".git"); looksLikeRepo(m) {
+				return m
+			}
+			parent := filepath.Dir(d)
+			if parent == d || isCeiling(parent) {
+				break
+			}
+			d = parent
+		}
+	}
+	return ""
+}
+
+// looksLikeRepo reports whether the .git entry at path is a repository's: a
+// folder with a HEAD file, or a file that starts with "gitdir:".
+func looksLikeRepo(path string) bool {
+	info, err := os.Stat(path) //nolint:gosec // only stats a .git entry in or above the workspace
+	if err != nil {
+		return false
+	}
+	if info.IsDir() {
+		_, err := os.Stat(filepath.Join(path, "HEAD")) //nolint:gosec // as above, read only
+		return err == nil
+	}
+	f, err := os.Open(path) //nolint:gosec // a .git file in or above the workspace, read only
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, len("gitdir:"))
+	n, _ := io.ReadFull(f, head)
+	return string(head[:n]) == "gitdir:"
 }

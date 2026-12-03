@@ -524,22 +524,27 @@ func TestEnsureGitignoreEntry(t *testing.T) {
 	}
 }
 
-// A .gitignore linked to a file outside the workspace is left alone.
-func TestEnsureGitignoreEntryLeavesOutsideLinkAlone(t *testing.T) {
+// A .gitignore that is a link is left alone, wherever it points: inside the
+// workspace it could name .git/config.
+func TestEnsureGitignoreEntryLeavesLinkAlone(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need extra privileges on Windows")
 	}
-	dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
-	if err := os.WriteFile(outside, []byte("a\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(dir, ".gitignore")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ensureGitignoreEntry(dir, "x.json", "# c", true); !errors.Is(err, errGitignoreOutside) {
-		t.Errorf("err = %v, want errGitignoreOutside", err)
-	}
-	if got, _ := os.ReadFile(outside); string(got) != "a\n" {
-		t.Errorf("the outside file changed: %q", got)
+	dir := t.TempDir()
+	for _, target := range []string{filepath.Join(t.TempDir(), "elsewhere"), filepath.Join(dir, "inside")} {
+		if err := os.WriteFile(target, []byte("a\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gi := filepath.Join(dir, ".gitignore")
+		_ = os.Remove(gi)
+		if err := os.Symlink(target, gi); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ensureGitignoreEntry(dir, "x.json", "# c", true); !errors.Is(err, errGitignoreLink) {
+			t.Errorf("%s: err = %v, want errGitignoreLink", target, err)
+		}
+		if got, _ := os.ReadFile(target); string(got) != "a\n" {
+			t.Errorf("%s changed: %q", target, got)
+		}
 	}
 }
