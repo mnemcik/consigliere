@@ -11,7 +11,7 @@ outside a workspace now opens a PR; PR 2 says `/wrap` changes on `cg sync` (drif
 | PR | Branch | Title | Scenarios | Description says |
 |---|---|---|---|---|
 | 1 | `gh-277-external-repo-worktrees` | `feat: session worktrees and a write-time prompt for repositories outside the workspace` | W1–W8, L1–L6, G1–G8, S1–S2, E1, D1–D4 | `Part of #277` |
-| 2 | `gh-277-external-repo-worktrees-record` | `feat: record, list and clean up session worktrees of external repositories` | R1–R6, V1–V3, C1 | `Fixes #277` |
+| 2 | `gh-277-external-repo-worktrees-record` | `feat: record, list and clean up session worktrees of external repositories` | R1–R6, V1–V3, C1–C2 | `Fixes #277` |
 
 **Order and base.** PR 1 starts after the agreement, on this branch (the specs folder is committed with it). PR 2
 starts from `main` once PR 1 has merged (it builds on `--repo` and the outside-workspace defaults); it could be
@@ -118,7 +118,7 @@ Scenarios D1–D4.
 
 ### M4 — record, list, warn, clean up
 
-Scenarios R1–R6, V1–V3, C1, U3.
+Scenarios R1–R6, V1–V3, C1–C2, U3.
 
 - `internal/session/context.go`: key `repoWorktrees` (Q8); `AddRepoWorktree(root, id, entry)` (replace by path) and
   `ClearRepoWorktreeAll(root, path)` (every session's file, as `ClearWorktreeAll`), under the badge lock; the array
@@ -126,7 +126,7 @@ Scenarios R1–R6, V1–V3, C1, U3.
 - `cmd/worktree.go`: after `create` in an external repo, record (R1–R4) and warn (V1, reading the badge root's state
   files with `cg active`'s windows, Q10); `remove` clears records (R5); `list --session` (V3).
 - `cmd/active.go`, `internal/session/active.go`: `repo_worktrees` in `--json` only (V2).
-- `templates/skills/wrap/SKILL.md` Phase 8: C1 (and Q11's offer, if agreed); `docs/cg-subcommands.md`: the state
+- `templates/skills/wrap/SKILL.md` Phase 8: C1 and C2 (Q11, Q17, Q18); `docs/cg-subcommands.md`: the state
   file section gains the key, `cg active --json` and `list --session`; `go generate ./cmd`.
 - Tests: record from an external repo with `CLAUDE_CODE_SESSION_ID` and `CG_WORKSPACE`; with `--repo` from the
   workspace and no `CG_WORKSPACE`; no session ID / no workspace → note, no record, exit 0 (R3); a record write
@@ -137,8 +137,8 @@ Scenarios R1–R6, V1–V3, C1, U3.
 
 ## Cross-repo
 
-None: no extension, registry or schema change. A follow-up issue for a squash-aware landed check in
-`cg worktree remove` is opened by the author if Q11's proposal is agreed.
+None: no extension, registry or schema change. The squash-aware landed check in `cg worktree remove` is the
+follow-up issue #339 (Q11), not part of either PR.
 
 ## Risks
 
