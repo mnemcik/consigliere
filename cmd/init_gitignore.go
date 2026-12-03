@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,12 +66,19 @@ func ensureGitignoreEntry(dir, pattern, comment string, apply bool) (bool, error
 // doesn't write through.
 var errGitignoreLink = errors.New(".gitignore is a link; not changed")
 
+// gitignoreLeftAlone reports whether err from ensureGitignoreEntry means the
+// .gitignore was left as it is for a reason the user settles by hand (a link,
+// or a file or folder cg may not write), so the caller warns and carries on.
+func gitignoreLeftAlone(err error) bool {
+	return errors.Is(err, errGitignoreLink) || errors.Is(err, fs.ErrPermission)
+}
+
 // syncLocalConfigIgnore is `cg sync`'s part of keeping .cg.local.json out of
 // git: a workspace made before `cg init` added the entry gets it here (listed
 // by the dry run, added by --apply).
 func syncLocalConfigIgnore(dir string, apply bool) error {
 	changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, apply)
-	if errors.Is(err, errGitignoreLink) {
+	if gitignoreLeftAlone(err) {
 		fmt.Fprintf(os.Stderr, "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
 		return nil
 	}

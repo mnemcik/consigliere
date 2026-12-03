@@ -140,7 +140,11 @@ const (
 func localConfigGitState(ctx context.Context, dir string) (state localConfigState, marker string) {
 	if gitx.Available() {
 		if _, err := gitx.RunClean(ctx, dir, "rev-parse", "--git-dir"); err == nil {
-			_, err := gitx.RunClean(ctx, dir, "ls-files", "--error-unmatch", "--", workspace.LocalConfigFile)
+			// Where case folds, a file git tracks under another spelling is
+			// this file: match the name as git finds it.
+			fold, _ := gitx.RunClean(ctx, dir, "config", "--bool", "core.ignorecase")
+			spec := gitx.LiteralPathspec(workspace.LocalConfigFile, fold == "true")
+			_, err := gitx.RunClean(ctx, dir, "ls-files", "--error-unmatch", "--", spec)
 			if err == nil {
 				return gitTracked, ""
 			}

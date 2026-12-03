@@ -531,3 +531,23 @@ func TestSyncAddsLocalConfigIgnore(t *testing.T) {
 		t.Errorf("sync --apply did not add the entry:\n%s", got)
 	}
 }
+
+// A .gitignore cg may not write is left alone with a warning: the rest of
+// `cg sync --apply` still counts.
+func TestSyncLeavesReadOnlyGitignoreAlone(t *testing.T) {
+	dir := initForVersionTest(t)
+	gi := filepath.Join(dir, ".gitignore")
+	before := strings.Replace(readFile(t, gi), ".cg.local.json\n", "", 1)
+	if err := os.WriteFile(gi, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(gi, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gi, 0o600) })
+
+	runSyncApply(t)
+	if got := readFile(t, gi); got != before {
+		t.Errorf("sync --apply changed a read-only .gitignore:\n%s", got)
+	}
+}

@@ -394,3 +394,26 @@ func TestLocalFileUnusedThroughLinkWhenGitFails(t *testing.T) {
 		t.Errorf("want the couldn't-tell warning, got %q", warn.String())
 	}
 }
+
+// Where case folds (core.ignorecase), a file committed under another spelling
+// is the same file: it counts as tracked, and its setting isn't used.
+func TestTrackedCaseVariantIsSetAside(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := seatWorkspace(t)
+	mustGit(t, ctx, repo, "config", "core.ignorecase", "true")
+	variant := ".CG.Local.json"
+	writeFile(t, repo, variant, seatJSON(t.TempDir()))
+	mustGit(t, ctx, repo, "add", "--force", variant)
+	// On a case-sensitive file system this is a second file; on a folding one
+	// it is the committed one. Either way git takes it as tracked.
+	writeFile(t, repo, workspace.LocalConfigFile, seatJSON(t.TempDir()))
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(ctx, repo, &warn)
+	if err != nil || got != "" {
+		t.Fatalf("= (%q, %v), want no folder and no error", got, err)
+	}
+	if !strings.Contains(warn.String(), "tracked") {
+		t.Errorf("want the tracked warning, got %q", warn.String())
+	}
+}

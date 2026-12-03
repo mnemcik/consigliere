@@ -115,6 +115,17 @@ func hasPathPrefix(p, prefix string) bool {
 	return strings.HasPrefix(p, prefix) || (foldsCase && len(p) >= len(prefix) && strings.EqualFold(p[:len(prefix)], prefix))
 }
 
+// LiteralPathspec is p as one literal pathspec (no glob or other magic),
+// matching without regard to case where case folds here or fold is set (the
+// repository's core.ignorecase), so a file git tracks under another spelling
+// still matches.
+func LiteralPathspec(p string, fold bool) string {
+	if foldsCase || fold {
+		return icaseMagic + p
+	}
+	return ":(literal)" + p
+}
+
 // pathspecArgs is args followed by paths as literal pathspecs (no glob or
 // magic). Where case folds, each is also case-insensitive, so a change git
 // records under the index's spelling (core.ignorecase) still matches.

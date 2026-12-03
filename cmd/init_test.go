@@ -570,3 +570,26 @@ func TestInitLeavesDanglingGitignoreLinkAlone(t *testing.T) {
 		t.Errorf("init created the link's target %s (err %v)", target, err)
 	}
 }
+
+// cg init leaves a .gitignore it may not write alone, with a warning.
+func TestInitLeavesReadOnlyGitignoreAlone(t *testing.T) {
+	dir := t.TempDir()
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	defer chdir(t, origDir)
+	chdir(t, dir)
+	gi := filepath.Join(dir, ".gitignore")
+	if err := os.WriteFile(gi, []byte("node_modules/\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(gi, 0o600) })
+
+	if err := runInit(nil, nil); err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+	if data, _ := os.ReadFile(gi); string(data) != "node_modules/\n" {
+		t.Errorf(".gitignore changed: %q", data)
+	}
+}

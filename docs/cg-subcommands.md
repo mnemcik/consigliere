@@ -207,7 +207,7 @@ so one file serves every worktree. (A worktree of a bare repository has no main 
 
 **It stays out of git.** `cg init` adds the file to `.gitignore`, and `cg sync` adds it to the `.gitignore` of a
 workspace made before that (listed by the dry run, added by `--apply`). `cg start` warns when git doesn't ignore the
-file. A file **git tracks** can only have come with the repository, so `cg start` warns and doesn't use it, as for a
+file. A file **git tracks** (where file names ignore case, under any spelling) can only have come with the repository, so `cg start` warns and doesn't use it, as for a
 folder that doesn't exist; it isn't even read, so its content can't stop the session. Inside a repository, when git
 can't tell (it isn't installed, refuses the repository, fails, or takes longer than 10 seconds), cg treats the file the same way.
 

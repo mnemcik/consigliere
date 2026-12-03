@@ -284,7 +284,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	}
 	// An existing .gitignore (a clone, or a workspace from before the file
 	// existed) gets the machine-local settings file added.
-	if changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, true); errors.Is(err, errGitignoreLink) {
+	if changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, true); gitignoreLeftAlone(err) {
 		fmt.Fprintf(os.Stderr, "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
 	} else if err != nil {
 		return fmt.Errorf("writing .gitignore: %w", err)
