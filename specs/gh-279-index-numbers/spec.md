@@ -80,9 +80,11 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
 - **S6** WHEN a table's header is not named (any of the four names missing, or other names) THEN the table is read
   exactly as today: rows with fewer than 5 cells skipped, the first remaining row taken as its header, cells 1–4
   read by position ([Q1](#q1)). So every index that parses today parses the same, apart from tables whose header
-  names the four columns at other positions than 1–4, which now read the right cells instead of the wrong ones.
-- **S7** WHEN a named header is followed by its separator row (`|---|`, with or without alignment colons) THEN it
-  is skipped; rows before the separator are skipped as today (`cmd/match.go:214-219`).
+  names the four columns at other positions than 1–4, or repeats one of the names before position 1–4 (S4), which
+  now read the cells under the first such name instead of cells 1–4.
+- **S7** WHEN, under a named header, a row's cell 0 contains `---` (with or without alignment colons, whatever
+  its cell count) THEN it is the separator and is skipped; rows between the header and the separator are skipped as
+  today (`cmd/match.go:214-219`) ([Q1](#q1)).
 - **S8** WHEN the file has CRLF line endings THEN S1–S7 hold unchanged (both table shapes tested).
 - **S9** WHEN one file has tables of both shapes (for example `## Active Projects` with `#`, `## Standing
   Commitments` without) THEN each table is read by its own header.
@@ -120,7 +122,11 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
      index, in rank order). There is no number to fix up.
   5. The columns cg reads from the project index: `Project`, `Status`, `Areas` and `Folder`, by header name, in any
      order and any case; other columns are ignored. A table whose header doesn't name all four is read by position
-     as `# | Project | Status | Areas | Folder`. Keep the four names in the header ([Q3](#q3)).
+     as `# | Project | Status | Areas | Folder`. Keep the four names in the header ([Q3](#q3)). A cg older than
+     the one that brought this note reads every table by position: it reads a table without `#` as no projects and
+     a table with reordered columns into the wrong fields. So don't drop the `#` column or reorder the four columns
+     while any machine that reads the workspace runs an older cg (decision 2: an existing workspace drops the column
+     only after it runs release 1).
 - **S14** Step 4 of "Creating a New Project" (`project-structure.md:64`) and step 1 of the lifecycle in
   `templates/notes/idea-to-project-workflow.md:15` each point to that section in a few words (leave any `#` empty;
   identity by slug).
@@ -139,7 +145,8 @@ The analysis was refreshed against `d960fce`. On `21ff738`:
   `cg sync`, `cg migrate` or `cg init` change.
 - **S20** WHEN a row is added to a freshly created project index THEN `cg status`, `cg match` and `cg share` read it
   (S10 on the R2 template itself).
-- **S21** The section from S13 gains, in PR 2, with R1's version filled in ([Q5](#q5), [Q6](#q6)):
+- **S21** The section from S13 gains, in PR 2, with R1's version filled in, replacing item 5's "the one that
+  brought this note" with R1's version ([Q5](#q5), [Q6](#q6)):
   - cg reads the project index by column name since R1, so the `#` column isn't needed; `cg init` from R2 creates
     both indexes without it.
   - In an index that still has it, the owner may drop it once every cg that reads the workspace, on every machine,
@@ -176,10 +183,13 @@ Release 2 (PR 2):
 
 ## Change size
 
+**L by CONTRIBUTING's sizes** (three milestones across two PRs and two releases; [Q8](#q8)). Each PR is small:
+
 - **PR 1 (release 1): M.** About 40 lines in `parseProjectIndex` (a header-to-column map and the fallback), about
   150 lines of table tests, one `CLAUDE.md` template bullet, one note section of about 15 lines, two pointer
   phrases. One milestone each for the parser and the text.
 - **PR 2 (release 2): S.** Two header lines in each index constant, one test, three sentences in the note.
+- **`tasks.md`:** none; the plan lists the work per milestone ([Q8](#q8)).
 - **Type:** both `feat:` (a 2.x minor each: release 1 changes what cg accepts and how Claude maintains the
   indexes; release 2 changes what `cg init` creates). No major: nothing that parses today stops parsing.
 
@@ -201,12 +211,17 @@ Each has a proposed answer; none is decided here.
   `Project`, or a user's own table with five columns), which today parses by position. *Proposed:* read it exactly
   as today (S6), so no index that parses today changes; match names trimmed and case-insensitively, no aliases, no
   Markdown stripping; first occurrence wins (S4). Header mode needs all four names: a header with three of them
-  falls back, rather than reading a table with a missing column.
+  falls back, rather than reading a table with a missing column. Under a named header, a data row too short for
+  the four columns is skipped, as today's short rows are (S5), and the separator is any row whose cell 0 contains
+  `---`, whatever its cell count (S7).
 - <a id="q2"></a>**Q2 — only the project index gets a parser.** Nothing in cg reads the idea backlog, so release 1
   has no code for it, and its `#` column could go in release 1 with no compatibility risk. *Proposed:* keep both
   indexes in release 2, as the decision says, so new workspaces change in one step and the notes say one thing.
-- <a id="q3"></a>**Q3 — coordination with #270.** #270 is open with no agreed approach and no PR; it asks for a
-  warning when the index parses to zero rows, documented required columns, and a content check. *Proposed:* this
+- <a id="q3"></a>**Q3 — coordination with #270, and the zero-rows warning.** The analysis's alternative, which
+  the amended decision 2 adopts, has the parser **warn** instead of returning zero rows when neither the header
+  names nor the positions work; the amendment says only "coordinate with #270". #270 is open with no agreed approach
+  and no PR; it asks for that warning (when project folders exist but the index parses to zero rows), documented
+  required columns, and a content check. *Proposed:* **drop the warning from this change**; this
   change takes only what the header-aware parser defines: the four column names, documented in the note (S13
   item 5), and nothing else; no warning, no check (S11). #270 keeps the warning and `cg doctor`, builds on the
   header-aware parser, and its spec decides the warning's wording and where it prints. Once this agreement is
@@ -231,3 +246,18 @@ Each has a proposed answer; none is decided here.
   this branch (`feat: read the project index by column name; index rows are identified by slug`), its description
   saying `Part of #279 (release 1 of 2)` instead of `Fixes`; PR 2 from a new branch off `main` (`feat: cg init
   creates the indexes without the # column`) with `Fixes #279`. The issue stays open between them.
+- <a id="q8"></a>**Q8 — the size.** CONTRIBUTING sizes an item S (a few lines), M (one milestone) or L (several
+  milestones, or new behaviour across components); the agreement fixes it. *Proposed:* L for the item (M1, M2 in
+  PR 1, M3 in PR 2), with PR 1 at M and PR 2 at S on their own; no `tasks.md`, since the plan already lists each
+  milestone's files and tests.
+
+## Review
+
+**Review 1** — `spec.md` @ content hash `38c64eaf`, `plan.md` @ `bbf266d0` (commit `fd23fa5`, sources at `main` `21ff738`) · 2026-12-03
+- Reviewers: doc-reviewer (builder check, claim check, missed option, hidden constraints, governing rules, decision fidelity)
+- Tests: not applicable (spec)
+- Findings: 0 blocker, 3 should-fix, 2 nit → fixed: the old-binary caveat now ships with the release-1 note (S13 item 5); Q3 says the adopted alternative had a zero-rows warning and proposes dropping it; size stated per CONTRIBUTING (L, Q8) with `tasks.md` addressed; the changelog claim removed from the plan; the short-row rule added to Q1. Owner's: none. Rejected: none. Dropped in validation: none
+- Builder questions: 2 → answered by the fixes: the separator is any row with `---` in cell 0 whatever its cell count (S7, Q1); S6's exception names duplicated names too
+- Verified true: parser lines and callers; init templates and write-if-missing; existing test fixtures use the `#` shape; text anchors; `cg sync` touches only unedited content; #270 undecided; CONTRIBUTING `Fixes`, `feat:` minor; decisions 1a, 1b, 2, 3, 4 each mapped; no private data
+- Not verified: `git log d960fce..21ff738` and the repo-wide grep (author only); release-please changelog behaviour
+

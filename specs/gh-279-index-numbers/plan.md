@@ -22,7 +22,7 @@ Scenarios: S1–S11.
   - New helper `projectColumns(cells []string) (idx [4]int, ok bool)`: trimmed, `strings.EqualFold` against
     `Project`, `Status`, `Areas`, `Folder`; first occurrence wins; `ok` only when all four are found (S4, Q1).
   - Named header: remember the indices and the minimum cell count (`max(idx)+1`); skip rows until the separator
-    (cell 0 contains `---`, as today); read data rows by index, skipping rows shorter than the minimum (S5).
+    (cell 0 contains `---`, as today, checked before any cell-count check, S7); read data rows by index, skipping rows shorter than the minimum (S5).
   - Otherwise: today's code path for that table, unchanged (rows `< 5` cells skipped, first remaining row is the
     header, cells 1–4) (S6).
   - State resets at every non-table line, as today, so each table picks its own mode (S9). The `## ` section
@@ -39,7 +39,7 @@ Scenarios: S1–S11.
   - short data row under a named header, rows after it still read (S5);
   - unnamed five-column header read by position; unnamed four-column table yields nothing; header with three of
     the four names falls back (S6, Q1);
-  - alignment separator `|:---|---:|` (S7);
+  - alignment separator `|:---|---:|`, and a separator with fewer cells than a six-column named header (S7);
   - one file with a `#` table and a four-column `## Standing Commitments` table: rows and sections (S9);
   - empty file and a file with no table yield no projects and no error (S11).
 - `cmd/status_test.go`: `projectsSummary` on a four-column two-table index counts total, active and standing (S10).
@@ -88,8 +88,7 @@ Scenarios: S17–S22.
 
 ## Release notes
 
-Both are `feat:`, so release-please lists them; no hand-written release text. PR 1's description ("Impact on
-workspaces") is what reaches the changelog body.
+Both are `feat:`, so release-please lists them by their titles; no hand-written release text.
 
 ## Not done here
 
