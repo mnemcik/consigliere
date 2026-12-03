@@ -73,6 +73,23 @@ func TestProjectsSummaryStandingTable(t *testing.T) {
 	}
 }
 
+// S10: an index without the # column counts the same.
+func TestProjectsSummaryIndexWithoutHashColumn(t *testing.T) {
+	dir := t.TempDir()
+	four := strings.NewReplacer("| # | Project |", "| Project |", "|---|---------|", "|---------|",
+		"| 1 | ", "| ", "| 2 | ", "| ", "| 3 | ", "| ", "| — | ", "| ").Replace(twoTableIndex)
+	if strings.Contains(four, "| # |") {
+		t.Fatal("fixture still has the # column")
+	}
+	writeStatusFile(t, dir, "TODO.md", four)
+
+	got := projectsSummary(filepath.Join(dir, "TODO.md"))
+	want := "Projects: 5 total, 2 active, 1 standing"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestProjectsSummaryReadmeHeading(t *testing.T) {
 	// An index with no standing table, as in a workspace initialised before
 	// the table existed: the README heading alone marks a standing project.

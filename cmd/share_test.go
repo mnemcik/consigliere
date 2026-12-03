@@ -41,6 +41,32 @@ func TestIndexedProject(t *testing.T) {
 	}
 }
 
+// S10: cg share finds a project in an index without the # column.
+func TestIndexedProjectWithoutHashColumn(t *testing.T) {
+	index := filepath.Join(t.TempDir(), "TODO.md")
+	body := "| Project | Status | Areas | Folder |\n" +
+		"|---|---|---|---|\n" +
+		"| Pilot | In Progress | `a`, `b` | [pilot](pilot/README.md) |\n"
+	if err := os.WriteFile(index, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := indexedProject(index, "pilot")
+	if err != nil {
+		t.Fatalf("indexedProject: %v", err)
+	}
+	if p.Slug != "pilot" || p.Status != "In Progress" || strings.Join(p.Areas, ",") != "a,b" {
+		t.Errorf("got %+v", p)
+	}
+	slugs, err := indexedSlugs(index)
+	if err != nil {
+		t.Fatalf("indexedSlugs: %v", err)
+	}
+	if len(slugs) != 1 || !slugs["pilot"] {
+		t.Errorf("indexedSlugs = %v, want only pilot", slugs)
+	}
+}
+
 func TestParseAcks(t *testing.T) {
 	acks, err := parseAcks([]string{"local-path:6c54c54b471a3e54", "placeholder:abc"})
 	if err != nil {
