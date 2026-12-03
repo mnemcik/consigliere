@@ -160,7 +160,7 @@ For every pull request:
 - Open it against `main`.
 - PR titles follow [Conventional Commits](https://www.conventionalcommits.org/) (see below) — they become the squash-merge commit subject.
 - Run `make check` locally before pushing.
-- CI (lint, including a Windows build, tests on Linux, macOS and Windows, cross-platform build) must be green.
+- CI (lint, including a Windows build, tests on Linux, macOS and Windows, cross-platform build) must be green. On a PR that changes only documentation (Markdown files, none of them under `templates/`, `docs/templates/` or a `testdata/` directory, and not `EXTENSIONS.md`, which tests read), the CI jobs pass with their lint, test and build steps skipped (`.github/scripts/docs-only.sh`); the run on `main` after the merge runs everything.
 - When a change can behave differently per platform, run CI on your pushed branch before opening the PR: `gh workflow run ci.yml --ref <branch>` prints the run's URL (on gh older than 2.87, find the run with `gh run list --workflow ci.yml --branch <branch>`); then `gh run watch <run-id> --exit-status`. From a fork, run both in your fork (pass `-R <you>/consigliere`; Actions must be enabled there).
 - No DCO sign-off is required.
 
