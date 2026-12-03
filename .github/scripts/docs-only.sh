@@ -26,7 +26,7 @@ classify() {
   while IFS= read -r p || [ -n "$p" ]; do
     n=$((n + 1))
     case $p in *.md) ;; *) echo code; return ;; esac
-    lower=$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')
+    lower=$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]') && [ -n "$lower" ] || { echo code; return; }
     case $lower in templates/* | docs/templates/* | extensions.md) echo code; return ;; esac
     case /$lower in */testdata/*) echo code; return ;; esac
   done
@@ -50,6 +50,7 @@ decide() {
   # Path names come from the PR: the runner reads no workflow command in them.
   local token
   token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [[ $token =~ ^[0-9a-f]{32}$ ]] || { echo code; return; }
   { echo "Changed paths:"; echo "::stop-commands::$token"; sed 's/^/  /' "$out"; echo "::$token::"; } >&2
   classify <"$out"
 }
