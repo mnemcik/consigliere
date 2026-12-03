@@ -28,9 +28,9 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   extend the analysis's rabbit-hole list (`sessionId`, `status`, `waitingFor`, `cwd`) by the fields grouping and
   labels need; nothing else is read.
 - **The workspace:** the workspace that serves the command, `CG_EXTENSION_WORKSPACE` (docs/extensions.md, "What the
-  binary is told"); when that is unset (run through the `$PATH` fallback), the workspace root `cg active` itself
-  resolves (A7: `CG_WORKSPACE` when set, else the current directory's), so the badges and the checkouts always
-  come from the same workspace.
+  binary is told"); when that is unset (run through the `$PATH` fallback), `cg active` runs from the caller's
+  directory with `CG_WORKSPACE` passed through (A7 resolves the root), and the checkouts come from
+  `git -C "${CG_WORKSPACE:-$PWD}" worktree list` (any checkout of a repository lists them all).
 - **Workspace checkouts:** the workspace's main checkout and its linked worktrees, as `git worktree list` in the
   workspace prints them.
 - **At or under:** a path equals a directory or lies inside it, compared on whole path components after resolving
@@ -127,7 +127,8 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   its output isn't a JSON array), the first line is `agent status unavailable: <reason>`, and the badges that
   **Claim only** would list (`live`, and `stale` with `--stale`) are listed in one group **Agent status unknown**
   with their project, worktree, state and age instead. `paused` entries print in **Paused** only, as usual. Exit 0.
-- **B13** When `cg active --all --json` fails, it exits 1. When cg's error is the unknown `--all` flag (an older cg
+- **B13** When `cg active --all --json` fails, it exits 1. When cg's stderr contains `unknown flag: --all` (cobra's
+  text; checked with cg 2.0.0, which prints `Error: unknown flag: --all`; an older cg
   run through the `$PATH` fallback, where dispatch's `requires.cg` check doesn't apply), it prints
   `cg overview needs cg <version> or later (cg active --all)` on stderr; on any other failure (not in a
   workspace, an unreadable `.cg.json`) it passes cg's own stderr through.
@@ -192,7 +193,7 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
     counted in the last line; with `--everywhere` it is listed (B5). A background session without `sessionId` or
     `name` is labelled by its `id` and joins no badge (B4, B10).
 13. With `claude` missing, failing, or printing non-JSON, the first line is `agent status unavailable: …`, badges
-    are in **Agent status unknown**, exit 0 (B12). With the fake cg refusing `--all` as an unknown flag, exit 1 with
+    are in **Agent status unknown**, exit 0 (B12). With the fake cg printing `Error: unknown flag: --all` on stderr, exit 1 with
     the B13 message; with it failing otherwise, exit 1 with its own stderr.
 14. `--watch 2` with a fixture that turns a session from `busy` to `waiting` shows `waiting 0s`-style durations that
     grow on later draws and restart when it leaves the group (B14, B15); `--watch 1` exits 2; `--watch --stale`
@@ -255,7 +256,9 @@ PR): a scratch session with an open permission dialog appears in **Waiting on yo
   (`specs/<tracker>-<id>-<slug>/`) committed with the change and an agreement naming it. The extension PR carries
   `specs/consigliere-290-session-overview/` with byte-identical copies of this folder's `analysis.md`, `spec.md`
   and `plan.md` (same blob SHAs, so the agreement on #290 names them both), and the PR description links the
-  agreement comment. **Proposed: as written; the agreement on #290 covers all three PRs.**
+  agreement comment. The agreement on #290 names this repo's spec commit and both folders. Any later edit to
+  `spec.md` or `plan.md` (including a new `## Review` entry) means re-copying and a new agreement.
+  **Proposed: as written; the agreement on #290 covers all three PRs.**
 
 ## Review
 
@@ -273,3 +276,12 @@ PR): a scratch session with an open permission dialog appears in **Waiting on yo
   `requires.cg`, naming and built-in rules; `$PATH` fallback env; cg-extensions CI checks; agent-view fields and
   values; decisions 1–7 traced; no private details
 - Not verified: the registry schema; Claude Code behaviour beyond the check comment
+
+**Review 2** — `spec.md` @ a6938a6, `plan.md` @ 80cd48b (commit 256ca7a), delta from round 1 · 2026-12-03
+- Reviewers: doc-reviewer (same lenses, delta scope, regression check of round 1)
+- Findings: 0 blocker, 1 should-fix, 2 nit → fixed: B13's old-cg text named (`unknown flag: --all`, checked
+  against cg 2.0.0) and the criterion-13 fake prints it; nits: the `$PATH`-fallback workspace (Terms); Q10 says
+  what the agreement names and that a later edit needs re-copying. Owner's: none. Rejected: none. Dropped: none
+- Regression check: all round-1 findings and nits resolved; builder questions answered
+- Verified true: macOS CI bash 3.2; cg-extensions item-folder rule; agent-view presence rules; the copies' links are
+  relative within the folder
