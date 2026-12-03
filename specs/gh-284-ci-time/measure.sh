@@ -24,16 +24,18 @@ attempt_line() {
       ($meta | split("\t")) as [$start, $event, $concl]
       | def t: fromdateiso8601;
         def dur: if .started_at and .completed_at then ((.completed_at|t) - (.started_at|t)) else null end;
-        def queue: if .started_at then ((.started_at|t) - (.created_at|t)) else null end;
+        # A shard that never started (cancelled while queued, or still queued) waited at least
+        # until it was cancelled, or until now: a lower bound, so M4 keeps contended attempts.
+        def queue: ((.started_at // .completed_at // (now|todate))|t) - (.created_at|t);
       [ .[] | select(.name as $x | $req | index($x)) ] as $reqjobs
       | [ .[] | select(.name | startswith("Windows shard")) ] as $shards
       | ($reqjobs | map(select(.completed_at)) | max_by(.completed_at|t)) as $last
       | [ $id, $n, $event, $concl,
           (if ($reqjobs | map(select(.completed_at)) | length) == 4 then (($last.completed_at|t) - ($start|t)) else "NA" end),
           ($req[] as $r | ($reqjobs | map(select(.name == $r)) | first | if . then (dur // "NA") else "NA" end)),
-          # A shard not started or not finished makes the maximum unknown: NA, never 0.
+          # A shard not started or not finished makes the slowest-shard maximum unknown: NA, never 0.
           (if ($shards|length) > 0 and ($shards | all(dur != null)) then ($shards | map(dur) | max) else "NA" end),
-          (if ($shards|length) > 0 and ($shards | all(queue != null)) then ($shards | map(queue) | max) else "NA" end),
+          (if ($shards|length) > 0 then ($shards | map(queue) | max) else "NA" end),
           (if ($reqjobs | map(select(.completed_at)) | length) == 4 then $last.name else "NA" end)
         ] | @tsv'
 }
