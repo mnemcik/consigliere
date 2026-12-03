@@ -370,7 +370,7 @@ project or area as an empty field.
 Each `cg active --json` record, with or without `--all`, has the keys
 `project`, `area`, `dirty`, `mtime` (`2006-01-02 15:04`), `session_id` and
 `state`, then `mtime_rfc3339` (the same time in RFC 3339 with the local offset,
-`2026-12-03T17:12:42+01:00`) and `worktree` (the badge's recorded worktree, in
+`2026-12-03T17:12:42+01:00`, or `Z` when the local zone is UTC) and `worktree` (the badge's recorded worktree, in
 the OS's path form, or `""`). A paused entry without a badge has `session_id`
 and `worktree` `""`.
 

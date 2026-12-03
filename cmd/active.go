@@ -56,8 +56,8 @@ Default output is one tab-separated line per entry: project, area, dirty,
 mtime, session, state (an empty project or area is an empty field). Use
 --slugs for distinct live project slugs or --json for records. Each JSON
 record has the keys project, area, dirty, mtime, session_id and state, then
-mtime_rfc3339 (the same time in RFC 3339 with the local offset) and worktree
-(the session's recorded worktree, or "").
+mtime_rfc3339 (the same time in RFC 3339 with the local offset, Z in UTC) and
+worktree (the session's recorded worktree, or "").
 
 ` + sessionIDHelp,
 	Args: cobra.NoArgs,
