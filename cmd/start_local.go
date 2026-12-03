@@ -145,9 +145,9 @@ func localConfigGitState(ctx context.Context, dir string) (state localConfigStat
 			// this file: match the name as git finds it.
 			fold, _ := gitx.RunClean(ctx, dir, "config", "--bool", "core.ignorecase")
 			spec := gitx.LiteralPathspec(workspace.LocalConfigFile, fold == "true")
-			// --no-literal-pathspecs (here and below): GIT_LITERAL_PATHSPECS in
-			// the environment would read the pathspec magic as part of the name,
-			// and makes check-ignore refuse to run.
+			// --no-literal-pathspecs (here and below) on top of RunClean
+			// dropping git's pathspec variables: the pathspec magic must never
+			// be read as part of the name.
 			_, err := gitx.RunClean(ctx, dir, "--no-literal-pathspecs", "ls-files", "--error-unmatch", "--", spec)
 			if err == nil {
 				return gitTracked, ""
