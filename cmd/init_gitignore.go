@@ -20,8 +20,26 @@ const localConfigIgnoreComment = "# cg machine-local settings (one person, one m
 // line of it is pattern or /pattern already (as git reads the line), creating
 // the file if there is none. A CRLF file gets CRLF lines. It reports whether it
 // changed the file (with apply false: whether it would).
+//
+// A .gitignore that is a link to a file outside dir is left alone
+// (errGitignoreOutside): a cloned workspace could point it anywhere.
 func ensureGitignoreEntry(dir, pattern, comment string, apply bool) (bool, error) {
 	path := filepath.Join(dir, ".gitignore")
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		realRoot, rerr := filepath.EvalSymlinks(dir)
+		if rerr != nil {
+			return false, rerr
+		}
+		target, terr := filepath.EvalSymlinks(path)
+		if terr != nil {
+			// A dangling link: writing would create its target, wherever it is.
+			return false, errGitignoreOutside
+		}
+		if rel, rerr := filepath.Rel(realRoot, target); rerr != nil || rel == ".." ||
+			strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false, errGitignoreOutside
+		}
+	}
 	raw, err := os.ReadFile(path) //nolint:gosec // fixed name under the workspace root
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
@@ -54,11 +72,19 @@ func ensureGitignoreEntry(dir, pattern, comment string, apply bool) (bool, error
 	return true, extension.WriteFileAtomic(path, []byte(content+add), 0o644)
 }
 
+// errGitignoreOutside means the workspace's .gitignore is a link to a file
+// outside it (or a dangling one), which cg doesn't write.
+var errGitignoreOutside = errors.New(".gitignore is a link to a file outside the workspace, or to no file; not changed")
+
 // syncLocalConfigIgnore is `cg sync`'s part of keeping .cg.local.json out of
 // git: a workspace made before `cg init` added the entry gets it here (listed
 // by the dry run, added by --apply).
 func syncLocalConfigIgnore(dir string, apply bool) error {
 	changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, apply)
+	if errors.Is(err, errGitignoreOutside) {
+		fmt.Fprintf(os.Stderr, "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("updating .gitignore: %w", err)
 	}

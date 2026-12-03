@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -520,5 +521,25 @@ func TestEnsureGitignoreEntry(t *testing.T) {
 				t.Errorf("got %q (changed %v), want %q", got, changed, tc.after)
 			}
 		})
+	}
+}
+
+// A .gitignore linked to a file outside the workspace is left alone.
+func TestEnsureGitignoreEntryLeavesOutsideLinkAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(outside, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ensureGitignoreEntry(dir, "x.json", "# c", true); !errors.Is(err, errGitignoreOutside) {
+		t.Errorf("err = %v, want errGitignoreOutside", err)
+	}
+	if got, _ := os.ReadFile(outside); string(got) != "a\n" {
+		t.Errorf("the outside file changed: %q", got)
 	}
 }

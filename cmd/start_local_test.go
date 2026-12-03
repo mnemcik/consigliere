@@ -211,7 +211,7 @@ func TestLocalClaudeConfigDirWarnsWhenNotIgnoredOrTracked(t *testing.T) {
 	if err != nil || got != "" {
 		t.Fatalf("tracked file = (%q, %v), want no folder", got, err)
 	}
-	if !strings.Contains(warn.String(), "tracked") || !strings.Contains(warn.String(), "without its setting") || strings.Count(warn.String(), "\n") != 1 {
+	if !strings.Contains(warn.String(), "tracked") || !strings.Contains(warn.String(), "without it") || strings.Count(warn.String(), "\n") != 1 {
 		t.Errorf("tracked file: want one warning saying tracked and not used, got %q", warn.String())
 	}
 }
@@ -279,5 +279,55 @@ func TestLocalConfigRootBareRepoNamedDotGit(t *testing.T) {
 
 	if got := localConfigRoot(ctx, wt); got != wt {
 		t.Errorf("localConfigRoot(bare worktree) = %q, want its own %q", got, wt)
+	}
+}
+
+// A tracked file is set aside before it is parsed: invalid content can't stop
+// the session.
+func TestTrackedInvalidLocalFileIsSetAside(t *testing.T) {
+	repo, _ := seatWorkspace(t)
+	writeFile(t, repo, workspace.LocalConfigFile, `{"session": {"newerKey": 1}}`)
+	mustGit(t, context.Background(), repo, "add", "--force", workspace.LocalConfigFile)
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(context.Background(), repo, &warn)
+	if err != nil || got != "" {
+		t.Fatalf("= (%q, %v), want no folder and no error", got, err)
+	}
+	if !strings.Contains(warn.String(), "tracked") {
+		t.Errorf("want the tracked warning, got %q", warn.String())
+	}
+}
+
+// When git can't answer inside a repository, the file isn't used.
+func TestLocalFileUnusedWhenGitCantTell(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, ".git", "gitdir: "+filepath.Join(t.TempDir(), "missing")+"\n")
+	writeFile(t, ws, workspace.LocalConfigFile, seatJSON(t.TempDir()))
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(context.Background(), ws, &warn)
+	if err != nil || got != "" {
+		t.Fatalf("= (%q, %v), want no folder and no error", got, err)
+	}
+	if !strings.Contains(warn.String(), "couldn't tell") {
+		t.Errorf("want the couldn't-tell warning, got %q", warn.String())
+	}
+}
+
+// Outside any repository there is nothing to track the file: it is used.
+func TestLocalFileUsedOutsideGit(t *testing.T) {
+	ws := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(ws))
+	if inGitRepo(ws) {
+		t.Skip("the temp folder is inside a git repository")
+	}
+	seat := t.TempDir()
+	writeFile(t, ws, workspace.LocalConfigFile, seatJSON(seat))
+	var warn bytes.Buffer
+
+	got, err := localClaudeConfigDir(context.Background(), ws, &warn)
+	if err != nil || got != seat || warn.Len() != 0 {
+		t.Errorf("= (%q, %v), warnings %q; want %q and no warning", got, err, warn.String(), seat)
 	}
 }

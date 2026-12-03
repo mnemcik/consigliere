@@ -41,8 +41,9 @@ var startCmd = &cobra.Command{
 		"  {\"session\": {\"claudeConfigDir\": \"~/.claude-other\"}}\n" +
 		"The session then gets CLAUDE_CONFIG_DIR set to that folder, replacing any value\n" +
 		"it would inherit. When the folder doesn't exist, or git tracks the file (it can\n" +
-		"then only have come with the repository), cg warns and starts the agent without\n" +
-		"it. That key is the only one allowed; any other, or invalid JSON, is an error.\n\n" +
+		"then only have come with the repository) or can't tell, cg warns and starts the\n" +
+		"agent without it. That key is the only one allowed; any other, or invalid JSON,\n" +
+		"is an error.\n\n" +
 		"Bare `cg` does the same inside a workspace when run from a terminal; outside a\n" +
 		"workspace, without a terminal, or when the agent can't be started, it prints\n" +
 		"this help instead.\n\n" +
