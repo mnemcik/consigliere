@@ -75,7 +75,7 @@ func evalOr(p string) string {
 
 // localClaudeConfigDir returns the Claude config folder the workspace at root
 // chooses in its .cg.local.json, "" when it chooses none. Warnings go to warn:
-// a file git tracks (or may track: git couldn't say), whose setting is not used
+// a file that is a link (not followed); a file git tracks (or may track: git couldn't say), whose setting is not used
 // and whose content isn't even read; a file git doesn't ignore; a configured
 // folder that doesn't exist (the session then starts without it). An untracked
 // file that can't be read or isn't valid is an error naming it.
