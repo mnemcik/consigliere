@@ -307,6 +307,7 @@ jobs:
             echo "docs-only: all $markers shards skipped their tests on the same diff:"
             # Path names come from the PR: the runner reads no workflow command in them.
             token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+            [[ $token =~ ^[0-9a-f]{32}$ ]] || fail "could not make a log token"
             echo "::stop-commands::$token"
             sed 's/^/  /' "$rest/docs-only.txt"
             echo "::$token::"
