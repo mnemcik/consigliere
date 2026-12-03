@@ -251,7 +251,8 @@ jobs:
   # allows this aggregate: it needs every shard, runs even when one failed or
   # the run was cancelled (always(): a skipped required job would count as
   # passed), and fails unless all of them succeeded and their lists prove that
-  # every package and every test of a split package ran exactly once. It checks
+  # every package and every test of a split package ran exactly once, or, on a
+  # docs-only pull_request run, every shard left a marker with the same diff. It checks
   # nothing out and runs no repository code. "Re-run failed jobs" works: the
   # re-run aggregate sees the lists the passing shards uploaded earlier.
   test-windows:
@@ -299,12 +300,12 @@ jobs:
             if [ -f "shards/$a/docs-only.txt" ]; then markers=$((markers + 1)); fi
           done <"$t/actual"
           if [ "$markers" -gt 0 ]; then
-            [ "$markers" -eq "$total" ] || fail "only $markers of $total shards decided docs-only"
+            [ "$markers" -eq "$total" ] || fail "only $markers of $total shards decided docs-only; use Re-run all jobs"
             while read -r a; do
               cmp -s "shards/$a/docs-only.txt" "$rest/docs-only.txt" || fail "$a decided docs-only on a different diff than the rest shard"
             done <"$t/actual"
             echo "docs-only: all $markers shards skipped their tests on the same diff:"
-            cat "$rest/docs-only.txt"
+            sed 's/^/  /' "$rest/docs-only.txt"
             exit 0
           fi
 
