@@ -23,13 +23,14 @@ Rank within a priority bucket is **mutable and user-owned**. Claude may suggest 
 
 ## `cg active` — the active-work detector
 
-`cg active` lists sessions that still claim a project (from the per-session badge files under `.claude/session-context/*.json`) plus paused projects (from `projects/<slug>/resume.md` in any worktree of the workspace: a `/wrap pause` leaves it in the session worktree, on a branch that is not landed). A session claims a project with `cg session set-context` and releases it with `cg session release`, which the end-mode wrap runs, so a wrapped session is not listed. The caller's own session is always excluded.
+`cg active` lists sessions that still claim a project (from the per-session badge files under `.claude/session-context/*.json`) plus paused projects (from `projects/<slug>/resume.md` in any worktree of the workspace: a `/wrap pause` leaves it in the session worktree, on a branch that is not landed). A session claims a project with `cg session set-context` and releases it with `cg session release`, which the end-mode wrap runs, so a wrapped session is not listed. The caller's own session is excluded, except with `--all`.
 
 | Invocation | Output |
 |---|---|
 | `cg active` | One line per entry (project / area / dirty / mtime / session / state columns); state is `live` or `paused`. |
 | `cg active --slugs` | Distinct **live** project slugs, one per line — ideal for `grep` / `if` checks. Paused projects are not included. |
-| `cg active --json` | A JSON array of entries, each with a `state` field — ideal for piping into other tooling. |
+| `cg active --json` | A JSON array of entries, each with `project`, `area`, `dirty`, `mtime`, `session_id`, `state`, `mtime_rfc3339` (RFC 3339, local offset) and `worktree` (the session's recorded worktree, or `""`) — ideal for piping into other tooling. |
+| `cg active --all` | Every badge, also with `--json`: badges without a project, the caller's own session, and badges outside their liveness window, with the state `stale`. For overviews of all sessions, not for picking: a `stale` entry isn't a live session. Can't be combined with `--slugs`. |
 
 **Paused projects** are not live: nobody is working on them, so they are pickable. Picking one up means resuming it: run `cg session set-context` on it, which releases the pausing session's claim and prints the `cg worktree create` command for its worktree and the path of its `resume.md`, then follow Session-Start step 5.
 

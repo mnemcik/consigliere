@@ -35,7 +35,7 @@ template.
 | `cg session pause [--session-id …]` | none | **shipped** |
 | `cg push-policy lookup <owner/repo>` | `lookup-push-policy.sh` | **shipped** |
 | `cg push-policy gate` | `external-repo-push-policy.sh` | **shipped** |
-| `cg active [--slugs\|--json] [--session-id …]` | `active-projects.sh` | **shipped** |
+| `cg active [--slugs\|--json] [--all] [--session-id …]` | `active-projects.sh` | **shipped** |
 | `cg tags` | `area-tags.sh` | **shipped** |
 | `cg colors check` | `colors-check.sh` | **shipped** |
 
@@ -300,7 +300,7 @@ use the session's workspace.
   `cg worktree remove` clears the removed worktree from every session's file,
   with or without a session ID.
 - A file with only `worktree` (no area or project) shows no badge and no
-  session in `cg active`.
+  session in `cg active` (it is listed only with `cg active --all`).
 - `cg session set-context --worktree <path>` records a worktree the
   workspace's own scripts created; it must be one of the workspace repo's
   linked worktrees (in `git worktree list`, and not the main checkout, so
@@ -343,9 +343,9 @@ lists every paused project with the path of its `resume.md`, whatever gate
 template the workspace uses. An unreadable directory in another worktree is
 skipped; only an error in the caller's own checkout is reported.
 
-`cg active` never lists the caller's own session. It lists the pausing
-session's badge as `paused` while its project has a `resume.md`, whatever the
-badge's age. The pausing session is the one whose badge carries the pause
+`cg active` never lists the caller's own session (except with `--all`,
+below). It lists the pausing session's badge as `paused` while its project
+has a `resume.md`, whatever the badge's age. The pausing session is the one whose badge carries the pause
 marker. Any other badge for the project is `live`, including a parallel
 session that never paused and a session resuming it before it has deleted
 `resume.md`. A pause made with a cg release that predates the marker has no
@@ -355,6 +355,24 @@ resuming it, is listed from its `resume.md`. Otherwise a badge is
 within `session.dirtyWindowMin` when `dirty` is true. The windows only matter
 for claims that were never released (crash, closed terminal, no wrap). Files
 older than `session.pruneDays` are removed by the session gate.
+
+`cg active --all` lists every badge instead: badges without a project, the
+caller's own session (`--session-id` has no effect), and badges outside their
+window, with the state `stale`. A badge is `paused` or `live` under the rules
+above, else `stale`; a badge without a project follows the same window rule.
+Paused projects without a badge are listed as without `--all`: only a `live`
+or `paused` badge covers its project, so a `stale` badge doesn't hide the
+project's paused entry. `--all` can't be combined with `--slugs`, which stays
+"live projects only". Entries sort by project (badges without one first), then
+state, then session ID; the text output keeps its six columns, an empty
+project or area as an empty field.
+
+Each `cg active --json` record, with or without `--all`, has the keys
+`project`, `area`, `dirty`, `mtime` (`2006-01-02 15:04`), `session_id` and
+`state`, then `mtime_rfc3339` (the same time in RFC 3339 with the local offset,
+`2026-12-03T17:12:42+01:00`) and `worktree` (the badge's recorded worktree, in
+the OS's path form, or `""`). A paused entry without a badge has `session_id`
+and `worktree` `""`.
 
 ### Claude Code adapter: the `SessionEnd` hook
 

@@ -2,6 +2,8 @@ package session
 
 import (
 	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -90,5 +92,89 @@ func TestActiveProjectsPausedAndExcluded(t *testing.T) {
 		if !want[key{s.Project, s.State, s.SessionID}] {
 			t.Errorf("unexpected entry %+v", s)
 		}
+	}
+}
+
+// #290 criteria 1 and 5: with All, every badge is listed (without a project,
+// the caller's own, outside its window as stale), paused detection is
+// unchanged, and a stale badge doesn't hide its project's paused entry.
+func TestActiveProjectsAll(t *testing.T) {
+	root := t.TempDir()
+	ws := t.TempDir()
+	now := time.Now()
+	opts := ActiveOptions{
+		WorkspaceRoot: ws, Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour,
+		ExcludeSessionID: "me", All: true,
+	}
+	mk := func(id, content string, age time.Duration) {
+		writeCtx(t, root, id, content)
+		touch(t, ContextFile(root, id), now.Add(-age))
+	}
+	mk("live", `{"area":"a","project":"p-live","dirty":false,"worktree":"/w/wt"}`, time.Hour)
+	mk("old", `{"area":"a","project":"p-stale","dirty":false}`, 10*time.Hour)
+	mk("np-live", `{"area":"a","dirty":false}`, time.Hour)
+	mk("np-old", `{"dirty":false}`, 10*time.Hour)
+	mk("np-dirty", `{"dirty":true}`, 10*time.Hour) // criterion 5: outside the clean window, within the dirty one
+	mk("me", `{"area":"a","project":"mine","dirty":false}`, time.Minute)
+	writeResume(t, ws, "p-paused", now.Add(-59*time.Hour))
+	mk("pauser", `{"area":"a","project":"p-paused","dirty":true,"paused":true}`, 60*time.Hour)
+	writeResume(t, ws, "p-bare", now.Add(-time.Hour))
+	// A stale, unmarked badge on a paused project: listed as stale, and the
+	// project keeps its paused entry from resume.md.
+	writeResume(t, ws, "p-hidden", now.Add(-time.Hour))
+	mk("lingerer", `{"area":"a","project":"p-hidden","dirty":false}`, 10*time.Hour)
+
+	got, err := ActiveProjects(root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type key struct{ project, state, sid string }
+	keys := make([]key, 0, len(got))
+	for _, s := range got {
+		keys = append(keys, key{s.Project, s.State, s.SessionID})
+	}
+	want := []key{ // sorted: project, state, session ID; no project first
+		{"", StateLive, "np-dirty"},
+		{"", StateLive, "np-live"},
+		{"", StateStale, "np-old"},
+		{"mine", StateLive, "me"},
+		{"p-bare", StatePaused, ""},
+		{"p-hidden", StatePaused, ""},
+		{"p-hidden", StateStale, "lingerer"},
+		{"p-live", StateLive, "live"},
+		{"p-paused", StatePaused, "pauser"},
+		{"p-stale", StateStale, "old"},
+	}
+	if !reflect.DeepEqual(keys, want) {
+		t.Fatalf("All listing:\n got %v\nwant %v", keys, want)
+	}
+	for _, s := range got {
+		wantWT := ""
+		if s.SessionID == "live" {
+			wantWT = filepath.FromSlash("/w/wt")
+		}
+		if s.Worktree != wantWT {
+			t.Errorf("%s: Worktree = %q, want %q", s.SessionID, s.Worktree, wantWT)
+		}
+	}
+
+	// #290 A4: the same badges without All give today's listing.
+	opts.All = false
+	got, err = ActiveProjects(root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys = make([]key, 0, len(got))
+	for _, s := range got {
+		keys = append(keys, key{s.Project, s.State, s.SessionID})
+	}
+	want = []key{
+		{"p-bare", StatePaused, ""},
+		{"p-hidden", StatePaused, ""},
+		{"p-live", StateLive, "live"},
+		{"p-paused", StatePaused, "pauser"},
+	}
+	if !reflect.DeepEqual(keys, want) {
+		t.Fatalf("listing without All:\n got %v\nwant %v", keys, want)
 	}
 }
