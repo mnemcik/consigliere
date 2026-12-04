@@ -13,9 +13,9 @@ func TestWords(t *testing.T) {
 }
 
 func TestWordsMask(t *testing.T) {
-	words, masks := WordsMask(`a "b>c" x'y' '' d>e 2>"e.log" "2">x u\>v w\\>z`)
-	want := []string{"a", "b>c", "xy", "", "d>e", "2>e.log", "2>x", "u>v", `w\\>z`}
-	wantMask := []string{".", "qqq", ".q", "", "...", "..qqqqq", "q..", ".q.", "....."}
+	words, masks := WordsMask(`a "b>c" x'y' '' d>e 2>"e.log" "2">x u\>v w\\>z R\&D "a\"b\\"`)
+	want := []string{"a", "b>c", "xy", "", "d>e", "2>e.log", "2>x", "u>v", `w\\>z`, "R&D", `a"b\`}
+	wantMask := []string{".", "qqq", ".q", "", "...", "..qqqqq", "q..", ".q.", ".....", ".q.", "qqqq"}
 	if !slices.Equal(words, want) {
 		t.Errorf("words = %q, want %q", words, want)
 	}

@@ -315,10 +315,21 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 			return out, true
 		}
 		for _, l := range all {
-			// Also read with quoted separators skipped (`cd 2>"&" dir`).
-			a, b := parseCd(before[l[1]:]), parseCdIn(ownCommandQuoted(before[l[1]:], true))
+			// Also read with quoted and escaped separators skipped (`cd
+			// 2>"&" dir`, `cd R\&D`), and with escaped quotes unescaped, as
+			// inside `bash -c "cd \"dir\" && …"`.
+			rest := before[l[1]:]
+			rs := []cdArgs{parseCd(rest), parseCdIn(ownCommandQuoted(rest, true))}
+			if u := unescapeQuotes.Replace(rest); u != rest {
+				rs = append(rs, parseCd(u), parseCdIn(ownCommandQuoted(u, true)))
+			}
+			var ts []string
 			for _, d := range slices.Clone(dirs) {
-				for _, t := range []string{a.target(d), a.substTarget(d), b.target(d), b.substTarget(d)} {
+				ts = ts[:0]
+				for _, r := range rs {
+					ts = append(ts, r.target(d), r.substTarget(d))
+				}
+				for _, t := range ts {
 					if t == "" || known[t] {
 						continue
 					}
@@ -334,6 +345,10 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 	}
 	return out, false
 }
+
+// unescapeQuotes turns \" and \' back into quotes, for a cd inside a
+// double-quoted `bash -c` or `eval` string.
+var unescapeQuotes = strings.NewReplacer(`\"`, `"`, `\'`, `'`)
 
 // maxLandReadings caps the readings of a land's fail-closed check, so the
 // hook stays fast; a land that reaches it is denied unless it says
@@ -573,27 +588,41 @@ func ownCommand(s string) string {
 }
 
 // ownCommandQuoted is ownCommand that, when quotes is set, skips separators
-// inside quotes (`cd 2>"&" dir`). It guesses the quote state at s's start,
-// so its result may only add readings, never decide one.
+// inside quotes (`cd 2>"&" dir`) or after a backslash outside single quotes
+// (`cd R\&D`, `cd a\;b`), and, if a quote is still open at the end, cuts
+// where it opened (`eval 'cd "a;b"' && …` reads `"a;b"`). It guesses the
+// quote state at s's start, so its result may only add readings, never
+// decide one.
 func ownCommandQuoted(s string, quotes bool) string {
 	var quote byte
+	open := 0
+	escaped := false // the byte before i was escaped
 	for i := 0; i < len(s); i++ {
+		prevEscaped := escaped
+		escaped = false
 		switch {
 		case !quotes:
 		case quote != 0:
-			if s[i] == quote {
+			switch {
+			case quote == '"' && s[i] == '\\' && i+1 < len(s):
+				i++
+			case s[i] == quote:
 				quote = 0
 			}
 			continue
+		case s[i] == '\\' && i+1 < len(s):
+			i++
+			escaped = true
+			continue
 		case s[i] == '"' || s[i] == '\'':
-			quote = s[i]
+			quote, open = s[i], i
 			continue
 		}
 		switch s[i] {
 		case ';', '|', '\n', '\r':
 			return s[:i]
 		case '#':
-			if i == 0 || s[i-1] == ' ' || s[i-1] == '\t' {
+			if i == 0 || (s[i-1] == ' ' || s[i-1] == '\t') && !prevEscaped {
 				return s[:i]
 			}
 		case '&':
@@ -602,6 +631,9 @@ func ownCommandQuoted(s string, quotes bool) string {
 				return s[:i]
 			}
 		}
+	}
+	if quote != 0 {
+		return s[:open]
 	}
 	return s
 }

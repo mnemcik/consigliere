@@ -313,6 +313,8 @@ func TestGateWorktreeLand(t *testing.T) {
 	// a quoted `<` or `>` in a name is read as written too.
 	gitRepo(t, filepath.Join(base, "pr9"), "org/pr-repo")
 	for _, c := range []string{
+		`bash -c "cd \"../ext\" && cg worktree land --strategy direct-to-main"`,
+		`bash -c "cd \"../ext\"; cg worktree land --strategy direct-to-main"`,
 		"cd ../pr9>/dev/null && cg worktree land --strategy direct-to-main",
 		"cd ../pr9&>/dev/null; cg worktree land --strategy direct-to-main",
 		"cd -- ../pr9>/dev/null; cg worktree land --strategy direct-to-main",
@@ -325,7 +327,15 @@ func TestGateWorktreeLand(t *testing.T) {
 		gitRepo(t, filepath.Join(base, "it's"), "org/pr-repo")
 		gitRepo(t, filepath.Join(base, ">web"), "org/pr-repo")
 		gitRepo(t, filepath.Join(direct, "2>x"), "org/pr-repo")
+		gitRepo(t, filepath.Join(base, "R&D"), "org/pr-repo")
+		gitRepo(t, filepath.Join(base, "a;b"), "org/pr-repo")
+		gitRepo(t, filepath.Join(base, "x #y"), "org/pr-repo")
 		for _, c := range []string{
+			`cd ../R\&D && cg worktree land --strategy direct-to-main`,
+			`cd ../a\;b && cg worktree land --strategy direct-to-main`,
+			`cd ../x\ #y && cg worktree land --strategy direct-to-main`,
+			`eval 'cd "../a;b"' && cg worktree land --strategy direct-to-main`,
+			`bash -c "cd \"../a;b\" && cg worktree land --strategy direct-to-main"`,
 			`cd "../we>b" && cg worktree land --strategy direct-to-main`,
 			`cd -- "../>web" && cg worktree land --strategy direct-to-main`,
 			`cd ">web" && cg worktree land --strategy direct-to-main`,
@@ -476,7 +486,8 @@ func TestParseCd(t *testing.T) {
 
 // The quote-aware reading of a cd's own text keeps quoted separators.
 func TestParseCdQuoted(t *testing.T) {
-	for rest, want := range map[string]string{`"x;y"`: "x;y", `"x&">y`: "x&", `2>"&" x; y`: "x"} {
+	for rest, want := range map[string]string{`"x;y"`: "x;y", `"x&">y`: "x&", `2>"&" x; y`: "x",
+		`R\&D && y`: "R&D", `a\;b; y`: "a;b", `x\ #y`: "x #y", `"a;b"' && y`: "a;b", `"a\"b;c" d`: `a"b;c`} {
 		if got := parseCdIn(ownCommandQuoted(rest, true)).first; got != want {
 			t.Errorf("quoted reading of %q = %q, want %q", rest, got, want)
 		}

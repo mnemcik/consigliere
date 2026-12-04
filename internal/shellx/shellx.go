@@ -6,9 +6,10 @@ import "strings"
 
 // Words splits s into words on spaces, tabs and line breaks, removing single
 // and double quotes; outside quotes a backslash before a space or tab keeps
-// it in the word (`my\ dir`), as before a `<`, `>` or quote (`a\>b`,
-// `it\'s`). Best effort: no other escapes (a Windows path keeps its
-// backslashes), expansions or globbing.
+// it in the word (`my\ dir`), as before a `<`, `>`, `;`, `&`, `|`, `(`, `)`,
+// `#` or quote (`a\>b`, `R\&D`, `it\'s`); inside double quotes `\"` and `\\`
+// are one quote and one backslash. Best effort: no other escapes (a Windows
+// path keeps its backslashes), expansions or globbing.
 func Words(s string) []string {
 	out, _ := WordsMask(s)
 	return out
@@ -41,7 +42,10 @@ func WordsMask(s string) (out []string, masks [][]bool) {
 			write(r, false)
 			write(r, false)
 			i++
-		case quote == 0 && r == '\\' && i+1 < len(rs) && strings.ContainsRune(" \t<>'\"", rs[i+1]):
+		case quote == 0 && r == '\\' && i+1 < len(rs) && strings.ContainsRune(" \t<>'\";&|()#", rs[i+1]):
+			write(rs[i+1], true)
+			i++
+		case quote == '"' && r == '\\' && i+1 < len(rs) && (rs[i+1] == '"' || rs[i+1] == '\\'):
 			write(rs[i+1], true)
 			i++
 		case quote != 0:
