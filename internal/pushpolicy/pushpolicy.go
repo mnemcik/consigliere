@@ -220,12 +220,14 @@ func unplacedLandGate(areasDir, command string) (string, bool) {
 			continue
 		}
 		plain := strings.ReplaceAll(command, `\`, "")
-		// Every --strategy from the land on counts, as in landGate: the
-		// land's own words can't be cut reliably where a quoted value
-		// holds a separator.
+		// The land's own command must say pr or local (`land && echo
+		// --strategy pr` doesn't), cut with its quoted separators skipped;
+		// that cut is a guess, so every --strategy from the land on counts
+		// too, as in landGate.
+		own := allStrategyValues(strings.ReplaceAll(ownCommandQuoted(command[loc[0]:], true), `\`, ""))
 		vals := allStrategyValues(strings.ReplaceAll(command[loc[0]:], `\`, ""))
-		explicit := len(vals) > 0 && !strings.Contains(plain, workspace.StrategyDirectToMain)
-		for _, v := range vals {
+		explicit := len(own) > 0 && !strings.Contains(plain, workspace.StrategyDirectToMain)
+		for _, v := range append(own, vals...) {
 			explicit = explicit && (v == workspace.StrategyPR || v == workspace.StrategyLocal)
 		}
 		// Before the land only a value the check can't read counts, as in
@@ -699,10 +701,11 @@ func allStrategyValues(command string) []string {
 
 // unreadableStrategy reports whether a --strategy value in command holds
 // what the shell expands (a `$`, a backtick, a brace or glob pattern), read
-// before any trimming (a backtick substitution trims to nothing).
+// before any trimming (a backtick substitution trims to nothing), or is
+// direct-to-main once dequoted (`di"rect-to-main"`).
 func unreadableStrategy(command string) bool {
 	for _, v := range rawStrategyValues(command) {
-		if strings.ContainsAny(v, "$`{}*?[") {
+		if strings.ContainsAny(v, "$`{}*?[") || v == workspace.StrategyDirectToMain {
 			return true
 		}
 	}
