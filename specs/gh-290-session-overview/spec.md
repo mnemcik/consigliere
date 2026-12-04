@@ -120,7 +120,7 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   without a badge: its project); the project and area from the `cg active` entry (`no project` when there is no entry
   or the entry has none; for a paused entry without a badge, the area is left out when it is empty), the badge's
   `worktree` when set, else the agent's `cwd`, and the detail: `waitingFor` in **Waiting on you** (none when the agent
-  gives none), the badge's age from `mtime_rfc3339` in **Claim only** and **Paused**, `background` for background
+  gives none), the entry's age from `mtime_rfc3339` in **Claim only** and **Paused**, `background` for background
   sessions, `stale` / `paused` / `this session` marks where they apply. `this session` marks the row whose session ID
   is the caller's (`CG_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`).
 - **B11** Paths under the user's home directory print with `~`. Nothing is printed that the two sources don't give.
@@ -146,8 +146,8 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   starts each draw with a clear screen and runs until interrupted; Ctrl-C exits 0 without a stack of partial output.
 - **B15** In watch mode a row in **Waiting on you** shows `waiting <duration>` counted from the first draw in which
   that session was waiting; the count restarts when it leaves the group. The "first seen waiting" record is keyed
-  on the session's `sessionId`, else its background `id`; a session with neither shows no waiting duration, like a
-  one-shot run. A one-shot run shows no waiting duration (the agent gives no start time for it).
+  on the session's `sessionId`, else its background `id`; a session with neither shows no waiting duration. A
+  one-shot run shows no waiting duration (the agent gives no start time for it).
 - **B16** A draw that fails (B12, B13) shows its message and the next draw tries again; watch mode doesn't exit on it.
 
 ### Documentation and platforms
