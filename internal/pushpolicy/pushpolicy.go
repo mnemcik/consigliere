@@ -710,13 +710,11 @@ func allStrategyValues(command string) []string {
 // unreadableStrategy reports whether a --strategy value in command holds
 // what the shell expands (a `$`, a backtick, a brace or glob pattern), read
 // before any trimming (a backtick substitution trims to nothing), or is
-// direct-to-main once dequoted (`di"rect-to-main"`). Where a word dequotes
-// to a bare --strategy (`--strategy`, `"--strategy"`, `--strategy=`, a
-// separator attached), its value may come from anywhere (`echo --strategy;
-// echo $'…'`), so any expansion in command makes it unreadable.
-// strategyFlag is land's --strategy flag.
-const strategyFlag = "--strategy"
-
+// direct-to-main once dequoted (`di"rect-to-main"`). Where command holds an
+// expansion, every --strategy in it must also read plainly, as
+// `--strategy=<word>` or `--strategy <word>` in the text as written, with as
+// many in the text as in its dequoted words: otherwise one may take its value
+// from elsewhere (`echo "--strategy"; echo $'…'`), so it is unreadable.
 func unreadableStrategy(command string) bool {
 	for _, v := range rawStrategyValues(command) {
 		if strings.ContainsAny(v, "$`{}*?[") || v == workspace.StrategyDirectToMain {
@@ -726,13 +724,21 @@ func unreadableStrategy(command string) bool {
 	if !strings.ContainsAny(command, "$`{}*?[") {
 		return false
 	}
+	inText := strings.Count(command, strategyFlag)
+	inWords := 0
 	for _, w := range shellx.Words(command) {
-		if w = strings.TrimRight(w, ";&|)} \t"); w == strategyFlag || w == strategyFlag+"=" {
-			return true
-		}
+		inWords += strings.Count(w, strategyFlag)
 	}
-	return false
+	return len(plainStrategyRe.FindAllStringIndex(command, -1)) != inText || inWords > inText
 }
+
+// strategyFlag is land's --strategy flag.
+const strategyFlag = "--strategy"
+
+// plainStrategyRe matches a --strategy with a plain value of its own:
+// `--strategy=<word>` or `--strategy <word>` (blanks only, no line break),
+// the word ending at a blank, a separator, a closing bracket or the end.
+var plainStrategyRe = regexp.MustCompile(`--strategy(=|[ \t]+)[a-z][a-z-]*([\s;&|)}]|$)`)
 
 // rawStrategyValues returns every --strategy value in command as the words
 // give it, untrimmed.
