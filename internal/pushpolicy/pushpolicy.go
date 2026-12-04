@@ -439,7 +439,7 @@ var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 // flag or a redirection (a word with a `<` or `>` outside quotes is cut there,
 // and skipped when only an fd number or `&` comes before it; dequoted, an
 // unquoted trailing `)}'"` or backtick trimmed; a word of only unquoted `)`
-// or `}`, or a lone closing backtick, ends them), all its arguments, and
+// or `}` or backticks ends them, see parseCdIn), all its arguments, and
 // whether more than one follows (bash refuses `cd x y`, zsh substitutes, bash
 // 3.2 goes to x: such a cd is not read).
 type cdArgs struct {
@@ -449,23 +449,14 @@ type cdArgs struct {
 	// glob: an argument holds an unquoted glob or brace pattern character
 	// (`*?[{(`), which makes it no plain literal path.
 	glob bool
+	// subst: a lone backtick before any argument opens a substitution
+	// (`` cd ` pwd ` ``), which is no plain literal path.
+	subst bool
 }
 
 // parseCd parses the text after `cd ` up to the end of its own command.
 func parseCd(rest string) cdArgs {
 	return parseCdIn(ownCommand(rest))
-}
-
-// laterBacktick reports whether any of words holds an unquoted backtick.
-func laterBacktick(words []string, masks [][]bool) bool {
-	for j, w := range words {
-		for k := range len(w) {
-			if w[k] == '`' && !masks[j][k] {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // parseCdIn parses a cd's own command text (the text after `cd `, already
@@ -520,14 +511,14 @@ scan:
 		case w == "--" && !dashes:
 			dashes = true // every word after it is an argument
 		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
-			// A word of only unquoted `)` or `}` ends the enclosing command
-			// (`{ cd ../x }`, zsh's `{ cd ../x } always { … }`): it and
-			// what follows are no arguments of the cd. So does a lone
-			// backtick with no unquoted backtick after it: it closes a
-			// substitution (`` eval `echo cd ../x ` ``). One with another
-			// after it opens a substitution (`` cd ` pwd ` ``), which is
-			// no plain literal path, so the cd is not read.
-			if w != "" && unquoted(0, len(w), ")}") || w == "`" && !q[0] && !laterBacktick(words[i+1:], masks[i+1:]) {
+			// A word of only unquoted `)`, `}` and backticks ends the
+			// enclosing command or substitution (`{ cd ../x }`, zsh's
+			// `{ cd ../x } always { … }`, `` eval `echo cd ../x ` ``): it
+			// and what follows are no arguments of the cd. Only a lone
+			// backtick before any argument opens a substitution instead
+			// (`` cd ` pwd ` ``): the cd is then not read.
+			if w != "" && unquoted(0, len(w), ")}`") {
+				a.subst = w == "`" && len(a.args) == 0
 				break scan
 			}
 			// A closing `)`, `}` or backtick of the enclosing command, not
@@ -559,7 +550,7 @@ scan:
 // directories that don't exist, see landTargets).
 func (a cdArgs) target(base string) string {
 	p := a.first
-	if a.extra || a.glob || strings.ContainsAny(p, "$`") {
+	if a.extra || a.glob || a.subst || strings.ContainsAny(p, "$`") {
 		return ""
 	}
 	if p == "" || p == "~" || strings.HasPrefix(p, "~/") {
