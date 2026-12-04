@@ -211,14 +211,18 @@ break; `pushd` counts as `cd`; each relative one against the directory the
 `cwd`; from inside a `<repo>--<slug>` worktree it is identified by its
 `origin` URL. The last `cd` read against the hook's `cwd` is checked too.
 That walk is trusted only for a plain list: commands joined by `&&`, `;` or
-line breaks, with no quote, backtick, `#`, pipe, brace, parenthesis, heredoc,
-`popd` or backgrounding `&`, where every `cd` stands as a command of its own,
-can be read, goes to a directory that exists and surely runs (not
-`a && cd x; …`). Otherwise the land is checked against every reading, and
-denied if any of them is PR-only: the hook's `cwd`, every directory on the
-way, and every `cd` or `pushd` word's target, in order, read against each
-directory found so far. A `<repo>--<slug>` directory that doesn't exist yet
-(a worktree the same command creates) is checked as `<repo>`. So
+line breaks, with no quote, backtick, `#`, pipe, brace, parenthesis,
+redirection, heredoc, `popd`, backgrounding `&` or compound-command keyword
+(`if`, `then`, `do`, …), where every `cd` stands as a command of its own,
+has one argument that can be read, goes to a directory that exists and surely
+runs (not `a && cd x; …`). Otherwise the land is checked against every
+reading, and denied if any of them is PR-only: the hook's `cwd`, every
+directory on the way, and every `cd` or `pushd` word's target, in order, read
+against each directory found so far (each read against the hook's `cwd` and
+the walk's directories always counts; chained readings stop at 64). When the
+command also runs `cg worktree create`, a path inside a `<repo>--<slug>`
+directory that doesn't exist yet is checked as `<repo>`. A bare `pushd` makes
+the walk unsure; a bare `cd` goes home. So
 `cd ../other && git commit -m "…" && cg worktree land --strategy direct-to-main`
 run from a PR-only repository is denied; run the land as its own command.
 `git push` keeps its own rule (the first `cd <dir>` in the command).

@@ -207,7 +207,19 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, "false && cd " + undeclared + "; cg worktree land --strategy direct-to-main", "deny"},
 		{outside, "true || { cd " + undeclared + "; }; cg worktree land --strategy direct-to-main", "deny"},
 		{outside, "f() { cd " + undeclared + "; }; cg worktree land --strategy direct-to-main", "deny"},
-		{outside, "cd " + undeclared + " 2>&1 && cg worktree land --strategy direct-to-main", ""},
+		{outside, "cd " + undeclared + " 2>&1 && cg worktree land --strategy direct-to-main", "deny"}, // a redirection: fail closed
+		{outside, "if false; then\ncd " + undeclared + "\nfi\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, "while false; do\ncd " + undeclared + "\ndone\ncg worktree land --strategy direct-to-main", "deny"},
+		{direct, "if false; then\ncd " + outside + "\nelse\ncd " + undeclared + "\nfi\ncg worktree land --strategy direct-to-main", "deny"},
+		{direct, "cd 2> /dev/null " + outside + " && cg worktree land --strategy direct-to-main", "deny"},
+		{direct, "cd > /dev/null " + outside + "; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd " + undeclared + " extra; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd " + configured + "/.cg.json; cg worktree land --strategy direct-to-main", "deny"},
+		{base, "echo x; cd a; cd b; cd c; cd d; cd e; cd f; cd g; bash -c 'cd ext && cg worktree land --strategy direct-to-main'", "deny"},
+		{undeclared, "cg worktree create x && cd " + outside + "--x/sub && cg worktree land --strategy direct-to-main", "deny"},
+		{direct, "cd " + outside + "--missing; cg worktree land --strategy direct-to-main", ""},
+		{undeclared, "pushd " + outside + "\npushd " + undeclared + "\npushd\ncg worktree land --strategy direct-to-main", "deny"},
+		{undeclared, "pushd " + outside + "\npushd " + undeclared + "\npushd +1\ncg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cd " + undeclared + "; cg worktree land --strategy direct-to-main", ""},
 		{undeclared, "cd\ncd " + outside + "\ncg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cd\ncd " + undeclared + "\ncg worktree land --strategy direct-to-main", ""},
@@ -265,6 +277,12 @@ func TestGateWorktreeLand(t *testing.T) {
 	}
 	for _, tc := range cases {
 		wantDecision(t, gate(t, areas, tc.cwd, tc.command), tc.want, tc.command+" in "+filepath.Base(tc.cwd))
+	}
+	// A bare cd right before a separator goes home.
+	t.Setenv("HOME", base)
+	t.Setenv("USERPROFILE", base)
+	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main"} {
+		wantDecision(t, gate(t, areas, undeclared, c), "deny", c)
 	}
 	// Past the cap on the directories it checks, an absolute cd still counts.
 	many := `echo "x"`
