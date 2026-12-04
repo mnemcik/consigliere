@@ -331,9 +331,12 @@ func TestGateWorktreeLand(t *testing.T) {
 			`cd "2>x" && cg worktree land --strategy direct-to-main`,
 			`cd "web>" ../pr9 && cg worktree land --strategy direct-to-main`,
 			`cd ">" ../pr9 && cg worktree land --strategy direct-to-main`,
+			`cg worktree create new && cd "../we>b--new" && cg worktree land --strategy direct-to-main`,
+			`cg worktree create new && cd -- "../we>b--new/sub" && cg worktree land --strategy direct-to-main`,
+			`cg worktree create new && cd ">web--new" && cg worktree land --strategy direct-to-main`,
 		} {
 			from := direct
-			if strings.Contains(c, `">web"`) {
+			if strings.Contains(c, `">web`) {
 				from = base
 			}
 			wantDecision(t, gate(t, areas, from, c), "deny", c)
@@ -361,6 +364,9 @@ func TestGateWorktreeLand(t *testing.T) {
 	if small, big := chainTime(1000), chainTime(16000); big > 64*small {
 		t.Errorf("cd && chain not linear: 1000 took %v, 16000 took %v", small, big)
 	}
+	// A long plain chain into a direct repo isn't capped or denied.
+	long4k := strings.Repeat("cd "+direct+" && ", 4000) + "cg worktree land --strategy direct-to-main"
+	wantDecision(t, gate(t, areas, outside, long4k), "", "4000-cd chain into a direct repo")
 	// A bare cd right before a separator goes home.
 	t.Setenv("HOME", base)
 	t.Setenv("USERPROFILE", base)

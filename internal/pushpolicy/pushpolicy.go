@@ -169,7 +169,7 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		targets, capped := landTargets(joined[:end], in)
 		if capped && (anyDirect || n < len(strategies) && (strategies[n] == workspace.StrategyDirectToMain || strategies[n] == "")) {
 			return permission("deny", "this command changes directory in more ways than this check follows before a `cg worktree land` that may be direct-to-main, so it can't tell which repository the land pushes to; "+
-				"run the land as a command of its own, from the repository it lands, or with `--strategy pr` or `local` and no other strategy in the command"), true
+				"run the land as a command of its own, from the repository it lands, or with `--strategy pr` or `local`, no other `--strategy` after it and none before it that holds a variable"), true
 		}
 		for _, target := range targets {
 			if d, ok := landDeny(ctx, areasDir, target, anyDirect, n < len(strategies) && strategies[n] == ""); ok {
@@ -306,7 +306,7 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		}
 		// Each cd word's arguments are parsed once; past maxLandReadings
 		// the check stops, and the caller denies a direct-to-main land.
-		known := map[string]bool{}
+		known, notDir := map[string]bool{}, map[string]bool{}
 		for _, d := range out {
 			known[d] = true
 		}
@@ -317,8 +317,13 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		for _, l := range all {
 			a := parseCd(before[l[1]:])
 			for _, d := range slices.Clone(dirs) {
-				for _, t := range append([]string{a.target(d), a.substTarget(d)}, a.altTargets(d)...) {
-					if t == "" || known[t] {
+				main := []string{a.target(d), a.substTarget(d)}
+				for k, t := range append(main, a.altTargets(d)...) {
+					if t == "" || known[t] || notDir[t] {
+						continue
+					}
+					if k >= len(main) && !isDirReading(t) {
+						notDir[t] = true // stat each alternative once
 						continue
 					}
 					if len(dirs) >= maxLandReadings {
@@ -456,18 +461,25 @@ func (a cdArgs) target(base string) string {
 	return p
 }
 
-// altTargets are the existing directories the cd's alternative readings
-// (cdArgs.alts) go to from base. Only existing ones: a cd to a missing
-// directory fails, and `cd x 2>/dev/null` must not add readings.
+// altTargets are where the cd's alternative readings (cdArgs.alts) go from
+// base; landTargets keeps only those isDirReading accepts.
 func (a cdArgs) altTargets(base string) []string {
 	var out []string
 	for _, w := range a.alts {
-		t := cdArgs{first: w}.target(base)
-		if fi, err := os.Stat(t); w != "" && t != "" && err == nil && fi.IsDir() {
+		if t := (cdArgs{first: w}).target(base); w != "" && t != "" {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// isDirReading reports whether t is an existing directory, or a path in a
+// `<repo>--<slug>` worktree the command may create whose repo exists (see
+// createdWorktreeRepo): a cd elsewhere fails, so `cd x 2>/dev/null` adds no
+// readings.
+func isDirReading(t string) bool {
+	fi, err := os.Stat(createdWorktreeRepo(t))
+	return err == nil && fi.IsDir()
 }
 
 // substTarget is zsh's reading of a two-argument `cd old new` from base:
