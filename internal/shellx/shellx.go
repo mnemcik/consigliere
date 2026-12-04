@@ -9,9 +9,15 @@ import "strings"
 // it in the word (`my\ dir`). Best effort: no other escapes (a Windows path
 // keeps its backslashes), expansions or globbing.
 func Words(s string) []string {
-	var out []string
+	out, _ := WordsQuoted(s)
+	return out
+}
+
+// WordsQuoted is Words that also reports, for each word, whether any of it
+// was quoted, so a caller can tell a quoted `>` from a redirection.
+func WordsQuoted(s string) (out []string, quoted []bool) {
 	var b strings.Builder
-	in := false
+	in, q := false, false
 	var quote rune
 	rs := []rune(s)
 	for i := 0; i < len(rs); i++ {
@@ -28,12 +34,12 @@ func Words(s string) []string {
 				b.WriteRune(r)
 			}
 		case r == '"' || r == '\'':
-			quote, in = r, true
+			quote, in, q = r, true, true
 		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			if in {
-				out = append(out, b.String())
+				out, quoted = append(out, b.String()), append(quoted, q)
 				b.Reset()
-				in = false
+				in, q = false, false
 			}
 		default:
 			b.WriteRune(r)
@@ -41,9 +47,9 @@ func Words(s string) []string {
 		}
 	}
 	if in {
-		out = append(out, b.String())
+		out, quoted = append(out, b.String()), append(quoted, q)
 	}
-	return out
+	return out, quoted
 }
 
 // JoinContinuations joins the lines a backslash-newline continues, as the

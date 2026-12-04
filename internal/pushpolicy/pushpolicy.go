@@ -306,7 +306,7 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		}
 		// Each cd word's arguments are parsed once; past maxLandReadings
 		// the check stops, and the caller denies a direct-to-main land.
-		known, notDir := map[string]bool{}, map[string]bool{}
+		known := map[string]bool{}
 		for _, d := range out {
 			known[d] = true
 		}
@@ -317,15 +317,8 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		for _, l := range all {
 			a := parseCd(before[l[1]:])
 			for _, d := range slices.Clone(dirs) {
-				main := []string{a.target(d), a.substTarget(d)}
-				for k, t := range append(main, a.altTargets(d)...) {
+				for _, t := range append([]string{a.target(d), a.substTarget(d)}, a.altTargets(d)...) {
 					if t == "" || known[t] {
-						continue
-					}
-					// An alternative must be a directory (each stat'ed once);
-					// a main reading counts even if the command creates it.
-					if alt := k >= len(main); alt && (notDir[t] || !isDirReading(t)) {
-						notDir[t] = true
 						continue
 					}
 					if len(dirs) >= maxLandReadings {
@@ -386,7 +379,7 @@ var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 // argument follows.
 type cdArgs struct {
 	first string
-	alts  []string // words skipped as redirections, read as arguments too
+	alts  []string // a partly quoted word's reading cut at its `<`/`>` (`"a">x`)
 	args  []string
 	extra bool
 }
@@ -394,34 +387,30 @@ type cdArgs struct {
 // parseCd parses the text after `cd ` up to the end of its own command.
 func parseCd(rest string) cdArgs {
 	var a cdArgs
-	words := shellx.Words(ownCommand(rest))
+	words, quoted := shellx.WordsQuoted(ownCommand(rest))
 	dashes := false
-	// Quotes are gone here, so a quoted `<` or `>` (`cd "web>v2"`,
-	// `cd -- ">web"`) looks like a redirection: every word skipped as one,
-	// or as its target, is kept as an alternative reading.
-	skip := func(i int) {
-		if i < len(words) {
-			a.alts = append(a.alts, strings.TrimRight(words[i], ")}'\"`"))
-		}
-	}
 	for i := 0; i < len(words); i++ {
 		w := words[i]
-		// Redirections apply whether or not `--` came first.
-		if isRedirect(w) {
-			skip(i)
+		switch j := strings.IndexAny(w, "<>"); {
+		case j < 0:
+		case quoted[i]:
+			// A quoted `<` or `>` is part of the name (`cd "web>v2"`, even
+			// one the command creates first); for a partly quoted word
+			// (`"a">x`) the cut reading is an alternative.
+			if j > 0 {
+				a.alts = append(a.alts, strings.TrimSuffix(w[:j], "&"))
+			}
+		case isRedirect(w):
+			// Redirections apply whether or not `--` came first.
 			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
 				i++ // `> /dev/null`: the operator's target is the next word
-				skip(i)
 			}
 			continue
-		}
-		if j := strings.IndexAny(w, "<>"); j > 0 {
+		default:
 			// `cd ext>/dev/null`, `cd ext&>x`; digits glued to a name are
 			// the name's (`cd app2>x` goes to app2).
-			skip(i)
 			if strings.Trim(w[j:], "<>&") == "" {
 				i++ // `cd ext> /dev/null`
-				skip(i)
 			}
 			w = strings.TrimSuffix(w[:j], "&")
 		}
@@ -464,7 +453,7 @@ func (a cdArgs) target(base string) string {
 }
 
 // altTargets are where the cd's alternative readings (cdArgs.alts) go from
-// base; landTargets keeps only those isDirReading accepts.
+// base.
 func (a cdArgs) altTargets(base string) []string {
 	var out []string
 	for _, w := range a.alts {
@@ -473,15 +462,6 @@ func (a cdArgs) altTargets(base string) []string {
 		}
 	}
 	return out
-}
-
-// isDirReading reports whether t is an existing directory, or a path in a
-// `<repo>--<slug>` worktree the command may create whose repo exists (see
-// createdWorktreeRepo): a cd elsewhere fails, so `cd x 2>/dev/null` adds no
-// readings.
-func isDirReading(t string) bool {
-	fi, err := os.Stat(createdWorktreeRepo(t))
-	return err == nil && fi.IsDir()
 }
 
 // substTarget is zsh's reading of a two-argument `cd old new` from base:
