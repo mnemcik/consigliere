@@ -377,6 +377,23 @@ func TestGateWorktreeLand(t *testing.T) {
 	// cd goes there (the command may create it).
 	mk := "cd /nonexist 2> m; mkdir m; cd m; cd ../ext && cg worktree land --strategy direct-to-main"
 	wantDecision(t, gate(t, areas, base, mk), "deny", mk)
+	// Text that starts inside a quote (the land in `bash -c '…'`, the cd in
+	// `eval '…'`) ends at its first separator: a later command's quotes and
+	// --strategy aren't the land's.
+	for _, c := range []struct{ cwd, cmd string }{
+		{configured, `bash -c 'cg worktree land' && echo 'note: --strategy pr'`},
+		{base, `bash -c 'cd cfg && cg worktree land' && echo 'done, see --strategy pr'`},
+		{direct, `eval 'cd ../ext'; cg worktree land --strategy direct-to-main`},
+		{direct, `eval "cd ../ext"; cg worktree land --strategy direct-to-main`},
+		{configured, `bash -c 'cg worktree land'; echo ' --strategy pr '`},
+		{configured, `cg worktree land 2>it\'s.log; echo ' --strategy pr'`},
+		{configured, `cg worktree land 2>it\'s.log; echo don\'t --strategy pr`},
+		{direct, `eval 'cd ../ext' && cg worktree land --strategy direct-to-main`},
+		{direct, `eval "cd ../ext" && cg worktree land --strategy direct-to-main`},
+		{direct, "eval \"cd ../ext\"\ncg worktree land --strategy direct-to-main"},
+	} {
+		wantDecision(t, gate(t, areas, c.cwd, c.cmd), "deny", c.cmd)
+	}
 	// A long plain chain into a direct repo isn't capped or denied.
 	long4k := strings.Repeat("cd "+direct+" && ", 4000) + "cg worktree land --strategy direct-to-main"
 	wantDecision(t, gate(t, areas, outside, long4k), "", "4000-cd chain into a direct repo")
@@ -440,7 +457,7 @@ func TestLandStrategies(t *testing.T) {
 }
 
 func TestParseCd(t *testing.T) {
-	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", `"2">x`: "2", `>">" x`: "x", `x>"<"`: "x", `x\\>y`: `x\\`, `"x;y"`: "x;y", `"x&">y`: "x&", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-"} {
+	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", `"2">x`: "2", `>">" x`: "x", `x>"<"`: "x", `x\\>y`: `x\\`, `"x;y"`: "x;y", `"x&">y`: "x&", `../ext'; `: "../ext", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-"} {
 		if a := parseCd(rest); a.first != want || a.extra && rest != "- x" {
 			t.Errorf("parseCd(%q) = %q (extra %v), want %q", rest, a.first, a.extra, want)
 		}

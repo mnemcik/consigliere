@@ -556,15 +556,33 @@ func landStrategies(command string) []string {
 
 // ownCommand returns s up to the first command separator: ;, |, ||, &&, a
 // newline, or an & that ends a command (not one in a redirection: >&, <&,
-// &>), or up to a # comment.
+// &>), or up to a # comment. A separator inside quotes, or after a
+// backslash, doesn't count, but only when the quotes balance: text that
+// starts inside a quote (after `bash -c 'cg worktree land`, or `eval 'cd x`)
+// leaves one open, and is then cut at its first separator, quoted or not,
+// with the blanks before it dropped (`eval "cd x" && …` reads x).
 func ownCommand(s string) string {
+	if c, ok := ownCommandQuoted(s, true); ok {
+		return c
+	}
+	c, _ := ownCommandQuoted(s, false)
+	return strings.TrimRight(c, " \t")
+}
+
+// ownCommandQuoted is ownCommand, skipping separators inside quotes when
+// quotes is set; ok is false when a quote is still open at the end.
+func ownCommandQuoted(s string, quotes bool) (string, bool) {
 	var quote byte
 	for i := 0; i < len(s); i++ {
 		switch {
+		case !quotes:
 		case quote != 0:
 			if s[i] == quote {
 				quote = 0
 			}
+			continue
+		case s[i] == '\\':
+			i++ // `it\'s`: an escaped byte
 			continue
 		case s[i] == '"' || s[i] == '\'':
 			quote = s[i]
@@ -572,19 +590,19 @@ func ownCommand(s string) string {
 		}
 		switch s[i] {
 		case ';', '|', '\n', '\r':
-			return s[:i]
+			return s[:i], true
 		case '#':
 			if i == 0 || s[i-1] == ' ' || s[i-1] == '\t' {
-				return s[:i]
+				return s[:i], true
 			}
 		case '&':
 			redirect := (i > 0 && (s[i-1] == '>' || s[i-1] == '<')) || (i+1 < len(s) && s[i+1] == '>')
 			if !redirect {
-				return s[:i]
+				return s[:i], true
 			}
 		}
 	}
-	return s
+	return s, quote == 0
 }
 
 func resolveTargetCwd(in GateInput) string {

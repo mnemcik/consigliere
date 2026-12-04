@@ -17,7 +17,8 @@ func Words(s string) []string {
 // were quoted (inside quotes, or after a backslash): a caller can tell a
 // redirection (`2>"e.log"`, `"x">/dev/null`) from a quoted `>` in a name
 // (`"a>b"`) or a quoted fd-like prefix (`"2">x`). Outside quotes `\\` is kept
-// as a pair, so it escapes nothing after it.
+// as a pair (the shell reads one backslash; kept for Windows paths), so it
+// escapes nothing after it.
 func WordsMask(s string) (out []string, masks [][]bool) {
 	var b strings.Builder
 	var m []bool
