@@ -411,7 +411,8 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		// Every cd word, in text order, read against every directory found
 		// so far, which then grows by its targets (`bash -c 'cd a && cd b'`).
 		for _, d := range seen {
-			if add(d); len(out) > maxLandReadings {
+			add(d)
+			if len(out) > maxLandReadings {
 				return out[:maxLandReadings], true
 			}
 		}
