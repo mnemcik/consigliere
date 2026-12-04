@@ -169,9 +169,15 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 		// A --branch naming another branch than the existing worktree's must
 		// not be dropped silently: the user would believe they are on it.
 		if named {
-			if cur, cerr := gitx.SymbolicRefShort(ctx, worktreePath); cerr == nil && cur != branch {
+			cur, cerr := gitx.SymbolicRefShort(ctx, worktreePath)
+			if cerr != nil || cur == "" {
+				cur = "a detached HEAD"
+			} else {
+				cur = "branch " + cur
+			}
+			if cur != "branch "+branch {
 				return "", cgerr.New(cgerr.ExitUsage,
-					"a worktree already exists at %s on branch %s, not %s — remove it first, or create it without --branch", worktreePath, cur, branch)
+					"a worktree already exists at %s on %s, not %s — remove it first, or create it without --branch", worktreePath, cur, branch)
 			}
 		}
 		// A failed rev-walk must not be misread as "clean" — that would bypass

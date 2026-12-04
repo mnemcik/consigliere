@@ -246,23 +246,25 @@ var cmdSplit = regexp.MustCompile(`\s*(\|\||&&|;|\||&|\n)\s*`)
 // the last `cd <dir>` before it, else cwd. A relative cd resolves against the
 // directory in effect before it; a bare cd and ~/ go to the home directory;
 // Windows drive paths are absolute; a cd inside `( … )` ends with the
-// subshell; separators inside quotes don't split. Best effort: forms it can't
+// subshell. Best effort: forms it can't
 // parse (quoting it can't follow, --git-dir, --work-tree, variables) are not
 // watched.
 func GitWriteDirs(command, cwd string) []string {
 	var out []string
 	cur := cwd
 	var saved []string // the directory before each open subshell
-	for _, seg := range shellx.Split(command, cmdSplit) {
-		masked := strings.TrimSpace(shellx.MaskQuoted(seg))
-		for _, c := range masked {
+	for _, seg := range cmdSplit.Split(command, -1) {
+		// Quotes are not followed when splitting (`bash -c '…'` runs what
+		// it quotes): a quoted separator may prompt, never hide a write.
+		trimmed := strings.TrimSpace(seg)
+		for _, c := range trimmed {
 			if c == '(' {
 				saved = append(saved, cur)
 			} else if c != ' ' && c != '\t' && c != '{' {
 				break
 			}
 		}
-		toks := shellWords(seg)
+		toks := shellx.Words(seg)
 		for len(toks) > 0 {
 			toks[0] = strings.TrimLeft(toks[0], "({")
 			if toks[0] != "" && !isAssignment(toks[0]) {
@@ -275,16 +277,18 @@ func GitWriteDirs(command, cwd string) []string {
 		case toks[0] == "cd":
 			cur = cdTarget(cur, toks[1:])
 		case toks[0] == "git" || toks[0] == "git.exe":
+			for i := range toks {
+				toks[i] = strings.TrimRight(toks[i], ")}") // `(cd x && git commit)`
+			}
 			if d, ok := gitWriteDir(toks[1:], cur); ok {
 				out = append(out, d)
 			}
 		}
-		for i := len(masked) - 1; i >= 0 && len(saved) > 0; i-- {
-			if masked[i] == ')' {
-				cur, saved = saved[len(saved)-1], saved[:len(saved)-1]
-			} else if masked[i] != ' ' && masked[i] != '\t' && masked[i] != '}' {
-				break
-			}
+		// Each ) closes a ( of this segment ($(…) included) before it
+		// closes a subshell opened earlier.
+		pops := strings.Count(trimmed, ")") - strings.Count(strings.TrimLeft(trimmed, "( \t{"), "(")
+		for ; pops > 0 && len(saved) > 0; pops-- {
+			cur, saved = saved[len(saved)-1], saved[:len(saved)-1]
 		}
 		if cur == "" && len(saved) == 0 {
 			return out // a directory it can't follow: stop watching later segments
@@ -407,41 +411,6 @@ func isAbsPath(p string) bool { return filepath.IsAbs(p) || driveRe.MatchString(
 var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 
 func isAssignment(tok string) bool { return assignRe.MatchString(tok) }
-
-// shellWords splits a simple command into words, removing quotes around a
-// word and inside it ("a b" and 'a b' stay one word). Backslash escapes are
-// kept as they are, so a Windows path keeps its separators.
-func shellWords(s string) []string {
-	var out []string
-	var b strings.Builder
-	in := false
-	var quote rune
-	for _, r := range s {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				b.WriteRune(r)
-			}
-		case r == '"' || r == '\'':
-			quote, in = r, true
-		case r == ' ' || r == '\t':
-			if in {
-				out = append(out, b.String())
-				b.Reset()
-				in = false
-			}
-		default:
-			b.WriteRune(r)
-			in = true
-		}
-	}
-	if in {
-		out = append(out, b.String())
-	}
-	return out
-}
 
 // safeWord matches a word the shell reads as it is.
 var safeWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)

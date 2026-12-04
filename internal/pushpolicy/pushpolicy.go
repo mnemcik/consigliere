@@ -72,10 +72,9 @@ var (
 	segSplit  = regexp.MustCompile(`\s*(\|\||&&|;|\|)\s*`)
 	broadRe   = regexp.MustCompile(`(^|\s)(--?all|--?mirror)(\s|=|$)`)
 	// landRe matches `cg worktree land`, with root flags (`--no-auto-update`)
-	// between `cg` and `worktree` (L6).
-	landRe = regexp.MustCompile(`(^|[\s;&|()])cg(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$)`)
-	// strategyRe finds a --strategy value in either spelling.
-	strategyRe = regexp.MustCompile(`(^|\s)--strategy(=|\s+)([^\s=]+)`)
+	// between `cg` and `worktree` (L6), also right after a quote
+	// (`eval "cg …"`, `bash -c 'cg …'`).
+	landRe = regexp.MustCompile(`(^|[\s;&|()'"])cg(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$)`)
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,
@@ -104,9 +103,10 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 		return "", false
 	}
 	// A land deny wins over a push decision in the same command: a push
-	// allow must not let a direct-to-main land through (L1).
-	// Quoted text (a commit message naming the command) is not a land (L6).
-	if landRe.MatchString(shellx.MaskQuoted(in.Command)) {
+	// allow must not let a direct-to-main land through (L1). The raw text is
+	// matched, quotes included (`bash -c '…'` runs what it quotes): a quoted
+	// mention can deny, never hide a land.
+	if landRe.MatchString(in.Command) {
 		if d, ok := landGate(ctx, areasDir, in); ok {
 			return d, true
 		}
@@ -148,15 +148,20 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	if Lookup(areasDir, slug) != PR {
 		return "", false
 	}
-	strategy := landStrategyFlag(in.Command)
-	if strategy == "" {
-		r, err := worktree.ResolveRepo(ctx, target)
-		if err != nil {
-			return "", false
+	// Every land in the command counts: one landing with direct-to-main,
+	// by its flag or by the repo's default, is denied.
+	deny := false
+	for _, strategy := range landStrategies(in.Command) {
+		if strategy == "" {
+			r, err := worktree.ResolveRepo(ctx, target)
+			if err != nil {
+				return "", false
+			}
+			strategy = r.Strategy
 		}
-		strategy = r.Strategy
+		deny = deny || strategy == workspace.StrategyDirectToMain
 	}
-	if strategy != workspace.StrategyDirectToMain {
+	if !deny {
 		return "", false
 	}
 	return permission("deny", "area declares PR-only policy for "+slug+
@@ -164,26 +169,34 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead"), true
 }
 
-// landStrategyFlag returns the --strategy value of the `cg worktree land` in
-// command (`--strategy x` or `--strategy=x`; the last one when repeated), or
-// "" when it has none.
-func landStrategyFlag(command string) string {
-	for _, seg := range shellx.Split(command, segSplit) {
-		masked := shellx.MaskQuoted(seg)
-		loc := landRe.FindStringIndex(masked)
+// landSplit splits a command into simple commands, also at & and newlines,
+// so a later command's --strategy is never read as the land's.
+var landSplit = regexp.MustCompile(`\s*(\|\||&&|;|\||&|\n)\s*`)
+
+// landStrategies returns, for each `cg worktree land` in command, its
+// --strategy value (`--strategy x` or `--strategy=x`, dequoted as the shell
+// passes them; the last one when repeated, as cobra reads it), or "" for a
+// land without one.
+func landStrategies(command string) []string {
+	var out []string
+	for _, seg := range landSplit.Split(command, -1) {
+		loc := landRe.FindStringIndex(seg)
 		if loc == nil {
 			continue
 		}
-		// The last --strategy outside quotes wins, as cobra reads repeated
-		// flags; its value is read from the unmasked text.
-		tail := " " + seg[loc[1]:]
-		if ms := strategyRe.FindAllStringSubmatchIndex(" "+masked[loc[1]:], -1); len(ms) > 0 {
-			m := ms[len(ms)-1]
-			return strings.Trim(tail[m[6]:m[7]], `"'`)
+		strategy := ""
+		words := shellx.Words(seg[loc[1]:])
+		for i, w := range words {
+			switch {
+			case w == "--strategy" && i+1 < len(words):
+				strategy = words[i+1]
+			case strings.HasPrefix(w, "--strategy="):
+				strategy = strings.TrimPrefix(w, "--strategy=")
+			}
 		}
-		return ""
+		out = append(out, strategy)
 	}
-	return ""
+	return out
 }
 
 func resolveTargetCwd(in GateInput) string {

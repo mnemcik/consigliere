@@ -249,6 +249,9 @@ func TestBranchWorktreeSlugAndReuse(t *testing.T) {
 	if _, err := CreateOn(ctx, "s2", "", opt, &log); err != nil {
 		t.Errorf("reuse without --branch: %v", err)
 	}
+	mustGit(t, ctx, path, "checkout", "--quiet", "--detach")
+	_, err = CreateOn(ctx, "s2", "session/other", opt, &log)
+	wantExitMsg(t, err, cgerr.ExitUsage, "detached")
 }
 
 // W8, Q4, W2: a --branch worktree is created off the landing branch, lands

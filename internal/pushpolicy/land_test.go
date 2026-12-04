@@ -104,11 +104,25 @@ func TestGateWorktreeLand(t *testing.T) {
 		{undeclared, "cg worktree land --strategy direct-to-main", ""},
 		// A land deny wins over a push allow in the same command.
 		{outside, "git push origin feature && cg worktree land --strategy direct-to-main", "deny"},
-		// Not a land: `cg worktree list`, quoted text.
+		// Not a land: `cg worktree list`, a hyphenated word.
 		{outside, "cg worktree list", ""},
 		{outside, "echo cg-worktree-land", ""},
-		{configured, `git commit -m "docs: run cg worktree land after review"`, ""}, // quoted (L6)
+		// Quotes don't hide a land (L6 best effort fails closed): a quoted
+		// mention may deny; `bash -c`, eval, comments, heredocs, $'…' and an
+		// open quote never let a direct-to-main land through.
+		{configured, `git commit -m "docs: run cg worktree land after review"`, "deny"},
 		{outside, `git commit -m "cg worktree land" && cg worktree land --strategy direct-to-main`, "deny"},
+		{outside, `bash -c 'cg worktree land --strategy direct-to-main'`, "deny"},
+		{base, `bash -c 'cd ext; cg worktree land --strategy direct-to-main'`, "deny"},
+		{outside, `eval "cg worktree land --strategy direct-to-main"`, "deny"},
+		{outside, "cg worktree land --strategy direct-to-main\necho --strategy pr", "deny"},
+		{outside, "cg worktree land --strategy direct-to-main & echo --strategy pr", "deny"},
+		{outside, "cg worktree land --strategy pr; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cg worktree land --strategy direct-to-main; cg worktree land --strategy pr", "deny"},
+		{outside, "# don't land\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cat <<E\nit's\nE\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, `echo $'a\'b'; cg worktree land --strategy direct-to-main`, "deny"},
+		{outside, `echo "open; cg worktree land --strategy direct-to-main`, "deny"},
 		// git push decisions unchanged (U2).
 		{outside, "git push origin feature", "allow"},
 		{outside, "git push origin HEAD:main", "deny"},
@@ -123,23 +137,34 @@ func TestGateWorktreeLand(t *testing.T) {
 	}
 }
 
-func TestLandStrategyFlag(t *testing.T) {
+func TestLandStrategies(t *testing.T) {
 	cases := map[string]string{
-		"cg worktree land":                                                "",
+		"git push":                                                        "",
+		"cg worktree land":                                                "(none)",
 		"cg worktree land --strategy pr":                                  "pr",
 		"cg worktree land --strategy=local":                               "local",
 		"cg worktree land abc --strategy 'direct-to-main'":                "direct-to-main",
 		"cd x && cg worktree land --strategy pr && echo ok":               "pr",
-		"cg worktree land && git push --strategy direct-to-main":          "",
+		"cg worktree land && git push --strategy direct-to-main":          "(none)",
 		"cg worktree land --strategy pr --strategy direct-to-main":        "direct-to-main",
 		"cg worktree land --strategy=direct-to-main --strategy pr":        "pr",
-		`git commit -m "x; cg worktree land --strategy pr"`:               "",
 		`cg worktree land --strategy direct-to-main -x "y --strategy pr"`: "direct-to-main",
 		`echo "a && b" && cg worktree land --strategy=pr`:                 "pr",
+		`cg worktree land --strategy pr '--strategy' direct-to-main`:      "direct-to-main",
+		`cg worktree land '--strategy=direct-to-main'`:                    "direct-to-main",
+		"cg worktree land --strategy direct-to-main\necho --strategy pr":  "direct-to-main",
+		"cg worktree land --strategy direct-to-main & echo --strategy pr": "direct-to-main",
+		"cg worktree land --strategy pr; cg worktree land":                "pr,(none)",
 	}
 	for cmd, want := range cases {
-		if got := landStrategyFlag(cmd); got != want {
-			t.Errorf("landStrategyFlag(%q) = %q, want %q", cmd, got, want)
+		got := landStrategies(cmd)
+		for i := range got {
+			if got[i] == "" {
+				got[i] = "(none)"
+			}
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("landStrategies(%q) = %q, want %q", cmd, got, want)
 		}
 	}
 }

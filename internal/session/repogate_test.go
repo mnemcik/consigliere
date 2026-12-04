@@ -64,10 +64,17 @@ func TestGitWriteDirs(t *testing.T) {
 		{"(cd sub && git add .); git commit -m x", []string{j("sub"), cwd}},
 		{"( (cd a) && git add . ) && git commit -m x", []string{cwd, cwd}},
 		{"(cd $X && git add .); git commit -m x", []string{cwd}},
-		{`echo "x; git add ." && git status`, nil},
+		{`echo "x; git add ." && git status`, []string{cwd}}, // quotes don't hide a write
+		{`bash -c 'cd sub && git add .'`, []string{cwd}},     // watched, in cwd
+		{"(cd ext && v=$(date) && git add .)", []string{j("ext")}},
+		{"(cd ext && git add .) 2>&1; git commit -m x", []string{j("ext"), cwd}},
 		{`git commit -m "a && b" && git add .`, []string{cwd, cwd}},
 		{"cd && git add .", []string{home}},
 		{"cd - && git add .", nil},
+		{"(cd sub && git commit)", []string{j("sub")}},
+		{"(cd a && echo $(date) && git add .)", []string{j("a")}},
+		{"# don't\ngit commit -m x", []string{cwd}},
+		{"git commit -m \"it's\" && git add .", []string{cwd, cwd}},
 	}
 	for _, tc := range cases {
 		got := GitWriteDirs(tc.cmd, cwd)

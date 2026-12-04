@@ -16,9 +16,9 @@ type ListEntry struct {
 	Ahead    int // commits ahead of the local landing ref; -1 when unknown
 }
 
-// IsSession reports whether this entry is a session worktree (its branch
+// IsSession reports whether this entry is a session worktree: its branch
 // carries the configured prefix, or, outside a workspace, its path is
-// "<root>--<slug>").
+// "<root>--<slug>" and it is not on the landing branch (the path's slug wins).
 func (e ListEntry) IsSession() bool { return e.Slug != "" }
 
 // List returns every worktree of the repository at opt.Root, annotating session
@@ -52,16 +52,13 @@ func list(ctx context.Context, opt *Options, pathSessions bool) ([]ListEntry, er
 			Detached: wt.Detached,
 			Ahead:    -1,
 		}
-		switch {
-		case pathSessions:
-			// Outside a workspace a worktree at <root>--<slug> is a session
-			// worktree whatever its branch (--branch); not the landing branch.
-			// Its slug is the path's, which `remove --repo` takes, even when
-			// --branch named another session's prefixed branch.
-			if s := slugOfPath(opt.Root, wt.Path); s != "" && wt.Branch != opt.LandingBranch {
-				e.Slug = s
-			}
-		case !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix):
+		// Outside a workspace a worktree at <root>--<slug> is a session
+		// worktree whatever its branch (--branch); not the landing branch.
+		// Its slug is the path's, which `remove --repo` takes, even when
+		// --branch named another session's prefixed branch.
+		if s := slugOfPath(opt.Root, wt.Path); pathSessions && s != "" && wt.Branch != opt.LandingBranch {
+			e.Slug = s
+		} else if !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix) {
 			e.Slug = strings.TrimPrefix(wt.Branch, opt.BranchPrefix)
 		}
 		if e.Slug != "" && !wt.Detached {

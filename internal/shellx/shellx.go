@@ -2,43 +2,38 @@
 // share when they read a Bash command line.
 package shellx
 
-import "regexp"
+import "strings"
 
-// MaskQuoted returns s with every byte inside single or double quotes (the
-// quotes themselves kept) replaced by '_', so it has the same length and byte
-// offsets as s. Outside single quotes a backslash escapes the next byte, as
-// in sh. An unterminated quote masks to the end.
-func MaskQuoted(s string) string {
-	b := []byte(s)
-	var quote byte
-	for i := 0; i < len(b); i++ {
-		c := b[i]
+// Words splits s into words on spaces and tabs, removing single and double
+// quotes (best effort: no escapes, expansions or globbing).
+func Words(s string) []string {
+	var out []string
+	var b strings.Builder
+	in := false
+	var quote rune
+	for _, r := range s {
 		switch {
-		case quote == 0 && c == '\\':
-			i++ // the escaped byte stays as it is
-		case quote == 0 && (c == '\'' || c == '"'):
-			quote = c
-		case quote != 0 && c == quote:
-			quote = 0
-		case quote == '"' && c == '\\' && i+1 < len(b):
-			b[i], b[i+1] = '_', '_'
-			i++
 		case quote != 0:
-			b[i] = '_'
+			if r == quote {
+				quote = 0
+			} else {
+				b.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote, in = r, true
+		case r == ' ' || r == '\t':
+			if in {
+				out = append(out, b.String())
+				b.Reset()
+				in = false
+			}
+		default:
+			b.WriteRune(r)
+			in = true
 		}
 	}
-	return string(b)
-}
-
-// Split splits s at the matches of sep found outside quotes, like
-// sep.Split(s, -1) but never inside a quoted string.
-func Split(s string, sep *regexp.Regexp) []string {
-	locs := sep.FindAllStringIndex(MaskQuoted(s), -1)
-	out := make([]string, 0, len(locs)+1)
-	start := 0
-	for _, l := range locs {
-		out = append(out, s[start:l[0]])
-		start = l[1]
+	if in {
+		out = append(out, b.String())
 	}
-	return append(out, s[start:])
+	return out
 }
