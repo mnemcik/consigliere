@@ -35,7 +35,7 @@ func TestGitWriteDirs(t *testing.T) {
 		{"cd rel && git -C sub add .", []string{j("rel", "sub")}},
 		{"cd ~/x && git add .", []string{filepath.Join(home, "x")}},
 		{"cd a; cd b && git reset --hard", []string{j("a", "b")}},
-		{`cd "with space" && git add .`, []string{j("with space")}},
+		{`cd "with space" && git add .`, []string{cwd, j("with space")}}, // loose
 		{"(cd x && git add .)", []string{j("x")}},
 		{"FOO=1 git commit -m x", []string{cwd}},
 		{"git -c core.x=y --no-pager commit -m x", []string{cwd}},
@@ -59,22 +59,30 @@ func TestGitWriteDirs(t *testing.T) {
 		{"cd $DIR && git add .", nil},
 		{"echo git add", nil},
 		{"git", nil},
-		// A subshell's cd ends with it; quoted separators don't split; a
-		// bare cd goes home; cd - is not followed.
+		// Without quotes: a subshell's cd ends with it; a bare cd goes home;
+		// cd - is not followed; a continuation joins the lines.
 		{"(cd sub && git add .); git commit -m x", []string{j("sub"), cwd}},
 		{"( (cd a) && git add . ) && git commit -m x", []string{cwd, cwd}},
 		{"(cd $X && git add .); git commit -m x", []string{cwd}},
-		{`echo "x; git add ." && git status`, []string{cwd}}, // quotes don't hide a write
-		{`bash -c 'cd sub && git add .'`, []string{cwd}},     // watched, in cwd
-		{"(cd ext && v=$(date) && git add .)", []string{j("ext")}},
 		{"(cd ext && git add .) 2>&1; git commit -m x", []string{j("ext"), cwd}},
-		{`git commit -m "a && b" && git add .`, []string{cwd, cwd}},
+		{"(cd sub && git commit)", []string{j("sub")}},
+		{"git \\\n  -C ext \\\n  add .", []string{j("ext")}},
 		{"cd && git add .", []string{home}},
 		{"cd - && git add .", nil},
-		{"(cd sub && git commit)", []string{j("sub")}},
-		{"(cd a && echo $(date) && git add .)", []string{j("a")}},
+		// Quotes, $(…), heredocs and comments: read loosely, failing closed,
+		// each write in every directory a cd could reach (deduplicated).
+		{`echo "x; git add ." && git status`, []string{cwd}},
+		{`bash -c 'cd sub && git add .'`, []string{cwd, j("sub")}},
+		{`bash -c "git -C sub commit -m x"`, []string{j("sub")}},
+		{"(cd ext && v=$(date) && git add .)", []string{cwd, j("ext")}},
+		{`(cd ext && echo "step 1)" && git add .)`, []string{cwd, j("ext")}},
+		{"(cd ext && x=$(git rev-parse HEAD; echo) && git add .)", []string{cwd, j("ext")}},
+		{`git commit -m "wip; cd docs" && git add .`, []string{cwd, j("docs")}},
+		{"git commit -F - <<'EOF'\nfix\ncd is now followed\nEOF\ngit add .", []string{cwd, j("is")}},
+		{`echo "a; cd -"; git add .`, []string{cwd, j("-")}},
+		{`git commit -m "a && b" && git add .`, []string{cwd}},
 		{"# don't\ngit commit -m x", []string{cwd}},
-		{"git commit -m \"it's\" && git add .", []string{cwd, cwd}},
+		{"git commit -m \"it's\" && git add .", []string{cwd}},
 	}
 	for _, tc := range cases {
 		got := GitWriteDirs(tc.cmd, cwd)

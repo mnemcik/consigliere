@@ -252,6 +252,13 @@ func TestBranchWorktreeSlugAndReuse(t *testing.T) {
 	mustGit(t, ctx, path, "checkout", "--quiet", "--detach")
 	_, err = CreateOn(ctx, "s2", "session/other", opt, &log)
 	wantExitMsg(t, err, cgerr.ExitUsage, "detached")
+	// A registered worktree whose directory is gone is not called detached.
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = CreateOn(ctx, "s2", "session/other", opt, &log); err == nil || !strings.Contains(err.Error(), "can't be read") {
+		t.Errorf("missing directory: %v", err)
+	}
 }
 
 // W8, Q4, W2: a --branch worktree is created off the landing branch, lands

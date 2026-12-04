@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -170,9 +171,14 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 		// not be dropped silently: the user would believe they are on it.
 		if named {
 			cur, cerr := gitx.SymbolicRefShort(ctx, worktreePath)
-			if cerr != nil || cur == "" {
+			switch _, serr := os.Stat(worktreePath); {
+			case serr != nil:
+				return "", fmt.Errorf("worktree %s is registered but can't be read (run `git worktree prune` if it was deleted): %w", worktreePath, serr)
+			case gitx.IsDetached(ctx, worktreePath):
 				cur = "a detached HEAD"
-			} else {
+			case cerr != nil:
+				return "", cerr
+			default:
 				cur = "branch " + cur
 			}
 			if cur != "branch "+branch {

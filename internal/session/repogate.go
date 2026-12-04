@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
@@ -246,16 +247,20 @@ var cmdSplit = regexp.MustCompile(`\s*(\|\||&&|;|\||&|\n)\s*`)
 // the last `cd <dir>` before it, else cwd. A relative cd resolves against the
 // directory in effect before it; a bare cd and ~/ go to the home directory;
 // Windows drive paths are absolute; a cd inside `( … )` ends with the
-// subshell. Best effort: forms it can't
+// subshell; a backslash-newline continues the line. A command with quotes,
+// $(…), backticks, heredocs or comments is read loosely and fails closed
+// (gitWriteDirsLoose). Best effort: forms it can't
 // parse (quoting it can't follow, --git-dir, --work-tree, variables) are not
 // watched.
 func GitWriteDirs(command, cwd string) []string {
+	command = shellx.JoinContinuations(command)
+	if looseShell(command) {
+		return gitWriteDirsLoose(command, cwd)
+	}
 	var out []string
 	cur := cwd
 	var saved []string // the directory before each open subshell
 	for _, seg := range cmdSplit.Split(command, -1) {
-		// Quotes are not followed when splitting (`bash -c '…'` runs what
-		// it quotes): a quoted separator may prompt, never hide a write.
 		trimmed := strings.TrimSpace(seg)
 		for _, c := range trimmed {
 			if c == '(' {
@@ -277,15 +282,13 @@ func GitWriteDirs(command, cwd string) []string {
 		case toks[0] == "cd":
 			cur = cdTarget(cur, toks[1:])
 		case toks[0] == "git" || toks[0] == "git.exe":
-			for i := range toks {
-				toks[i] = strings.TrimRight(toks[i], ")}") // `(cd x && git commit)`
-			}
+			trimParens(toks)
 			if d, ok := gitWriteDir(toks[1:], cur); ok {
 				out = append(out, d)
 			}
 		}
-		// Each ) closes a ( of this segment ($(…) included) before it
-		// closes a subshell opened earlier.
+		// Without quotes or $(…), every ) after the leading ( closes a
+		// subshell.
 		pops := strings.Count(trimmed, ")") - strings.Count(strings.TrimLeft(trimmed, "( \t{"), "(")
 		for ; pops > 0 && len(saved) > 0; pops-- {
 			cur, saved = saved[len(saved)-1], saved[:len(saved)-1]
@@ -295,6 +298,81 @@ func GitWriteDirs(command, cwd string) []string {
 		}
 	}
 	return out
+}
+
+// looseShell reports whether command has quoting, substitutions, heredocs or
+// comments, whose effect on separators, cd and parentheses the parser can't
+// follow.
+func looseShell(command string) bool {
+	return strings.ContainsAny(command, "'\"`#") || strings.Contains(command, "$(") || strings.Contains(command, "<<")
+}
+
+// maxLooseDirs caps the directories gitWriteDirsLoose tries.
+const maxLooseDirs = 32
+
+// gitWriteDirsLoose reads a command looseShell flags, failing closed: every
+// watched git write anywhere in it (inside quotes too: `bash -c '…'`) is
+// reported in every directory a cd anywhere in it could reach, and in cwd,
+// whatever their order. It may prompt for a repo the command doesn't write
+// to; it never hides one it does.
+func gitWriteDirsLoose(command, cwd string) []string {
+	unquote := func(r rune) rune {
+		if strings.ContainsRune("'\"`(){}", r) {
+			return ' '
+		}
+		return r
+	}
+	split := cmdSplit.Split(command, -1)
+	segs := make([][]string, 0, len(split))
+	for _, seg := range split {
+		// Quote-aware words, each with its brackets trimmed; a quoted word
+		// holding spaces (`bash -c 'cd x'`) is also read as words of its own.
+		var f []string
+		for _, w := range shellx.Words(seg) {
+			f = append(f, strings.Trim(w, "(){}`"))
+			if strings.ContainsAny(w, " \t") {
+				f = append(f, strings.Fields(strings.Map(unquote, w))...)
+			}
+		}
+		segs = append(segs, f)
+	}
+	dirs := []string{cwd}
+	for _, f := range segs {
+		for k := 0; k+1 < len(f); k++ {
+			if f[k] != "cd" {
+				continue
+			}
+			for _, b := range append([]string(nil), dirs...) {
+				if d, ok := resolveDir(b, f[k+1]); ok && !slices.Contains(dirs, d) && len(dirs) < maxLooseDirs {
+					dirs = append(dirs, d)
+				}
+			}
+		}
+	}
+	var out []string
+	for _, f := range segs {
+		for k, w := range f {
+			if w != "git" && w != "git.exe" {
+				continue
+			}
+			args := append([]string(nil), f[k+1:]...)
+			trimParens(args)
+			for _, b := range dirs {
+				if d, ok := gitWriteDir(args, b); ok && !slices.Contains(out, d) {
+					out = append(out, d)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// trimParens strips the ) and } a subshell or group leaves on its last words
+// (`(cd x && git commit)`).
+func trimParens(toks []string) {
+	for i := range toks {
+		toks[i] = strings.TrimRight(toks[i], ")}")
+	}
 }
 
 // cdTarget is the directory `cd args…` run in cur moves to, or "" when the

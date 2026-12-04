@@ -37,3 +37,9 @@ func Words(s string) []string {
 	}
 	return out
 }
+
+// JoinContinuations joins the lines a backslash-newline continues, as the
+// shell reads them, so a command split across lines is matched whole.
+func JoinContinuations(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\\\r\n", " "), "\\\n", " ")
+}

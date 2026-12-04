@@ -73,8 +73,9 @@ var (
 	broadRe   = regexp.MustCompile(`(^|\s)(--?all|--?mirror)(\s|=|$)`)
 	// landRe matches `cg worktree land`, with root flags (`--no-auto-update`)
 	// between `cg` and `worktree` (L6), also right after a quote
-	// (`eval "cg …"`, `bash -c 'cg …'`).
-	landRe = regexp.MustCompile(`(^|[\s;&|()'"])cg(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$)`)
+	// (`eval "cg …"`, `bash -c 'cg …'`), a backtick or a path (`./cg`,
+	// `/usr/local/bin/cg`).
+	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$)`)
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,
@@ -106,7 +107,7 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	// allow must not let a direct-to-main land through (L1). The raw text is
 	// matched, quotes included (`bash -c '…'` runs what it quotes): a quoted
 	// mention can deny, never hide a land.
-	if landRe.MatchString(in.Command) {
+	if landRe.MatchString(shellx.JoinContinuations(in.Command)) {
 		if d, ok := landGate(ctx, areasDir, in); ok {
 			return d, true
 		}
@@ -148,44 +149,78 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	if Lookup(areasDir, slug) != PR {
 		return "", false
 	}
-	// Every land in the command counts: one landing with direct-to-main,
-	// by its flag or by the repo's default, is denied.
-	deny := false
-	for _, strategy := range landStrategies(in.Command) {
+	// Fail closed, as quoting the gate can't follow must never let a
+	// direct-to-main land through: direct-to-main anywhere in the command, a
+	// --strategy value other than pr or local (`"$S"`), or a land without a
+	// flag of its own where the repo's default is direct-to-main, is denied.
+	plain := strings.ReplaceAll(shellx.JoinContinuations(in.Command), `\`, "")
+	deny := strings.Contains(plain, workspace.StrategyDirectToMain)
+	for _, v := range allStrategyValues(plain) {
+		deny = deny || (v != workspace.StrategyPR && v != workspace.StrategyLocal)
+	}
+	for _, strategy := range landStrategies(plain) {
+		if deny {
+			break
+		}
 		if strategy == "" {
 			r, err := worktree.ResolveRepo(ctx, target)
 			if err != nil {
-				return "", false
+				continue // cg can't read the repo either: that land fails
 			}
-			strategy = r.Strategy
+			deny = r.Strategy == workspace.StrategyDirectToMain
 		}
-		deny = deny || strategy == workspace.StrategyDirectToMain
 	}
 	if !deny {
 		return "", false
 	}
 	return permission("deny", "area declares PR-only policy for "+slug+
-		" — `cg worktree land` here would land with direct-to-main, pushing straight to its default branch; "+
-		"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead"), true
+		" — this command runs `cg worktree land` with direct-to-main, or names direct-to-main or a --strategy value this check can't read, and a direct-to-main land pushes straight to the default branch; "+
+		"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead, with no other mention of direct-to-main in the same command"), true
 }
 
-// landSplit splits a command into simple commands, also at & and newlines,
-// so a later command's --strategy is never read as the land's.
-var landSplit = regexp.MustCompile(`\s*(\|\||&&|;|\||&|\n)\s*`)
+// allStrategyValues returns every --strategy value in command, whichever
+// command it belongs to, with the punctuation a subshell, a substitution or a
+// redirection can leave on it trimmed.
+func allStrategyValues(command string) []string {
+	var out []string
+	words := shellx.Words(command)
+	for i, w := range words {
+		v, ok := "", false
+		switch {
+		case w == "--strategy":
+			if i+1 < len(words) {
+				v, ok = words[i+1], true
+			} else {
+				v, ok = "", true
+			}
+		case strings.HasPrefix(w, "--strategy="):
+			v, ok = strings.TrimPrefix(w, "--strategy="), true
+		}
+		if ok {
+			if k := strings.IndexAny(v, ")}`<>|;&"); k >= 0 {
+				v = v[:k]
+			}
+			out = append(out, v)
+		}
+	}
+	return out
+}
 
 // landStrategies returns, for each `cg worktree land` in command, its
 // --strategy value (`--strategy x` or `--strategy=x`, dequoted as the shell
 // passes them; the last one when repeated, as cobra reads it), or "" for a
-// land without one.
+// land without one. A land's words end at the next separator (ownCommand).
+// command has its continuations joined.
 func landStrategies(command string) []string {
-	var out []string
-	for _, seg := range landSplit.Split(command, -1) {
-		loc := landRe.FindStringIndex(seg)
-		if loc == nil {
-			continue
+	locs := landRe.FindAllStringIndex(command, -1)
+	out := make([]string, 0, len(locs))
+	for n, loc := range locs {
+		end := len(command)
+		if n+1 < len(locs) {
+			end = locs[n+1][0]
 		}
 		strategy := ""
-		words := shellx.Words(seg[loc[1]:])
+		words := shellx.Words(ownCommand(command[loc[1]:end]))
 		for i, w := range words {
 			switch {
 			case w == "--strategy" && i+1 < len(words):
@@ -197,6 +232,24 @@ func landStrategies(command string) []string {
 		out = append(out, strategy)
 	}
 	return out
+}
+
+// ownCommand returns s up to the first command separator: ;, |, ||, &&, a
+// newline, or an & that ends a command (not one in a redirection: >&, <&,
+// &>).
+func ownCommand(s string) string {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case ';', '|', '\n':
+			return s[:i]
+		case '&':
+			redirect := (i > 0 && (s[i-1] == '>' || s[i-1] == '<')) || (i+1 < len(s) && s[i+1] == '>')
+			if !redirect {
+				return s[:i]
+			}
+		}
+	}
+	return s
 }
 
 func resolveTargetCwd(in GateInput) string {
