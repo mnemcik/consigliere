@@ -190,11 +190,12 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
 8. Fixture with one interactive session per `status` (`waiting` with each documented `waitingFor`, `idle`, `busy`)
    and one background session per `state` lists each in the group of B6, in the order of B9 (B6, B9).
 9. A background session with `state: working` and `status: idle` is in **Working**; one with `state: blocked` and no
-   `status` is in **Waiting on you** without a reason (B6).
+   `status` is in **Waiting on you** without a reason; an interactive session with a `status` outside `busy` /
+   `waiting` / `idle` is in **Working** with `status unknown` (B6).
 10. A badge with no agent session is in **Claim only** when `live`, absent when `stale`, present and marked `stale`
     with `--stale`; a `stale` badge joined to a `busy` session is in **Working** (B7).
 11. A paused entry is in **Paused**; a paused badge joined to an `idle` session also shows in **Turn ended** marked
-    `paused` (B8).
+    `paused` (B8); a paused entry without a badge is labelled with its project, and its empty area is left out (B10).
 12. An agent session whose `cwd` is a workspace linked worktree, or a subdirectory of the main checkout, is kept; one
     in a sibling directory whose name starts with the workspace's (`<root>-other`), or another repo, is left out and
     counted in the last line; with `--everywhere` it is listed (B5). A background session without `sessionId` or
@@ -204,7 +205,8 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
     the B13 message; with it failing otherwise, exit 1 with its own stderr.
 14. `--watch 2` with a fixture that turns a session from `busy` to `waiting` shows `waiting 0s`-style durations that
     grow on later draws and restart when it leaves the group (B14, B15); `--watch 1` exits 2; `--watch --stale`
-    uses the default interval. A `name` holding an escape sequence prints with `?` in its place (B11).
+    uses the default interval; a waiting session with neither `sessionId` nor `id` shows no waiting duration on any
+    draw (B15). A `name` holding an escape sequence prints with `?` in its place (B11).
 15. The caller's session row is marked `this session` (B10); unknown arguments exit 2 (B2). Run with no
     `CG_EXTENSION_WORKSPACE`, from inside workspace X while `CG_WORKSPACE` names workspace W, the fake cg is called
     from X without `CG_WORKSPACE` and `git worktree list` runs in X; from a directory in no workspace with no
