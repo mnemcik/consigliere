@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.4.0](https://github.com/mnemcik/consigliere/compare/v2.3.0...v2.4.0) (2026-12-04)
+
+
+### Features
+
+* cg init creates the indexes without the # column ([#357](https://github.com/mnemcik/consigliere/issues/357)) ([3977217](https://github.com/mnemcik/consigliere/commit/39772177277f1da296642d696469fe8a1ccdac63))
+* session worktrees and a write-time prompt for repositories outside the workspace ([#353](https://github.com/mnemcik/consigliere/issues/353)) ([5f9118a](https://github.com/mnemcik/consigliere/commit/5f9118a4a173afecebdca1c2dca3cc633ddd63ac))
+
 ## [2.3.0](https://github.com/mnemcik/consigliere/compare/v2.2.0...v2.3.0) (2026-12-03)
 
 
