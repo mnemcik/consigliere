@@ -465,6 +465,7 @@ func parseCdIn(cmd string) cdArgs {
 	// redirection's target (`cd >">" dir`).
 	words, masks := shellx.WordsMask(cmd)
 	dashes := false
+words:
 	for i := 0; i < len(words); i++ {
 		w, q := words[i], masks[i]
 		unquoted := func(from, to int, set string) bool { // w[from:to] all unquoted and in set
@@ -506,13 +507,15 @@ func parseCdIn(cmd string) cdArgs {
 		case w == "--" && !dashes:
 			dashes = true // every word after it is an argument
 		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
+			// A word of only unquoted closers ends the enclosing command
+			// (`{ cd ../x }`, zsh's `{ cd ../x } always { … }`): it and
+			// what follows are no arguments of the cd.
+			if w != "" && unquoted(0, len(w), ")}'\"`") {
+				break words
+			}
 			// A closing `)`, `}` or backtick of the enclosing command, not
 			// a quoted or escaped one of the name (`cd "../r (f)"`).
-			orig := w
 			w = shellx.TrimRightUnquoted(w, q, ")}'\"`")
-			if w == "" && orig != "" {
-				continue // only the closer of the enclosing command: `{ cd ../x }`
-			}
 			if !strings.ContainsAny(w, "$`") {
 				for k := range len(w) {
 					if !q[k] && strings.IndexByte("*?[{(", w[k]) >= 0 {
