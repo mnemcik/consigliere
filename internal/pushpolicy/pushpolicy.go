@@ -176,14 +176,18 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	// After the first land every value counts; before it only one the check
 	// can't read (`echo --strategy "$S" | xargs cg worktree land`): another
 	// command's own (`git rebase --strategy=ort`) is not the land's.
-	before, after, lead := "", plain, ""
+	after := plain
 	if loc := landRe.FindStringIndex(plain); loc != nil {
-		before, after, lead = plain[:loc[0]], plain[loc[0]:], landLead(plain, loc[0])
+		after = plain[loc[0]:]
 	}
 	for _, v := range allStrategyValues(after) {
 		anyDirect = anyDirect || (v != workspace.StrategyPR && v != workspace.StrategyLocal)
 	}
-	anyDirect = anyDirect || unreadableStrategy(before) || fedLand(lead)
+	// Each land's own lead counts: a later one may be fed too
+	// (`land …; echo $'…' | xargs cg worktree land …`).
+	for _, loc := range landRe.FindAllStringIndex(plain, -1) {
+		anyDirect = anyDirect || unreadableStrategy(plain[:loc[0]]) || fedLand(landLead(plain, loc[0]))
+	}
 	strategies := landStrategies(joined)
 	for n, loc := range landRe.FindAllStringIndex(joined, -1) {
 		end := loc[0]
@@ -762,9 +766,13 @@ func fedLand(lead string) bool {
 	if !strings.ContainsAny(lead, "$`{}*?[") {
 		return false
 	}
-	i := strings.LastIndexAny(lead, ";&|\n()") // not braces: `${u:-xargs} cg`
-	if i >= 0 && lead[i] == '|' && (i == 0 || lead[i-1] != '|') {
-		return true
+	// Not braces (`${u:-xargs} cg`), not a `)` and not the `(` of `$(`, `<(`
+	// or `>(`: a substitution between a runner and cg (`xargs $() cg`) is
+	// part of the runner's command.
+	masked := strings.NewReplacer("$(", "$_", "<(", "<_", ">(", ">_").Replace(lead)
+	i := strings.LastIndexAny(masked, ";&|\n(")
+	if i >= 0 && (lead[i] == '|' && (i == 0 || lead[i-1] != '|') || lead[i] == '&' && i > 0 && lead[i-1] == '|') {
+		return true // `| cg`, `|& cg`, not `|| cg`
 	}
 	tail := lead[i+1:]
 	if k := strings.LastIndexAny(tail, " \t"); k < len(tail)-1 {
