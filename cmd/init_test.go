@@ -593,3 +593,123 @@ func TestInitLeavesReadOnlyGitignoreAlone(t *testing.T) {
 		t.Errorf(".gitignore changed: %q", data)
 	}
 }
+
+// S17, S18, S20: cg init creates both indexes without the # column, and a row
+// added to the created project index is read by cg status, cg match and
+// cg share.
+func TestInitIndexesWithoutHashColumn(t *testing.T) {
+	dir := t.TempDir()
+	origDir, _ := os.Getwd()
+	defer chdir(t, origDir)
+	chdir(t, dir)
+	forceInit = false
+	if err := runInit(nil, nil); err != nil {
+		t.Fatalf("init failed: %v", err)
+	}
+
+	todoPath := filepath.Join(dir, "projects", "TODO.md")
+	todo := readFile(t, todoPath)
+	const projectHeader = "| Project | Status | Areas | Folder |\n|---------|--------|-------|--------|\n"
+	if n := strings.Count(todo, projectHeader); n != 2 {
+		t.Errorf("projects/TODO.md has %d tables with header %q, want 2:\n%s", n, projectHeader, todo)
+	}
+	for _, heading := range []string{"## Active Projects\n", "## Standing Commitments\n"} {
+		if !strings.Contains(todo, heading) {
+			t.Errorf("projects/TODO.md lacks %q", heading)
+		}
+	}
+	backlog := readFile(t, filepath.Join(dir, "ideas", "BACKLOG.md"))
+	const ideaHeader = "| Idea | Status | Areas | Tags | One-liner |\n|------|--------|-------|------|-----------|\n"
+	if !strings.Contains(backlog, ideaHeader) {
+		t.Errorf("ideas/BACKLOG.md lacks header %q:\n%s", ideaHeader, backlog)
+	}
+	for name, content := range map[string]string{"projects/TODO.md": todo, "ideas/BACKLOG.md": backlog} {
+		if strings.Contains(content, "| # |") {
+			t.Errorf("%s still has a # column:\n%s", name, content)
+		}
+	}
+
+	// S20: one row in each project table, as a session adds them.
+	activeRow := "| OAuth Strategy | In Progress | `auth` | [oauth-strategy](oauth-strategy/) |\n"
+	standingRow := "| Weekly Review | In Progress | `ops` | [weekly-review](weekly-review/) |\n"
+	first := strings.Index(todo, projectHeader)
+	second := strings.LastIndex(todo, projectHeader)
+	if first < 0 || second <= first {
+		t.Fatalf("cannot find both project tables in:\n%s", todo)
+	}
+	at1, at2 := first+len(projectHeader), second+len(projectHeader)
+	todo = todo[:at1] + activeRow + todo[at1:at2] + standingRow + todo[at2:]
+	if err := os.WriteFile(todoPath, []byte(todo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	projects, err := parseProjectIndex(todoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []project{
+		{Name: "OAuth Strategy", Status: "In Progress", Areas: "`auth`", Folder: "oauth-strategy", Section: "Active Projects"},
+		{Name: "Weekly Review", Status: "In Progress", Areas: "`ops`", Folder: "weekly-review", Section: standingSection},
+	}
+	if !reflect.DeepEqual(projects, want) {
+		t.Errorf("parseProjectIndex = %+v, want %+v", projects, want)
+	}
+	if got, want := projectsSummary(todoPath), "Projects: 2 total, 1 active, 1 standing"; got != want {
+		t.Errorf("projectsSummary = %q, want %q", got, want)
+	}
+	if p, err := indexedProject(todoPath, "oauth-strategy"); err != nil || p.Status != "In Progress" {
+		t.Errorf("indexedProject = %+v, %v; want the OAuth Strategy row", p, err)
+	}
+
+	var runErr error
+	out := captureStdout(t, func() { runErr = runMatch(matchCmd, []string{"continue", "the", "oauth", "strategy", "work"}) })
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	if !strings.Contains(out, "MATCH: OAuth Strategy\n") {
+		t.Errorf("cg match output = %q, want a MATCH for OAuth Strategy", out)
+	}
+}
+
+// S19: cg init, with or without --force, leaves existing indexes byte for
+// byte unchanged, # column included.
+func TestInitLeavesExistingIndexesUnchanged(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(map[bool]string{false: "init", true: "force"}[force], func(t *testing.T) {
+			dir := t.TempDir()
+			origDir, _ := os.Getwd()
+			defer chdir(t, origDir)
+			chdir(t, dir)
+			forceInit = false
+			defer func() { forceInit = false }()
+			if force {
+				if err := runInit(nil, nil); err != nil {
+					t.Fatalf("first init failed: %v", err)
+				}
+			}
+
+			existing := map[string]string{
+				filepath.Join("projects", "TODO.md"): "## Active Projects\n\n| # | Project | Status | Areas | Folder |\n|---|---------|--------|-------|--------|\n| 1 | Pilot | In Progress | `a` | [pilot](pilot/) |\n",
+				filepath.Join("ideas", "BACKLOG.md"): "## Index\n\n| # | Idea | Status | Areas | Tags | One-liner |\n|---|------|--------|-------|------|-----------|\n| 7 | [x](x.md) | raw | `a` | t | one |\n",
+			}
+			for rel, content := range existing {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, rel), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			forceInit = force
+			if err := runInit(nil, nil); err != nil {
+				t.Fatalf("init failed: %v", err)
+			}
+			for rel, content := range existing {
+				if got := readFile(t, filepath.Join(dir, rel)); got != content {
+					t.Errorf("%s changed:\n got %q\nwant %q", rel, got, content)
+				}
+			}
+		})
+	}
+}

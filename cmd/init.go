@@ -710,15 +710,15 @@ const indexProjectsTODO = `# Projects & Todo List
 
 ## Active Projects
 
-| # | Project | Status | Areas | Folder |
-|---|---------|--------|-------|--------|
+| Project | Status | Areas | Folder |
+|---------|--------|-------|--------|
 
 ## Standing Commitments
 
 Recurring duties with no finish line: their README carries ` + "`## Standard to Maintain`" + ` instead of ` + "`## Goals`" + `. They are never chased for an outcome, and having no open task is normal for them. They sit outside Active Projects so they are not offered when picking what to work on next.
 
-| # | Project | Status | Areas | Folder |
-|---|---------|--------|-------|--------|
+| Project | Status | Areas | Folder |
+|---------|--------|-------|--------|
 `
 
 const indexAreas = `# Areas Index
@@ -739,8 +739,8 @@ Ideas captured here. When an idea reaches **ready**, create a project in ` + "`p
 
 ## Index
 
-| # | Idea | Status | Areas | Tags | One-liner |
-|---|------|--------|-------|------|-----------|
+| Idea | Status | Areas | Tags | One-liner |
+|------|--------|-------|------|-----------|
 
 <!-- Statuses: raw, exploring, ready, promoted, parked, rejected -->
 `
