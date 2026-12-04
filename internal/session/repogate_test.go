@@ -327,6 +327,18 @@ func TestRepoGateSubmodule(t *testing.T) {
 	}
 }
 
+// An external repo whose git dir sits in the workspace's root (`<ws>/x.git`)
+// is still external.
+func TestRepoGateGitDirInWorkspace(t *testing.T) {
+	f := newRepoGateFixture(t)
+	ctx := context.Background()
+	repo := filepath.Join(f.plain, "planted")
+	gitRun(t, ctx, "", "init", "--quiet", "--separate-git-dir="+filepath.Join(f.ws, "x.git"), repo)
+	if _, deny := RepoGate(ctx, f.ws, write("s1", f.ws, filepath.Join(repo, "a.go"))); !deny {
+		t.Error("write to an external repo whose git dir is in the workspace not denied")
+	}
+}
+
 // A primary clone whose git dir lives elsewhere (`git init
 // --separate-git-dir`) is still the primary clone.
 func TestRepoGateSeparateGitDir(t *testing.T) {

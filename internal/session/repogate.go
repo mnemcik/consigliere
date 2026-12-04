@@ -199,8 +199,16 @@ func externalPrimaryClone(ctx context.Context, badgeRoot, dir string) string {
 			return ""
 		}
 	}
-	if b := canonical(badgeRoot); top == b || filepath.Dir(common) == b {
+	// The workspace repo: its top level, or its common dir (badgeRoot is
+	// that dir's parent). Where badgeRoot holds a .git of its own, only that
+	// one is the workspace's: another repo's git dir planted beside it
+	// (`<ws>/x.git`) is not.
+	b := canonical(badgeRoot)
+	if top == b || common == canonical(filepath.Join(badgeRoot, ".git")) {
 		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(badgeRoot, ".git")); err != nil && filepath.Dir(common) == b {
+		return "" // a workspace with a separate git dir
 	}
 	return top
 }

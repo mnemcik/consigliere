@@ -421,6 +421,21 @@ func TestOutsidePrefixedLandingBranch(t *testing.T) {
 	}
 }
 
+// A detached worktree whose derived session branch is the landing branch
+// (`<repo>--release`, landing branch `session/release`) is refused, not
+// given that branch.
+func TestOutsideDetachedLandingBranch(t *testing.T) {
+	ctx, root := setupNoOrigin(t)
+	path := root + "--release"
+	mustGit(t, ctx, root, "worktree", "add", "--quiet", "--detach", path)
+	var log bytes.Buffer
+	_, err := Land(ctx, &LandOptions{WorktreeDir: path, BranchPrefix: "session/", LandingBranch: "session/release", Strategy: workspace.StrategyLocal, AnyBranch: true}, &log)
+	wantExitMsg(t, err, cgerr.ExitUsage, "landing branch")
+	if gitx.RefExists(ctx, root, "refs/heads/session/release") {
+		t.Error("created the landing branch")
+	}
+}
+
 // land <slug> from a subdirectory of a --branch worktree still takes the
 // path's slug as this worktree's.
 func TestOutsideLandSlugFromSubdir(t *testing.T) {

@@ -188,6 +188,10 @@ func ensureSessionBranch(ctx context.Context, dir, branchPrefix, landingBranch s
 	if gitx.IsDetached(ctx, dir) {
 		slug := slugFromWorktree(ctx, dir)
 		branch := branchPrefix + slug
+		if branch == landingBranch {
+			return "", cgerr.New(cgerr.ExitUsage,
+				"HEAD is detached in a worktree whose session branch would be %q, the landing branch — refusing", branch)
+		}
 		logf("detached HEAD detected; creating %s at HEAD\n", branch)
 		if err := gitx.CheckoutNewBranch(ctx, dir, branch); err != nil {
 			return "", err
