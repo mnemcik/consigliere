@@ -113,6 +113,10 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, `cg --repo="a;b" worktree land`, "deny"},
 		{outside, `cg worktree --strategy "$(printf direct; printf -to-main)" land`, "deny"},
 		{outside, `cg worktree --repo "a;b" land --strategy pr`, ""},
+		{outside, `cg worktree --repo "a;b" land --strategy pr --repo "c;d" --strategy "$(printf direct; printf -to-main)"`, "deny"},
+		{outside, `cg worktree --repo "a;b" land --strategy pr --repo "c;d" --strategy "$S"`, "deny"},
+		{outside, `echo --strategy "$S" | xargs cg worktree --repo "a;b" land --strategy pr`, "deny"},
+		{outside, `git rebase --strategy=ort && cg worktree --repo "a;b" land --strategy pr`, ""},
 		{direct, `cg worktree --repo "a;b" land`, "deny"},
 		// A stray quote in an earlier word doesn't carry a match into the land.
 		{base, `echo "cg worktree --x 'y" && cd ` + configured + ` && cg worktree --branch 'b' land`, "deny"},

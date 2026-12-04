@@ -222,12 +222,18 @@ func unplacedLandGate(areasDir, command string) (string, bool) {
 			continue
 		}
 		plain := strings.ReplaceAll(command, `\`, "")
-		// The land's words: the match and the rest of its own command.
-		words := command[loc[0]:loc[1]] + " " + ownCommand(command[loc[1]:])
-		vals := allStrategyValues(strings.ReplaceAll(words, `\`, ""))
+		// Every --strategy from the land on counts, as in landGate: the
+		// land's own words can't be cut reliably where a quoted value
+		// holds a separator.
+		vals := allStrategyValues(strings.ReplaceAll(command[loc[0]:], `\`, ""))
 		explicit := len(vals) > 0 && !strings.Contains(plain, workspace.StrategyDirectToMain)
 		for _, v := range vals {
 			explicit = explicit && (v == workspace.StrategyPR || v == workspace.StrategyLocal)
+		}
+		// Before the land only a value the check can't read counts, as in
+		// landGate (`echo --strategy "$S" | xargs cg worktree land`).
+		for _, v := range allStrategyValues(strings.ReplaceAll(command[:loc[0]], `\`, "")) {
+			explicit = explicit && !strings.ContainsAny(v, "$`")
 		}
 		if explicit || !anyPRDeclared(areasDir) {
 			continue
