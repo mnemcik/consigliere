@@ -323,7 +323,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
 	// Escaped or quoted separators, parentheses and blanks in a name.
-	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "a|b"} {
+	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "x}"} {
 		gitRepo(t, filepath.Join(base, name), "org/pr-repo")
 	}
 	for _, c := range []string{
@@ -338,7 +338,9 @@ func TestGateWorktreeLand(t *testing.T) {
 		`eval 'cd "../a;b"' && cg worktree land --strategy direct-to-main`,
 		`bash -c "cd \"../a;b\" && cg worktree land --strategy direct-to-main"`,
 		`bash -c "cd ../R\\&D && cg worktree land --strategy direct-to-main"`,
-		`bash -c "cd ../a\\|b && cg worktree land --strategy direct-to-main"`,
+		`cd ../x\} && cg worktree land --strategy direct-to-main`,
+		`{ cd ../x\}; cg worktree land --strategy direct-to-main; }`,
+		`cd ../e\xt && cg worktree land --strategy direct-to-main`,
 		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
 	} {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
@@ -350,6 +352,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		gitRepo(t, filepath.Join(direct, "2>x"), "org/pr-repo")
 		gitRepo(t, filepath.Join(base, "x>"), "org/pr-repo")
 		gitRepo(t, filepath.Join(base, "a&"), "org/pr-repo")
+		gitRepo(t, filepath.Join(base, "a|b"), "org/pr-repo") // no | in Windows names
 		// A cut-off reading that exists doesn't make the walk trusted.
 		if err := os.MkdirAll(base+`/a\`, 0o755); err != nil {
 			t.Fatal(err)
@@ -359,7 +362,9 @@ func TestGateWorktreeLand(t *testing.T) {
 			`cd ../a\;b && cg worktree land --strategy direct-to-main`,
 			`cd ../a\;b; cg worktree land --strategy direct-to-main`,
 			`cd ../a\&&&cg worktree land --strategy direct-to-main`, // into a&
-			`bash -c 'cd ../it'\''s && cg worktree land --strategy direct-to-main'`,
+			`bash -c 'cd "../it'\''s" && cg worktree land --strategy direct-to-main'`,
+			`bash -c 'cd ../it\'\''s && cg worktree land --strategy direct-to-main'`,
+			`bash -c "cd ../a\\|b && cg worktree land --strategy direct-to-main"`,
 			`cd "../we>b" && cg worktree land --strategy direct-to-main`,
 			`cd -- "../>web" && cg worktree land --strategy direct-to-main`,
 			`cd ">web" && cg worktree land --strategy direct-to-main`,
@@ -515,6 +520,19 @@ func TestParseCdQuoted(t *testing.T) {
 		`x\>&&y`: "x>", `"r (f)")`: "r (f)", `x\)`: "x)"} {
 		if got := parseCdIn(ownCommandQuoted(rest, true)).first; got != want {
 			t.Errorf("quoted reading of %q = %q, want %q", rest, got, want)
+		}
+	}
+}
+
+func TestPosixEscapes(t *testing.T) {
+	for in, want := range map[string]string{
+		`x\} y`:      `x'}' y`,
+		`it\'s`:      `it"'"s`,
+		`"a\"b" c\;`: `"a\"b" c';'`,
+		`'a\b' \&`:   `'a\b' '&'`,
+	} {
+		if got := posixEscapes(in); got != want {
+			t.Errorf("posixEscapes(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

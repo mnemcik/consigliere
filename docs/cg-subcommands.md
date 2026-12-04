@@ -212,8 +212,8 @@ break; `pushd` counts as `cd`; each relative one against the directory the
 `origin` URL. The last `cd` read against the hook's `cwd` is checked too.
 That walk is trusted only for a plain list: commands joined by `&&`, `;` or
 line breaks, with no quote, backtick, `#`, pipe, brace, parenthesis,
-redirection, heredoc, `popd`, backgrounding `&` or compound-command keyword
-(`if`, `then`, `do`, …), where every `cd` stands as a command of its own,
+redirection, heredoc, `popd`, backgrounding `&`, backslash-escaped `&` or `;`,
+or compound-command keyword (`if`, `then`, `do`, …), where every `cd` stands as a command of its own,
 has one argument that can be read, goes to a directory that exists and surely
 runs (not `a && cd x; …`). Otherwise the land is checked against every
 reading, and denied if any of them is PR-only: the hook's `cwd`, every

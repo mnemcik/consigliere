@@ -316,12 +316,18 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		}
 		for _, l := range all {
 			// Also read with quoted and escaped separators skipped (`cd
-			// 2>"&" dir`, `cd R\&D`), and with escaped quotes unescaped, as
-			// inside `bash -c "cd \"dir\" && …"`.
+			// 2>"&" dir`, `cd R\&D`), with one level of quoting undone, as
+			// inside `bash -c "cd \"dir\" && …"` or `bash -c 'cd "it'\''s"'`,
+			// and with every backslash escaping the next byte, as POSIX
+			// shells read it (`cd x\}`; Words keeps a Windows path's).
 			rest := before[l[1]:]
-			rs := []cdArgs{parseCd(rest), parseCdIn(ownCommandQuoted(rest, true))}
-			if u := unescapeQuotes.Replace(rest); u != rest {
-				rs = append(rs, parseCd(u), parseCdIn(ownCommandQuoted(u, true)))
+			var rs []cdArgs
+			variants := []string{rest, unescapeQuotes.Replace(rest), strings.ReplaceAll(rest, `'\''`, `'`), posixEscapes(rest)}
+			for k, v := range variants {
+				if k > 0 && v == rest {
+					continue
+				}
+				rs = append(rs, parseCd(v), parseCdIn(ownCommandQuoted(v, true)))
 			}
 			var ts []string
 			for _, d := range slices.Clone(dirs) {
@@ -346,10 +352,46 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 	return out, false
 }
 
-// unescapeQuotes undoes one level of quoting, for a cd inside a quoted
-// `bash -c` or `eval` string: `\"`, `\'`, `\\`, `\$` and "\`" inside double
-// quotes, and the close-escape-reopen idiom for a quote inside single quotes.
-var unescapeQuotes = strings.NewReplacer(`'\''`, `\'`, `\\`, `\`, `\"`, `"`, `\'`, `'`, `\$`, `$`, "\\`", "`")
+// unescapeQuotes undoes one level of double quoting, for a cd inside a
+// double-quoted `bash -c` or `eval` string: `\"`, `\'`, `\\`, `\$` and "\`".
+var unescapeQuotes = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, `'`, `\$`, `$`, "\\`", "`")
+
+// posixEscapes rewrites each backslash-escaped byte outside single quotes as
+// that byte in single quotes (`x\}` as `x'}'`), so Words reads it as quoted
+// whatever it is.
+func posixEscapes(s string) string {
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case c == '\\' && i+1 < len(s) && quote == 0:
+			i++
+			if s[i] == '\'' {
+				b.WriteString(`"'"`)
+			} else {
+				b.WriteByte('\'')
+				b.WriteByte(s[i])
+				b.WriteByte('\'')
+			}
+			continue
+		case c == '\\' && i+1 < len(s): // inside double quotes: kept as it is
+			b.WriteByte(c)
+			i++
+			c = s[i]
+		case c == '"':
+			quote ^= '"'
+		case c == '\'' && quote == 0:
+			quote = '\''
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
 
 // maxLandReadings caps the readings of a land's fail-closed check, so the
 // hook stays fast; a land that reaches it is denied unless it says
