@@ -168,8 +168,8 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		}
 		targets, capped := landTargets(joined[:end], in)
 		if capped && (anyDirect || n < len(strategies) && (strategies[n] == workspace.StrategyDirectToMain || strategies[n] == "")) {
-			return permission("deny", "this command changes directory in more ways than this check follows before `cg worktree land` with direct-to-main, so it can't tell which repository the land pushes to; "+
-				"run the land as a command of its own, from the repository it lands"), true
+			return permission("deny", "this command changes directory in more ways than this check follows before a `cg worktree land` that may be direct-to-main, so it can't tell which repository the land pushes to; "+
+				"run the land as a command of its own, from the repository it lands, or with `--strategy pr`"), true
 		}
 		for _, target := range targets {
 			if d, ok := landDeny(ctx, areasDir, target, anyDirect, n < len(strategies) && strategies[n] == ""); ok {
@@ -310,6 +310,9 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 			known[d] = true
 		}
 		dirs := slices.Clone(out)
+		if len(all) > maxLandReadings {
+			return out, true
+		}
 		for _, l := range all {
 			a := parseCd(before[l[1]:])
 			for _, d := range slices.Clone(dirs) {
@@ -383,23 +386,33 @@ type cdArgs struct {
 func parseCd(rest string) cdArgs {
 	var a cdArgs
 	words := shellx.Words(ownCommand(rest))
+	dashes := false
 	for i := 0; i < len(words); i++ {
 		w := words[i]
+		if j := strings.IndexAny(w, "<>"); j > 0 && !dashes && !isRedirect(w) {
+			w = strings.TrimRight(w[:j], "0123456789&") // `cd ext>/dev/null`, `cd ext 2>x`
+		}
 		switch {
+		case w == "--" && !dashes:
+			dashes = true // every word after it is an argument
+		case dashes:
+			if len(a.args) == 0 {
+				a.first = w
+			}
+			a.args = append(a.args, w)
 		case isRedirect(w):
 			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
 				i++ // `> /dev/null`: the operator's target is the next word
 			}
-		case w == "-" || w != "" && !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
+		case w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
 			w = strings.TrimRight(w, ")}'\"`")
 			if len(a.args) == 0 {
 				a.first = w
-			} else {
-				a.extra = true // `cd x y`: bash refuses it, zsh substitutes, old bash goes to x
 			}
-			a.args = append(a.args, w)
+			a.args = append(a.args, w) // empty ones too: zsh's `cd old ""`
 		}
 	}
+	a.extra = len(a.args) > 1 // `cd x y`: bash refuses it, zsh substitutes, old bash goes to x
 	return a
 }
 
@@ -442,12 +455,6 @@ func cdArgTarget(rest, base string) (string, bool) {
 	a := parseCd(rest)
 	t := a.target(base)
 	return t, t != "" && !a.extra
-}
-
-// cdSubstTarget is cdArgs.substTarget for the text after `cd `.
-func cdSubstTarget(rest, base string) (string, bool) {
-	t := parseCd(rest).substTarget(base)
-	return t, t != ""
 }
 
 // isRedirect reports whether a word is a redirection (`>x`, `2>&1`, `<`).

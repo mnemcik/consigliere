@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 )
@@ -225,6 +226,8 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, "pushd -n " + undeclared + "; cg worktree land --strategy direct-to-main", "deny"},
 		{direct, "cd " + outside + " extra; cg worktree land --strategy direct-to-main", "deny"},
 		{direct, "cd dir ext; cg worktree land --strategy direct-to-main", "deny"}, // zsh: cd old new
+		{base, "cd ext>/dev/null; cg worktree land --strategy direct-to-main", "deny"},
+		{base, "cd ext&>/dev/null; cg worktree land --strategy direct-to-main", "deny"},
 		{outside, `cd "" x; cg worktree land --strategy pr`, ""},
 		{outside, `if true; then :; fi; cd "" x; cg worktree land --strategy direct-to-main`, "deny"},
 		{undeclared, "cg worktree  create x && cd " + outside + "--x && cg worktree land --strategy direct-to-main", "deny"},
@@ -310,8 +313,17 @@ func TestGateWorktreeLand(t *testing.T) {
 	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main", "cd>/dev/null\ncd ext; cg worktree land --strategy direct-to-main"} {
 		wantDecision(t, gate(t, areas, undeclared, c), "deny", c)
 	}
+	// Many cd words on one line stay fast and count toward the cap.
+	long := "echo" + strings.Repeat(" cd /tmp", 20000)
+	start := time.Now()
+	if _, capped := landTargets(long+"; ", GateInput{SessionCWD: base}); !capped {
+		t.Error("20000 cd words not capped")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("20000 cd words took %v", d)
+	}
 	// A capped land's deny says why.
-	if d := gate(t, areas, undeclared, capCmd); !strings.Contains(d, "more ways than this check follows") {
+	if d := gate(t, areas, undeclared, capCmd); !strings.Contains(d, "more ways than this check follows") || !strings.Contains(d, "--strategy pr") {
 		t.Errorf("capped deny reason: %s", d)
 	}
 	if d := gate(t, areas, outside, "cg worktree land --strategy direct-to-main"); !strings.Contains(d, "org/pr-repo") ||
@@ -354,21 +366,30 @@ func TestLandStrategies(t *testing.T) {
 	}
 }
 
+func TestParseCd(t *testing.T) {
+	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", "x>/dev/null": "x", "x2>/dev/null": "x", "- x": "-"} {
+		if got := parseCd(rest).first; got != want {
+			t.Errorf("parseCd(%q).first = %q, want %q", rest, got, want)
+		}
+	}
+}
+
 func TestCdSubstTarget(t *testing.T) {
 	cases := map[string]string{
 		"1 2":             "/src/app2",
 		"app1 web":        "/src/web",
 		"2>/dev/null 1 2": "/src/app2",
 		"> /dev/null 1 2": "/src/app2",
-		`"" 1 2`:          "/src/app2",
+		`"" 1 2`:          "",
 		"1 2 > /dev/null": "/src/app2",
 		"1 2)":            "/src/app2",
+		`app1 ""`:         "/src/",
 		"1":               "",
 		"x y":             "",
 	}
 	for rest, want := range cases {
-		if got, _ := cdSubstTarget(rest, "/src/app1"); got != want {
-			t.Errorf("cdSubstTarget(%q) = %q, want %q", rest, got, want)
+		if got := parseCd(rest).substTarget("/src/app1"); got != want {
+			t.Errorf("substTarget(%q) = %q, want %q", rest, got, want)
 		}
 	}
 }
