@@ -82,10 +82,10 @@ func externalClone(t *testing.T, slug string) string {
 	ctx := context.Background()
 	for _, args := range [][]string{
 		{"init", "--quiet", "--initial-branch=main", dir},
-		{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "init"},
 		{"-C", dir, "remote", "add", "origin", "git@github.com:" + slug + ".git"},
 	} {
-		if _, err := gitx.Run(ctx, "", args...); err != nil {
+		if _, err := gitx.RunClean(ctx, "", args...); err != nil {
 			t.Fatalf("git %v: %v", args, err)
 		}
 	}
@@ -123,6 +123,15 @@ func TestPushGateSessionWorkspace(t *testing.T) {
 	t.Setenv(envWorkspace, direct)
 	if got := decision(pushGate(t, "", ext, "git push origin HEAD:main")); got != "allow" {
 		t.Errorf("CG_WORKSPACE: got %q, want allow", got)
+	}
+	// A CG_WORKSPACE whose .cg.json is broken falls back to CLAUDE_PROJECT_DIR.
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, ".cg.json"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envWorkspace, broken)
+	if got := decision(pushGate(t, "", ext, "git push origin HEAD:main")); got != "deny" {
+		t.Errorf("broken CG_WORKSPACE: got %q, want CLAUDE_PROJECT_DIR's deny", got)
 	}
 }
 

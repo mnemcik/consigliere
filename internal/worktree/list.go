@@ -58,7 +58,8 @@ func list(ctx context.Context, opt *Options, pathSessions bool) ([]ListEntry, er
 		// --branch named another session's prefixed branch.
 		if s := slugOfPath(opt.Root, wt.Path); pathSessions && s != "" && wt.Branch != opt.LandingBranch {
 			e.Slug = s
-		} else if !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix) {
+		} else if !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix) &&
+			(!pathSessions || wt.Branch != opt.LandingBranch) {
 			e.Slug = strings.TrimPrefix(wt.Branch, opt.BranchPrefix)
 		}
 		if e.Slug != "" && !wt.Detached {

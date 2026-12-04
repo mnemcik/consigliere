@@ -476,13 +476,30 @@ func DefaultBranch(ctx context.Context, dir string) string {
 // after `git init` and `git remote add`) is an error, so a caller never lands
 // onto a branch the remote may not have.
 func RemoteHead(ctx context.Context, dir string) (string, error) {
-	out, err := Run(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	// The full ref, not --short: a short name may come back qualified
+	// (`heads/main`) when a tag or another ref shares the name.
+	out, err := Run(ctx, dir, "symbolic-ref", "refs/remotes/origin/HEAD")
 	if err != nil {
 		return "", err
 	}
-	branch := strings.TrimPrefix(out, "origin/")
-	if branch == "" || branch == out {
+	branch, ok := strings.CutPrefix(out, "refs/remotes/origin/")
+	if !ok || branch == "" {
 		return "", fmt.Errorf("refs/remotes/origin/HEAD names %q, not a branch of origin", out)
+	}
+	return branch, nil
+}
+
+// HeadBranch returns the branch HEAD is on in dir, read from the full ref
+// (`refs/heads/<branch>`), so a name a tag shares isn't qualified; an error
+// when HEAD is detached or not on a local branch.
+func HeadBranch(ctx context.Context, dir string) (string, error) {
+	out, err := Run(ctx, dir, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	branch, ok := strings.CutPrefix(out, "refs/heads/")
+	if !ok || branch == "" {
+		return "", fmt.Errorf("HEAD names %q, not a local branch", out)
 	}
 	return branch, nil
 }

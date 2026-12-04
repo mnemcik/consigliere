@@ -91,25 +91,28 @@ func OutsideLandingBranch(ctx context.Context, root string) (string, error) {
 				"%s has an origin remote but no refs/remotes/origin/HEAD, so its default branch is unknown — "+
 					"run `git -C %s remote set-head origin --auto`, then re-run", root, root)
 		}
-		return checkLandingBranch(ctx, root, b, "refs/remotes/origin/HEAD")
+		return checkLandingBranch(ctx, root, b, "refs/remotes/origin/HEAD",
+			"run `git -C "+root+" remote set-head origin <branch>` with the default branch")
 	}
-	b, err := gitx.SymbolicRefShort(ctx, root)
+	b, err := gitx.HeadBranch(ctx, root)
 	if err != nil || b == "" {
 		return "", cgerr.New(cgerr.ExitUsage,
 			"%s has no origin remote and its main worktree is not on a branch (detached HEAD), so there is no landing branch — "+
 				"check out the branch sessions should land onto there, then re-run", root)
 	}
-	return checkLandingBranch(ctx, root, b, "the main worktree's HEAD")
+	return checkLandingBranch(ctx, root, b, "the main worktree's HEAD",
+		"run `git -C "+root+" switch <branch>` with the branch sessions should land onto")
 }
 
 // checkLandingBranch refuses a landing branch read from the repository (from,
-// for the message) that isn't a plain branch name: the remote sets
-// refs/remotes/origin/HEAD, and the name reaches git's and gh's argv.
-func checkLandingBranch(ctx context.Context, root, b, from string) (string, error) {
+// for the message; fix, the command that repairs it) that isn't a plain
+// branch name: the remote sets refs/remotes/origin/HEAD, and the name reaches
+// git's and gh's argv.
+func checkLandingBranch(ctx context.Context, root, b, from, fix string) (string, error) {
 	if !plainBranchName(ctx, root, b) {
 		return "", cgerr.New(cgerr.ExitUsage,
-			"%s in %s names %q, which is not a branch name cg accepts (a leading '-', or one `git check-ref-format --branch` changes) — "+
-				"point it at the default branch, then re-run", from, root, b)
+			"%s in %s names the branch %q, which is not a branch name cg accepts (a leading '-', or one `git check-ref-format --branch` changes) — "+
+				"%s, then re-run", from, root, b, fix)
 	}
 	return b, nil
 }

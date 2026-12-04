@@ -54,7 +54,12 @@ func RepoGate(ctx context.Context, badgeRoot string, in *RepoGateInput) (string,
 		return "", false
 	}
 	var repos []string
+	probed := map[string]bool{}
 	for _, t := range repoGateTargets(in) {
+		if probed[t] {
+			continue
+		}
+		probed[t] = true
 		repo := externalPrimaryClone(ctx, badgeRoot, t)
 		if repo == "" || containsTold(repos, repo) {
 			continue
@@ -164,24 +169,33 @@ func containsTold(list []string, repo string) bool {
 // git error (G3, G7). A workspace other than the session's counts as external
 // (G8). Paths are compared after EvalSymlinks.
 func externalPrimaryClone(ctx context.Context, badgeRoot, dir string) string {
-	out, err := gitx.RunCleanRaw(ctx, dir, "rev-parse", "--show-toplevel", "--git-common-dir")
+	out, err := gitx.RunCleanRaw(ctx, dir, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return ""
 	}
 	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
-	if len(lines) != 2 || lines[0] == "" || lines[1] == "" {
+	if len(lines) != 3 || lines[0] == "" || lines[1] == "" || lines[2] == "" {
 		return ""
 	}
-	top := gitx.OSPath(lines[0])
-	common := gitx.OSPath(lines[1])
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(dir, common) // relative to where git ran
+	abs := func(p string) string {
+		p = gitx.OSPath(p)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p) // relative to where git ran
+		}
+		return canonical(p)
 	}
-	root := canonical(filepath.Dir(common))
-	if canonical(top) != root || root == canonical(badgeRoot) {
+	// The main worktree is the one whose git dir is the common dir (a
+	// linked one has its own under worktrees/); its top level is the
+	// repo's identity, also with a separate git dir (`git init
+	// --separate-git-dir`), where the common dir's parent is elsewhere.
+	top, common := canonical(gitx.OSPath(lines[0])), abs(lines[2])
+	if abs(lines[1]) != common {
 		return ""
 	}
-	return root
+	if b := canonical(badgeRoot); top == b || filepath.Dir(common) == b {
+		return ""
+	}
+	return top
 }
 
 // repoGateTargets returns the directories the call writes in (G4): for Write,
@@ -203,19 +217,22 @@ func repoGateTargets(in *RepoGateInput) []string {
 			}
 			p = filepath.Join(in.CWD, p)
 		}
-		// A file that is a symlink is written where it points, also when
-		// the target doesn't exist yet (the write creates it).
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			p = r
-		} else if fi, lerr := os.Lstat(p); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-			if t, rerr := os.Readlink(p); rerr == nil {
-				if !filepath.IsAbs(t) {
+		// A file that is a symlink is checked both where it is (a tool may
+		// replace the link) and where it points, also when the target
+		// doesn't exist yet (the write creates it).
+		dirs := []string{existingDir(filepath.Dir(p))}
+		if fi, lerr := os.Lstat(p); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			t, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				if t, err = os.Readlink(p); err == nil && !filepath.IsAbs(t) {
 					t = filepath.Join(filepath.Dir(p), t)
 				}
-				p = t
+			}
+			if err == nil {
+				dirs = append(dirs, existingDir(filepath.Dir(t)))
 			}
 		}
-		return []string{existingDir(filepath.Dir(p))}
+		return dirs
 	case "Bash":
 		if in.CWD == "" {
 			return nil
@@ -476,6 +493,10 @@ func gitWriteDir(args []string, dir string) (string, bool) {
 			if i+1 >= len(args) {
 				return "", false
 			}
+			if args[i+1] == "" { // `git -C ""` runs where it is
+				i += 2
+				continue
+			}
 			d, ok := resolveDir(dir, args[i+1])
 			if !ok {
 				return "", false
@@ -506,12 +527,17 @@ func readOnlyForm(sub string, rest []string) bool {
 	case "stash":
 		return len(rest) > 0 && (rest[0] == "list" || rest[0] == "show")
 	case "apply":
+		// --check, --stat, --numstat and --summary turn applying off unless
+		// --apply turns it back on; options end at `--`.
 		ro := false
 		for _, a := range rest {
+			if a == "--" {
+				break
+			}
 			switch a {
-			case "--apply", "--index", "--cached", "--3way", "-3":
+			case "--apply":
 				return false
-			case "--check", "--stat":
+			case "--check", "--stat", "--numstat", "--summary":
 				ro = true
 			}
 		}

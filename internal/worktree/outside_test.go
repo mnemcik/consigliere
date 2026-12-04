@@ -187,6 +187,14 @@ func TestOutsideLandingBranch(t *testing.T) {
 		_, err := OutsideLandingBranch(ctx, root)
 		wantExitMsg(t, err, cgerr.ExitUsage, "not a branch name")
 	})
+	t.Run("no origin, a tag shares the branch's name", func(t *testing.T) {
+		ctx, root := setupNoOrigin(t)
+		mustGit(t, ctx, root, "tag", "master")
+		b, err := OutsideLandingBranch(ctx, root)
+		if err != nil || b != "master" {
+			t.Fatalf("got %q, %v", b, err)
+		}
+	})
 	t.Run("no origin, main worktree on an option-like branch", func(t *testing.T) {
 		ctx, root := setupNoOrigin(t)
 		mustGit(t, ctx, root, "update-ref", "refs/heads/-x", "HEAD")
@@ -388,5 +396,48 @@ func TestOutsideLocalLand(t *testing.T) {
 	}
 	if head, _ := gitx.RevParse(ctx, root, "master"); head != res.SHA {
 		t.Errorf("master at %s, landed %s", head, res.SHA)
+	}
+}
+
+// A landing branch with the session prefix (origin/HEAD naming
+// `session/release`) is never taken for a session branch: land refuses it,
+// and list gives it no slug.
+func TestOutsidePrefixedLandingBranch(t *testing.T) {
+	ctx, root := setupNoOrigin(t)
+	mustGit(t, ctx, root, "checkout", "--quiet", "-b", "session/release")
+	var log bytes.Buffer
+	_, err := Land(ctx, &LandOptions{WorktreeDir: root, BranchPrefix: "session/", LandingBranch: "session/release", Strategy: workspace.StrategyLocal, AnyBranch: true}, &log)
+	wantExitMsg(t, err, cgerr.ExitUsage, "landing branch")
+	opt := outsideOpts(root)
+	opt.LandingBranch = "session/release"
+	entries, err := ListOutside(ctx, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Branch == "session/release" && e.Slug != "" {
+			t.Errorf("landing branch listed as session %q", e.Slug)
+		}
+	}
+}
+
+// land <slug> from a subdirectory of a --branch worktree still takes the
+// path's slug as this worktree's.
+func TestOutsideLandSlugFromSubdir(t *testing.T) {
+	ctx, root := setupNoOrigin(t)
+	path := root + "--topic"
+	mustGit(t, ctx, root, "worktree", "add", "--quiet", "-b", "feat/x", path)
+	mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "work")
+	sub := filepath.Join(path, "src")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	_, err := Land(ctx, &LandOptions{WorktreeDir: sub, BranchPrefix: "session/", LandingBranch: "master", Strategy: workspace.StrategyLocal, AnyBranch: true, TargetSHA: "topic"}, &log)
+	if err != nil {
+		t.Fatalf("land topic from a subdirectory: %v\n%s", err, log.String())
+	}
+	if !strings.Contains(log.String(), "is this worktree's slug") {
+		t.Errorf("slug not recognised: %s", log.String())
 	}
 }

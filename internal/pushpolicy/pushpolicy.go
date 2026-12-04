@@ -70,8 +70,12 @@ func Lookup(areasDir, slug string) string {
 
 // landFlags is the flag group landRe accepts before `worktree` and before
 // `land`: `-x`, `--name`, `--name=v`, `--name=` (an empty value, which cobra
-// takes) or `--name v`.
-const landFlags = `(\s+--?[A-Za-z][\w-]*(=\S*|\s+[^\s-]\S*)?)*`
+// takes) or `--name v`, where v may be quoted and hold blanks (`--strategy
+// "$(…)"`); a value spliced from nested quotes is not followed (L6).
+const landFlags = `(\s+--?[A-Za-z][\w-]*(=(` + landQuoted + `)?\S*|\s+(` + landQuoted + `|[^\s"'-])\S*)?)*`
+
+// landQuoted is one double- or single-quoted string.
+const landQuoted = `"[^"]*"|'[^']*'`
 
 var (
 	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
@@ -82,9 +86,9 @@ var (
 	// `--strategy x`: cobra passes them on to land) between `cg` and
 	// `worktree` or between `worktree` and `land` (L6), also right after a quote
 	// (`eval "cg …"`, `bash -c 'cg …'`), a backtick or a path (`./cg`,
-	// `/usr/local/bin/cg`), and `cg.exe`; `land` may end at a separator, a
+	// `/usr/local/bin/cg`, `C:\tools\cg.exe`), and `cg.exe`; `land` may end at a separator, a
 	// quote or a backtick (`(cg worktree land)`, `bash -c 'cg worktree land'`).
-	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\.exe)?` + landFlags + `\s+worktree` + landFlags + `\s+land(\s|$|[;&|)>'"` + "`" + `])`)
+	landRe = regexp.MustCompile(`(^|[\s;&|()'"/\\` + "`" + `])cg(\.exe)?` + landFlags + `\s+worktree` + landFlags + `\s+land(\s|$|[;&|)>'"` + "`" + `])`)
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,
@@ -186,22 +190,41 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	return "", false
 }
 
-// createdWorktreeRepo maps a target inside a `<repo>--<slug>` worktree that
+// createdWorktreeRepos maps a target inside a `<repo>--<slug>` worktree that
 // doesn't exist yet (one the same command may create first, with cg or git)
-// to `<repo>`: the first missing directory on its path whose name holds `--`.
-// It only adds denies: an unrelated `foo--old` is checked as `foo`.
-func createdWorktreeRepo(target string) string {
+// to the existing directories that may be `<repo>`: at the first missing
+// directory on its path whose name holds `--`, each prefix before a `--`
+// that exists (a slug may hold `--` itself: `app--api--docs` is checked as
+// `app` and `app--api`). An existing target, or one with no such
+// directory, is returned as is. It only adds denies: an unrelated `foo--old`
+// is checked as `foo`.
+func createdWorktreeRepos(target string) []string {
 	for d := target; ; d = filepath.Dir(d) {
 		if _, err := os.Stat(d); err == nil {
-			return target
+			return []string{target}
 		}
-		if i := strings.LastIndex(filepath.Base(d), "--"); i > 0 {
-			if _, err := os.Stat(filepath.Dir(d)); err == nil {
-				return filepath.Join(filepath.Dir(d), filepath.Base(d)[:i])
+		parent, base := filepath.Dir(d), filepath.Base(d)
+		if _, err := os.Stat(parent); err == nil && strings.Contains(base, "--") {
+			var repos []string
+			for i := strings.Index(base, "--"); i >= 0; {
+				if i > 0 {
+					if fi, err := os.Stat(filepath.Join(parent, base[:i])); err == nil && fi.IsDir() {
+						repos = append(repos, filepath.Join(parent, base[:i]))
+					}
+				}
+				j := strings.Index(base[i+2:], "--")
+				if j < 0 {
+					break
+				}
+				i += 2 + j
 			}
+			if len(repos) > 0 {
+				return repos
+			}
+			return []string{target}
 		}
-		if filepath.Dir(d) == d {
-			return target
+		if parent == d {
+			return []string{target}
 		}
 	}
 }
@@ -210,9 +233,19 @@ func createdWorktreeRepo(target string) string {
 // area files declare its repo PR-only and the land is direct-to-main
 // (direct), or has no --strategy of its own (noFlag) where the repo's
 // default is direct-to-main. A target inside a `<repo>--<slug>` worktree that
-// doesn't exist yet is checked as `<repo>` (see createdWorktreeRepo).
+// doesn't exist yet is checked as each `<repo>` it may belong to (see
+// createdWorktreeRepos).
 func landDeny(ctx context.Context, areasDir, target string, direct, noFlag bool) (string, bool) {
-	target = createdWorktreeRepo(target)
+	for _, repo := range createdWorktreeRepos(target) {
+		if d, ok := landDenyRepo(ctx, areasDir, repo, direct, noFlag); ok {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// landDenyRepo is landDeny for one existing directory.
+func landDenyRepo(ctx context.Context, areasDir, target string, direct, noFlag bool) (string, bool) {
 	remote, err := gitx.RemoteURL(ctx, target, "origin")
 	if err != nil || remote == "" {
 		return "", false
@@ -308,7 +341,9 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		// Every cd word, in text order, read against every directory found
 		// so far, which then grows by its targets (`bash -c 'cd a && cd b'`).
 		for _, d := range seen {
-			add(d)
+			if add(d); len(out) > maxLandReadings {
+				return out[:maxLandReadings], true
+			}
 		}
 		// Each cd word's arguments are parsed once; past maxLandReadings
 		// the check stops, and the caller denies a direct-to-main land.

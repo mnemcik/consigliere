@@ -23,10 +23,10 @@ func gitRepo(t *testing.T, dir, slug string) string {
 	ctx := context.Background()
 	for _, args := range [][]string{
 		{"init", "--quiet", "--initial-branch=main", dir},
-		{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "--quiet", "--allow-empty", "-m", "init"},
+		{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "init"},
 		{"-C", dir, "remote", "add", "origin", "git@github.com:" + slug + ".git"},
 	} {
-		if _, err := gitx.Run(ctx, "", args...); err != nil {
+		if _, err := gitx.RunClean(ctx, "", args...); err != nil {
 			t.Fatalf("git %v: %v", args, err)
 		}
 	}
@@ -101,7 +101,10 @@ func TestGateWorktreeLand(t *testing.T) {
 		// Flags between `worktree` and `land` reach land too (cobra).
 		{outside, "cg worktree --strategy direct-to-main land", "deny"},
 		{outside, "cg worktree --strategy=direct-to-main land", "deny"},
-		{outside, "cg worktree -s direct-to-main land", "deny"},
+		{outside, `cg worktree --strategy "$S" land`, "deny"},
+		{outside, `cg worktree --strategy "$(echo direct-to-main)" land`, "deny"},
+		{outside, `cg worktree --repo "a b" land --strategy direct-to-main`, "deny"},
+		{outside, `C:\tools\cg.exe worktree land --strategy direct-to-main`, "deny"},
 		{outside, "cg --no-auto-update worktree --strategy direct-to-main land --no-auto-update", "deny"},
 		{outside, "cg worktree --strategy pr land", ""},
 		{outside, "cg worktree --no-auto-update land", ""},
@@ -320,6 +323,18 @@ func TestGateWorktreeLand(t *testing.T) {
 	}
 	if out, capped := landTargets(wide+"; ", GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
 		t.Errorf("readings not bounded: %d, capped %v", len(out), capped)
+	}
+	// Also with more distinct existing cd targets than the cap.
+	wide = "if true; then :; fi"
+	for i := range maxLandReadings + 44 {
+		d := filepath.Join(base, "plain", fmt.Sprintf("w%d", i))
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		wide += "; cd " + d
+	}
+	if out, capped := landTargets(wide+"; ", GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
+		t.Errorf("distinct readings not bounded: %d, capped %v", len(out), capped)
 	}
 	// A redirect glued to a name ending in a digit, or after `--`, still
 	// reads the name (no `pr` beside `pr9`, so cutting the digit misses it);
@@ -612,4 +627,21 @@ func TestPosixEscapes(t *testing.T) {
 			t.Errorf("posixEscapes(%q) = %q, want %q", in, got, want)
 		}
 	}
+}
+
+// A worktree the command creates whose slug holds `--` (`api--docs` of repo
+// ext is ext--api--docs) is checked as every existing prefix before a `--`:
+// ext, not only ext--api, an unrelated repo.
+func TestGateLandPendingSlugWithDashes(t *testing.T) {
+	areas := landAreas(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := gitRepo(t, filepath.Join(base, "ext"), "org/pr-repo")
+	gitRepo(t, filepath.Join(base, "ext--api"), "org/other")
+	cmd := "cg worktree create api--docs && cd " + outside + "--api--docs && cg worktree land --strategy direct-to-main"
+	wantDecision(t, gate(t, areas, base, cmd), "deny", "pending slug with --")
+	cmd = "cd " + outside + "--api--docs && cg worktree land --strategy pr"
+	wantDecision(t, gate(t, areas, base, cmd), "", "pending slug with --, pr")
 }

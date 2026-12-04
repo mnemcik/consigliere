@@ -54,7 +54,13 @@ func TestGitWriteDirs(t *testing.T) {
 		{"git apply --stat p.diff", nil},
 		{"git apply p.diff", []string{cwd}},
 		{"git apply --stat --apply p.diff", []string{cwd}},
-		{"git apply --numstat p.diff", []string{cwd}},
+		{"git apply --numstat p.diff", nil},
+		{"git apply --summary p.diff", nil},
+		{"git apply --check --index p.diff", nil},
+		{"git apply --index p.diff", []string{cwd}},
+		{"git apply --numstat --apply p.diff", []string{cwd}},
+		{"git apply -- --stat", []string{cwd}},
+		{`git -C "" add .`, []string{cwd}},
 		{"git --git-dir=/x/.git add .", nil},
 		{"git --work-tree /x add .", nil},
 		{"cd $DIR && git add .", nil},
@@ -223,7 +229,7 @@ func TestRepoGate(t *testing.T) {
 		t.Error("Bash in a told repo denied")
 	}
 	// Another repo is denied on its own; another session is told separately.
-	if !gate(&RepoGateInput{SessionID: "s1", CWD: f.ws, ToolName: "Bash", Command: "cd " + f.ext2 + " && git add ."}) {
+	if !gate(&RepoGateInput{SessionID: "s1", CWD: f.ws, ToolName: "Bash", Command: "cd " + ShellWord(f.ext2) + " && git add ."}) {
 		t.Error("second repo not denied")
 	}
 	if !gate(&RepoGateInput{SessionID: "s2", CWD: f.ws, ToolName: "Edit", FilePath: filepath.Join(f.ext, "file.go")}) {
@@ -276,6 +282,34 @@ func TestRepoGateSymlinkedFile(t *testing.T) {
 	}
 	if _, deny := RepoGate(context.Background(), f.ws, write("s1", f.ws, dangling)); !deny {
 		t.Error("write through a dangling link into a primary clone not denied")
+	}
+	// A link inside a primary clone that points out of it: a tool may
+	// replace the link, so the clone counts too.
+	out := filepath.Join(f.plain, "shared.json")
+	if err := os.WriteFile(out, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inClone := filepath.Join(f.other, "shared.json")
+	if err := os.Symlink(out, inClone); err != nil {
+		t.Fatal(err)
+	}
+	if _, deny := RepoGate(context.Background(), f.ws, write("s1", f.ws, inClone)); !deny {
+		t.Error("write to a link in a primary clone pointing out of it not denied")
+	}
+}
+
+// A primary clone whose git dir lives elsewhere (`git init
+// --separate-git-dir`) is still the primary clone.
+func TestRepoGateSeparateGitDir(t *testing.T) {
+	f := newRepoGateFixture(t)
+	ctx := context.Background()
+	repo := filepath.Join(f.plain, "sep")
+	if err := os.MkdirAll(filepath.Join(f.plain, "meta"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, ctx, "", "init", "--quiet", "--separate-git-dir="+filepath.Join(f.plain, "meta", "sep.git"), repo)
+	if _, deny := RepoGate(ctx, f.ws, write("s1", f.ws, filepath.Join(repo, "a.go"))); !deny {
+		t.Error("write to a primary clone with a separate git dir not denied")
 	}
 }
 

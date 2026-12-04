@@ -16,8 +16,8 @@ func TestWordsMask(t *testing.T) {
 	words, masks := WordsMask(`a "b>c" x'y' '' d>e 2>"e.log" "2">x u\>v w\\>z R\&D "a\"b\\" x\}`)
 	want := []string{"a", "b>c", "xy", "", "d>e", "2>e.log", "2>x", "u>v", `w\\>z`, "R&D", `a"b\`, "x}"}
 	wantMask := []string{".", "qqq", ".q", "", "...", "..qqqqq", "q..", ".q.", ".....", ".q.", "qqqq", ".q"}
-	if !slices.Equal(words, want) {
-		t.Errorf("words = %q, want %q", words, want)
+	if !slices.Equal(words, want) || len(masks) != len(wantMask) {
+		t.Fatalf("words = %q (%d masks), want %q (%d masks)", words, len(masks), want, len(wantMask))
 	}
 	for k, m := range masks {
 		got := ""

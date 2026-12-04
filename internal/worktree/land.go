@@ -105,12 +105,21 @@ func Land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, er
 	// case instead of failing, and proceed as if no SHA was given.
 	if opt.TargetSHA != "" {
 		slug, ok := strings.CutPrefix(branch, branchPrefix)
+		pathSlug := slug
 		if opt.AnyBranch || !ok {
-			// Outside a workspace the slug is the worktree path's (--branch).
-			slug = slugFromWorktree(ctx, dir)
+			// Outside a workspace the slug is also the worktree path's
+			// (--branch), from its top level (land may run in a subdirectory).
+			top := gitx.ShowToplevel(ctx, dir)
+			if top == "" {
+				top = dir
+			}
+			pathSlug = slugFromWorktree(ctx, top)
+			if !ok {
+				slug = pathSlug
+			}
 		}
 		switch {
-		case opt.TargetSHA == slug || opt.TargetSHA == branch:
+		case opt.TargetSHA == slug || opt.TargetSHA == pathSlug || opt.TargetSHA == branch:
 			logf("note: %q is this worktree's slug, not a commit; landing HEAD (the <sha> arg is optional — run with no args)\n", opt.TargetSHA)
 		case !gitx.CommitishExists(ctx, dir, opt.TargetSHA):
 			return LandResult{}, cgerr.New(cgerr.ExitUsage,
@@ -189,7 +198,9 @@ func ensureSessionBranch(ctx context.Context, dir, branchPrefix, landingBranch s
 	if err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(branch, branchPrefix) {
+	// The landing branch is never a session branch, also when it has the
+	// prefix (an origin/HEAD naming `session/release`).
+	if strings.HasPrefix(branch, branchPrefix) && branch != landingBranch {
 		return branch, nil
 	}
 	if anyBranch && branch != landingBranch {

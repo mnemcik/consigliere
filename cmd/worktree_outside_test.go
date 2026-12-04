@@ -32,14 +32,14 @@ func outsideRepo(t *testing.T) (repo, origin string) {
 	}{
 		{"", []string{"init", "--quiet", "--bare", "--initial-branch=master", origin}},
 		{"", []string{"init", "--quiet", "--initial-branch=master", seed}},
-		{seed, []string{"-c", "user.email=t@example.com", "-c", "user.name=test", "commit", "--quiet", "--allow-empty", "-m", "init"}},
+		{seed, []string{"-c", "user.email=t@example.com", "-c", "user.name=test", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "init"}},
 		{seed, []string{"push", "--quiet", origin, "master"}},
 		{"", []string{"clone", "--quiet", origin, repo}},
 		{repo, []string{"config", "user.email", "t@example.com"}},
 		{repo, []string{"config", "user.name", "test"}},
 		{repo, []string{"config", "commit.gpgsign", "false"}},
 	} {
-		if _, err := gitx.Run(ctx, c.dir, c.args...); err != nil {
+		if _, err := gitx.RunClean(ctx, c.dir, c.args...); err != nil {
 			t.Fatalf("git %v: %v", c.args, err)
 		}
 	}
