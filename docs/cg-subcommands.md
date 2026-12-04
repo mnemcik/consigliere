@@ -221,13 +221,15 @@ hook's `cwd`, every directory on the way, and every `cd` or `pushd` word's
 target, in order, read against each directory found so far, each read as
 written, with one level of quoting undone (`bash -c "cd \"x\""`, `'\''`) and
 with every backslash escaping the next character (`cd x\}`), alone and
-combined. A `cd` argument holding an unquoted glob or brace pattern (`*`,
-`?`, `[`, `{`, `(`; not one in `$(…)` or `${…}`) can't be read and counts as
-reaching the cap (up to 256 readings; a land
-that reaches them is denied unless it says `--strategy pr` or `local`, nothing
-in the command names `direct-to-main`, no `--strategy` after the land is other
-than `pr` or `local`, and none before it holds a variable such as `"$S"`). A
-`cd x y` is read both as `cd x` and as zsh's `cd old new`. A path inside a
+combined (up to 256 readings; a land that reaches them is denied unless it
+says `--strategy pr` or `local`, nothing in the command names
+`direct-to-main`, no `--strategy` after the land is other than `pr` or
+`local`, and none before it holds a variable such as `"$S"`). A `cd` target is
+read only when it is one plain literal path: one argument, with no `$`,
+backtick, or unquoted glob or brace character (`*`, `?`, `[`, `{`, `(`), once
+plain quotes are removed. Any other `cd` target
+(`cd "$(git rev-parse --show-toplevel)"`, `cd ../ex*`, `cd x y`) is not read,
+and the land is checked against the hook's `cwd`, as with no `cd`. A path inside a
 `<repo>--<slug>` directory that doesn't exist yet (a worktree the same command
 may create) is checked as `<repo>`. A bare `pushd`, or one with a flag or a
 stack index (`-n`, `+1`), makes the walk unsure; a bare `cd` goes home. So

@@ -9,7 +9,8 @@ import "strings"
 // it in the word (`my\ dir`), as before a `<`, `>`, `;`, `&`, `|`, `(`, `)`,
 // `{`, `}`, `#`, `*`, `?`, `[`, `]`, a backtick or a quote (`a\>b`, `R\&D`, `it\'s`); inside double quotes `\"` and `\\`
 // are one quote and one backslash. Best effort: no other escapes (a Windows
-// path keeps its backslashes), expansions or globbing.
+// path keeps its backslashes, except before one of those characters, as in
+// `C:\repos\[x]`), expansions or globbing.
 func Words(s string) []string {
 	out, _ := WordsMask(s)
 	return out

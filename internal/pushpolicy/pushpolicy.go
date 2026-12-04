@@ -332,19 +332,11 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 				}
 				rs = append(rs, parseCd(v), parseCdIn(ownCommandQuoted(v, true)))
 			}
-			for _, r := range rs {
-				// A glob or brace pattern the shell may expand (`cd ../ex*`,
-				// `cd ../e{x,}t`, zsh's `cd ../(ext)`) can't be read: as at
-				// the cap, the land is denied unless it says pr or local.
-				if r.glob {
-					return out, true
-				}
-			}
 			var ts []string
 			for _, d := range slices.Clone(dirs) {
 				ts = ts[:0]
 				for _, r := range rs {
-					ts = append(ts, r.target(d), r.substTarget(d))
+					ts = append(ts, r.target(d))
 				}
 				for _, t := range ts {
 					if t == "" || known[t] {
@@ -454,7 +446,7 @@ type cdArgs struct {
 	args  []string
 	extra bool
 	// glob: an argument holds an unquoted glob or brace pattern character
-	// (`*?[{(`) and no `$` or backtick, which already make it unreadable.
+	// (`*?[{(`), which makes it no plain literal path.
 	glob bool
 }
 
@@ -534,14 +526,16 @@ func parseCdIn(cmd string) cdArgs {
 	return a
 }
 
-// target is the directory the cd goes to from base: its first argument, ~
-// expanded, a relative one against base; a bare cd goes home. It is "" when
-// that argument holds a variable or a substitution, which the check can't
-// read (`cd -` and `~user` read as directories that don't exist, see
-// landTargets).
+// target is the directory the cd goes to from base: its one argument, ~
+// expanded, a relative one against base; a bare cd goes home. It is "" unless
+// that argument is one plain literal path (L4, as the owner amended it): more
+// than one argument, a variable, a substitution, or an unquoted glob or brace
+// pattern (`cd ../ex*`, `cd "$(…)"`) is not read, and the land is then checked
+// against the hook's cwd, as with no cd (`cd -` and `~user` read as
+// directories that don't exist, see landTargets).
 func (a cdArgs) target(base string) string {
 	p := a.first
-	if strings.ContainsAny(p, "$`") {
+	if a.extra || a.glob || strings.ContainsAny(p, "$`") {
 		return ""
 	}
 	if p == "" || p == "~" || strings.HasPrefix(p, "~/") {
@@ -555,15 +549,6 @@ func (a cdArgs) target(base string) string {
 		p = filepath.Join(base, p)
 	}
 	return p
-}
-
-// substTarget is zsh's reading of a two-argument `cd old new` from base:
-// base with old replaced by new, else "".
-func (a cdArgs) substTarget(base string) string {
-	if len(a.args) != 2 || a.args[0] == "" || !strings.Contains(base, a.args[0]) {
-		return ""
-	}
-	return strings.Replace(base, a.args[0], a.args[1], 1)
 }
 
 // cdArgTarget is the directory `cd` goes to from base when rest is the text

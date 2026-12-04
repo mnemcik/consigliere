@@ -225,8 +225,8 @@ func TestGateWorktreeLand(t *testing.T) {
 		{undeclared, "pushd " + outside + "\npushd " + undeclared + "\npushd +1\ncg worktree land --strategy direct-to-main", "deny"},
 		{undeclared, "pushd " + outside + "\npushd " + undeclared + "\npushd -1\ncg worktree land --strategy direct-to-main", "deny"},
 		{outside, "pushd -n " + undeclared + "; cg worktree land --strategy direct-to-main", "deny"},
-		{direct, "cd " + outside + " extra; cg worktree land --strategy direct-to-main", "deny"},
-		{direct, "cd dir ext; cg worktree land --strategy direct-to-main", "deny"}, // zsh: cd old new
+		{direct, "cd " + outside + " extra; cg worktree land --strategy direct-to-main", ""}, // not read: the hook's cwd
+		{direct, "cd dir ext; cg worktree land --strategy direct-to-main", ""},               // zsh's cd old new, not read
 		{base, "cd ext>/dev/null; cg worktree land --strategy direct-to-main", "deny"},
 		{base, "cd ext&>/dev/null; cg worktree land --strategy direct-to-main", "deny"},
 		{outside, `cd "" x; cg worktree land --strategy pr`, ""},
@@ -322,10 +322,10 @@ func TestGateWorktreeLand(t *testing.T) {
 	} {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
-	// A directory that has a glob's literal name doesn't make the walk trusted.
-	if err := os.MkdirAll(filepath.Join(base, "ex[t]"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// Repositories named like a glob or a substitution: such a cd target is
+	// never read, even when a directory has that literal name.
+	gitRepo(t, filepath.Join(base, "ex[t]"), "org/pr-repo")
+	gitRepo(t, filepath.Join(base, "$x"), "org/pr-repo")
 	// Escaped or quoted separators, parentheses and blanks in a name.
 	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "x}", "a[1]", "café", "it's[1]"} {
 		gitRepo(t, filepath.Join(base, name), "org/pr-repo")
@@ -349,6 +349,16 @@ func TestGateWorktreeLand(t *testing.T) {
 		`eval "cd ../e\\xt" && cg worktree land --strategy direct-to-main`,
 		`bash -c "cd ../a\\[1\\] && cg worktree land --strategy direct-to-main"`,
 		`cd ../caf\é && cg worktree land --strategy direct-to-main`,
+		`cd /*/*/*/*/*/*; cd ../ext && cg worktree land --strategy direct-to-main`,
+		`bash -c 'cd "../it'\''s"\[1\] && cg worktree land --strategy direct-to-main'`,
+		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
+	} {
+		wantDecision(t, gate(t, areas, direct, c), "deny", c)
+	}
+	// Accepted limits (L4 as the owner amended it): a cd target that is no
+	// plain literal path (a glob, a brace pattern, zsh's cd old new) is not
+	// read, and the land is checked against the hook's cwd, here a direct repo.
+	for _, c := range []string{
 		`cd ../e?t && cg worktree land --strategy direct-to-main`,
 		`cd ../ex* && cg worktree land --strategy direct-to-main`,
 		`cd ../ex[t] && cg worktree land --strategy direct-to-main`,
@@ -356,16 +366,14 @@ func TestGateWorktreeLand(t *testing.T) {
 		`cd ../e[[:alpha:]]t && cg worktree land --strategy direct-to-main`,
 		`cd ../e{x,}t && cg worktree land --strategy direct-to-main`,
 		`cd ../(ext) && cg worktree land --strategy direct-to-main`,
-		`cd /*/*/*/*/*/*; cd ../ext && cg worktree land --strategy direct-to-main`,
-		`cd ../ex* && cg worktree land`,                               // no flag: as at the cap
-		`cd ../und ex* && cg worktree land --strategy direct-to-main`, // zsh's cd old new
-		`bash -c 'cd "../it'\''s"\[1\] && cg worktree land --strategy direct-to-main'`,
-		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
+		`cd ../ex* && cg worktree land`,
+		`cd ../und ex* && cg worktree land --strategy direct-to-main`,
+		`cd ../$x && cg worktree land --strategy direct-to-main`,
 	} {
-		wantDecision(t, gate(t, areas, direct, c), "deny", c)
+		wantDecision(t, gate(t, areas, direct, c), "", c)
 	}
 	// A quoted or escaped glob character is the name's; a substitution is
-	// not a glob; a glob with --strategy pr is fine.
+	// not read; a glob with --strategy pr is fine.
 	for _, name := range []string{"proj (v2)", "q[1]"} {
 		gitRepo(t, filepath.Join(base, name), "org/direct-repo")
 	}
@@ -569,26 +577,6 @@ func TestPosixEscapes(t *testing.T) {
 	} {
 		if got := posixEscapes(in); got != want {
 			t.Errorf("posixEscapes(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestCdSubstTarget(t *testing.T) {
-	cases := map[string]string{
-		"1 2":             "/src/app2",
-		"app1 web":        "/src/web",
-		"2>/dev/null 1 2": "/src/app2",
-		"> /dev/null 1 2": "/src/app2",
-		`"" 1 2`:          "",
-		"1 2 > /dev/null": "/src/app2",
-		"1 2)":            "/src/app2",
-		`app1 ""`:         "/src/",
-		"1":               "",
-		"x y":             "",
-	}
-	for rest, want := range cases {
-		if got := parseCd(rest).substTarget("/src/app1"); got != want {
-			t.Errorf("substTarget(%q) = %q, want %q", rest, got, want)
 		}
 	}
 }
