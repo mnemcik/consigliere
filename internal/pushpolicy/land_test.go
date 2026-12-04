@@ -358,6 +358,9 @@ func TestGateWorktreeLand(t *testing.T) {
 		// A cd in a subshell doesn't move the land; reading it anyway is
 		// the fail-closed over-reading of a non-plain list.
 		`( cd ../ext ) && cg worktree land --strategy direct-to-main`,
+		// A substitution's closing backtick is no second argument.
+		"eval `echo cd ../ext `; cg worktree land --strategy direct-to-main",
+		"eval `echo cd ../ext`; cg worktree land --strategy direct-to-main",
 		`bash -c 'cd "../it'\''s"\[1\] && cg worktree land --strategy direct-to-main'`,
 		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
 	} {
@@ -557,7 +560,7 @@ func TestLandStrategies(t *testing.T) {
 }
 
 func TestParseCd(t *testing.T) {
-	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", `"2">x`: "2", `>">" x`: "x", `x>"<"`: "x", `x\\>y`: `x\\`, `"x;y"`: "x", `../ext'; `: "../ext", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-", "../ext }": "../ext", "../ext )": "../ext", "../ext } always { true }": "../ext"} {
+	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", `"2">x`: "2", `>">" x`: "x", `x>"<"`: "x", `x\\>y`: `x\\`, `"x;y"`: "x", `../ext'; `: "../ext", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-", "../ext }": "../ext", "../ext )": "../ext", "../ext } always { true }": "../ext", "../ext `": "../ext"} {
 		if a := parseCd(rest); a.first != want || a.extra && rest != "- x" {
 			t.Errorf("parseCd(%q) = %q (extra %v), want %q", rest, a.first, a.extra, want)
 		}
