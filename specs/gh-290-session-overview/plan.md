@@ -47,7 +47,7 @@ After the step-1 release exists. Its own worktree of cg-extensions on a fresh br
   in the repo README, `tests/run.sh` and its CI job (B18).
 - `bin/cg-overview` structure: argument parsing; one `draw` function that runs both sources (B3) into temp files
   removed on exit, joins and groups them with one `jq` program (B4–B10), and prints; `--watch` loops over `draw` with
-  a per-session "first seen waiting" record kept as a JSON object in a temp file that each draw's `jq` reads and
+  a "first seen waiting" record keyed on `sessionId`, else the background `id` (B15), kept as a JSON object in a temp file that each draw's `jq` reads and
   rewrites (bash 3.2 has no associative arrays; B18). The 10 s limit on `claude agents` is a background job killed
   after 10 s (no `timeout` on macOS). The workspace root is settled first (Terms) and
   both `cg active` (without `CG_WORKSPACE`) and `git -C <workspace> worktree list --porcelain` run there; paths are canonicalised with `cd -P` before the at-or-under test

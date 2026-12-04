@@ -102,8 +102,8 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   | **Working** | `working` | `busy` |
   | **Ended** | `failed`, `stopped` | (none) |
 
-  An interactive session without `status`, or a background one without a known `state`, goes in **Working** with
-  the detail `status unknown` (Q8).
+  An interactive session without a `status` or with a value outside `busy` / `waiting` / `idle`, or a background one
+  without a known `state`, goes in **Working** with the detail `status unknown` (Q8).
 - **B7** **Claim only:** a badge with state `live` that joins no agent session (the session is gone, isn't a Claude
   Code session, or runs under another config folder, Q6). With `--stale`, badges with state `stale` that join no
   agent session are listed here too, marked `stale`. A `stale` badge that joins an agent session is shown in that
@@ -116,12 +116,13 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
 ### Rows
 
 - **B10** One line per row: the session's `name`, else the first 8 characters of `sessionId`, else the background
-  `id`, else the last component of `cwd` (a badge-only row: the first 8 characters of its session ID); the project and
-  area from the badge (`no project` when there is no badge or the badge has none), the badge's `worktree` when set,
-  else the agent's `cwd`, and the detail: `waitingFor` in **Waiting on you** (none when the agent gives none), the
-  badge's age from `mtime_rfc3339` in **Claim only** and **Paused**, `background` for background sessions, `stale` /
-  `paused` / `this session` marks where they apply. `this session` marks the row whose session ID is the caller's
-  (`CG_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`).
+  `id`, else the last component of `cwd` (a badge-only row: the first 8 characters of its session ID; a paused entry
+  without a badge: its project); the project and area from the `cg active` entry (`no project` when there is no entry
+  or the entry has none; for a paused entry without a badge, the area is left out when it is empty), the badge's
+  `worktree` when set, else the agent's `cwd`, and the detail: `waitingFor` in **Waiting on you** (none when the agent
+  gives none), the badge's age from `mtime_rfc3339` in **Claim only** and **Paused**, `background` for background
+  sessions, `stale` / `paused` / `this session` marks where they apply. `this session` marks the row whose session ID
+  is the caller's (`CG_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`).
 - **B11** Paths under the user's home directory print with `~`. Nothing is printed that the two sources don't give.
   Control characters in any printed value (`name`, `cwd`, `waitingFor`, badge fields) are replaced with `?`, so
   no source can send terminal escape sequences.
@@ -144,8 +145,9 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   SECONDS only when it is all digits (`--watch --stale` uses the default); a number outside 2–3600 exits 2. It
   starts each draw with a clear screen and runs until interrupted; Ctrl-C exits 0 without a stack of partial output.
 - **B15** In watch mode a row in **Waiting on you** shows `waiting <duration>` counted from the first draw in which
-  that session was waiting; the count restarts when it leaves the group. A one-shot run shows no waiting duration
-  (the agent gives no start time for it).
+  that session was waiting; the count restarts when it leaves the group. The "first seen waiting" record is keyed
+  on the session's `sessionId`, else its background `id`; a session with neither shows no waiting duration, like a
+  one-shot run. A one-shot run shows no waiting duration (the agent gives no start time for it).
 - **B16** A draw that fails (B12, B13) shows its message and the next draw tries again; watch mode doesn't exit on it.
 
 ### Documentation and platforms
