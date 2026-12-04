@@ -60,6 +60,10 @@ func TestGitWriteDirs(t *testing.T) {
 		{"git apply --index p.diff", []string{cwd}},
 		{"git apply --numstat --apply p.diff", []string{cwd}},
 		{"git apply -- --stat", []string{cwd}},
+		{"git apply --check --no-check --index p.diff", []string{cwd}},
+		{"git apply --stat --no-stat p.diff", []string{cwd}},
+		{"git apply --check --app p.diff", []string{cwd}},
+		{"git apply --no-stat --check p.diff", nil},
 		{`git -C "" add .`, []string{cwd}},
 		{"git --git-dir=/x/.git add .", nil},
 		{"git --work-tree /x add .", nil},
@@ -283,6 +287,18 @@ func TestRepoGateSymlinkedFile(t *testing.T) {
 	if _, deny := RepoGate(context.Background(), f.ws, write("s1", f.ws, dangling)); !deny {
 		t.Error("write through a dangling link into a primary clone not denied")
 	}
+	// A chain of links ending at a missing file in a primary clone.
+	hop := filepath.Join(f.plain, "hop.go")
+	if err := os.Symlink(filepath.Join(f.bare, "..", "ext2", "chain", "file.go"), hop); err != nil {
+		t.Fatal(err)
+	}
+	chain := filepath.Join(f.ws, "chain.go")
+	if err := os.Symlink(hop, chain); err != nil {
+		t.Fatal(err)
+	}
+	if _, deny := RepoGate(context.Background(), f.ws, write("s2", f.ws, chain)); !deny {
+		t.Error("write through a dangling chain into a primary clone not denied")
+	}
 	// A link inside a primary clone that points out of it: a tool may
 	// replace the link, so the clone counts too.
 	out := filepath.Join(f.plain, "shared.json")
@@ -295,6 +311,16 @@ func TestRepoGateSymlinkedFile(t *testing.T) {
 	}
 	if _, deny := RepoGate(context.Background(), f.ws, write("s1", f.ws, inClone)); !deny {
 		t.Error("write to a link in a primary clone pointing out of it not denied")
+	}
+}
+
+// A submodule is not a primary clone of its own.
+func TestRepoGateSubmodule(t *testing.T) {
+	f := newRepoGateFixture(t)
+	ctx := context.Background()
+	gitRun(t, ctx, f.ws, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", f.ext2, "sm")
+	if _, deny := RepoGate(ctx, f.ws, write("s1", f.ws, filepath.Join(f.ws, "sm", "a.go"))); deny {
+		t.Error("write in a submodule of the workspace denied")
 	}
 }
 

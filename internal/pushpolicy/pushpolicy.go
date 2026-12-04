@@ -70,12 +70,15 @@ func Lookup(areasDir, slug string) string {
 
 // landFlags is the flag group landRe accepts before `worktree` and before
 // `land`: `-x`, `--name`, `--name=v`, `--name=` (an empty value, which cobra
-// takes) or `--name v`, where v may be quoted and hold blanks (`--strategy
-// "$(…)"`); a value spliced from nested quotes is not followed (L6).
-const landFlags = `(\s+--?[A-Za-z][\w-]*(=(` + landQuoted + `)?\S*|\s+(` + landQuoted + `|[^\s"'-])\S*)?)*`
+// takes) or `--name v`, where v is plain characters and quoted strings in
+// any order, which may hold blanks (`--strategy "$(…)"`, `--repo=x' y'`); a
+// value spliced from nested quotes is not followed (L6).
+const landFlags = `(\s+--?[A-Za-z][\w-]*(=(` + landQuoted + `|[^\s"'])*|\s+(` + landQuoted + `|[^\s"'-])(` + landQuoted + `|[^\s"'])*)?)*`
 
-// landQuoted is one double- or single-quoted string.
-const landQuoted = `"[^"]*"|'[^']*'`
+// landQuoted is one double- or single-quoted string with no command
+// separator or line break in it, so a stray quote in an earlier word can't
+// carry a match across into a later land.
+const landQuoted = `"[^"\n\r;&|]*"|'[^'\n\r;&|]*'`
 
 var (
 	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
@@ -212,11 +215,11 @@ func createdWorktreeRepos(target string) []string {
 						repos = append(repos, filepath.Join(parent, base[:i]))
 					}
 				}
-				j := strings.Index(base[i+2:], "--")
+				j := strings.Index(base[i+1:], "--") // overlapping ones too (`a---b`)
 				if j < 0 {
 					break
 				}
-				i += 2 + j
+				i += 1 + j
 			}
 			if len(repos) > 0 {
 				return repos

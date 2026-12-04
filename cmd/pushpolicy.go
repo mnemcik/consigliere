@@ -112,10 +112,21 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 // found. The cwd comes last so a session working inside another workspace
 // keeps its own.
 func hookWorkspace(cwd string) string {
-	// Only a CG_WORKSPACE that reads as a workspace: a broken .cg.json there
-	// falls through to the next source.
-	if _, root, _, broken := readSession(); root != "" && broken == nil {
+	// A CG_WORKSPACE that reads as a workspace wins. One whose .cg.json is
+	// broken gives way to $CLAUDE_PROJECT_DIR's workspace only, never to
+	// the cwd's (a cloned repo can plant one there), and is used as named
+	// when there is none.
+	value, root, _, broken := readSession()
+	if root != "" && broken == nil {
 		return root
+	}
+	if broken != nil {
+		if d := os.Getenv("CLAUDE_PROJECT_DIR"); d != "" {
+			if r, _, err := workspace.FindRoot(d); err == nil && r != "" {
+				return r
+			}
+		}
+		return filepath.Clean(value)
 	}
 	for _, dir := range []string{os.Getenv("CLAUDE_PROJECT_DIR"), cwd} {
 		if dir == "" {

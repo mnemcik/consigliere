@@ -133,6 +133,12 @@ func TestPushGateSessionWorkspace(t *testing.T) {
 	if got := decision(pushGate(t, "", ext, "git push origin HEAD:main")); got != "deny" {
 		t.Errorf("broken CG_WORKSPACE: got %q, want CLAUDE_PROJECT_DIR's deny", got)
 	}
+	// Without CLAUDE_PROJECT_DIR, the cwd's workspace (one a clone could
+	// plant) doesn't stand in for it: its allow is not given.
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	if got := decision(pushGate(t, "", direct, "cd "+ext+" && git push origin HEAD:main")); got == "allow" {
+		t.Errorf("broken CG_WORKSPACE, cwd in another workspace: got the cwd workspace's allow")
+	}
 }
 
 // G1: in a primary clone the repo-gate's deny comes first and alone, even

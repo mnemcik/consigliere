@@ -192,6 +192,13 @@ func externalPrimaryClone(ctx context.Context, badgeRoot, dir string) string {
 	if abs(lines[1]) != common {
 		return ""
 	}
+	// A submodule's git dir is its common dir too, under the superproject's
+	// .git/modules: not a primary clone of its own.
+	if filepath.Dir(common) != top {
+		if sp, err := gitx.RunClean(ctx, dir, "rev-parse", "--show-superproject-working-tree"); err != nil || sp != "" {
+			return ""
+		}
+	}
 	if b := canonical(badgeRoot); top == b || filepath.Dir(common) == b {
 		return ""
 	}
@@ -222,13 +229,7 @@ func repoGateTargets(in *RepoGateInput) []string {
 		// doesn't exist yet (the write creates it).
 		dirs := []string{existingDir(filepath.Dir(p))}
 		if fi, lerr := os.Lstat(p); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-			t, err := filepath.EvalSymlinks(p)
-			if err != nil {
-				if t, err = os.Readlink(p); err == nil && !filepath.IsAbs(t) {
-					t = filepath.Join(filepath.Dir(p), t)
-				}
-			}
-			if err == nil {
+			if t, ok := linkTarget(p); ok {
 				dirs = append(dirs, existingDir(filepath.Dir(t)))
 			}
 		}
@@ -240,6 +241,33 @@ func repoGateTargets(in *RepoGateInput) []string {
 		return GitWriteDirs(in.Command, in.CWD)
 	}
 	return nil
+}
+
+// linkTarget returns where the symlink p leads: EvalSymlinks when the chain
+// ends at an existing file, else the last link of a dangling chain read hop
+// by hop (at most 40, as the kernel's limit), which the write would create.
+func linkTarget(p string) (string, bool) {
+	if t, err := filepath.EvalSymlinks(p); err == nil {
+		return t, true
+	}
+	for range 40 {
+		t, err := os.Readlink(p)
+		if err != nil {
+			return "", false
+		}
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(p), t)
+		}
+		fi, err := os.Lstat(t)
+		if err != nil {
+			return t, true // missing: the write creates it
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			return t, true
+		}
+		p = t
+	}
+	return "", false
 }
 
 // existingDir returns dir, or its nearest existing ancestor.
@@ -527,21 +555,25 @@ func readOnlyForm(sub string, rest []string) bool {
 	case "stash":
 		return len(rest) > 0 && (rest[0] == "list" || rest[0] == "show")
 	case "apply":
-		// --check, --stat, --numstat and --summary turn applying off unless
-		// --apply turns it back on; options end at `--`.
-		ro := false
+		// --check, --stat, --numstat and --summary turn applying off (the
+		// last of `--x` and `--no-x` wins) unless --apply, or an
+		// abbreviation of it, turns it back on; options end at `--`.
+		off := map[string]bool{}
 		for _, a := range rest {
 			if a == "--" {
 				break
 			}
-			switch a {
-			case "--apply":
+			if len(a) > 2 && strings.HasPrefix("--apply", a) {
 				return false
+			}
+			switch a {
 			case "--check", "--stat", "--numstat", "--summary":
-				ro = true
+				off[a] = true
+			case "--no-check", "--no-stat", "--no-numstat", "--no-summary":
+				delete(off, "--"+strings.TrimPrefix(a, "--no-"))
 			}
 		}
-		return ro
+		return len(off) > 0
 	}
 	return false
 }

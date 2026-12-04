@@ -105,6 +105,10 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, `cg worktree --strategy "$(echo direct-to-main)" land`, "deny"},
 		{outside, `cg worktree --repo "a b" land --strategy direct-to-main`, "deny"},
 		{outside, `C:\tools\cg.exe worktree land --strategy direct-to-main`, "deny"},
+		{outside, `cg worktree --strategy 'direct-to-main' land`, "deny"},
+		{outside, `cg worktree --repo=x' -y ' land --strategy direct-to-main`, "deny"},
+		// A stray quote in an earlier word doesn't carry a match into the land.
+		{base, `echo "cg worktree --x 'y" && cd ` + configured + ` && cg worktree --branch 'b' land`, "deny"},
 		{outside, "cg --no-auto-update worktree --strategy direct-to-main land --no-auto-update", "deny"},
 		{outside, "cg worktree --strategy pr land", ""},
 		{outside, "cg worktree --no-auto-update land", ""},
@@ -640,6 +644,8 @@ func TestGateLandPendingSlugWithDashes(t *testing.T) {
 	}
 	outside := gitRepo(t, filepath.Join(base, "ext"), "org/pr-repo")
 	gitRepo(t, filepath.Join(base, "ext--api"), "org/other")
+	gitRepo(t, filepath.Join(base, "a-"), "org/pr-repo")
+	wantDecision(t, gate(t, areas, base, "cd "+filepath.Join(base, "a---b")+" && cg worktree land --strategy direct-to-main"), "deny", "pending slug after an overlapping --")
 	cmd := "cg worktree create api--docs && cd " + outside + "--api--docs && cg worktree land --strategy direct-to-main"
 	wantDecision(t, gate(t, areas, base, cmd), "deny", "pending slug with --")
 	cmd = "cd " + outside + "--api--docs && cg worktree land --strategy pr"
