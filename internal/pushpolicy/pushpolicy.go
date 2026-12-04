@@ -162,7 +162,11 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	}
 	strategies := landStrategies(joined)
 	for n, loc := range landRe.FindAllStringIndex(joined, -1) {
-		for _, target := range landTargets(joined[:loc[0]], in) {
+		end := loc[0]
+		if joined[end] != 'c' {
+			end++ // keep the separator landRe consumed (`a && cd x⏎cg …`)
+		}
+		for _, target := range landTargets(joined[:end], in) {
 			if d, ok := landDeny(ctx, areasDir, target, anyDirect, n < len(strategies) && strategies[n] == ""); ok {
 				return d, true
 			}
@@ -176,6 +180,12 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 // (direct), or has no --strategy of its own (noFlag) where the repo's
 // default is direct-to-main.
 func landDeny(ctx context.Context, areasDir, target string, direct, noFlag bool) (string, bool) {
+	if _, err := os.Stat(target); err != nil {
+		// A `<repo>--<slug>` worktree the same command creates first.
+		if i := strings.LastIndex(filepath.Base(target), "--"); i > 0 {
+			target = filepath.Join(filepath.Dir(target), filepath.Base(target)[:i])
+		}
+	}
 	remote, err := gitx.RemoteURL(ctx, target, "origin")
 	if err != nil || remote == "" {
 		return "", false
@@ -202,25 +212,24 @@ func landDeny(ctx context.Context, areasDir, target string, direct, noFlag bool)
 // own: at the start of the command or after ;, &&, ||, | or ( (L4, for
 // `cg worktree land`), after &, a line break, which ends a command as ; does,
 // or after `{`.
-var landCdRe = regexp.MustCompile(`(^|[;&|(\n\r{])\s*(cd|pushd)\s+`)
+var landCdRe = regexp.MustCompile(`(?m)(^|[;&|(\n\r{])\s*(cd|pushd)([ \t]+|\r?$)`)
 
 // anyCdRe matches every `cd` or `pushd` word, wherever it stands (`if cd x`,
 // `echo do cd x`, `bash -c 'cd x'`).
-var anyCdRe = regexp.MustCompile(`(^|[^\w./-])(cd|pushd)\s+`)
+var anyCdRe = regexp.MustCompile(`(?m)(^|[^\w./-])(cd|pushd)([ \t]+|\r?$)`)
 
 // landTargets lists the directories a land is checked against when before is
 // the command text ahead of it; the land is denied if any of them is. The
 // first is its target (L4): where the landCdRe `cd`s there lead, in order,
 // each relative one against the directory the one before reached, else the
 // hook's cwd; the last `cd` read against the hook's cwd, as the spec words
-// it, is checked too. Where the walk may be wrong it fails closed and checks
-// every reading: the hook's cwd, every directory on the way, and every `cd`
-// or `pushd` word's target read against each of them. It may be wrong when
-// the text before the land holds a quote, a backtick, a comment, a
-// substitution, a heredoc or a popd; when a `cd` word isn't a landCdRe one,
-// follows ||, holds a variable or a substitution, goes to a directory that
-// doesn't exist, or sits in a subshell that closes before the land or in a
-// child shell (`cd x &`, `cd x |`).
+// it, is checked too. That walk is trusted only for a plain list (commands
+// joined by &&, ; or line breaks, see looseLandText) whose every `cd` word is
+// a landCdRe one, can be read, goes to a directory that exists, and runs for
+// sure (not `a && cd x; land`). Otherwise it fails closed and checks every
+// reading: the hook's cwd, every directory on the way, and every `cd` or
+// `pushd` word's target, in text order, read against each directory found so
+// far.
 func landTargets(before string, in GateInput) []string {
 	base := in.ToolInputCWD
 	if base == "" {
@@ -241,8 +250,8 @@ func landTargets(before string, in GateInput) []string {
 	unsure := looseLandText(before) || len(all) != len(own)
 	for _, l := range own {
 		rest := before[l[1]:]
-		if strings.HasSuffix(before[:l[0]+1], "||") || subshellCloses(before, l[1]) || endsInChildShell(rest) {
-			unsure = true
+		if strings.HasSuffix(before[:l[0]+1], "&&") && strings.ContainsAny(rest, ";\n\r") {
+			unsure = true // `a && cd x; land`: the cd may not run
 			continue
 		}
 		t, ok := cdArgTarget(rest, cur)
@@ -264,12 +273,20 @@ func landTargets(before string, in GateInput) []string {
 		}
 	}
 	if unsure {
+		// Every cd word, in text order, read against every directory found
+		// so far, which then grows by its targets (`bash -c 'cd a && cd b'`).
 		for _, d := range seen {
 			add(d)
 		}
+		dirs := slices.Clone(out)
 		for _, l := range all {
-			for _, d := range seen {
-				if t, ok := cdArgTarget(before[l[1]:], d); ok {
+			for _, d := range slices.Clone(dirs) {
+				t, ok := cdArgTarget(before[l[1]:], d)
+				if !ok || slices.Contains(dirs, t) {
+					continue
+				}
+				if abs, _ := cdArgTarget(before[l[1]:], ""); len(dirs) < maxLandDirs || filepath.IsAbs(abs) {
+					dirs = append(dirs, t)
 					add(t)
 				}
 			}
@@ -278,28 +295,22 @@ func landTargets(before string, in GateInput) []string {
 	return out
 }
 
-// looseLandText reports whether the text before a land holds what the cd
-// walk can't place: a quote, a backtick, a # comment, $( or a heredoc, or a
-// popd.
+// maxLandDirs caps the directories the fail-closed reading of a land checks;
+// an absolute cd target is checked past it too.
+const maxLandDirs = 64
+
+// looseLandText reports whether the text before a land is more than a plain
+// list the cd walk can follow: it holds a quote, a backtick, a # comment, a
+// pipe, a brace, a parenthesis (subshells, substitutions, functions), a
+// heredoc, a popd, or an & that ends a command.
 func looseLandText(s string) bool {
-	return strings.ContainsAny(s, "'\"`#") || strings.Contains(s, "$(") ||
-		strings.Contains(s, "<<") || strings.Contains(s, "popd")
+	return strings.ContainsAny(s, "'\"`#|{}()") || strings.Contains(s, "<<") ||
+		strings.Contains(s, "popd") || singleAmpRe.MatchString(s)
 }
 
-// endsInChildShell reports whether the cd whose text after `cd ` is rest
-// ends its command at a single & or | (`cd x & …`, `cd x | …`): it then runs
-// in a child shell and moves nothing after it.
-func endsInChildShell(rest string) bool {
-	own := ownCommand(rest)
-	if len(own) >= len(rest) {
-		return false
-	}
-	c := rest[len(own)]
-	if c != '&' && c != '|' {
-		return false
-	}
-	return len(own)+1 >= len(rest) || rest[len(own)+1] != c
-}
+// singleAmpRe matches an & that ends a command (`cd x & …`, `a && b & …`),
+// not one of && or a redirection (>&, &>).
+var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 
 // cdArgTarget is the directory `cd` goes to from base when rest is the text
 // after `cd `: its first argument that is not a flag, dequoted, ~ expanded, a
@@ -309,6 +320,9 @@ func endsInChildShell(rest string) bool {
 func cdArgTarget(rest, base string) (string, bool) {
 	p := ""
 	for _, w := range shellx.Words(ownCommand(rest)) {
+		if r := strings.TrimLeft(w, "0123456789&"); r != "" && (r[0] == '<' || r[0] == '>') {
+			continue // a redirection (`>/dev/null`, `2>&1`), not the directory
+		}
 		if w == "-" || !strings.HasPrefix(w, "-") { // `cd -` isn't a bare cd
 			p = strings.TrimRight(w, ")}'\"`")
 			break
@@ -328,24 +342,6 @@ func cdArgTarget(rest, base string) (string, bool) {
 		p = filepath.Join(base, p)
 	}
 	return p, true
-}
-
-// subshellCloses reports whether a `)` after position at in s closes a
-// subshell open there (`(cd x && make); cg worktree land`, `$(cd x)`).
-func subshellCloses(s string, at int) bool {
-	depth := 0
-	for _, r := range s[at:] {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth < 0 {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // allStrategyValues returns every --strategy value in command, whichever

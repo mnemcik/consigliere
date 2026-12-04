@@ -2,6 +2,7 @@ package pushpolicy
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +78,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(base, "plain", "ext"), 0o755); err != nil { // not a repo
 		t.Fatal(err)
 	}
+	gitRepo(t, filepath.Join(base, "nest", "inner"), "org/pr-repo")
 	if err := os.WriteFile(filepath.Join(inside, ".cg.json"), []byte(`{"type":"consigliere"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -182,12 +184,34 @@ func TestGateWorktreeLand(t *testing.T) {
 		{configured, `bash -c 'cg worktree land --strategy pr'`, ""},
 		// A plain walk follows the cds and checks only where they lead.
 		{outside, "echo hi\ncd " + undeclared + "\ncg worktree land --strategy direct-to-main", ""},
-		{outside, "{ cd " + undeclared + "; cg worktree land --strategy direct-to-main; }", ""},
+		{outside, "{ cd " + undeclared + "; cg worktree land --strategy direct-to-main; }", "deny"}, // not a plain list: fail closed
 		{outside, "pushd " + undeclared + " && cg worktree land --strategy direct-to-main", ""},
 		{outside, "cd " + undeclared + " && cd $REPO && cg worktree land --strategy direct-to-main", "deny"},
 		// The spec's reading (a relative cd against the hook's cwd) is
 		// checked too.
 		{base, "cd plain && cd ext && cg worktree land --strategy direct-to-main", "deny"},
+		// Unsure: cd words chain in text order.
+		{direct, `bash -c "cd ` + base + `/plain/ext && cd ../../ext && cg worktree land --strategy direct-to-main"`, "deny"},
+		{direct, "if cd " + base + "/plain/ext; then cd ../../ext; cg worktree land --strategy direct-to-main; fi", "deny"},
+		{base, "if true; then cd nest; cd inner; cg worktree land --strategy direct-to-main; fi", "deny"},
+		{base, "for d in a; do cd nest && cd inner && cg worktree land --strategy direct-to-main; done", "deny"},
+		{base, `bash -c 'cd nest && cd inner && cg worktree land --strategy direct-to-main'`, "deny"},
+		{base, "cd >/dev/null ext && cg worktree land --strategy direct-to-main", "deny"},
+		{base, "cd 2>/dev/null ext && cg worktree land --strategy direct-to-main", "deny"},
+		{undeclared, "if true; then cd " + base + "; cd ext && cg worktree land --strategy direct-to-main; fi", "deny"},
+		{undeclared, "false || cd " + base + "; cd ext && cg worktree land --strategy direct-to-main", "deny"},
+		{undeclared, "builtin cd " + base + " && cd ext && cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd " + undeclared + " && sleep 0 & cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "true | cd " + undeclared + "; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "git diff --quiet && cd " + undeclared + "\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, "false && cd " + undeclared + "; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "true || { cd " + undeclared + "; }; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "f() { cd " + undeclared + "; }; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd " + undeclared + " 2>&1 && cg worktree land --strategy direct-to-main", ""},
+		{outside, "cd " + undeclared + "; cg worktree land --strategy direct-to-main", ""},
+		{undeclared, "cd\ncd " + outside + "\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd\ncd " + undeclared + "\ncg worktree land --strategy direct-to-main", ""},
+		{undeclared, "cg worktree create s && cd " + outside + "--new && cg worktree land --strategy direct-to-main", "deny"},
 		{configured, `eval "cg worktree land --strategy=pr"`, ""},
 		// Where the L4 reading may be wrong, the land is also checked against
 		// the hook's cwd and every earlier cd (fail closed).
@@ -210,8 +234,8 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, "pushd " + undeclared + " && popd && cg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cd " + undeclared + " & cg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cd " + undeclared + " | true; cg worktree land --strategy direct-to-main", "deny"},
-		{outside, "cd " + undeclared + " || true; cg worktree land --strategy direct-to-main", ""},
-		{outside, "(cd " + undeclared + " && cg worktree land --strategy direct-to-main)", ""},
+		{outside, "cd " + undeclared + " || true; cg worktree land --strategy direct-to-main", "deny"}, // not a plain list: fail closed
+		{outside, "(cd " + undeclared + " && cg worktree land --strategy direct-to-main)", "deny"},     // not a plain list: fail closed
 		{base, "true & cd ext && cg worktree land --strategy direct-to-main", "deny"},
 		{base, "pushd ext && cg worktree land --strategy direct-to-main", "deny"},
 		{undeclared, "cd " + base + " && cd ext && cg worktree land --strategy direct-to-main", "deny"},
@@ -242,6 +266,12 @@ func TestGateWorktreeLand(t *testing.T) {
 	for _, tc := range cases {
 		wantDecision(t, gate(t, areas, tc.cwd, tc.command), tc.want, tc.command+" in "+filepath.Base(tc.cwd))
 	}
+	// Past the cap on the directories it checks, an absolute cd still counts.
+	many := `echo "x"`
+	for i := range 80 {
+		many += fmt.Sprintf("; cd d%d", i)
+	}
+	wantDecision(t, gate(t, areas, direct, many+"; bash -c 'cd "+outside+" && cg worktree land --strategy direct-to-main'"), "deny", "past the cap")
 	if d := gate(t, areas, outside, "cg worktree land --strategy direct-to-main"); !strings.Contains(d, "org/pr-repo") ||
 		!strings.Contains(d, "PR-only") || !strings.Contains(d, "--strategy pr") {
 		t.Errorf("deny reason does not name the repo, its policy and the fix: %s", d)
