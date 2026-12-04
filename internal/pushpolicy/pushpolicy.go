@@ -169,7 +169,7 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		targets, capped := landTargets(joined[:end], in)
 		if capped && (anyDirect || n < len(strategies) && (strategies[n] == workspace.StrategyDirectToMain || strategies[n] == "")) {
 			return permission("deny", "this command changes directory in more ways than this check follows before a `cg worktree land` that may be direct-to-main, so it can't tell which repository the land pushes to; "+
-				"run the land as a command of its own, from the repository it lands, or with `--strategy pr` and no other strategy in the command"), true
+				"run the land as a command of its own, from the repository it lands, or with `--strategy pr` or `local` and no other strategy in the command"), true
 		}
 		for _, target := range targets {
 			if d, ok := landDeny(ctx, areasDir, target, anyDirect, n < len(strategies) && strategies[n] == ""); ok {
@@ -317,7 +317,7 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		for _, l := range all {
 			a := parseCd(before[l[1]:])
 			for _, d := range slices.Clone(dirs) {
-				for _, t := range []string{a.target(d), a.substTarget(d), a.uncutTarget(d)} {
+				for _, t := range append([]string{a.target(d), a.substTarget(d)}, a.altTargets(d)...) {
 					if t == "" || known[t] {
 						continue
 					}
@@ -379,7 +379,7 @@ var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 // argument follows.
 type cdArgs struct {
 	first string
-	uncut string // first before a glued redirection was cut off, if one was
+	alts  []string // words skipped as redirections, read as arguments too
 	args  []string
 	extra bool
 }
@@ -389,22 +389,32 @@ func parseCd(rest string) cdArgs {
 	var a cdArgs
 	words := shellx.Words(ownCommand(rest))
 	dashes := false
+	// Quotes are gone here, so a quoted `<` or `>` (`cd "web>v2"`,
+	// `cd -- ">web"`) looks like a redirection: every word skipped as one,
+	// or as its target, is kept as an alternative reading.
+	skip := func(i int) {
+		if i < len(words) {
+			a.alts = append(a.alts, strings.TrimRight(words[i], ")}'\"`"))
+		}
+	}
 	for i := 0; i < len(words); i++ {
-		w, uncut := words[i], ""
+		w := words[i]
 		// Redirections apply whether or not `--` came first.
 		if isRedirect(w) {
+			skip(i)
 			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
 				i++ // `> /dev/null`: the operator's target is the next word
+				skip(i)
 			}
 			continue
 		}
 		if j := strings.IndexAny(w, "<>"); j > 0 {
 			// `cd ext>/dev/null`, `cd ext&>x`; digits glued to a name are
-			// the name's (`cd app2>x` goes to app2). Quotes are gone here,
-			// so the uncut word (`cd "web>v2"`) is kept as a reading too.
-			uncut = strings.TrimRight(w, ")}'\"`")
+			// the name's (`cd app2>x` goes to app2).
+			skip(i)
 			if strings.Trim(w[j:], "<>&") == "" {
 				i++ // `cd ext> /dev/null`
+				skip(i)
 			}
 			w = strings.TrimSuffix(w[:j], "&")
 		}
@@ -414,7 +424,7 @@ func parseCd(rest string) cdArgs {
 		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
 			w = strings.TrimRight(w, ")}'\"`")
 			if len(a.args) == 0 {
-				a.first, a.uncut = w, uncut
+				a.first = w
 			}
 			a.args = append(a.args, w) // empty ones too: zsh's `cd old ""`
 		}
@@ -446,13 +456,18 @@ func (a cdArgs) target(base string) string {
 	return p
 }
 
-// uncutTarget is target read with the first argument's glued redirection
-// left on, for a quoted `<` or `>` the parser can't tell apart; "" if none.
-func (a cdArgs) uncutTarget(base string) string {
-	if a.uncut == "" {
-		return ""
+// altTargets are the existing directories the cd's alternative readings
+// (cdArgs.alts) go to from base. Only existing ones: a cd to a missing
+// directory fails, and `cd x 2>/dev/null` must not add readings.
+func (a cdArgs) altTargets(base string) []string {
+	var out []string
+	for _, w := range a.alts {
+		t := cdArgs{first: w}.target(base)
+		if fi, err := os.Stat(t); w != "" && t != "" && err == nil && fi.IsDir() {
+			out = append(out, t)
+		}
 	}
-	return cdArgs{first: a.uncut}.target(base)
+	return out
 }
 
 // substTarget is zsh's reading of a two-argument `cd old new` from base:

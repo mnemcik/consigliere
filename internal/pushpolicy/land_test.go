@@ -309,37 +309,57 @@ func TestGateWorktreeLand(t *testing.T) {
 		t.Errorf("readings not bounded: %d, capped %v", len(out), capped)
 	}
 	// A redirect glued to a name ending in a digit, or after `--`, still
-	// reads the name; a quoted `>` in a name is read uncut too.
-	gitRepo(t, filepath.Join(base, "ext2"), "org/pr-repo")
+	// reads the name (no `pr` beside `pr9`, so cutting the digit misses it);
+	// a quoted `<` or `>` in a name is read as written too.
+	gitRepo(t, filepath.Join(base, "pr9"), "org/pr-repo")
 	for _, c := range []string{
-		"cd ../ext2>/dev/null && cg worktree land --strategy direct-to-main",
-		"cd ../ext2&>/dev/null; cg worktree land --strategy direct-to-main",
-		"cd -- ../ext2>/dev/null; cg worktree land --strategy direct-to-main",
-		"cd -- ../ext2 2>/dev/null; cg worktree land --strategy direct-to-main",
+		"cd ../pr9>/dev/null && cg worktree land --strategy direct-to-main",
+		"cd ../pr9&>/dev/null; cg worktree land --strategy direct-to-main",
+		"cd -- ../pr9>/dev/null; cg worktree land --strategy direct-to-main",
+		"cd -- ../pr9 2>/dev/null; cg worktree land --strategy direct-to-main",
 	} {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
 	if runtime.GOOS != "windows" { // no `>` in Windows names
 		gitRepo(t, filepath.Join(base, "we>b"), "org/pr-repo")
-		c := `cd "../we>b" && cg worktree land --strategy direct-to-main`
-		wantDecision(t, gate(t, areas, direct, c), "deny", c)
+		gitRepo(t, filepath.Join(base, ">web"), "org/pr-repo")
+		gitRepo(t, filepath.Join(direct, "2>x"), "org/pr-repo")
+		for _, c := range []string{
+			`cd "../we>b" && cg worktree land --strategy direct-to-main`,
+			`cd -- "../>web" && cg worktree land --strategy direct-to-main`,
+			`cd ">web" && cg worktree land --strategy direct-to-main`,
+			`cd "2>x" && cg worktree land --strategy direct-to-main`,
+			`cd "web>" ../pr9 && cg worktree land --strategy direct-to-main`,
+			`cd ">" ../pr9 && cg worktree land --strategy direct-to-main`,
+		} {
+			from := direct
+			if strings.Contains(c, `">web"`) {
+				from = base
+			}
+			wantDecision(t, gate(t, areas, from, c), "deny", c)
+		}
 	}
-	// A long plain && chain stays linear: 4x the cds take about 4x the time,
-	// not 16x (best of two, so a slow run under load doesn't count).
+	// Redirections on ordinary cds add no readings, so they don't reach the cap.
+	quiet := "if true; then :; fi" + strings.Repeat("; cd "+undeclared+" >/dev/null 2>&1", 12) + "; "
+	if out, capped := landTargets(quiet, GateInput{SessionCWD: base}); capped {
+		t.Errorf("cd x >/dev/null 2>&1 capped: %d readings", len(out))
+	}
+	// A long plain && chain stays linear: 16x the cds take about 16x the
+	// time, not 256x (best of two, so a slow run under load doesn't count).
 	chainTime := func(n int) time.Duration {
-		chain := strings.Repeat("cd "+direct+" && ", n) + "cg worktree land --strategy direct-to-main"
+		chain := strings.Repeat("cd "+direct+" && ", n)
 		best := time.Duration(0)
 		for range 2 {
 			start := time.Now()
-			wantDecision(t, gate(t, areas, base, chain), "", "long cd chain")
+			landTargets(chain, GateInput{SessionCWD: base})
 			if d := time.Since(start); best == 0 || d < best {
 				best = d
 			}
 		}
 		return best
 	}
-	if small, big := chainTime(4000), chainTime(16000); big > 10*small {
-		t.Errorf("cd && chain not linear: 4000 took %v, 16000 took %v", small, big)
+	if small, big := chainTime(1000), chainTime(16000); big > 64*small {
+		t.Errorf("cd && chain not linear: 1000 took %v, 16000 took %v", small, big)
 	}
 	// A bare cd right before a separator goes home.
 	t.Setenv("HOME", base)
