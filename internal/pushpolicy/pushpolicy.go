@@ -183,9 +183,7 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	for _, v := range allStrategyValues(after) {
 		anyDirect = anyDirect || (v != workspace.StrategyPR && v != workspace.StrategyLocal)
 	}
-	for _, v := range allStrategyValues(before) {
-		anyDirect = anyDirect || strings.ContainsAny(v, "$`")
-	}
+	anyDirect = anyDirect || unreadableStrategy(before)
 	strategies := landStrategies(joined)
 	for n, loc := range landRe.FindAllStringIndex(joined, -1) {
 		end := loc[0]
@@ -232,9 +230,7 @@ func unplacedLandGate(areasDir, command string) (string, bool) {
 		}
 		// Before the land only a value the check can't read counts, as in
 		// landGate (`echo --strategy "$S" | xargs cg worktree land`).
-		for _, v := range allStrategyValues(strings.ReplaceAll(command[:loc[0]], `\`, "")) {
-			explicit = explicit && !strings.ContainsAny(v, "$`")
-		}
+		explicit = explicit && !unreadableStrategy(strings.ReplaceAll(command[:loc[0]], `\`, ""))
 		if explicit || !anyPRDeclared(areasDir) {
 			continue
 		}
@@ -691,6 +687,30 @@ func cdArgTarget(rest, base string) (string, bool) {
 // command it belongs to, with the punctuation a subshell, a substitution or a
 // redirection can leave on it trimmed.
 func allStrategyValues(command string) []string {
+	out := rawStrategyValues(command)
+	for i, v := range out {
+		if k := strings.IndexAny(v, ")}`<>|;&"); k >= 0 {
+			out[i] = v[:k]
+		}
+	}
+	return out
+}
+
+// unreadableStrategy reports whether a --strategy value in command holds
+// what the shell expands (a `$`, a backtick, a brace or glob pattern), read
+// before any trimming (a backtick substitution trims to nothing).
+func unreadableStrategy(command string) bool {
+	for _, v := range rawStrategyValues(command) {
+		if strings.ContainsAny(v, "$`{}*?[") {
+			return true
+		}
+	}
+	return false
+}
+
+// rawStrategyValues returns every --strategy value in command as the words
+// give it, untrimmed.
+func rawStrategyValues(command string) []string {
 	var out []string
 	words := shellx.Words(command)
 	for i, w := range words {
@@ -706,9 +726,6 @@ func allStrategyValues(command string) []string {
 			v, ok = strings.TrimPrefix(w, "--strategy="), true
 		}
 		if ok {
-			if k := strings.IndexAny(v, ")}`<>|;&"); k >= 0 {
-				v = v[:k]
-			}
 			out = append(out, v)
 		}
 	}
