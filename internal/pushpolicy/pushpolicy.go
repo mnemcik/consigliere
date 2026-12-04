@@ -169,7 +169,7 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		targets, capped := landTargets(joined[:end], in)
 		if capped && (anyDirect || n < len(strategies) && (strategies[n] == workspace.StrategyDirectToMain || strategies[n] == "")) {
 			return permission("deny", "this command changes directory in more ways than this check follows before a `cg worktree land` that may be direct-to-main, so it can't tell which repository the land pushes to; "+
-				"run the land as a command of its own, from the repository it lands, or with `--strategy pr` or `local`, no other `--strategy` after it and none before it that holds a variable"), true
+				"run the land as a command of its own, from the repository it lands, or with `--strategy pr` or `local`, no other `--strategy` after it, none before it that holds a variable, and nothing in the command naming `direct-to-main`"), true
 		}
 		for _, target := range targets {
 			if d, ok := landDeny(ctx, areasDir, target, anyDirect, n < len(strategies) && strategies[n] == ""); ok {
@@ -319,11 +319,13 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 			for _, d := range slices.Clone(dirs) {
 				main := []string{a.target(d), a.substTarget(d)}
 				for k, t := range append(main, a.altTargets(d)...) {
-					if t == "" || known[t] || notDir[t] {
+					if t == "" || known[t] {
 						continue
 					}
-					if k >= len(main) && !isDirReading(t) {
-						notDir[t] = true // stat each alternative once
+					// An alternative must be a directory (each stat'ed once);
+					// a main reading counts even if the command creates it.
+					if alt := k >= len(main); alt && (notDir[t] || !isDirReading(t)) {
+						notDir[t] = true
 						continue
 					}
 					if len(dirs) >= maxLandReadings {

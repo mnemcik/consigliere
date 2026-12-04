@@ -364,6 +364,10 @@ func TestGateWorktreeLand(t *testing.T) {
 	if small, big := chainTime(1000), chainTime(16000); big > 64*small {
 		t.Errorf("cd && chain not linear: 1000 took %v, 16000 took %v", small, big)
 	}
+	// A path first skipped as a redirect target still counts when a later
+	// cd goes there (the command may create it).
+	mk := "cd /nonexist 2> m; mkdir m; cd m; cd ../ext && cg worktree land --strategy direct-to-main"
+	wantDecision(t, gate(t, areas, base, mk), "deny", mk)
 	// A long plain chain into a direct repo isn't capped or denied.
 	long4k := strings.Repeat("cd "+direct+" && ", 4000) + "cg worktree land --strategy direct-to-main"
 	wantDecision(t, gate(t, areas, outside, long4k), "", "4000-cd chain into a direct repo")
