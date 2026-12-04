@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,10 +255,11 @@ func Available() bool {
 	return err == nil
 }
 
-// Fetch runs `git fetch <remote> [refs...] --quiet` in dir.
+// Fetch runs `git fetch --quiet --end-of-options <remote> [refs...]` in dir.
 func Fetch(ctx context.Context, dir, remote string, refs ...string) error {
-	args := append([]string{"fetch", remote}, refs...)
-	args = append(args, "--quiet")
+	// --end-of-options: a ref (a landing branch the remote named) is never
+	// read as an option.
+	args := append([]string{"fetch", "--quiet", "--end-of-options", remote}, refs...)
 	_, err := Run(ctx, dir, args...)
 	return err
 }
@@ -467,6 +469,39 @@ func DefaultBranch(ctx context.Context, dir string) string {
 		return "main"
 	}
 	return strings.TrimPrefix(out, "origin/")
+}
+
+// RemoteHead returns the default branch of origin as refs/remotes/origin/HEAD
+// names it, without DefaultBranch's fallback: an unset origin/HEAD (common
+// after `git init` and `git remote add`) is an error, so a caller never lands
+// onto a branch the remote may not have.
+func RemoteHead(ctx context.Context, dir string) (string, error) {
+	// The full ref, not --short: a short name may come back qualified
+	// (`heads/main`) when a tag or another ref shares the name.
+	out, err := Run(ctx, dir, "symbolic-ref", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", err
+	}
+	branch, ok := strings.CutPrefix(out, "refs/remotes/origin/")
+	if !ok || branch == "" {
+		return "", fmt.Errorf("refs/remotes/origin/HEAD names %q, not a branch of origin", out)
+	}
+	return branch, nil
+}
+
+// HeadBranch returns the branch HEAD is on in dir, read from the full ref
+// (`refs/heads/<branch>`), so a name a tag shares isn't qualified; an error
+// when HEAD is detached or not on a local branch.
+func HeadBranch(ctx context.Context, dir string) (string, error) {
+	out, err := Run(ctx, dir, "symbolic-ref", "-q", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	branch, ok := strings.CutPrefix(out, "refs/heads/")
+	if !ok || branch == "" {
+		return "", fmt.Errorf("HEAD names %q, not a local branch", out)
+	}
+	return branch, nil
 }
 
 // CheckoutNewBranch creates branch at HEAD and checks it out.

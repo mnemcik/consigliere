@@ -140,12 +140,34 @@ in once a file is recorded, or once one of the files on disk is a version cg
 shipped. A file of your own at one of these paths, such as a `statusline.sh` you
 wrote, does not opt you in to the rest.
 
-**Hooks need wiring.** A hook wrapper only runs if `.claude/settings.json` calls
+### Hooks need wiring
+
+A hook wrapper only runs if `.claude/settings.json` calls
 it, and `settings.json` is yours, so `cg sync` never edits it. A hook that a
 later cg release adds is installed by sync but does nothing until you add it to
 `settings.json`. A hook cg stops shipping is reported as `removed`, and
 `settings.json` keeps calling it until you take it out. Skills and slash
 commands need no wiring: Claude Code picks them up from their directories.
+`cg sync` (the dry run and `--apply`) names each framework hook wrapper that no
+command in `settings.json` calls, on every run while it stays unwired, also when
+that is deliberate.
+
+The repo-gate (`.claude/hooks/repo-gate.sh`, see
+[Repositories outside a workspace](cg-subcommands.md#repositories-outside-a-workspace))
+came after many workspaces were set up. To wire it, add this group to the
+`PreToolUse` array of `.claude/settings.json`, next to the `Bash` entry:
+
+```json
+{
+  "matcher": "Write|Edit|NotebookEdit",
+  "hooks": [
+    { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/repo-gate.sh", "timeout": 5 }
+  ]
+}
+```
+
+Its Bash half and the push-policy gate's coverage of `cg worktree land` run in
+the existing `external-repo-push-policy.sh` entry and need no wiring.
 
 ### Line endings
 

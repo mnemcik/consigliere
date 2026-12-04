@@ -26,13 +26,22 @@ import (
 //
 // Ports remove-session-worktree.sh. Status goes to logw.
 func Remove(ctx context.Context, slug string, opt Options, logw io.Writer) error {
+	return RemoveOn(ctx, slug, "", opt, logw)
+}
+
+// RemoveOn is Remove with branch, when not empty, as the branch to delete
+// instead of BranchPrefix+slug: outside a workspace, the branch checked out
+// in the worktree at "<root>--<slug>" (CheckedOutBranch).
+func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(logw, format, a...) }
 
 	worktreePath := opt.worktreePath(slug)
-	branch := opt.branch(slug)
+	if branch == "" {
+		branch = opt.branch(slug)
+	}
 	branchRef := "refs/heads/" + branch
 	landing := opt.landingRef()
 

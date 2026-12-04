@@ -26,6 +26,8 @@ Every project MUST link to at least one area. When starting work on a project, *
 
 When the user asks to work on a repository outside this knowledge base (e.g., a tool or service), **check `areas/INDEX.md` for a matching area before starting work.** If an area exists, read it — it contains repo conventions (branch naming, PR title format, CI rules), architecture constraints, and context that must be followed. If no area exists, create one before proceeding. This applies whether the user names the repo explicitly or describes the tool/service by function.
 
+**Before writing in an external repo, work in a session worktree of it**, not in its main checkout, whose git index other sessions may share: `cg worktree create --repo <repo> <slug>`, then work in the path it prints, and land with `cg worktree land` from there (it opens a pull request by default). The first write to a repo's main checkout in a session is refused once with this advice; retrying the call is allowed when working there is intended.
+
 ### Reverse direction: finding the project from a descriptive name
 
 The user often refers to work by a **descriptive label that matches no project slug** ("the payments gateway deployment" → `payments-gateway-rollout`). When name-matching against `projects/`, `projects/TODO.md`, and `ideas/BACKLOG.md` all come up empty — including the semantic pass in `/match-project` — do **not** conclude the project doesn't exist. Two further probes, in order:

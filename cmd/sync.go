@@ -2,10 +2,13 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/autoupdate"
@@ -99,6 +102,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 		if err := syncLineEndings(commandContext(cmd), dir, false); err != nil {
 			return err
 		}
+		printUnwiredHooks(unwiredHookWrappers(dir, report))
 		return syncLocalConfigIgnore(dir, false)
 	}
 
@@ -135,7 +139,75 @@ func runSync(cmd *cobra.Command, args []string) error {
 	if err := syncLineEndings(commandContext(cmd), dir, true); err != nil {
 		return err
 	}
+	printUnwiredHooks(unwiredHookWrappers(dir, report))
 	return syncLocalConfigIgnore(dir, true)
+}
+
+// hookWiringDocs is where the settings.json entry for each hook wrapper is
+// shown (E1, D4).
+const hookWiringDocs = "https://github.com/mnemcik/consigliere/blob/main/docs/workspace-sync.md#hooks-need-wiring"
+
+// unwiredHookWrappers returns the framework hook wrappers this sync installs,
+// updates or keeps (the report's files under .claude/hooks/, except removed
+// and missing ones) that no hook command in .claude/settings.json references,
+// sorted (E1). settings.json is the user's, so this only reads it: a missing
+// file references nothing, and one that doesn't parse gives no notice.
+func unwiredHookWrappers(dir string, report syncpkg.Report) []string {
+	var wrappers []string
+	for _, it := range report.Items {
+		if it.Kind != syncpkg.KindFile || !strings.HasPrefix(it.ID, ".claude/hooks/") ||
+			it.Status == syncpkg.StatusRemoved || it.Status == syncpkg.StatusMissing {
+			continue
+		}
+		wrappers = append(wrappers, it.ID)
+	}
+	if len(wrappers) == 0 {
+		return nil
+	}
+	var commands []string
+	data, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json")) //nolint:gosec // the workspace's own settings
+	switch {
+	case err == nil:
+		var settings struct {
+			Hooks map[string][]struct {
+				Hooks []struct {
+					Command string `json:"command"`
+				} `json:"hooks"`
+			} `json:"hooks"`
+		}
+		if json.Unmarshal(data, &settings) != nil {
+			return nil
+		}
+		for _, groups := range settings.Hooks {
+			for _, g := range groups {
+				for _, h := range g.Hooks {
+					commands = append(commands, filepath.ToSlash(h.Command))
+				}
+			}
+		}
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil
+	}
+	var out []string
+	for _, w := range wrappers {
+		if !slices.ContainsFunc(commands, func(c string) bool { return strings.Contains(c, w) }) {
+			out = append(out, w)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// printUnwiredHooks prints E1's notice: one line per hook wrapper that
+// .claude/settings.json doesn't call.
+func printUnwiredHooks(wrappers []string) {
+	if len(wrappers) == 0 {
+		return
+	}
+	fmt.Println("\nHook wrappers .claude/settings.json doesn't call (cg sync never edits it):")
+	for _, w := range wrappers {
+		fmt.Printf("  - %s is not wired: add its entry to .claude/settings.json, as shown in %s\n", w, hookWiringDocs)
+	}
 }
 
 // syncLineEndings keeps cg's block in .gitattributes, which checks shell

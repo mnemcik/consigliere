@@ -54,6 +54,17 @@ const defaultWorktreeWarning = `⚠️ You are in the MAIN worktree — its git 
 session rooted here. Create a session worktree (cg worktree create <slug>)
 before writing files if your workflow uses them.`
 
+// externalWorktreeWarning is the {{worktree_warning}} variant (S1) for a
+// session whose cwd is the main worktree of a repository other than its
+// workspace's: it names that repository and the command that makes a session
+// worktree there from anywhere.
+func externalWorktreeWarning(repo string) string {
+	return "⚠️ You are in the MAIN worktree of " + repo + ", a repository outside this\n" +
+		"session's workspace — its git index is shared with every other session working\n" +
+		"there. Create a session worktree for it (cg worktree create --repo " + ShellWord(repo) + " <slug>)\n" +
+		"and work in the printed path before writing files there."
+}
+
 // GateInput is the UserPromptSubmit hook payload fields the gate consumes.
 type GateInput struct {
 	Prompt    string
@@ -105,6 +116,9 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	warning := ""
 	if inMainWorktree(ctx, in.CWD, checkout) {
 		warning = defaultWorktreeWarning
+		if canonical(checkout) != canonical(root) {
+			warning = externalWorktreeWarning(checkout)
+		}
 	}
 
 	body = withSetContext(body)
@@ -202,7 +216,8 @@ func inMainWorktree(ctx context.Context, cwd, root string) bool {
 }
 
 // pruneStaleContexts removes badge files older than pruneDays, and lock files
-// whose badge is gone and that nobody has locked for pruneDays (best-effort).
+// and repo-gate state files (*.repogate) whose badge is gone and that nobody
+// has used for pruneDays (best-effort).
 // A lock file is deleted only while pruning holds its lock, so no writer holds
 // it at that moment, and a writer that opened it earlier notices the deletion
 // after locking and retries on the new file (see lockOpened). A lock file in
@@ -224,6 +239,15 @@ func pruneStaleContexts(root string, pruneDays int) {
 	for _, b := range badges {
 		if old(b) {
 			_ = os.Remove(b)
+		}
+	}
+	// A repo-gate file goes by the lock files' rule (G6), before the lock
+	// files themselves: old, and its session's badge gone.
+	if told, err := filepath.Glob(filepath.Join(ContextDir(root), "*"+repoGateSuffix)); err == nil {
+		for _, t := range told {
+			if old(t) && !fileExists(strings.TrimSuffix(t, repoGateSuffix)+".json") {
+				_ = os.Remove(t)
+			}
 		}
 	}
 	locks, err := filepath.Glob(filepath.Join(ContextDir(root), "*.lock"))

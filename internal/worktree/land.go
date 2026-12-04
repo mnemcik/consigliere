@@ -43,6 +43,10 @@ type LandOptions struct {
 	TargetSHA string
 	// MaxRetries bounds the non-ff rebase+retry loop (0 → defaultMaxRetries).
 	MaxRetries int
+	// AnyBranch (outside a workspace) lets a linked worktree at
+	// "<repo>--<slug>" land whatever branch it is on, except the landing
+	// branch: `cg worktree create --branch` makes such worktrees (Q4).
+	AnyBranch bool
 }
 
 // LandResult reports the outcome of a land.
@@ -87,7 +91,7 @@ func Land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, er
 	}
 
 	// Resolve the current branch, lazy-converting a detached HEAD.
-	branch, err := ensureSessionBranch(ctx, dir, branchPrefix, logf)
+	branch, err := ensureSessionBranch(ctx, dir, branchPrefix, landingBranch, opt.AnyBranch, logf)
 	if err != nil {
 		return LandResult{}, err
 	}
@@ -100,9 +104,22 @@ func Land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, er
 	// worktree (the slug or the full session branch) accept it as the no-arg
 	// case instead of failing, and proceed as if no SHA was given.
 	if opt.TargetSHA != "" {
-		slug := strings.TrimPrefix(branch, branchPrefix)
+		slug, ok := strings.CutPrefix(branch, branchPrefix)
+		pathSlug := slug
+		if opt.AnyBranch || !ok {
+			// Outside a workspace the slug is also the worktree path's
+			// (--branch), from its top level (land may run in a subdirectory).
+			top := gitx.ShowToplevel(ctx, dir)
+			if top == "" {
+				top = dir
+			}
+			pathSlug = slugFromWorktree(ctx, top)
+			if !ok {
+				slug = pathSlug
+			}
+		}
 		switch {
-		case opt.TargetSHA == slug || opt.TargetSHA == branch:
+		case opt.TargetSHA == slug || opt.TargetSHA == pathSlug || opt.TargetSHA == branch:
 			logf("note: %q is this worktree's slug, not a commit; landing HEAD (the <sha> arg is optional — run with no args)\n", opt.TargetSHA)
 		case !gitx.CommitishExists(ctx, dir, opt.TargetSHA):
 			return LandResult{}, cgerr.New(cgerr.ExitUsage,
@@ -164,11 +181,17 @@ func Land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, er
 
 // ensureSessionBranch returns the current branch, converting a detached HEAD to
 // "<branchPrefix><slug>" (slug derived from the worktree dir name), and refuses
-// to land from a non-session branch.
-func ensureSessionBranch(ctx context.Context, dir, branchPrefix string, logf func(string, ...any)) (string, error) {
+// to land from a non-session branch. With anyBranch, a branch without the
+// prefix is a session branch too when dir is a linked worktree at
+// "<repo>--<slug>" and the branch is not landingBranch.
+func ensureSessionBranch(ctx context.Context, dir, branchPrefix, landingBranch string, anyBranch bool, logf func(string, ...any)) (string, error) {
 	if gitx.IsDetached(ctx, dir) {
 		slug := slugFromWorktree(ctx, dir)
 		branch := branchPrefix + slug
+		if branch == landingBranch {
+			return "", cgerr.New(cgerr.ExitUsage,
+				"HEAD is detached in a worktree whose session branch would be %q, the landing branch — refusing", branch)
+		}
 		logf("detached HEAD detected; creating %s at HEAD\n", branch)
 		if err := gitx.CheckoutNewBranch(ctx, dir, branch); err != nil {
 			return "", err
@@ -179,11 +202,22 @@ func ensureSessionBranch(ctx context.Context, dir, branchPrefix string, logf fun
 	if err != nil {
 		return "", err
 	}
-	if !strings.HasPrefix(branch, branchPrefix) {
-		return "", cgerr.New(cgerr.ExitUsage,
-			"HEAD is on %q, not %s* — refusing", branch, branchPrefix)
+	// The landing branch is never a session branch, also when it has the
+	// prefix (an origin/HEAD naming `session/release`).
+	if strings.HasPrefix(branch, branchPrefix) && branch != landingBranch {
+		return branch, nil
 	}
-	return branch, nil
+	if anyBranch && branch != landingBranch {
+		if root, rerr := gitx.CommonRoot(ctx, dir); rerr == nil && LinkedSlug(ctx, root, dir) != "" {
+			return branch, nil
+		}
+	}
+	if anyBranch {
+		return "", cgerr.New(cgerr.ExitUsage,
+			"HEAD is on %q, which is the landing branch or not in a session worktree (<repo>--<slug>) — refusing", branch)
+	}
+	return "", cgerr.New(cgerr.ExitUsage,
+		"HEAD is on %q, not %s* — refusing", branch, branchPrefix)
 }
 
 // slugFromWorktree derives the session slug from the worktree directory name by

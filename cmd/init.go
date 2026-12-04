@@ -593,6 +593,7 @@ var frameworkClaudeFiles = []frameworkFile{
 	{"workspace/.claude/hooks/session-end.sh", ".claude/hooks/session-end.sh", 0o755},
 	{"workspace/.claude/hooks/pull-latest-main.sh", ".claude/hooks/pull-latest-main.sh", 0o755},
 	{"workspace/.claude/hooks/external-repo-push-policy.sh", ".claude/hooks/external-repo-push-policy.sh", 0o755},
+	{"workspace/.claude/hooks/repo-gate.sh", ".claude/hooks/repo-gate.sh", 0o755},
 	{"workspace/.claude/statusline.sh", ".claude/statusline.sh", 0o755},
 }
 

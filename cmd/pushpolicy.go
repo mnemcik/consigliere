@@ -1,12 +1,16 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/pushpolicy"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -42,6 +46,7 @@ func runPushPolicyLookup(cmd *cobra.Command, args []string) error {
 
 // pushGateInput is the PreToolUse hook payload the gate consumes.
 type pushGateInput struct {
+	SessionID string `json:"session_id"`
 	ToolName  string `json:"tool_name"`
 	CWD       string `json:"cwd"`
 	ToolInput struct {
@@ -52,7 +57,7 @@ type pushGateInput struct {
 
 var pushPolicyGateCmd = &cobra.Command{
 	Use:    "gate",
-	Short:  "PreToolUse hook: allow/deny a git push by the repo's declared policy",
+	Short:  "PreToolUse hook: the repo-gate for Bash, then allow/deny a git push or cg worktree land by the repo's declared policy",
 	Args:   cobra.NoArgs,
 	RunE:   runPushPolicyGate,
 	Hidden: true,
@@ -66,14 +71,30 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		return nil // never fail the hook
 	}
 
-	// The policy tables live in the session's workspace (the top-level hook cwd),
-	// not the push target's repo.
-	root, _, _ := workspace.FindRoot(in.CWD)
+	// The policy tables live in the session's workspace (L5, Q15), not the
+	// push target's repo.
+	ctx := cmd.Context()
+	root := hookWorkspace(in.CWD)
 	if root == "" {
 		return nil
 	}
 
-	decision, emit := pushpolicy.Gate(cmd.Context(), filepath.Join(root, "areas"), pushpolicy.GateInput{
+	// The Bash half of the repo-gate runs first: its deny is the only output,
+	// so a push allow can't carry a write to a primary clone through (G1). It
+	// fails open, and the push and land decisions then run as before (G7).
+	if in.ToolName == "Bash" {
+		if deny, ok := session.RepoGate(ctx, hookBadgeRoot(ctx, root), &session.RepoGateInput{
+			SessionID: in.SessionID,
+			CWD:       in.CWD,
+			ToolName:  in.ToolName,
+			Command:   in.ToolInput.Command,
+		}); ok {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), deny)
+			return nil
+		}
+	}
+
+	decision, emit := pushpolicy.Gate(ctx, filepath.Join(root, "areas"), pushpolicy.GateInput{
 		ToolName:     in.ToolName,
 		Command:      in.ToolInput.Command,
 		ToolInputCWD: in.ToolInput.CWD,
@@ -83,4 +104,46 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), decision)
 	}
 	return nil
+}
+
+// hookWorkspace is the session's workspace for a PreToolUse hook (spec Terms,
+// Q15): CG_WORKSPACE as the session repo root reads it, else the workspace of
+// $CLAUDE_PROJECT_DIR, else the workspace of the hook's cwd; "" when none is
+// found. The cwd comes last so a session working inside another workspace
+// keeps its own.
+func hookWorkspace(cwd string) string {
+	// A CG_WORKSPACE that reads as a workspace wins. One whose .cg.json is
+	// broken gives way to $CLAUDE_PROJECT_DIR's workspace only, never to
+	// the cwd's (a cloned repo can plant one there), and is used as named
+	// when there is none.
+	value, root, _, broken := readSession()
+	if root != "" && broken == nil {
+		return root
+	}
+	if broken != nil {
+		if d := os.Getenv("CLAUDE_PROJECT_DIR"); d != "" {
+			if r, _, err := workspace.FindRoot(d); err == nil && r != "" {
+				return r
+			}
+		}
+		return filepath.Clean(value)
+	}
+	for _, dir := range []string{os.Getenv("CLAUDE_PROJECT_DIR"), cwd} {
+		if dir == "" {
+			continue
+		}
+		if root, _, err := workspace.FindRoot(dir); err == nil && root != "" {
+			return root
+		}
+	}
+	return ""
+}
+
+// hookBadgeRoot is the badge root of the workspace root ws: its repository's
+// main worktree root, else ws itself outside a git repository.
+func hookBadgeRoot(ctx context.Context, ws string) string {
+	if r, err := gitx.CommonRootClean(ctx, ws); err == nil {
+		return r
+	}
+	return ws
 }

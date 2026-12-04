@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/manifest"
 	syncpkg "github.com/mnemcik/consigliere/internal/sync"
 	"github.com/mnemcik/consigliere/internal/workspace"
+	"github.com/mnemcik/consigliere/templates"
 )
 
 // The .claude/ files follow the same reconcile contract as notes: an untouched
@@ -549,5 +551,105 @@ func TestSyncLeavesReadOnlyGitignoreAlone(t *testing.T) {
 	runSyncApply(t)
 	if got := readFile(t, gi); got != before {
 		t.Errorf("sync --apply changed a read-only .gitignore:\n%s", got)
+	}
+}
+
+// E1: cg sync names each framework hook wrapper .claude/settings.json doesn't
+// call, in the dry run and with --apply, and never edits settings.json.
+func TestSyncNamesUnwiredHookWrappers(t *testing.T) {
+	dir := initForVersionTest(t)
+	settings := filepath.Join(dir, ".claude", "settings.json")
+	if out := captureStdout(t, func() {
+		if err := runSync(nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}); strings.Contains(out, "not wired") {
+		t.Fatalf("a fresh workspace reported unwired hooks:\n%s", out)
+	}
+
+	// A workspace whose settings.json predates the repo-gate entry.
+	old := regexp.MustCompile(`(?s),\s*\{\s*"matcher": "Write\|Edit\|NotebookEdit",\s*"hooks": \[\s*\{[^}]*repo-gate\.sh[^}]*\}\s*\]\s*\}`).
+		ReplaceAllString(readFile(t, settings), "")
+	if strings.Contains(old, "repo-gate") {
+		t.Fatalf("test setup: entry not removed:\n%s", old)
+	}
+	if err := os.WriteFile(settings, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := ".claude/hooks/repo-gate.sh is not wired: add its entry to .claude/settings.json, as shown in " + hookWiringDocs
+	for name, run := range map[string]func(){
+		"dry run": func() {
+			if err := runSync(nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"apply": func() { runSyncApply(t) },
+	} {
+		out := captureStdout(t, run)
+		if strings.Count(out, "not wired") != 1 || !strings.Contains(out, want) {
+			t.Errorf("%s: want one line %q, got:\n%s", name, want, out)
+		}
+		if got := readFile(t, settings); got != old {
+			t.Errorf("%s edited settings.json", name)
+		}
+	}
+}
+
+// E1 edge cases: no settings.json references nothing; one that doesn't parse
+// gives no notice.
+func TestUnwiredHookWrappers(t *testing.T) {
+	dir := t.TempDir()
+	report := syncpkg.Report{Items: []syncpkg.Item{
+		{Kind: syncpkg.KindFile, ID: ".claude/hooks/repo-gate.sh", Status: syncpkg.StatusNew},
+		{Kind: syncpkg.KindFile, ID: ".claude/hooks/session-end.sh", Status: syncpkg.StatusUpToDate},
+		{Kind: syncpkg.KindFile, ID: ".claude/hooks/gone.sh", Status: syncpkg.StatusRemoved},
+		{Kind: syncpkg.KindFile, ID: ".claude/hooks/deleted.sh", Status: syncpkg.StatusMissing},
+		{Kind: syncpkg.KindFile, ID: ".claude/statusline.sh", Status: syncpkg.StatusNew},
+	}}
+	if got := unwiredHookWrappers(dir, report); strings.Join(got, ",") != ".claude/hooks/repo-gate.sh,.claude/hooks/session-end.sh" {
+		t.Errorf("no settings.json: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(dir, ".claude", "settings.json"), `{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"$CLAUDE_PROJECT_DIR/.claude/hooks/session-end.sh"}]}]}}`)
+	if got := unwiredHookWrappers(dir, report); strings.Join(got, ",") != ".claude/hooks/repo-gate.sh" {
+		t.Errorf("session-end wired: %q", got)
+	}
+	mustWrite(t, filepath.Join(dir, ".claude", "settings.json"), `{not json`)
+	if got := unwiredHookWrappers(dir, report); got != nil {
+		t.Errorf("unparsable settings.json: %q", got)
+	}
+}
+
+// G1: the template wires the repo-gate for Write, Edit and NotebookEdit with
+// a 5-second timeout, beside the Bash push-policy entry.
+func TestTemplateSettingsWiresRepoGate(t *testing.T) {
+	data, err := templates.FS.ReadFile("workspace/.claude/settings.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+				Timeout int    `json:"timeout"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatalf("template settings.json: %v", err)
+	}
+	found := false
+	for _, g := range s.Hooks["PreToolUse"] {
+		for _, h := range g.Hooks {
+			if strings.HasSuffix(h.Command, "/.claude/hooks/repo-gate.sh") {
+				found = g.Matcher == "Write|Edit|NotebookEdit" && h.Timeout == 5
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no PreToolUse Write|Edit|NotebookEdit entry for repo-gate.sh with timeout 5:\n%s", data)
 	}
 }
