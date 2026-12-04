@@ -322,6 +322,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" { // no `>` in Windows names
 		gitRepo(t, filepath.Join(base, "we>b"), "org/pr-repo")
+		gitRepo(t, filepath.Join(base, "it's"), "org/pr-repo")
 		gitRepo(t, filepath.Join(base, ">web"), "org/pr-repo")
 		gitRepo(t, filepath.Join(direct, "2>x"), "org/pr-repo")
 		for _, c := range []string{
@@ -336,6 +337,7 @@ func TestGateWorktreeLand(t *testing.T) {
 			`cd 2>"e.log" ` + outside + ` && cg worktree land --strategy direct-to-main`,
 			`cd "../we>"b>/dev/null && cg worktree land --strategy direct-to-main`,
 			`cd ../we\>b && cg worktree land --strategy direct-to-main`,
+			`cd ../it\'s && cg worktree land --strategy direct-to-main`,
 			`cd >">" ../ext && cg worktree land --strategy direct-to-main`,
 			`cd 2>"&" ../ext && cg worktree land --strategy direct-to-main`,
 			`cd ../ext>"<" && cg worktree land --strategy direct-to-main`,
@@ -389,6 +391,14 @@ func TestGateWorktreeLand(t *testing.T) {
 		{configured, `cg worktree land 2>it\'s.log; echo ' --strategy pr'`},
 		{configured, `cg worktree land 2>it\'s.log; echo don\'t --strategy pr`},
 		{direct, `eval 'cd ../ext' && cg worktree land --strategy direct-to-main`},
+		{configured, `bash -c 'cg worktree land' && echo 'see --strategy pr; done'`},
+		{configured, `bash -c 'cg worktree land' && echo can\'t land, use --strategy pr`},
+		{configured, `bash -c 'cg worktree land'; echo it\'s --strategy pr`},
+		{direct, `eval 'cd ../ext' && echo can\'t; cg worktree land --strategy direct-to-main`},
+		{direct, `eval 'cd ../ext'; echo it\'s; cg worktree land --strategy direct-to-main`},
+		{configured, `bash -c 'cg worktree land' && echo it\'s --strategy pr`},
+		{configured, `bash -c 'cg worktree land' # don't use --strategy pr`},
+		{direct, "eval 'cd ../ext' # it's ok\ncg worktree land --strategy direct-to-main"},
 		{direct, `eval "cd ../ext" && cg worktree land --strategy direct-to-main`},
 		{direct, "eval \"cd ../ext\"\ncg worktree land --strategy direct-to-main"},
 	} {
@@ -457,9 +467,18 @@ func TestLandStrategies(t *testing.T) {
 }
 
 func TestParseCd(t *testing.T) {
-	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", `"2">x`: "2", `>">" x`: "x", `x>"<"`: "x", `x\\>y`: `x\\`, `"x;y"`: "x;y", `"x&">y`: "x&", `../ext'; `: "../ext", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-"} {
+	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", `"2">x`: "2", `>">" x`: "x", `x>"<"`: "x", `x\\>y`: `x\\`, `"x;y"`: "x", `../ext'; `: "../ext", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-"} {
 		if a := parseCd(rest); a.first != want || a.extra && rest != "- x" {
 			t.Errorf("parseCd(%q) = %q (extra %v), want %q", rest, a.first, a.extra, want)
+		}
+	}
+}
+
+// The quote-aware reading of a cd's own text keeps quoted separators.
+func TestParseCdQuoted(t *testing.T) {
+	for rest, want := range map[string]string{`"x;y"`: "x;y", `"x&">y`: "x&", `2>"&" x; y`: "x"} {
+		if got := parseCdIn(ownCommandQuoted(rest, true)).first; got != want {
+			t.Errorf("quoted reading of %q = %q, want %q", rest, got, want)
 		}
 	}
 }

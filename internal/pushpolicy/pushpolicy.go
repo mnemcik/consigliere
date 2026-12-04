@@ -315,9 +315,10 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 			return out, true
 		}
 		for _, l := range all {
-			a := parseCd(before[l[1]:])
+			// Also read with quoted separators skipped (`cd 2>"&" dir`).
+			a, b := parseCd(before[l[1]:]), parseCdIn(ownCommandQuoted(before[l[1]:], true))
 			for _, d := range slices.Clone(dirs) {
-				for _, t := range []string{a.target(d), a.substTarget(d)} {
+				for _, t := range []string{a.target(d), a.substTarget(d), b.target(d), b.substTarget(d)} {
 					if t == "" || known[t] {
 						continue
 					}
@@ -386,12 +387,18 @@ type cdArgs struct {
 
 // parseCd parses the text after `cd ` up to the end of its own command.
 func parseCd(rest string) cdArgs {
+	return parseCdIn(ownCommand(rest))
+}
+
+// parseCdIn parses a cd's own command text (the text after `cd `, already
+// cut at its end).
+func parseCdIn(cmd string) cdArgs {
 	var a cdArgs
 	// Only unquoted text counts as shell syntax: a quoted `<` or `>` is part
 	// of the name (`cd "web>v2"`, even one the command creates first), a
 	// quoted number is an argument (`cd "2">x`), and a quoted operator is a
 	// redirection's target (`cd >">" dir`).
-	words, masks := shellx.WordsMask(ownCommand(rest))
+	words, masks := shellx.WordsMask(cmd)
 	dashes := false
 	for i := 0; i < len(words); i++ {
 		w, q := words[i], masks[i]
@@ -556,22 +563,19 @@ func landStrategies(command string) []string {
 
 // ownCommand returns s up to the first command separator: ;, |, ||, &&, a
 // newline, or an & that ends a command (not one in a redirection: >&, <&,
-// &>), or up to a # comment. A separator inside quotes, or after a
-// backslash, doesn't count, but only when the quotes balance: text that
-// starts inside a quote (after `bash -c 'cg worktree land`, or `eval 'cd x`)
-// leaves one open, and is then cut at its first separator, quoted or not,
-// with the blanks before it dropped (`eval "cd x" && …` reads x).
+// &>), or up to a # comment, with the blanks before it dropped (`eval "cd x"
+// && …` reads x). It ignores quotes: s may start inside one (after `bash -c
+// 'cg worktree land`, or `eval 'cd x`), whose state the text can't tell, and
+// a cut too early only drops words, which the callers read as failing
+// closed. landTargets also reads a cd through ownCommandQuoted.
 func ownCommand(s string) string {
-	if c, ok := ownCommandQuoted(s, true); ok {
-		return c
-	}
-	c, _ := ownCommandQuoted(s, false)
-	return strings.TrimRight(c, " \t")
+	return strings.TrimRight(ownCommandQuoted(s, false), " \t")
 }
 
-// ownCommandQuoted is ownCommand, skipping separators inside quotes when
-// quotes is set; ok is false when a quote is still open at the end.
-func ownCommandQuoted(s string, quotes bool) (string, bool) {
+// ownCommandQuoted is ownCommand that, when quotes is set, skips separators
+// inside quotes (`cd 2>"&" dir`). It guesses the quote state at s's start,
+// so its result may only add readings, never decide one.
+func ownCommandQuoted(s string, quotes bool) string {
 	var quote byte
 	for i := 0; i < len(s); i++ {
 		switch {
@@ -581,28 +585,25 @@ func ownCommandQuoted(s string, quotes bool) (string, bool) {
 				quote = 0
 			}
 			continue
-		case s[i] == '\\':
-			i++ // `it\'s`: an escaped byte
-			continue
 		case s[i] == '"' || s[i] == '\'':
 			quote = s[i]
 			continue
 		}
 		switch s[i] {
 		case ';', '|', '\n', '\r':
-			return s[:i], true
+			return s[:i]
 		case '#':
 			if i == 0 || s[i-1] == ' ' || s[i-1] == '\t' {
-				return s[:i], true
+				return s[:i]
 			}
 		case '&':
 			redirect := (i > 0 && (s[i-1] == '>' || s[i-1] == '<')) || (i+1 < len(s) && s[i+1] == '>')
 			if !redirect {
-				return s[:i], true
+				return s[:i]
 			}
 		}
 	}
-	return s, quote == 0
+	return s
 }
 
 func resolveTargetCwd(in GateInput) string {
