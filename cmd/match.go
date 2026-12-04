@@ -183,9 +183,11 @@ func parseProjectIndex(path string) ([]project, error) {
 
 	// A table is read in one of two modes, chosen from its first line. A
 	// named header (one that names Project, Status, Areas and Folder) is read
-	// by those names, in any order, ignoring other columns; the template's
-	// | # | Project | Status | Areas | Folder | is such a header. Any other
-	// table is read by position, as if it had the template's columns: rows
+	// by those names, in any order, ignoring other columns; both
+	// | Project | Status | Areas | Folder | (the cg init template) and the
+	// older | # | Project | Status | Areas | Folder | are such headers. Any
+	// other table is read by position, as if it had the older template's
+	// | # | Project | Status | Areas | Folder | columns: rows
 	// with fewer than 5 cells are skipped, the first remaining row is the
 	// header and cells 1-4 are read. A markdown table cannot
 	// contain a non-table line, so any other line ends the current table and
@@ -259,7 +261,7 @@ func parseProjectIndex(path string) ([]project, error) {
 			continue
 		}
 
-		// Data row: | # | Project | Status | Areas | Folder |
+		// Positional data row: | # | Project | Status | Areas | Folder |
 		projects = append(projects, newProject(cells[1], cells[2], cells[3], cells[4], section))
 	}
 
