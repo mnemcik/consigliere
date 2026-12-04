@@ -217,9 +217,16 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, "cd " + configured + "/.cg.json; cg worktree land --strategy direct-to-main", "deny"},
 		{base, "echo x; cd a; cd b; cd c; cd d; cd e; cd f; cd g; bash -c 'cd ext && cg worktree land --strategy direct-to-main'", "deny"},
 		{undeclared, "cg worktree create x && cd " + outside + "--x/sub && cg worktree land --strategy direct-to-main", "deny"},
-		{direct, "cd " + outside + "--missing; cg worktree land --strategy direct-to-main", ""},
+		{direct, "cd " + outside + "--missing; cg worktree land --strategy direct-to-main", "deny"}, // fail closed
+		{direct, "git worktree add " + outside + "--n && cd " + outside + "--n && cg worktree land --strategy direct-to-main", "deny"},
 		{undeclared, "pushd " + outside + "\npushd " + undeclared + "\npushd\ncg worktree land --strategy direct-to-main", "deny"},
 		{undeclared, "pushd " + outside + "\npushd " + undeclared + "\npushd +1\ncg worktree land --strategy direct-to-main", "deny"},
+		{undeclared, "pushd " + outside + "\npushd " + undeclared + "\npushd -1\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, "pushd -n " + undeclared + "; cg worktree land --strategy direct-to-main", "deny"},
+		{direct, "cd " + outside + " extra; cg worktree land --strategy direct-to-main", "deny"},
+		{direct, "cd dir ext; cg worktree land --strategy direct-to-main", "deny"}, // zsh: cd old new
+		{undeclared, "cg worktree  create x && cd " + outside + "--x && cg worktree land --strategy direct-to-main", "deny"},
+		{undeclared, "cg worktree\tcreate x && cd " + outside + "--x && cg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cd " + undeclared + "; cg worktree land --strategy direct-to-main", ""},
 		{undeclared, "cd\ncd " + outside + "\ncg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cd\ncd " + undeclared + "\ncg worktree land --strategy direct-to-main", ""},
@@ -278,10 +285,26 @@ func TestGateWorktreeLand(t *testing.T) {
 	for _, tc := range cases {
 		wantDecision(t, gate(t, areas, tc.cwd, tc.command), tc.want, tc.command+" in "+filepath.Base(tc.cwd))
 	}
+	// A reading dropped at the cap denies a direct-to-main land.
+	capCmd := ""
+	for i := range 40 {
+		capCmd += fmt.Sprintf("cd m%d; ", i)
+	}
+	capCmd += `bash -c "cd ` + base + ` && cd ext && cg worktree land --strategy direct-to-main"`
+	wantDecision(t, gate(t, areas, undeclared, capCmd), "deny", "readings dropped at the cap")
+	wantDecision(t, gate(t, areas, undeclared, strings.Replace(capCmd, "direct-to-main", "pr", 1)), "", "capped land with --strategy pr")
+	// The readings stay bounded: many cds into existing directories.
+	wide := "if true; then :; fi"
+	for i := range 150 {
+		wide += "; cd " + undeclared + fmt.Sprintf("; cd x%d", i)
+	}
+	if out, capped := landTargets(wide+"; ", GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
+		t.Errorf("readings not bounded: %d, capped %v", len(out), capped)
+	}
 	// A bare cd right before a separator goes home.
 	t.Setenv("HOME", base)
 	t.Setenv("USERPROFILE", base)
-	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main"} {
+	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main", "cd>/dev/null\ncd ext; cg worktree land --strategy direct-to-main"} {
 		wantDecision(t, gate(t, areas, undeclared, c), "deny", c)
 	}
 	// Past the cap on the directories it checks, an absolute cd still counts.
