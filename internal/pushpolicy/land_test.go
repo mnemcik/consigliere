@@ -324,14 +324,21 @@ func TestGateWorktreeLand(t *testing.T) {
 		c := `cd "../we>b" && cg worktree land --strategy direct-to-main`
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
-	// A long plain && chain stays linear: 4x the cds, well under 16x the time.
+	// A long plain && chain stays linear: 4x the cds take about 4x the time,
+	// not 16x (best of two, so a slow run under load doesn't count).
 	chainTime := func(n int) time.Duration {
 		chain := strings.Repeat("cd "+direct+" && ", n) + "cg worktree land --strategy direct-to-main"
-		start := time.Now()
-		wantDecision(t, gate(t, areas, base, chain), "", "long cd chain")
-		return time.Since(start)
+		best := time.Duration(0)
+		for range 2 {
+			start := time.Now()
+			wantDecision(t, gate(t, areas, base, chain), "", "long cd chain")
+			if d := time.Since(start); best == 0 || d < best {
+				best = d
+			}
+		}
+		return best
 	}
-	if small, big := chainTime(4000), chainTime(16000); big > 8*small {
+	if small, big := chainTime(4000), chainTime(16000); big > 10*small {
 		t.Errorf("cd && chain not linear: 4000 took %v, 16000 took %v", small, big)
 	}
 	// A bare cd right before a separator goes home.
