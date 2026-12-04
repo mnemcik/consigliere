@@ -336,7 +336,7 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 				// A glob or brace pattern the shell may expand (`cd ../ex*`,
 				// `cd ../e{x,}t`, zsh's `cd ../(ext)`) can't be read: as at
 				// the cap, the land is denied unless it says pr or local.
-				if strings.ContainsAny(r.first, "*?[{(") {
+				if r.glob {
 					return out, true
 				}
 			}
@@ -453,6 +453,9 @@ type cdArgs struct {
 	first string
 	args  []string
 	extra bool
+	// glob: an argument holds an unquoted glob or brace pattern character
+	// (`*?[{(`) and no `$` or backtick, which already make it unreadable.
+	glob bool
 }
 
 // parseCd parses the text after `cd ` up to the end of its own command.
@@ -514,6 +517,13 @@ func parseCdIn(cmd string) cdArgs {
 			// A closing `)`, `}` or backtick of the enclosing command, not
 			// a quoted or escaped one of the name (`cd "../r (f)"`).
 			w = shellx.TrimRightUnquoted(w, q, ")}'\"`")
+			if !strings.ContainsAny(w, "$`") {
+				for k := range len(w) {
+					if !q[k] && strings.IndexByte("*?[{(", w[k]) >= 0 {
+						a.glob = true
+					}
+				}
+			}
 			if len(a.args) == 0 {
 				a.first = w
 			}

@@ -322,11 +322,11 @@ func TestGateWorktreeLand(t *testing.T) {
 	} {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
-	// Escaped or quoted separators, parentheses and blanks in a name.
 	// A directory that has a glob's literal name doesn't make the walk trusted.
 	if err := os.MkdirAll(filepath.Join(base, "ex[t]"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Escaped or quoted separators, parentheses and blanks in a name.
 	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "x}", "a[1]", "café", "it's[1]"} {
 		gitRepo(t, filepath.Join(base, name), "org/pr-repo")
 	}
@@ -357,10 +357,28 @@ func TestGateWorktreeLand(t *testing.T) {
 		`cd ../e{x,}t && cg worktree land --strategy direct-to-main`,
 		`cd ../(ext) && cg worktree land --strategy direct-to-main`,
 		`cd /*/*/*/*/*/*; cd ../ext && cg worktree land --strategy direct-to-main`,
+		`cd ../ex* && cg worktree land`,                               // no flag: as at the cap
+		`cd ../und ex* && cg worktree land --strategy direct-to-main`, // zsh's cd old new
 		`bash -c 'cd "../it'\''s"\[1\] && cg worktree land --strategy direct-to-main'`,
 		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
 	} {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
+	}
+	// A quoted or escaped glob character is the name's; a substitution is
+	// not a glob; a glob with --strategy pr is fine.
+	for _, name := range []string{"proj (v2)", "q[1]"} {
+		gitRepo(t, filepath.Join(base, name), "org/direct-repo")
+	}
+	for _, c := range []string{
+		`cd "../proj (v2)" && cg worktree land`,
+		`cd ../q\[1\] && cg worktree land`,
+		`cd "$(git rev-parse --show-toplevel)" && cg worktree land`,
+		`cd "${HOME}" && cg worktree land`,
+		`cd $(git rev-parse --show-toplevel) && cg worktree land`,
+		`cd ${HOME} && cg worktree land`,
+		`cd ../ex* && cg worktree land --strategy pr`,
+	} {
+		wantDecision(t, gate(t, areas, undeclared, c), "", c)
 	}
 	if runtime.GOOS != "windows" { // no `>` in Windows names
 		gitRepo(t, filepath.Join(base, "we>b"), "org/pr-repo")
