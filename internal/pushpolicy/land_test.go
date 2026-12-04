@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +308,32 @@ func TestGateWorktreeLand(t *testing.T) {
 	if out, capped := landTargets(wide+"; ", GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
 		t.Errorf("readings not bounded: %d, capped %v", len(out), capped)
 	}
+	// A redirect glued to a name ending in a digit, or after `--`, still
+	// reads the name; a quoted `>` in a name is read uncut too.
+	gitRepo(t, filepath.Join(base, "ext2"), "org/pr-repo")
+	for _, c := range []string{
+		"cd ../ext2>/dev/null && cg worktree land --strategy direct-to-main",
+		"cd ../ext2&>/dev/null; cg worktree land --strategy direct-to-main",
+		"cd -- ../ext2>/dev/null; cg worktree land --strategy direct-to-main",
+		"cd -- ../ext2 2>/dev/null; cg worktree land --strategy direct-to-main",
+	} {
+		wantDecision(t, gate(t, areas, direct, c), "deny", c)
+	}
+	if runtime.GOOS != "windows" { // no `>` in Windows names
+		gitRepo(t, filepath.Join(base, "we>b"), "org/pr-repo")
+		c := `cd "../we>b" && cg worktree land --strategy direct-to-main`
+		wantDecision(t, gate(t, areas, direct, c), "deny", c)
+	}
+	// A long plain && chain stays linear: 4x the cds, well under 16x the time.
+	chainTime := func(n int) time.Duration {
+		chain := strings.Repeat("cd "+direct+" && ", n) + "cg worktree land --strategy direct-to-main"
+		start := time.Now()
+		wantDecision(t, gate(t, areas, base, chain), "", "long cd chain")
+		return time.Since(start)
+	}
+	if small, big := chainTime(4000), chainTime(16000); big > 8*small {
+		t.Errorf("cd && chain not linear: 4000 took %v, 16000 took %v", small, big)
+	}
 	// A bare cd right before a separator goes home.
 	t.Setenv("HOME", base)
 	t.Setenv("USERPROFILE", base)
@@ -367,9 +394,9 @@ func TestLandStrategies(t *testing.T) {
 }
 
 func TestParseCd(t *testing.T) {
-	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", "x>/dev/null": "x", "x2>/dev/null": "x", "- x": "-"} {
-		if got := parseCd(rest).first; got != want {
-			t.Errorf("parseCd(%q).first = %q, want %q", rest, got, want)
+	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-"} {
+		if a := parseCd(rest); a.first != want || a.extra && rest != "- x" {
+			t.Errorf("parseCd(%q) = %q (extra %v), want %q", rest, a.first, a.extra, want)
 		}
 	}
 }

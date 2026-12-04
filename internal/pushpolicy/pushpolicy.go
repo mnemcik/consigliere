@@ -169,7 +169,7 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		targets, capped := landTargets(joined[:end], in)
 		if capped && (anyDirect || n < len(strategies) && (strategies[n] == workspace.StrategyDirectToMain || strategies[n] == "")) {
 			return permission("deny", "this command changes directory in more ways than this check follows before a `cg worktree land` that may be direct-to-main, so it can't tell which repository the land pushes to; "+
-				"run the land as a command of its own, from the repository it lands, or with `--strategy pr`"), true
+				"run the land as a command of its own, from the repository it lands, or with `--strategy pr` and no other strategy in the command"), true
 		}
 		for _, target := range targets {
 			if d, ok := landDeny(ctx, areasDir, target, anyDirect, n < len(strategies) && strategies[n] == ""); ok {
@@ -274,9 +274,10 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 	all := anyCdRe.FindAllStringIndex(before, -1)
 	cur, seen := base, []string{base}
 	unsure := looseLandText(before) || len(all) != len(own)
+	lastSep := strings.LastIndexAny(before, ";\n\r") // found once: a long chain stays linear
 	for _, l := range own {
 		rest := before[l[1]:]
-		if strings.HasSuffix(before[:l[0]+1], "&&") && strings.ContainsAny(rest, ";\n\r") {
+		if strings.HasSuffix(before[:l[0]+1], "&&") && lastSep >= l[1] {
 			unsure = true // `a && cd x; land`: the cd may not run
 			continue
 		}
@@ -316,7 +317,7 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		for _, l := range all {
 			a := parseCd(before[l[1]:])
 			for _, d := range slices.Clone(dirs) {
-				for _, t := range []string{a.target(d), a.substTarget(d)} {
+				for _, t := range []string{a.target(d), a.substTarget(d), a.uncutTarget(d)} {
 					if t == "" || known[t] {
 						continue
 					}
@@ -378,6 +379,7 @@ var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 // argument follows.
 type cdArgs struct {
 	first string
+	uncut string // first before a glued redirection was cut off, if one was
 	args  []string
 	extra bool
 }
@@ -388,26 +390,31 @@ func parseCd(rest string) cdArgs {
 	words := shellx.Words(ownCommand(rest))
 	dashes := false
 	for i := 0; i < len(words); i++ {
-		w := words[i]
-		if j := strings.IndexAny(w, "<>"); j > 0 && !dashes && !isRedirect(w) {
-			w = strings.TrimRight(w[:j], "0123456789&") // `cd ext>/dev/null`, `cd ext 2>x`
+		w, uncut := words[i], ""
+		// Redirections apply whether or not `--` came first.
+		if isRedirect(w) {
+			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
+				i++ // `> /dev/null`: the operator's target is the next word
+			}
+			continue
+		}
+		if j := strings.IndexAny(w, "<>"); j > 0 {
+			// `cd ext>/dev/null`, `cd ext&>x`; digits glued to a name are
+			// the name's (`cd app2>x` goes to app2). Quotes are gone here,
+			// so the uncut word (`cd "web>v2"`) is kept as a reading too.
+			uncut = strings.TrimRight(w, ")}'\"`")
+			if strings.Trim(w[j:], "<>&") == "" {
+				i++ // `cd ext> /dev/null`
+			}
+			w = strings.TrimSuffix(w[:j], "&")
 		}
 		switch {
 		case w == "--" && !dashes:
 			dashes = true // every word after it is an argument
-		case dashes:
-			if len(a.args) == 0 {
-				a.first = w
-			}
-			a.args = append(a.args, w)
-		case isRedirect(w):
-			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
-				i++ // `> /dev/null`: the operator's target is the next word
-			}
-		case w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
+		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
 			w = strings.TrimRight(w, ")}'\"`")
 			if len(a.args) == 0 {
-				a.first = w
+				a.first, a.uncut = w, uncut
 			}
 			a.args = append(a.args, w) // empty ones too: zsh's `cd old ""`
 		}
@@ -437,6 +444,15 @@ func (a cdArgs) target(base string) string {
 		p = filepath.Join(base, p)
 	}
 	return p
+}
+
+// uncutTarget is target read with the first argument's glued redirection
+// left on, for a quoted `<` or `>` the parser can't tell apart; "" if none.
+func (a cdArgs) uncutTarget(base string) string {
+	if a.uncut == "" {
+		return ""
+	}
+	return cdArgs{first: a.uncut}.target(base)
 }
 
 // substTarget is zsh's reading of a two-argument `cd old new` from base:

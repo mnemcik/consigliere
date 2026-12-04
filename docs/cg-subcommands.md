@@ -220,7 +220,8 @@ reading, and denied if any of them is PR-only: the hook's `cwd`, every
 directory on the way, and every `cd` or `pushd` word's target, in order, read
 against each directory found so far (up to 256 readings; a land that reaches
 them is denied unless it says `--strategy pr` or `local` and nothing else in
-the command names `direct-to-main`). A `cd x y` is read
+the command names `direct-to-main` or a strategy the check can't read, such as
+`"$S"`). A `cd x y` is read
 both as `cd x` and as zsh's `cd old new`. A path inside a `<repo>--<slug>`
 directory that doesn't exist yet (a worktree the same command may create) is
 checked as `<repo>`. A bare `pushd`, or one with a flag or a stack index (`-n`, `+1`), makes the walk unsure; a bare `cd` goes home. So
