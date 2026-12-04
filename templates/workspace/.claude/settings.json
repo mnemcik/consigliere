@@ -38,6 +38,12 @@
         "hooks": [
           { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/external-repo-push-policy.sh", "timeout": 5 }
         ]
+      },
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/repo-gate.sh", "timeout": 5 }
+        ]
       }
     ]
   },

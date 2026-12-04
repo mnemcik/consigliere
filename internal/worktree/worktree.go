@@ -44,6 +44,13 @@ type Options struct {
 	Local bool
 	// Force proceeds even when the branch/worktree has unlanded commits.
 	Force bool
+	// Branch, when set, is the session branch instead of BranchPrefix+slug:
+	// `cg worktree create --branch` outside a workspace, and remove of such a
+	// worktree (the branch checked out at its path).
+	Branch string
+	// PathSessions marks a linked worktree at "<Root>--<slug>" as a session
+	// worktree in List whatever its branch (outside a workspace, Q4).
+	PathSessions bool
 }
 
 // Path is the worktree directory for slug: "<prefix>--<slug>", absolute.
@@ -62,7 +69,12 @@ func (o Options) worktreePath(slug string) string {
 	return prefix + "--" + slug
 }
 
-func (o Options) branch(slug string) string { return o.BranchPrefix + slug }
+func (o Options) branch(slug string) string {
+	if o.Branch != "" {
+		return o.Branch
+	}
+	return o.BranchPrefix + slug
+}
 
 func (o Options) landingRef() string {
 	if o.Local {

@@ -10,7 +10,7 @@ import (
 // own workspace or session state. Tests that need them set them with
 // t.Setenv.
 func TestMain(m *testing.M) {
-	for _, k := range []string{envWorkspace, envCommand, envExtensionWorkspace, envSessionWorktree, "CG_SESSION_ID", "CLAUDE_CODE_SESSION_ID"} {
+	for _, k := range []string{envWorkspace, envCommand, envExtensionWorkspace, envSessionWorktree, "CG_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"} {
 		_ = os.Unsetenv(k)
 	}
 	os.Exit(m.Run())

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -467,6 +468,22 @@ func DefaultBranch(ctx context.Context, dir string) string {
 		return "main"
 	}
 	return strings.TrimPrefix(out, "origin/")
+}
+
+// RemoteHead returns the default branch of origin as refs/remotes/origin/HEAD
+// names it, without DefaultBranch's fallback: an unset origin/HEAD (common
+// after `git init` and `git remote add`) is an error, so a caller never lands
+// onto a branch the remote may not have.
+func RemoteHead(ctx context.Context, dir string) (string, error) {
+	out, err := Run(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", err
+	}
+	branch := strings.TrimPrefix(out, "origin/")
+	if branch == "" || branch == out {
+		return "", fmt.Errorf("refs/remotes/origin/HEAD names %q, not a branch of origin", out)
+	}
+	return branch, nil
 }
 
 // CheckoutNewBranch creates branch at HEAD and checks it out.

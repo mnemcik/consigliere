@@ -29,6 +29,7 @@ func init() {
 	sessionCmd.AddCommand(sessionPauseCmd)
 	sessionCmd.AddCommand(sessionPullLatestCmd)
 	sessionCmd.AddCommand(sessionReleaseCmd)
+	sessionCmd.AddCommand(sessionRepoGateCmd)
 	sessionCmd.AddCommand(sessionSetContextCmd)
 	sessionCmd.AddCommand(sessionStartGateCmd)
 	sessionCmd.AddCommand(sessionStatuslineCmd)
@@ -86,6 +87,58 @@ func runSessionEnd(cmd *cobra.Command, _ []string) error {
 		if _, err := session.EndSession(r.badge, r.ws, in.SessionID); err != nil {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "cg session end: %v\n", err)
 		}
+	}
+	return nil
+}
+
+// repoGateInput is the PreToolUse hook payload the repo-gate consumes.
+type repoGateInput struct {
+	SessionID string `json:"session_id"`
+	CWD       string `json:"cwd"`
+	ToolName  string `json:"tool_name"`
+	ToolInput struct {
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+		Command      string `json:"command"`
+	} `json:"tool_input"`
+}
+
+var sessionRepoGateCmd = &cobra.Command{
+	Use:   "repo-gate",
+	Short: "PreToolUse hook: deny the first write to an external repo's primary clone once per session",
+	Long: `Hook body for Claude Code's PreToolUse event on Write, Edit and NotebookEdit
+(the Bash half runs inside cg push-policy gate). The first such call per
+session whose target is in the primary clone (main worktree) of a repository
+other than the session's workspace repo is denied, with a reason that points at
+cg worktree create --repo <repo> <slug>; a retry is let through. Anything it
+can't decide (malformed input, no session ID, no workspace, a git or file
+error) leaves the call alone.`,
+	Args:   cobra.NoArgs,
+	RunE:   runSessionRepoGate,
+	Hidden: true, // invoked by the hook wrapper, not interactively
+}
+
+func runSessionRepoGate(cmd *cobra.Command, _ []string) error {
+	cmd.SilenceUsage = true
+
+	var in repoGateInput
+	if err := decodeStdin(cmd.InOrStdin(), &in); err != nil {
+		return nil // malformed — never fail the hook
+	}
+	ctx := cmd.Context()
+	ws := hookWorkspace(in.CWD)
+	if ws == "" {
+		return nil
+	}
+	if deny, ok := session.RepoGate(ctx, hookBadgeRoot(ctx, ws), &session.RepoGateInput{
+		SessionID:    in.SessionID,
+		CWD:          in.CWD,
+		ToolName:     in.ToolName,
+		FilePath:     in.ToolInput.FilePath,
+		NotebookPath: in.ToolInput.NotebookPath,
+		Command:      in.ToolInput.Command,
+	}); ok {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), deny)
 	}
 	return nil
 }

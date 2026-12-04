@@ -21,17 +21,25 @@ import (
 
 var (
 	worktreeCreateForce  bool
+	worktreeCreateBranch string
 	worktreeLandStrategy string
 	worktreeRemoveForce  bool
+	worktreeRepo         string
 )
 
 func init() {
 	worktreeCreateCmd.Flags().BoolVar(&worktreeCreateForce, "force", false,
 		"reuse or attach even when the branch has unlanded commits")
+	worktreeCreateCmd.Flags().StringVar(&worktreeCreateBranch, "branch", "",
+		"outside a workspace only: the branch for the worktree instead of session/<slug> (not the landing branch)")
 	worktreeLandCmd.Flags().StringVar(&worktreeLandStrategy, "strategy", "",
-		"landing strategy: direct-to-main, pr or local (default: from .cg.json, else local when there is no origin remote, else direct-to-main); cannot switch into or out of local")
+		"landing strategy: direct-to-main, pr or local (default: from .cg.json, else local when there is no origin remote, else direct-to-main in a workspace and pr outside one); cannot switch into or out of local")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveForce, "force", false,
 		"remove despite unlanded commits or a dirty working tree (discards both)")
+	for _, c := range []*cobra.Command{worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd} {
+		c.Flags().StringVar(&worktreeRepo, "repo", "",
+			"act on the repository containing this path instead of the current directory's")
+	}
 	worktreeCmd.AddCommand(worktreeCreateCmd)
 	worktreeCmd.AddCommand(worktreeLandCmd)
 	worktreeCmd.AddCommand(worktreeRemoveCmd)
@@ -39,39 +47,67 @@ func init() {
 	rootCmd.AddCommand(worktreeCmd)
 }
 
-// worktreeRootConfig resolves the caller's cwd, the main workspace root, and the
-// effective worktree settings from the workspace's .cg.json. LandingStrategy is
-// resolved with worktree.EffectiveStrategy, so it is "local" when unset and the
-// repository has no origin remote; that fallback is noted on logw when the
-// repository does have some other remote, which will never be pushed to.
-func worktreeRootConfig(ctx context.Context, logw io.Writer) (cwd, root string, w workspace.WorktreeConfig, err error) {
-	cwd, err = os.Getwd()
+// worktreeTarget is what a `cg worktree` command acts on: the caller's cwd,
+// the main worktree root of the repository, its effective worktree settings,
+// and whether it is outside a workspace.
+type worktreeTarget struct {
+	cwd     string
+	root    string
+	w       workspace.WorktreeConfig
+	outside bool
+}
+
+// worktreeRootConfig resolves the target of a `cg worktree` command: the
+// repository containing repo when it is given (--repo), else the cwd's. Inside
+// a workspace the settings come from the workspace's .cg.json, and
+// LandingStrategy is resolved with worktree.EffectiveStrategy, so it is
+// "local" when unset and the repository has no origin remote; that fallback is
+// noted on logw when the repository does have some other remote, which will
+// never be pushed to. Outside a workspace (worktree.ResolveRepo) the landing
+// branch is origin's default branch, or the main worktree's branch without an
+// origin, and the strategy is pr with an origin and local without one.
+func worktreeRootConfig(ctx context.Context, logw io.Writer, repo string) (worktreeTarget, error) {
+	cwd, err := os.Getwd()
 	if err != nil {
-		return "", "", workspace.WorktreeConfig{}, err
+		return worktreeTarget{}, err
 	}
-	root, err = gitx.CommonRoot(ctx, cwd)
+	start := cwd
+	if repo != "" {
+		if start, err = filepath.Abs(repo); err != nil {
+			return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s: %v", repo, err)
+		}
+	}
+	r, err := worktree.ResolveRepo(ctx, start)
 	if err != nil {
-		return "", "", workspace.WorktreeConfig{}, fmt.Errorf("not inside a git repository: %w", err)
+		if _, gerr := gitx.CommonRoot(ctx, start); gerr != nil {
+			if repo != "" {
+				return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s is not inside a git repository: %v", repo, gerr)
+			}
+			return worktreeTarget{}, fmt.Errorf("not inside a git repository: %w", gerr)
+		}
+		return worktreeTarget{}, fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
 	}
-	cfg, err := workspace.Detect(root)
-	if err != nil {
-		return "", "", workspace.WorktreeConfig{}, fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
-	}
-	configured := cfg.ConfiguredLandingStrategy()
+	configured := r.Configured
 	if configured != "" && !workspace.ValidLandingStrategy(configured) {
-		return "", "", workspace.WorktreeConfig{}, cgerr.New(cgerr.ExitUsage,
+		return worktreeTarget{}, cgerr.New(cgerr.ExitUsage,
 			"unknown worktree.landingStrategy %q in %s (want %q, %q or %q)", configured, workspace.ConfigFile,
 			workspace.StrategyDirectToMain, workspace.StrategyPR, workspace.StrategyLocal)
 	}
-	w = cfg.WorktreeSettings()
-	w.LandingStrategy = worktree.EffectiveStrategy(ctx, root, configured)
-	if configured == "" && w.LandingStrategy == workspace.StrategyLocal {
-		if remotes, rerr := gitx.Run(ctx, root, "remote"); rerr == nil && remotes != "" {
+	t := worktreeTarget{cwd: cwd, root: r.Root, w: r.Config.WorktreeSettings(), outside: r.Outside}
+	t.w.LandingStrategy = r.Strategy
+	if r.Outside {
+		if t.w.LandingBranch, err = worktree.OutsideLandingBranch(ctx, r.Root); err != nil {
+			return worktreeTarget{}, err
+		}
+		return t, nil
+	}
+	if configured == "" && t.w.LandingStrategy == workspace.StrategyLocal {
+		if remotes, rerr := gitx.Run(ctx, r.Root, "remote"); rerr == nil && remotes != "" {
 			_, _ = fmt.Fprintf(logw, "note: no origin remote, so sessions land locally; other remotes (%s) are not pushed to — set worktree.landingStrategy in %s to choose explicitly\n",
 				strings.ReplaceAll(remotes, "\n", ", "), workspace.ConfigFile)
 		}
 	}
-	return cwd, root, w, nil
+	return t, nil
 }
 
 var worktreeCmd = &cobra.Command{
@@ -111,18 +147,29 @@ func runWorktreeCreate(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 
 	ctx := cmd.Context()
-	_, root, w, err := worktreeRootConfig(ctx, cmd.ErrOrStderr())
+	t, err := worktreeRootConfig(ctx, cmd.ErrOrStderr(), worktreeRepo)
 	if err != nil {
 		return err
 	}
+	if worktreeCreateBranch != "" {
+		if !t.outside {
+			return cgerr.New(cgerr.ExitUsage,
+				"--branch is only for repositories outside a workspace; a workspace's session branches are %s<slug> (worktree.branchPrefix in %s)",
+				t.w.BranchPrefix, workspace.ConfigFile)
+		}
+		if err := worktree.ValidBranchName(ctx, t.root, worktreeCreateBranch, t.w.LandingBranch); err != nil {
+			return err
+		}
+	}
 
 	path, err := worktree.Create(ctx, args[0], worktree.Options{
-		Root:          root,
-		Prefix:        w.Root,
-		BranchPrefix:  w.BranchPrefix,
-		LandingBranch: w.LandingBranch,
-		Local:         w.LandingStrategy == workspace.StrategyLocal,
+		Root:          t.root,
+		Prefix:        t.w.Root,
+		BranchPrefix:  t.w.BranchPrefix,
+		LandingBranch: t.w.LandingBranch,
+		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
 		Force:         worktreeCreateForce,
+		Branch:        worktreeCreateBranch,
 	}, cmd.ErrOrStderr())
 	if err != nil {
 		return err
@@ -219,12 +266,12 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	// The land runs from inside the session worktree (cwd); config lives in the
 	// main workspace root (the shared common dir's parent).
-	cwd, _, w, err := worktreeRootConfig(ctx, cmd.ErrOrStderr())
+	t, err := worktreeRootConfig(ctx, cmd.ErrOrStderr(), "")
 	if err != nil {
 		return err
 	}
 
-	strategy, err := landStrategy(worktreeLandStrategy, w.LandingStrategy)
+	strategy, err := landStrategy(worktreeLandStrategy, t.w.LandingStrategy)
 	if err != nil {
 		return err
 	}
@@ -234,11 +281,12 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 	}
 
 	res, err := worktree.Land(ctx, &worktree.LandOptions{
-		WorktreeDir:   cwd,
-		BranchPrefix:  w.BranchPrefix,
-		LandingBranch: w.LandingBranch,
+		WorktreeDir:   t.cwd,
+		BranchPrefix:  t.w.BranchPrefix,
+		LandingBranch: t.w.LandingBranch,
 		Strategy:      strategy,
 		TargetSHA:     targetSHA,
+		AnyBranch:     t.outside,
 	}, cmd.ErrOrStderr())
 	if err != nil {
 		return err
@@ -299,18 +347,26 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 
 	ctx := cmd.Context()
-	_, root, w, err := worktreeRootConfig(ctx, cmd.ErrOrStderr())
+	t, err := worktreeRootConfig(ctx, cmd.ErrOrStderr(), worktreeRepo)
 	if err != nil {
 		return err
 	}
+	root := t.root
 
 	opts := worktree.Options{
 		Root:          root,
-		Prefix:        w.Root,
-		BranchPrefix:  w.BranchPrefix,
-		LandingBranch: w.LandingBranch,
-		Local:         w.LandingStrategy == workspace.StrategyLocal,
+		Prefix:        t.w.Root,
+		BranchPrefix:  t.w.BranchPrefix,
+		LandingBranch: t.w.LandingBranch,
+		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
 		Force:         worktreeRemoveForce,
+	}
+	if t.outside && worktree.ValidSlug(args[0]) {
+		// The branch is the one checked out at <repo>--<slug>, whatever its
+		// name (--branch, Q4); with no worktree there, session/<slug>.
+		if opts.Branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
+			return err
+		}
 	}
 	path := recordPath(opts.Path(args[0]))
 	if err := worktree.Remove(ctx, args[0], opts, cmd.ErrOrStderr()); err != nil {
@@ -388,17 +444,18 @@ func runWorktreeList(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 
 	ctx := cmd.Context()
-	_, root, w, err := worktreeRootConfig(ctx, cmd.ErrOrStderr())
+	t, err := worktreeRootConfig(ctx, cmd.ErrOrStderr(), worktreeRepo)
 	if err != nil {
 		return err
 	}
 
 	entries, err := worktree.List(ctx, worktree.Options{
-		Root:          root,
-		Prefix:        w.Root,
-		BranchPrefix:  w.BranchPrefix,
-		LandingBranch: w.LandingBranch,
-		Local:         w.LandingStrategy == workspace.StrategyLocal,
+		Root:          t.root,
+		Prefix:        t.w.Root,
+		BranchPrefix:  t.w.BranchPrefix,
+		LandingBranch: t.w.LandingBranch,
+		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
+		PathSessions:  t.outside,
 	})
 	if err != nil {
 		return err

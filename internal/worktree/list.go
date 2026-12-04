@@ -17,7 +17,8 @@ type ListEntry struct {
 }
 
 // IsSession reports whether this entry is a session worktree (its branch
-// carries the configured prefix).
+// carries the configured prefix, or, outside a workspace, its path is
+// "<root>--<slug>").
 func (e ListEntry) IsSession() bool { return e.Slug != "" }
 
 // List returns every worktree of the repository at opt.Root, annotating session
@@ -40,8 +41,17 @@ func List(ctx context.Context, opt Options) ([]ListEntry, error) {
 			Detached: wt.Detached,
 			Ahead:    -1,
 		}
-		if !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix) {
+		switch {
+		case !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix):
 			e.Slug = strings.TrimPrefix(wt.Branch, opt.BranchPrefix)
+		case opt.PathSessions:
+			// Outside a workspace a worktree at <root>--<slug> is a session
+			// worktree whatever its branch (--branch); not the landing branch.
+			if s := slugOfPath(opt.Root, wt.Path); s != "" && wt.Branch != opt.LandingBranch {
+				e.Slug = s
+			}
+		}
+		if e.Slug != "" && !wt.Detached {
 			if out, lerr := gitx.LogOneline(ctx, opt.Root, landing+"..refs/heads/"+wt.Branch); lerr == nil {
 				e.Ahead = countLines(out)
 			}

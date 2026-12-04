@@ -1,0 +1,314 @@
+package session
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
+)
+
+// G4, Q6: which directory each watched git invocation of a Bash command runs
+// in, and which invocations aren't watched.
+func TestGitWriteDirs(t *testing.T) {
+	cwd := filepath.FromSlash("/w/cwd")
+	if runtime.GOOS == "windows" {
+		cwd = `C:\w\cwd`
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := func(p ...string) string { return filepath.Join(append([]string{cwd}, p...)...) }
+	cases := []struct {
+		cmd  string
+		want []string
+	}{
+		{"git add x", []string{cwd}},
+		{"git -C rel/path add x", []string{j("rel", "path")}},
+		{"cd x && git commit -m y", []string{j("x")}},
+		{"cd rel && git -C sub add .", []string{j("rel", "sub")}},
+		{"cd ~/x && git add .", []string{filepath.Join(home, "x")}},
+		{"cd a; cd b && git reset --hard", []string{j("a", "b")}},
+		{`cd "with space" && git add .`, []string{j("with space")}},
+		{"(cd x && git add .)", []string{j("x")}},
+		{"FOO=1 git commit -m x", []string{cwd}},
+		{"git -c core.x=y --no-pager commit -m x", []string{cwd}},
+		{"git -C a -C b add .", []string{j("a", "b")}},
+		{"git add a && git commit -m b && git push", []string{cwd, cwd}},
+		{"git status", nil},
+		{"git log --oneline", nil},
+		{"git push origin main", nil},
+		{"git branch -D x", nil},
+		{"git stash list", nil},
+		{"git stash show -p", nil},
+		{"git stash", []string{cwd}},
+		{"git stash pop", []string{cwd}},
+		{"git apply --check p.diff", nil},
+		{"git apply --stat p.diff", nil},
+		{"git apply p.diff", []string{cwd}},
+		{"git --git-dir=/x/.git add .", nil},
+		{"git --work-tree /x add .", nil},
+		{"cd $DIR && git add .", nil},
+		{"echo git add", nil},
+		{"git", nil},
+	}
+	for _, sub := range []string{"add", "rm", "mv", "restore", "reset", "commit", "switch", "checkout", "rebase", "merge", "cherry-pick", "revert", "pull", "am", "clean"} {
+		cases = append(cases, struct {
+			cmd  string
+			want []string
+		}{"git " + sub, []string{cwd}})
+	}
+	for _, tc := range cases {
+		got := GitWriteDirs(tc.cmd, cwd)
+		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+			t.Errorf("GitWriteDirs(%q) = %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+}
+
+// G4: Windows drive paths are absolute in -C and cd.
+func TestGitWriteDirsDrivePaths(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("drive paths are a Windows form")
+	}
+	for cmd, want := range map[string]string{
+		`git -C C:\repo add .`:      `C:\repo`,
+		`cd C:/repo && git add .`:   `C:\repo`,
+		`cd D:\x && git -C y add .`: `D:\x\y`,
+	} {
+		if got := GitWriteDirs(cmd, `C:\cwd`); len(got) != 1 || got[0] != want {
+			t.Errorf("GitWriteDirs(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+// repoGateFixture is a workspace repo (with a linked worktree) and the repos
+// a session may write in.
+type repoGateFixture struct {
+	ws, wsLinked, ext, extLinked, ext2, other, bare, plain string
+}
+
+func newRepoGateFixture(t *testing.T) repoGateFixture {
+	t.Helper()
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := repoGateFixture{
+		ws: filepath.Join(base, "ws"), wsLinked: filepath.Join(base, "ws--a"),
+		ext: filepath.Join(base, "ext"), extLinked: filepath.Join(base, "ext--b"),
+		ext2: filepath.Join(base, "ext2"), other: filepath.Join(base, "otherws"),
+		bare: filepath.Join(base, "bare.git"), plain: filepath.Join(base, "plain"),
+	}
+	for _, r := range []string{f.ws, f.ext, f.ext2, f.other} {
+		gitRun(t, ctx, "", "init", "--quiet", "--initial-branch=main", r)
+		gitRun(t, ctx, r, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "--quiet", "--allow-empty", "-m", "init")
+	}
+	for _, w := range []string{f.ws, f.other} {
+		if err := os.WriteFile(filepath.Join(w, ".cg.json"), []byte(`{"type":"consigliere"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitRun(t, ctx, f.ws, "worktree", "add", "--quiet", "-b", "session/a", f.wsLinked)
+	gitRun(t, ctx, f.ext, "worktree", "add", "--quiet", "-b", "session/b", f.extLinked)
+	gitRun(t, ctx, "", "init", "--quiet", "--bare", f.bare)
+	if err := os.MkdirAll(f.plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func write(id, cwd, path string) *RepoGateInput {
+	return &RepoGateInput{SessionID: id, CWD: cwd, ToolName: "Write", FilePath: path}
+}
+
+// G2, G3, G4, G8: deny once per external repo per session, in its primary
+// clone only.
+func TestRepoGate(t *testing.T) {
+	f := newRepoGateFixture(t)
+	ctx := context.Background()
+	gate := func(in *RepoGateInput) bool {
+		_, deny := RepoGate(ctx, f.ws, in)
+		return deny
+	}
+
+	// G3: the workspace repo (main worktree and linked), a linked worktree of
+	// an external repo, no repository, a bare repository: no output.
+	for _, p := range []string{
+		filepath.Join(f.ws, "a.md"), filepath.Join(f.wsLinked, "a.md"), filepath.Join(f.extLinked, "a.go"),
+		filepath.Join(f.plain, "x"), filepath.Join(f.bare, "config"),
+	} {
+		if gate(write("s1", f.ws, p)) {
+			t.Errorf("denied a write to %s", p)
+		}
+	}
+
+	// G2: the first write to ext's primary clone is denied, with a reason
+	// naming the repo and the worktree command; the retry passes.
+	out, deny := RepoGate(ctx, f.ws, write("s1", f.ws, filepath.Join(f.ext, "new", "dir", "file.go")))
+	if !deny {
+		t.Fatal("first write to the primary clone not denied (missing directories)")
+	}
+	for _, want := range []string{`"permissionDecision":"deny"`, f.ext, "cg worktree create --repo " + f.ext, "retry"} {
+		if !strings.Contains(out, strings.ReplaceAll(want, `\`, `\\`)) {
+			t.Errorf("deny %s lacks %q", out, want)
+		}
+	}
+	if gate(write("s1", f.ws, filepath.Join(f.ext, "file.go"))) {
+		t.Error("retry denied")
+	}
+	if gate(&RepoGateInput{SessionID: "s1", CWD: f.ext, ToolName: "Bash", Command: "git add -A && git commit -m x"}) {
+		t.Error("Bash in a told repo denied")
+	}
+	// Another repo is denied on its own; another session is told separately.
+	if !gate(&RepoGateInput{SessionID: "s1", CWD: f.ws, ToolName: "Bash", Command: "cd " + f.ext2 + " && git add ."}) {
+		t.Error("second repo not denied")
+	}
+	if !gate(&RepoGateInput{SessionID: "s2", CWD: f.ws, ToolName: "Edit", FilePath: filepath.Join(f.ext, "file.go")}) {
+		t.Error("another session not denied")
+	}
+	// G8: another workspace counts as external.
+	if !gate(&RepoGateInput{SessionID: "s1", CWD: f.ws, ToolName: "NotebookEdit", NotebookPath: filepath.Join(f.other, "n.ipynb")}) {
+		t.Error("another workspace's primary clone not denied")
+	}
+	// Not watched: read-only git, push, other tools.
+	for _, in := range []*RepoGateInput{
+		{SessionID: "s3", CWD: f.ext, ToolName: "Bash", Command: "git status && git stash list"},
+		{SessionID: "s3", CWD: f.ext, ToolName: "Bash", Command: "git push origin main"},
+		{SessionID: "s3", CWD: f.ext, ToolName: "Read", FilePath: filepath.Join(f.ext, "x")},
+	} {
+		if gate(in) {
+			t.Errorf("denied %+v", in)
+		}
+	}
+
+	// G5: one line per told repo, / separators, under the badge root.
+	data, err := os.ReadFile(RepoGateFile(f.ws, "s1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.ToSlash(f.ext) + "\n" + filepath.ToSlash(f.ext2) + "\n" + filepath.ToSlash(f.other) + "\n"; string(data) != want {
+		t.Errorf("state %q, want %q", data, want)
+	}
+}
+
+// G5: parallel calls for one repo deny once.
+func TestRepoGateConcurrent(t *testing.T) {
+	f := newRepoGateFixture(t)
+	var mu sync.Mutex
+	denies := 0
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, d := RepoGate(context.Background(), f.ws, write("s1", f.ws, filepath.Join(f.ext, "x"))); d {
+				mu.Lock()
+				denies++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if denies != 1 {
+		t.Errorf("%d denies, want 1", denies)
+	}
+}
+
+// G7: fail open.
+func TestRepoGateFailsOpen(t *testing.T) {
+	f := newRepoGateFixture(t)
+	ctx := context.Background()
+	target := filepath.Join(f.ext, "x")
+	for name, in := range map[string]*RepoGateInput{
+		"no session ID":      write("", f.ws, target),
+		"invalid session ID": write("../x", f.ws, target),
+		"no path":            write("s1", f.ws, ""),
+		"relative, no cwd":   write("s1", "", "x"),
+		"bash, no cwd":       {SessionID: "s1", ToolName: "Bash", Command: "git add ."},
+	} {
+		if _, d := RepoGate(ctx, f.ws, in); d {
+			t.Errorf("%s: denied", name)
+		}
+	}
+	if _, d := RepoGate(ctx, "", write("s1", f.ws, target)); d {
+		t.Error("no badge root: denied")
+	}
+	// A state directory that can't be created: a file where it should be.
+	if err := os.MkdirAll(filepath.Dir(ContextDir(f.ws)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ContextDir(f.ws), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, d := RepoGate(ctx, f.ws, write("s1", f.ws, target)); d {
+		t.Error("unwritable state: denied")
+	}
+}
+
+// G6: a .repogate file goes when it is old and its badge is gone.
+func TestPruneRepoGate(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-10 * 24 * time.Hour)
+	mk := func(p string, old bool) {
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if old {
+			if err := os.Chtimes(p, past, past); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mk(RepoGateFile(root, "gone"), true)
+	mk(RepoGateFile(root, "kept"), true)
+	mk(ContextFile(root, "kept"), false)
+	mk(RepoGateFile(root, "fresh"), false)
+	pruneStaleContexts(root, 7)
+	for id, want := range map[string]bool{"gone": false, "kept": true, "fresh": true} {
+		if _, err := os.Stat(RepoGateFile(root, id)); (err == nil) != want {
+			t.Errorf("%s: exists=%v, want %v", id, err == nil, want)
+		}
+	}
+}
+
+// S1, S2: the gate names an external repo whose main worktree is the cwd;
+// the workspace's own main worktree gets today's text.
+func TestGateExternalWorktreeWarning(t *testing.T) {
+	f := newRepoGateFixture(t)
+	ctx := context.Background()
+	text, _ := Gate(ctx, f.ws, &GateInput{Prompt: "work", SessionID: "s", CWD: f.ext}, "", 0)
+	if !strings.Contains(text, "MAIN worktree of "+f.ext) || !strings.Contains(text, "cg worktree create --repo "+f.ext+" <slug>") {
+		t.Errorf("no external variant:\n%s", text)
+	}
+	if !strings.Contains(text, ContextFile(f.ws, "s")) {
+		t.Errorf("badge file not the workspace's:\n%s", text)
+	}
+	text, _ = Gate(ctx, f.ws, &GateInput{Prompt: "work", SessionID: "s", CWD: f.ws}, "", 0)
+	if !strings.Contains(text, defaultWorktreeWarning) || strings.Contains(text, "outside this") {
+		t.Errorf("workspace main worktree text changed:\n%s", text)
+	}
+	if text, _ = Gate(ctx, f.ws, &GateInput{Prompt: "work", SessionID: "s", CWD: f.extLinked}, "", 0); strings.Contains(text, "MAIN worktree") {
+		t.Errorf("warning in a linked worktree:\n%s", text)
+	}
+	// A template without the token shows neither.
+	if err := os.WriteFile(filepath.Join(f.ws, "gate.md"), []byte("Gate {{session_id}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ = Gate(ctx, f.ws, &GateInput{Prompt: "work", SessionID: "s", CWD: f.ext}, "gate.md", 0); strings.Contains(text, "MAIN worktree") {
+		t.Errorf("warning without the token:\n%s", text)
+	}
+}

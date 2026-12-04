@@ -38,6 +38,9 @@ var claudeFileHistory = map[string][]string{
 	"workspace/.claude/hooks/pull-latest-main.sh": {
 		"7175179b1acb29e1820ee2cd92d42da47c934c6bac6568c60ad3d31bcc2b7780",
 	},
+	"workspace/.claude/hooks/repo-gate.sh": {
+		"ee8be63b578c7a714e5de4db1225b9d6c73e26ae15ea9ef29ed5629305b09469",
+	},
 	"workspace/.claude/hooks/session-end.sh": {
 		"212d3578ab820e340f254a4c7915bd9d46cfca001fda0cc5094d6989cd24da4a",
 	},

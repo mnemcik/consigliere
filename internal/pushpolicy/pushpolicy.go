@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
+	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
 // Policy values declared in area "External Repos" tables.
@@ -68,6 +70,11 @@ var (
 	cdRe      = regexp.MustCompile(`cd\s+([^\s&|;()]+)`)
 	segSplit  = regexp.MustCompile(`\s*(\|\||&&|;|\|)\s*`)
 	broadRe   = regexp.MustCompile(`(^|\s)(--?all|--?mirror)(\s|=|$)`)
+	// landRe matches `cg worktree land`, with root flags (`--no-auto-update`)
+	// between `cg` and `worktree` (L6).
+	landRe = regexp.MustCompile(`(^|[\s;&|()])cg(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$)`)
+	// strategyRe finds a --strategy value in either spelling.
+	strategyRe = regexp.MustCompile(`(^|\s)--strategy(=|\s+)([^\s=]+)`)
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,
@@ -92,7 +99,17 @@ type GateInput struct {
 // external-repo-push-policy.sh (the workspace-specific skip
 // is dropped — an undeclared repo already returns Unknown → no-op).
 func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
-	if in.ToolName != "Bash" || !gitPushRe.MatchString(in.Command) {
+	if in.ToolName != "Bash" {
+		return "", false
+	}
+	// A land deny wins over a push decision in the same command: a push
+	// allow must not let a direct-to-main land through (L1).
+	if landRe.MatchString(in.Command) {
+		if d, ok := landGate(ctx, areasDir, in); ok {
+			return d, true
+		}
+	}
+	if !gitPushRe.MatchString(in.Command) {
 		return "", false
 	}
 	targetCwd := resolveTargetCwd(in)
@@ -110,6 +127,55 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// landGate decides a `cg worktree land` (L1–L4): a deny when the land's
+// effective strategy is direct-to-main and the area files declare the target
+// repo PR-only, else no output (L3). The target is the push gate's: the first
+// `cd <dir>` (a relative one against the hook's cwd), else the hook's cwd.
+func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
+	target := resolveTargetCwd(in)
+	if !filepath.IsAbs(target) && in.SessionCWD != "" {
+		target = filepath.Join(in.SessionCWD, target)
+	}
+	remote, err := gitx.RemoteURL(ctx, target, "origin")
+	if err != nil || remote == "" {
+		return "", false
+	}
+	slug := slugFromRemote(remote)
+	if Lookup(areasDir, slug) != PR {
+		return "", false
+	}
+	strategy := landStrategyFlag(in.Command)
+	if strategy == "" {
+		r, err := worktree.ResolveRepo(ctx, target)
+		if err != nil {
+			return "", false
+		}
+		strategy = r.Strategy
+	}
+	if strategy != workspace.StrategyDirectToMain {
+		return "", false
+	}
+	return permission("deny", "area declares PR-only policy for "+slug+
+		" — `cg worktree land` here would land with direct-to-main, pushing straight to its default branch; "+
+		"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead"), true
+}
+
+// landStrategyFlag returns the --strategy value of the `cg worktree land` in
+// command (`--strategy x` or `--strategy=x`), or "" when it has none.
+func landStrategyFlag(command string) string {
+	for _, seg := range segSplit.Split(command, -1) {
+		loc := landRe.FindStringIndex(seg)
+		if loc == nil {
+			continue
+		}
+		if m := strategyRe.FindStringSubmatch(" " + seg[loc[1]:]); m != nil {
+			return strings.Trim(m[3], `"'`)
+		}
+		return ""
+	}
+	return ""
 }
 
 func resolveTargetCwd(in GateInput) string {

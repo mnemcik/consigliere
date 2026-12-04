@@ -1,0 +1,413 @@
+package session
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
+)
+
+// The repo-gate (G1–G8) is the write-time prompt: the first watched call per
+// external repository per session, in that repository's primary clone (its
+// main worktree), is denied with a reason that points at a session worktree;
+// a retry is let through. It runs as the PreToolUse hook `cg session
+// repo-gate` for Write, Edit and NotebookEdit, and inside `cg push-policy gate`
+// for Bash. It fails open: any problem means no output.
+
+// RepoGateInput is what the repo-gate reads from a PreToolUse hook payload.
+type RepoGateInput struct {
+	SessionID    string
+	CWD          string // the hook's top-level cwd
+	ToolName     string
+	FilePath     string // tool_input.file_path (Write, Edit)
+	NotebookPath string // tool_input.notebook_path (NotebookEdit)
+	Command      string // tool_input.command (Bash)
+}
+
+// repoGateSuffix names the per-session "told" state file. It ends in neither
+// .json nor .lock, so badge readers and the lock pruning never pick it up.
+const repoGateSuffix = ".repogate"
+
+// RepoGateFile is the session's repo-gate state file under the badge root.
+func RepoGateFile(root, sessionID string) string {
+	return filepath.Join(ContextDir(root), sessionID+repoGateSuffix)
+}
+
+// RepoGate decides a watched call for the session whose workspace repo has
+// the main worktree root badgeRoot (where its badges and locks live). It
+// returns the deny JSON and true when the call's target is inside the primary
+// clone of an external repository the session has not been told about,
+// recording that repository as told first (G2); otherwise "" and false (G3,
+// G7).
+func RepoGate(ctx context.Context, badgeRoot string, in *RepoGateInput) (string, bool) {
+	if badgeRoot == "" || !ValidSessionID(in.SessionID) {
+		return "", false
+	}
+	var repos []string
+	for _, t := range repoGateTargets(in) {
+		repo := externalPrimaryClone(ctx, badgeRoot, t)
+		if repo == "" || containsTold(repos, repo) {
+			continue
+		}
+		repos = append(repos, repo)
+	}
+	if len(repos) == 0 {
+		return "", false
+	}
+	if err := os.MkdirAll(ContextDir(badgeRoot), 0o755); err != nil {
+		return "", false
+	}
+	var deny string
+	err := withBadgeLock(badgeRoot, in.SessionID, func() error {
+		path := RepoGateFile(badgeRoot, in.SessionID)
+		told, err := readTold(path)
+		if err != nil {
+			return err
+		}
+		for _, r := range repos {
+			if containsTold(told, r) {
+				continue
+			}
+			if err := appendTold(path, r); err != nil {
+				return err
+			}
+			deny = r
+			return nil
+		}
+		return nil
+	})
+	if err != nil || deny == "" {
+		return "", false
+	}
+	return repoGateDeny(deny), true
+}
+
+// repoGateDeny is the PreToolUse deny for repo, in the push gate's shape.
+func repoGateDeny(repo string) string {
+	reason := repo + " is the primary clone (main worktree) of a repository outside this session's workspace, " +
+		"and another session may share this checkout's git index. To work in a worktree of your own, run " +
+		"`cg worktree create --repo " + repo + " <slug>` and work in the path it prints. " +
+		"If working in the primary clone is intended, retry the same call: this session is not asked again for this repository."
+	b, _ := json.Marshal(map[string]any{
+		"hookSpecificOutput": map[string]any{
+			"hookEventName":            "PreToolUse",
+			"permissionDecision":       "deny",
+			"permissionDecisionReason": reason,
+		},
+	})
+	return string(b)
+}
+
+// readTold reads the repositories recorded in the state file at path (one per
+// line, / separators); a missing file is an empty list.
+func readTold(path string) ([]string, error) {
+	f, err := os.Open(path) //nolint:gosec // the session's own state file
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		if l := strings.TrimSpace(sc.Text()); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out, sc.Err()
+}
+
+// appendTold records repo in the state file at path.
+func appendTold(path, repo string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // the session's own state file
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(filepath.ToSlash(repo) + "\n"); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// containsTold reports whether list records repo, compared as sameRecord
+// compares worktree records: after ToSlash, and case-insensitively where the
+// file system usually is when both spellings name the same directory.
+func containsTold(list []string, repo string) bool {
+	for _, l := range list {
+		a, b := filepath.ToSlash(l), filepath.ToSlash(repo)
+		if a == b || (isWindows || runtime.GOOS == "darwin") && strings.EqualFold(a, b) && sameEntry(filepath.FromSlash(l), repo) {
+			return true
+		}
+	}
+	return false
+}
+
+// externalPrimaryClone returns the main worktree root of the repository
+// containing dir when dir's working tree is that main worktree and the
+// repository is not the workspace repo (main worktree root badgeRoot); else
+// "": a linked worktree, the workspace repo, no repository, a bare one, or a
+// git error (G3, G7). A workspace other than the session's counts as external
+// (G8). Paths are compared after EvalSymlinks.
+func externalPrimaryClone(ctx context.Context, badgeRoot, dir string) string {
+	out, err := gitx.RunCleanRaw(ctx, dir, "rev-parse", "--show-toplevel", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
+	if len(lines) != 2 || lines[0] == "" || lines[1] == "" {
+		return ""
+	}
+	top := gitx.OSPath(lines[0])
+	common := gitx.OSPath(lines[1])
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common) // relative to where git ran
+	}
+	root := canonical(filepath.Dir(common))
+	if canonical(top) != root || root == canonical(badgeRoot) {
+		return ""
+	}
+	return root
+}
+
+// repoGateTargets returns the directories the call writes in (G4): for Write,
+// Edit and NotebookEdit the nearest existing directory of the file; for Bash
+// the directory of each watched git invocation.
+func repoGateTargets(in *RepoGateInput) []string {
+	switch in.ToolName {
+	case "Write", "Edit", "NotebookEdit":
+		p := in.FilePath
+		if p == "" {
+			p = in.NotebookPath
+		}
+		if p == "" {
+			return nil
+		}
+		if !isAbsPath(p) {
+			if in.CWD == "" {
+				return nil
+			}
+			p = filepath.Join(in.CWD, p)
+		}
+		return []string{existingDir(filepath.Dir(p))}
+	case "Bash":
+		if in.CWD == "" {
+			return nil
+		}
+		return GitWriteDirs(in.Command, in.CWD)
+	}
+	return nil
+}
+
+// existingDir returns dir, or its nearest existing ancestor.
+func existingDir(dir string) string {
+	for {
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir
+		}
+		dir = parent
+	}
+}
+
+// watchedGit are the git subcommands that change the index, the branch or the
+// working tree (Q6). push is the push gate's; branch changes no checkout.
+var watchedGit = map[string]bool{
+	"add": true, "rm": true, "mv": true, "restore": true, "reset": true, "commit": true,
+	"switch": true, "checkout": true, "stash": true, "rebase": true, "merge": true,
+	"cherry-pick": true, "revert": true, "pull": true, "am": true, "apply": true, "clean": true,
+}
+
+// gitValueOpts are git's global options that take the next argument as their
+// value. -C is handled on its own.
+var gitValueOpts = map[string]bool{"-c": true, "--namespace": true, "--super-prefix": true, "--config-env": true}
+
+// cmdSplit splits a shell command into simple commands.
+var cmdSplit = regexp.MustCompile(`\s*(\|\||&&|;|\||&|\n)\s*`)
+
+// GitWriteDirs returns the directory each watched git invocation in command
+// runs in (G4): its -C <dir> (each relative one against the one before), else
+// the last `cd <dir>` before it, else cwd. A relative cd resolves against the
+// directory in effect before it; ~/ is expanded; Windows drive paths are
+// absolute. Best effort: forms it can't parse (quoting it can't follow,
+// --git-dir, --work-tree, variables) are not watched.
+func GitWriteDirs(command, cwd string) []string {
+	var out []string
+	cur := cwd
+	for _, seg := range cmdSplit.Split(command, -1) {
+		toks := shellWords(seg)
+		if len(toks) > 0 {
+			toks[0] = strings.TrimLeft(toks[0], "({")
+		}
+		for len(toks) > 0 && (toks[0] == "" || isAssignment(toks[0])) {
+			toks = toks[1:]
+		}
+		if len(toks) == 0 {
+			continue
+		}
+		switch toks[0] {
+		case "cd":
+			for _, a := range toks[1:] {
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				if d, ok := resolveDir(cur, a); ok {
+					cur = d
+				} else {
+					cur = "" // a directory it can't follow: stop watching later segments
+				}
+				break
+			}
+		case "git", "git.exe":
+			if d, ok := gitWriteDir(toks[1:], cur); ok {
+				out = append(out, d)
+			}
+		}
+		if cur == "" {
+			return out
+		}
+	}
+	return out
+}
+
+// gitWriteDir parses git's global options and the subcommand in args, and
+// returns the directory the invocation runs in when the subcommand is
+// watched.
+func gitWriteDir(args []string, dir string) (string, bool) {
+	i := 0
+opts:
+	for i < len(args) {
+		a := args[i]
+		switch {
+		case a == "-C":
+			if i+1 >= len(args) {
+				return "", false
+			}
+			d, ok := resolveDir(dir, args[i+1])
+			if !ok {
+				return "", false
+			}
+			dir = d
+			i += 2
+			continue
+		case a == "--git-dir" || a == "--work-tree" || strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree="):
+			return "", false // another repository than the directory's: not followed
+		case gitValueOpts[a]:
+			i += 2
+			continue
+		case strings.HasPrefix(a, "-"):
+			i++
+			continue
+		}
+		break opts
+	}
+	if i >= len(args) || !watchedGit[args[i]] || readOnlyForm(args[i], args[i+1:]) {
+		return "", false
+	}
+	return dir, true
+}
+
+// readOnlyForm reports the read-only forms of watched subcommands (Q6).
+func readOnlyForm(sub string, rest []string) bool {
+	switch sub {
+	case "stash":
+		return len(rest) > 0 && (rest[0] == "list" || rest[0] == "show")
+	case "apply":
+		ro := false
+		for _, a := range rest {
+			switch a {
+			case "--apply", "--index", "--cached", "--3way", "-3":
+				return false
+			case "--check", "--stat", "--numstat", "--summary":
+				ro = true
+			}
+		}
+		return ro
+	}
+	return false
+}
+
+// resolveDir resolves p against base: ~ and ~/ expand to the home directory,
+// absolute paths (Windows drive paths included) stand alone. A path with
+// shell syntax cg doesn't expand ($, `, *) is not followed.
+func resolveDir(base, p string) (string, bool) {
+	if p == "" || strings.ContainsAny(p, "$`*?") {
+		return "", false
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
+		}
+		return filepath.Join(home, p[1:]), true
+	}
+	if strings.HasPrefix(p, "~") {
+		return "", false // ~user
+	}
+	if isAbsPath(p) {
+		return filepath.Clean(filepath.FromSlash(p)), true
+	}
+	if base == "" {
+		return "", false
+	}
+	return filepath.Join(base, filepath.FromSlash(p)), true
+}
+
+// driveRe matches a Windows drive path (C:\…, C:/…).
+var driveRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+// isAbsPath reports whether p is absolute on this OS or a Windows drive path.
+func isAbsPath(p string) bool { return filepath.IsAbs(p) || driveRe.MatchString(p) }
+
+// assignRe matches a leading environment assignment (NAME=value).
+var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+func isAssignment(tok string) bool { return assignRe.MatchString(tok) }
+
+// shellWords splits a simple command into words, removing quotes around a
+// word and inside it ("a b" and 'a b' stay one word). Backslash escapes are
+// kept as they are, so a Windows path keeps its separators.
+func shellWords(s string) []string {
+	var out []string
+	var b strings.Builder
+	in := false
+	var quote rune
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				b.WriteRune(r)
+			}
+		case r == '"' || r == '\'':
+			quote, in = r, true
+		case r == ' ' || r == '\t':
+			if in {
+				out = append(out, b.String())
+				b.Reset()
+				in = false
+			}
+		default:
+			b.WriteRune(r)
+			in = true
+		}
+	}
+	if in {
+		out = append(out, b.String())
+	}
+	return out
+}
