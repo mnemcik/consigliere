@@ -98,6 +98,13 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, "cg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cg worktree land --strategy=direct-to-main", "deny"},
 		{outside, "cg --no-auto-update worktree land --strategy direct-to-main", "deny"},
+		// Flags between `worktree` and `land` reach land too (cobra).
+		{outside, "cg worktree --strategy direct-to-main land", "deny"},
+		{outside, "cg worktree --strategy=direct-to-main land", "deny"},
+		{outside, "cg worktree -s direct-to-main land", "deny"},
+		{outside, "cg --no-auto-update worktree --strategy direct-to-main land --no-auto-update", "deny"},
+		{outside, "cg worktree --strategy pr land", ""},
+		{outside, "cg worktree --no-auto-update land", ""},
 		{base, "cd " + outside + " && cg worktree land --strategy direct-to-main", "deny"},
 		{base, "cd ext && cg worktree land --strategy direct-to-main", "deny"}, // relative to the hook's cwd
 		{linked, "cg worktree land --strategy direct-to-main", "deny"},         // by origin, from <repo>--<slug>
@@ -105,6 +112,9 @@ func TestGateWorktreeLand(t *testing.T) {
 		// The target repo's .cg.json, and the default inside a workspace.
 		{configured, "cg worktree land", "deny"},
 		{configured, "cg worktree land --strategy pr", ""},
+		{configured, "cg worktree --no-auto-update land", "deny"},
+		{configured, "cg worktree --strategy pr land", ""},
+		{configured, "cg worktree --strategy=pr land", ""},
 		{inside, "cg worktree land", "deny"},
 		// direct and undeclared repos: no output.
 		{direct, "cg worktree land --strategy direct-to-main", ""},

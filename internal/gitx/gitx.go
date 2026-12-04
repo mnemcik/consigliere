@@ -255,10 +255,11 @@ func Available() bool {
 	return err == nil
 }
 
-// Fetch runs `git fetch <remote> [refs...] --quiet` in dir.
+// Fetch runs `git fetch --quiet --end-of-options <remote> [refs...]` in dir.
 func Fetch(ctx context.Context, dir, remote string, refs ...string) error {
-	args := append([]string{"fetch", remote}, refs...)
-	args = append(args, "--quiet")
+	// --end-of-options: a ref (a landing branch the remote named) is never
+	// read as an option.
+	args := append([]string{"fetch", "--quiet", "--end-of-options", remote}, refs...)
 	_, err := Run(ctx, dir, args...)
 	return err
 }

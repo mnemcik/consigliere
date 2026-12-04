@@ -254,6 +254,23 @@ func TestRepoGate(t *testing.T) {
 	}
 }
 
+// A write through a symlink in the workspace lands in what it points to: a
+// link into an external primary clone counts as that clone.
+func TestRepoGateSymlinkedFile(t *testing.T) {
+	f := newRepoGateFixture(t)
+	target := filepath.Join(f.ext, "linked.go")
+	if err := os.WriteFile(target, []byte("package x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(f.ws, "link.go")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, deny := RepoGate(context.Background(), f.ws, write("s1", f.ws, link)); !deny {
+		t.Error("write through a link into the primary clone not denied")
+	}
+}
+
 // G5: parallel calls for one repo deny once.
 func TestRepoGateConcurrent(t *testing.T) {
 	f := newRepoGateFixture(t)

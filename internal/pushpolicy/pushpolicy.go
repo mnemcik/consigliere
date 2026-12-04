@@ -68,6 +68,10 @@ func Lookup(areasDir, slug string) string {
 	return Unknown // not declared, or conflicting declarations
 }
 
+// landFlags is the flag group landRe accepts before `worktree` and before
+// `land`: `-x`, `--name`, `--name=v` or `--name v`.
+const landFlags = `(\s+--?[A-Za-z][\w-]*((=|\s+)[^\s-]\S*)?)*`
+
 var (
 	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
 	cdRe      = regexp.MustCompile(`cd\s+([^\s&|;()]+)`)
@@ -75,11 +79,11 @@ var (
 	broadRe   = regexp.MustCompile(`(^|\s)(--?all|--?mirror)(\s|=|$)`)
 	// landRe matches `cg worktree land`, with flags (`--no-auto-update`,
 	// `--strategy x`: cobra passes them on to land) between `cg` and
-	// `worktree` (L6), also right after a quote
+	// `worktree` or between `worktree` and `land` (L6), also right after a quote
 	// (`eval "cg …"`, `bash -c 'cg …'`), a backtick or a path (`./cg`,
 	// `/usr/local/bin/cg`), and `cg.exe`; `land` may end at a separator, a
 	// quote or a backtick (`(cg worktree land)`, `bash -c 'cg worktree land'`).
-	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\.exe)?(\s+--?[A-Za-z][\w-]*((=|\s+)[^\s-]\S*)?)*\s+worktree\s+land(\s|$|[;&|)>'"` + "`" + `])`)
+	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\.exe)?` + landFlags + `\s+worktree` + landFlags + `\s+land(\s|$|[;&|)>'"` + "`" + `])`)
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,

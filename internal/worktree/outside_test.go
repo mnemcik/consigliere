@@ -178,6 +178,22 @@ func TestOutsideLandingBranch(t *testing.T) {
 		_, err := OutsideLandingBranch(ctx, root)
 		wantExitMsg(t, err, cgerr.ExitUsage, "detached")
 	})
+	// The remote sets origin/HEAD, and the name reaches git's and gh's argv:
+	// one that isn't a plain branch name is refused.
+	t.Run("origin/HEAD naming an option-like branch", func(t *testing.T) {
+		ctx, root := setupOutside(t)
+		mustGit(t, ctx, root, "update-ref", "refs/remotes/origin/-x", "HEAD")
+		mustGit(t, ctx, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/-x")
+		_, err := OutsideLandingBranch(ctx, root)
+		wantExitMsg(t, err, cgerr.ExitUsage, "not a branch name")
+	})
+	t.Run("no origin, main worktree on an option-like branch", func(t *testing.T) {
+		ctx, root := setupNoOrigin(t)
+		mustGit(t, ctx, root, "update-ref", "refs/heads/-x", "HEAD")
+		mustGit(t, ctx, root, "symbolic-ref", "HEAD", "refs/heads/-x")
+		_, err := OutsideLandingBranch(ctx, root)
+		wantExitMsg(t, err, cgerr.ExitUsage, "not a branch name")
+	})
 }
 
 // W8: --branch names.
