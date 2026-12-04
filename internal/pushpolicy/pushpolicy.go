@@ -438,9 +438,9 @@ var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 // cdArgs is a cd's arguments, parsed once: its first argument that is not a
 // flag or a redirection (a word with a `<` or `>` outside quotes is cut there,
 // and skipped when only an fd number or `&` comes before it; dequoted, an
-// unquoted trailing `)}'"` or backtick trimmed), the
-// arguments for zsh's `cd old new` reading, and whether more than one
-// argument follows.
+// unquoted trailing `)}'"` or backtick trimmed), all its arguments, and
+// whether more than one follows (bash refuses `cd x y`, zsh substitutes, bash
+// 3.2 goes to x: such a cd is not read).
 type cdArgs struct {
 	first string
 	args  []string
@@ -508,7 +508,11 @@ func parseCdIn(cmd string) cdArgs {
 		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
 			// A closing `)`, `}` or backtick of the enclosing command, not
 			// a quoted or escaped one of the name (`cd "../r (f)"`).
+			orig := w
 			w = shellx.TrimRightUnquoted(w, q, ")}'\"`")
+			if w == "" && orig != "" {
+				continue // only the closer of the enclosing command: `{ cd ../x }`
+			}
 			if !strings.ContainsAny(w, "$`") {
 				for k := range len(w) {
 					if !q[k] && strings.IndexByte("*?[{(", w[k]) >= 0 {
@@ -519,10 +523,10 @@ func parseCdIn(cmd string) cdArgs {
 			if len(a.args) == 0 {
 				a.first = w
 			}
-			a.args = append(a.args, w) // empty ones too: zsh's `cd old ""`
+			a.args = append(a.args, w) // a quoted empty one too: `cd x ""`
 		}
 	}
-	a.extra = len(a.args) > 1 // `cd x y`: bash refuses it, zsh substitutes, old bash goes to x
+	a.extra = len(a.args) > 1
 	return a
 }
 
@@ -552,12 +556,10 @@ func (a cdArgs) target(base string) string {
 }
 
 // cdArgTarget is the directory `cd` goes to from base when rest is the text
-// after `cd ` (cdArgs.target); ok is false when it can't be read or when more
-// than one argument follows, which shells read differently.
+// after `cd ` (cdArgs.target); ok is false when it can't be read.
 func cdArgTarget(rest, base string) (string, bool) {
-	a := parseCd(rest)
-	t := a.target(base)
-	return t, t != "" && !a.extra
+	t := parseCd(rest).target(base)
+	return t, t != ""
 }
 
 // allStrategyValues returns every --strategy value in command, whichever

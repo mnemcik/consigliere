@@ -229,7 +229,8 @@ read only when it is one plain literal path: one argument, with no `$`,
 backtick, or unquoted glob or brace character (`*`, `?`, `[`, `{`, `(`), once
 plain quotes are removed. Any other `cd` target
 (`cd "$(git rev-parse --show-toplevel)"`, `cd ../ex*`, `cd x y`) is not read,
-and the land is checked against the hook's `cwd`, as with no `cd`. A path inside a
+and the land is checked against the hook's `cwd` and the directories earlier
+plain `cd`s reached, as with no `cd`. A path inside a
 `<repo>--<slug>` directory that doesn't exist yet (a worktree the same command
 may create) is checked as `<repo>`. A bare `pushd`, or one with a flag or a
 stack index (`-n`, `+1`), makes the walk unsure; a bare `cd` goes home. So

@@ -349,7 +349,11 @@ func TestGateWorktreeLand(t *testing.T) {
 		`eval "cd ../e\\xt" && cg worktree land --strategy direct-to-main`,
 		`bash -c "cd ../a\\[1\\] && cg worktree land --strategy direct-to-main"`,
 		`cd ../caf\é && cg worktree land --strategy direct-to-main`,
+		// An unread cd, then a relative one: still read against the hook's cwd.
 		`cd /*/*/*/*/*/*; cd ../ext && cg worktree land --strategy direct-to-main`,
+		// The closing `}` of a zsh group is no second argument.
+		`{ cd ../ext }; cg worktree land --strategy direct-to-main`,
+		`{ cd ../ext } && cg worktree land --strategy direct-to-main`,
 		`bash -c 'cd "../it'\''s"\[1\] && cg worktree land --strategy direct-to-main'`,
 		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
 	} {
