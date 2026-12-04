@@ -205,17 +205,22 @@ command is harder to read it fails closed and denies too: when it names
 than `pr` or `local` (`"$S"`). So a commit message that mentions the land can
 be denied. Otherwise it says nothing about the land. Each land's target
 repository is the last `cd <dir>` before it that is a command of its own (at
-the start of the command, after `;`, `&&`, `||`, `|`, `&`, `(`, a line break,
-`{`, `then`, `do` or `else`; `pushd` counts as `cd`; each relative one against
-the directory the `cd`s before it reached, starting from the hook's `cwd`),
-else the hook's `cwd`; from inside a `<repo>--<slug>` worktree it is
-identified by its `origin` URL. Where that reading may be wrong, the land is
-also checked, and denied if any of them is PR-only, against the hook's `cwd`
-and every directory on the way (when a `cd` holds a variable or a
-substitution, goes to a directory that doesn't exist, or sits in a subshell
-that closes before the land), and against the target of every `cd` that
-starts a quoted or backticked command (`bash -c 'cd x && …'`). `git push`
-keeps its own rule (the first `cd <dir>` in the command).
+the start of the command, after `;`, `&&`, `||`, `|`, `&`, `(`, `{` or a line
+break; `pushd` counts as `cd`; each relative one against the directory the
+`cd`s before it reached, starting from the hook's `cwd`), else the hook's
+`cwd`; from inside a `<repo>--<slug>` worktree it is identified by its
+`origin` URL. The last `cd` read against the hook's `cwd` is checked too. Where
+that walk may be wrong, the land is checked against every reading, and denied
+if any of them is PR-only: the hook's `cwd`, every directory on the way, and
+every `cd` or `pushd` word's target read against each of them. That happens
+when the text before the land holds a quote, a backtick, a `#`, `$(`, a
+heredoc or `popd`, or when a `cd` stands anywhere else (`if cd x`), follows
+`||`, holds a variable, goes to a directory that doesn't exist, or runs in a
+subshell that closes before the land or in a child shell (`(cd x); …`,
+`cd x &`, `cd x |`). So
+`cd ../other && git commit -m "…" && cg worktree land --strategy direct-to-main`
+run from a PR-only repository is denied; run the land as its own command.
+`git push` keeps its own rule (the first `cd <dir>` in the command).
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of

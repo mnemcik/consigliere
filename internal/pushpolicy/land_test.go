@@ -74,6 +74,9 @@ func TestGateWorktreeLand(t *testing.T) {
 		t.Fatal(err)
 	}
 	inside := gitRepo(t, filepath.Join(base, "ws"), "org/pr-repo")
+	if err := os.MkdirAll(filepath.Join(base, "plain", "ext"), 0o755); err != nil { // not a repo
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(inside, ".cg.json"), []byte(`{"type":"consigliere"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +172,23 @@ func TestGateWorktreeLand(t *testing.T) {
 		{base, "if true; then cd ext; cg worktree land --strategy direct-to-main; fi", "deny"},
 		{base, "for d in x; do cd ext && cg worktree land --strategy direct-to-main; done", "deny"},
 		{base, "if false; then :; else cd ext; cg worktree land --strategy direct-to-main; fi", "deny"},
-		{base, "echo undo cd ext && cg worktree land --strategy direct-to-main", ""},
+		{base, "echo undo cd ext && cg worktree land --strategy direct-to-main", "deny"}, // fail closed
+		{outside, "echo do cd " + undeclared + " && cg worktree land --strategy direct-to-main", "deny"},
+		{base, "if cd ext; then cg worktree land --strategy direct-to-main; fi", "deny"},
+		{base, "builtin cd ext && cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "false || cd " + undeclared + " && cg worktree land --strategy direct-to-main", "deny"},
+		{undeclared, "cd " + base + ` && bash -c 'cd ext && cg worktree land --strategy direct-to-main'`, "deny"},
+		{outside, "cd " + base + " && cd ext && cd " + undeclared + " && cg worktree land --strategy direct-to-main", ""},
+		{configured, `bash -c 'cg worktree land --strategy pr'`, ""},
+		// A plain walk follows the cds and checks only where they lead.
+		{outside, "echo hi\ncd " + undeclared + "\ncg worktree land --strategy direct-to-main", ""},
+		{outside, "{ cd " + undeclared + "; cg worktree land --strategy direct-to-main; }", ""},
+		{outside, "pushd " + undeclared + " && cg worktree land --strategy direct-to-main", ""},
+		{outside, "cd " + undeclared + " && cd $REPO && cg worktree land --strategy direct-to-main", "deny"},
+		// The spec's reading (a relative cd against the hook's cwd) is
+		// checked too.
+		{base, "cd plain && cd ext && cg worktree land --strategy direct-to-main", "deny"},
+		{configured, `eval "cg worktree land --strategy=pr"`, ""},
 		// Where the L4 reading may be wrong, the land is also checked against
 		// the hook's cwd and every earlier cd (fail closed).
 		{outside, `git commit -m "cd into the fix" && cg worktree land --strategy direct-to-main`, "deny"},
@@ -179,7 +198,19 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, "x=$(cd " + undeclared + "); cg worktree land --strategy direct-to-main", "deny"},
 		{outside, `cd "$REPO" && cg worktree land --strategy direct-to-main`, "deny"},
 		{base, "cd ext; cd `pwd` && cg worktree land --strategy direct-to-main", "deny"},
-		{outside, "cd " + undeclared + ` && git commit -m "cd ok" && cg worktree land --strategy direct-to-main`, ""},
+		// Text the cd walk can't place makes it check the hook's cwd too, at
+		// the cost of a deny here (fail closed).
+		{outside, "cd " + undeclared + ` && git commit -m "cd ok" && cg worktree land --strategy direct-to-main`, "deny"},
+		{outside, "cd " + undeclared + " && cg worktree land --strategy direct-to-main", ""},
+		{outside, `git commit -m "fix then cd ` + undeclared + `" && cg worktree land --strategy direct-to-main`, "deny"},
+		{outside, `echo "done & cd ` + undeclared + `"; cg worktree land --strategy direct-to-main`, "deny"},
+		{outside, "cat <<E\ncd " + undeclared + "\nE\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, "# then cd " + undeclared + "\ncg worktree land --strategy direct-to-main", "deny"},
+		{outside, "x=$(true) && cd " + undeclared + " && cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "pushd " + undeclared + " && popd && cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd " + undeclared + " & cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd " + undeclared + " | true; cg worktree land --strategy direct-to-main", "deny"},
+		{outside, "cd " + undeclared + " || true; cg worktree land --strategy direct-to-main", ""},
 		{outside, "(cd " + undeclared + " && cg worktree land --strategy direct-to-main)", ""},
 		{base, "true & cd ext && cg worktree land --strategy direct-to-main", "deny"},
 		{base, "pushd ext && cg worktree land --strategy direct-to-main", "deny"},
