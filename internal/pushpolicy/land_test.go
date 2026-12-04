@@ -323,7 +323,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
 	// Escaped or quoted separators, parentheses and blanks in a name.
-	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "x}"} {
+	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "x}", "a[1]", "café", "it's[1]"} {
 		gitRepo(t, filepath.Join(base, name), "org/pr-repo")
 	}
 	for _, c := range []string{
@@ -341,6 +341,11 @@ func TestGateWorktreeLand(t *testing.T) {
 		`cd ../x\} && cg worktree land --strategy direct-to-main`,
 		`{ cd ../x\}; cg worktree land --strategy direct-to-main; }`,
 		`cd ../e\xt && cg worktree land --strategy direct-to-main`,
+		`bash -c "cd ../e\\xt && cg worktree land --strategy direct-to-main"`,
+		`eval "cd ../e\\xt" && cg worktree land --strategy direct-to-main`,
+		`bash -c "cd ../a\\[1\\] && cg worktree land --strategy direct-to-main"`,
+		`cd ../caf\é && cg worktree land --strategy direct-to-main`,
+		`bash -c 'cd "../it'\''s"\[1\] && cg worktree land --strategy direct-to-main'`,
 		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
 	} {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
@@ -530,6 +535,7 @@ func TestPosixEscapes(t *testing.T) {
 		`it\'s`:      `it"'"s`,
 		`"a\"b" c\;`: `"a\"b" c';'`,
 		`'a\b' \&`:   `'a\b' '&'`,
+		`caf\é`:      `caf'é'`,
 	} {
 		if got := posixEscapes(in); got != want {
 			t.Errorf("posixEscapes(%q) = %q, want %q", in, got, want)

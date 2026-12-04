@@ -269,7 +269,12 @@ func GitWriteDirs(command, cwd string) []string {
 				break
 			}
 		}
-		toks := shellx.Words(seg)
+		toks, masks := shellx.WordsMask(seg)
+		for k := range toks {
+			// The ) and } a subshell or group leaves (`(cd x && git
+			// commit)`), not an escaped one of a name (`cd x\}`).
+			toks[k] = shellx.TrimRightUnquoted(toks[k], masks[k], ")}")
+		}
 		for len(toks) > 0 {
 			toks[0] = strings.TrimLeft(toks[0], "({")
 			if toks[0] != "" && !isAssignment(toks[0]) {
@@ -282,7 +287,6 @@ func GitWriteDirs(command, cwd string) []string {
 		case toks[0] == "cd":
 			cur = cdTarget(cur, toks[1:])
 		case toks[0] == "git" || toks[0] == "git.exe":
-			trimParens(toks)
 			if d, ok := gitWriteDir(toks[1:], cur); ok {
 				out = append(out, d)
 			}
@@ -437,7 +441,6 @@ func cdTarget(cur string, args []string) string {
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		a = strings.TrimRight(a, ")}")
 		if d, ok := resolveDir(cur, a); ok {
 			return d
 		}

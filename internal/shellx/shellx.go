@@ -72,6 +72,17 @@ func WordsMask(s string) (out []string, masks [][]bool) {
 	return out, masks
 }
 
+// TrimRightUnquoted trims from the end of w the bytes in cutset that its
+// mask m (from WordsMask) marks unquoted, so a quoted or escaped `)` of a
+// name stays (`cd "r (f)"`, `cd x\}`).
+func TrimRightUnquoted(w string, m []bool, cutset string) string {
+	n := len(w)
+	for n > 0 && n <= len(m) && !m[n-1] && strings.IndexByte(cutset, w[n-1]) >= 0 {
+		n--
+	}
+	return w[:n]
+}
+
 // JoinContinuations joins the lines a backslash-newline continues, as the
 // shell reads them, so a command split across lines is matched whole.
 func JoinContinuations(s string) string {

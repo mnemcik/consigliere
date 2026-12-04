@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/shellx"
@@ -318,13 +319,15 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 			// Also read with quoted and escaped separators skipped (`cd
 			// 2>"&" dir`, `cd R\&D`), with one level of quoting undone, as
 			// inside `bash -c "cd \"dir\" && …"` or `bash -c 'cd "it'\''s"'`,
-			// and with every backslash escaping the next byte, as POSIX
-			// shells read it (`cd x\}`; Words keeps a Windows path's).
+			// and with every backslash escaping the next character, as POSIX
+			// shells read it (`cd x\}`; Words keeps a Windows path's), also
+			// after undoing the quoting (`bash -c "cd a\\[1\\] && …"`).
 			rest := before[l[1]:]
 			var rs []cdArgs
-			variants := []string{rest, unescapeQuotes.Replace(rest), strings.ReplaceAll(rest, `'\''`, `'`), posixEscapes(rest)}
+			dq, sq := unescapeQuotes.Replace(rest), strings.ReplaceAll(rest, `'\''`, `'`)
+			variants := []string{rest, dq, sq, posixEscapes(rest), posixEscapes(dq), posixEscapes(sq)}
 			for k, v := range variants {
-				if k > 0 && v == rest {
+				if slices.Contains(variants[:k], v) {
 					continue
 				}
 				rs = append(rs, parseCd(v), parseCdIn(ownCommandQuoted(v, true)))
@@ -356,8 +359,8 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 // double-quoted `bash -c` or `eval` string: `\"`, `\'`, `\\`, `\$` and "\`".
 var unescapeQuotes = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, `'`, `\$`, `$`, "\\`", "`")
 
-// posixEscapes rewrites each backslash-escaped byte outside single quotes as
-// that byte in single quotes (`x\}` as `x'}'`), so Words reads it as quoted
+// posixEscapes rewrites each backslash-escaped character outside quotes as
+// that character in single quotes (`x\}` as `x'}'`), so Words reads it as quoted
 // whatever it is.
 func posixEscapes(s string) string {
 	var b strings.Builder
@@ -370,14 +373,13 @@ func posixEscapes(s string) string {
 				quote = 0
 			}
 		case c == '\\' && i+1 < len(s) && quote == 0:
-			i++
-			if s[i] == '\'' {
+			_, n := utf8.DecodeRuneInString(s[i+1:]) // a whole character (`caf\é`)
+			if s[i+1] == '\'' {
 				b.WriteString(`"'"`)
 			} else {
-				b.WriteByte('\'')
-				b.WriteByte(s[i])
-				b.WriteByte('\'')
+				b.WriteString("'" + s[i+1:i+1+n] + "'")
 			}
+			i += n
 			continue
 		case c == '\\' && i+1 < len(s): // inside double quotes: kept as it is
 			b.WriteByte(c)
@@ -503,11 +505,7 @@ func parseCdIn(cmd string) cdArgs {
 		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
 			// A closing `)`, `}` or backtick of the enclosing command, not
 			// a quoted or escaped one of the name (`cd "../r (f)"`).
-			n := len(w)
-			for n > 0 && !q[n-1] && strings.ContainsRune(")}'\"`", rune(w[n-1])) {
-				n--
-			}
-			w = w[:n]
+			w = shellx.TrimRightUnquoted(w, q, ")}'\"`")
 			if len(a.args) == 0 {
 				a.first = w
 			}
