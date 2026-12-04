@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.3.0](https://github.com/mnemcik/consigliere/compare/v2.2.0...v2.3.0) (2026-12-03)
+
+
+### Features
+
+* read the project index by column name; index rows are identified by slug ([#345](https://github.com/mnemcik/consigliere/issues/345)) ([8074a08](https://github.com/mnemcik/consigliere/commit/8074a082dd0268dfc70d2a2da5a194607c766ab7))
+
 ## [2.2.0](https://github.com/mnemcik/consigliere/compare/v2.1.0...v2.2.0) (2026-12-03)
 
 
