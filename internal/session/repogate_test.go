@@ -176,7 +176,7 @@ func TestRepoGate(t *testing.T) {
 	if !deny {
 		t.Fatal("first write to the primary clone not denied (missing directories)")
 	}
-	for _, want := range []string{`"permissionDecision":"deny"`, f.ext, "cg worktree create --repo " + f.ext, "retry"} {
+	for _, want := range []string{`"permissionDecision":"deny"`, f.ext, "cg worktree create --repo " + ShellWord(f.ext), "retry"} {
 		if !strings.Contains(out, strings.ReplaceAll(want, `\`, `\\`)) {
 			t.Errorf("deny %s lacks %q", out, want)
 		}
@@ -308,7 +308,7 @@ func TestGateExternalWorktreeWarning(t *testing.T) {
 	f := newRepoGateFixture(t)
 	ctx := context.Background()
 	text, _ := Gate(ctx, f.ws, &GateInput{Prompt: "work", SessionID: "s", CWD: f.ext}, "", 0)
-	if !strings.Contains(text, "MAIN worktree of "+f.ext) || !strings.Contains(text, "cg worktree create --repo "+f.ext+" <slug>") {
+	if !strings.Contains(text, "MAIN worktree of "+f.ext) || !strings.Contains(text, "cg worktree create --repo "+ShellWord(f.ext)+" <slug>") {
 		t.Errorf("no external variant:\n%s", text)
 	}
 	if !strings.Contains(text, ContextFile(f.ws, "s")) {
