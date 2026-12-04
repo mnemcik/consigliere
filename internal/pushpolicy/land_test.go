@@ -107,6 +107,13 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, `C:\tools\cg.exe worktree land --strategy direct-to-main`, "deny"},
 		{outside, `cg worktree --strategy 'direct-to-main' land`, "deny"},
 		{outside, `cg worktree --repo=x' -y ' land --strategy direct-to-main`, "deny"},
+		// A quoted value holding a separator: the land can't be placed, so
+		// it is denied unless it reads plainly as pr or local.
+		{outside, `cg worktree --repo '/tmp/a&b' land --strategy direct-to-main`, "deny"},
+		{outside, `cg --repo="a;b" worktree land`, "deny"},
+		{outside, `cg worktree --strategy "$(printf direct; printf -to-main)" land`, "deny"},
+		{outside, `cg worktree --repo "a;b" land --strategy pr`, ""},
+		{direct, `cg worktree --repo "a;b" land`, "deny"},
 		// A stray quote in an earlier word doesn't carry a match into the land.
 		{base, `echo "cg worktree --x 'y" && cd ` + configured + ` && cg worktree --branch 'b' land`, "deny"},
 		{outside, "cg --no-auto-update worktree --strategy direct-to-main land --no-auto-update", "deny"},

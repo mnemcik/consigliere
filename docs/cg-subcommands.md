@@ -194,7 +194,10 @@ PreToolUse hook on Bash, matches `cg worktree land` in the raw command, quotes
 included (`bash -c '…'`, `eval "…"`, backticks), with flags between `cg` and
 `worktree` or between `worktree` and `land` (`cg --no-auto-update worktree
 land`, `cg worktree --strategy pr land`), through a path (`./cg`,
-`C:\tools\cg.exe`) or as `cg.exe`, and across a backslash-newline. Aliases, scripts and disguised forms
+`C:\tools\cg.exe`) or as `cg.exe`, and across a backslash-newline. A land
+whose quoted flag value holds `;`, `&`, `|` or a line break can't be placed,
+so where the area files declare any repository `pr` it is denied unless it
+reads plainly as `--strategy pr` or `local`. Aliases, scripts and disguised forms
 (escapes inside a word, a variable holding part of the command) don't match.
 When the area files declare a land's target repository `pr`, it denies the
 call with a reason naming the repository, its policy and the fix
@@ -266,8 +269,9 @@ deny, and later calls there pass.
   `stash`, `rebase`, `merge`, `cherry-pick`, `revert`, `pull`, `am`, `apply`,
   `clean`) in any segment of the command. Not `push` (the push-policy gate's),
   not `branch`, and not the read-only forms `stash list`, `stash show`, and
-  `apply` with `--check`, `--stat`, `--numstat` or `--summary` (not cancelled
-  by its `--no-` form, and without `--apply`). The Bash target is the git invocation's
+  `apply` with `--check`, `--stat`, `--numstat` or `--summary` and no option
+  that may write (an `--apply`, a `--no-` form or an abbreviation counts as a
+  write). The Bash target is the git invocation's
   `-C <dir>`, else the last `cd <dir>` before it, else the hook's `cwd`; a
   relative directory resolves against the one in effect before it, `~/` and a
   bare `cd` go home, a `cd` inside `( … )` ends with the subshell, and Windows

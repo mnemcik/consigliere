@@ -68,17 +68,25 @@ func Lookup(areasDir, slug string) string {
 	return Unknown // not declared, or conflicting declarations
 }
 
-// landFlags is the flag group landRe accepts before `worktree` and before
-// `land`: `-x`, `--name`, `--name=v`, `--name=` (an empty value, which cobra
-// takes) or `--name v`, where v is plain characters and quoted strings in
-// any order, which may hold blanks (`--strategy "$(…)"`, `--repo=x' y'`); a
-// value spliced from nested quotes is not followed (L6).
-const landFlags = `(\s+--?[A-Za-z][\w-]*(=(` + landQuoted + `|[^\s"'])*|\s+(` + landQuoted + `|[^\s"'-])(` + landQuoted + `|[^\s"'])*)?)*`
-
 // landQuoted is one double- or single-quoted string with no command
 // separator or line break in it, so a stray quote in an earlier word can't
-// carry a match across into a later land.
+// carry a match across into a later land. landLooseRe, with any quoted
+// string, finds the lands landRe can't place (`--repo "a;b"`).
 const landQuoted = `"[^"\n\r;&|]*"|'[^'\n\r;&|]*'`
+
+// landQuotedLoose is one double- or single-quoted string.
+const landQuotedLoose = `"[^"]*"|'[^']*'`
+
+// landPattern is landRe's pattern with the flag group for quoted strings q.
+// The flag group, before `worktree` and before `land`, is `-x`, `--name`,
+// `--name=v`, `--name=` (an empty value, which cobra takes) or `--name v`,
+// where v is plain characters and quoted strings in any order, which may
+// hold blanks (`--strategy "$(…)"`, `--repo=x' y'`); a value spliced from
+// nested quotes is not followed (L6).
+func landPattern(q string) string {
+	flags := `(\s+--?[A-Za-z][\w-]*(=(` + q + `|[^\s"'])*|\s+(` + q + `|[^\s"'-])(` + q + `|[^\s"'])*)?)*`
+	return `(^|[\s;&|()'"/\\` + "`" + `])cg(\.exe)?` + flags + `\s+worktree` + flags + `\s+land(\s|$|[;&|)>'"` + "`" + `])`
+}
 
 var (
 	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
@@ -91,7 +99,8 @@ var (
 	// (`eval "cg …"`, `bash -c 'cg …'`), a backtick or a path (`./cg`,
 	// `/usr/local/bin/cg`, `C:\tools\cg.exe`), and `cg.exe`; `land` may end at a separator, a
 	// quote or a backtick (`(cg worktree land)`, `bash -c 'cg worktree land'`).
-	landRe = regexp.MustCompile(`(^|[\s;&|()'"/\\` + "`" + `])cg(\.exe)?` + landFlags + `\s+worktree` + landFlags + `\s+land(\s|$|[;&|)>'"` + "`" + `])`)
+	landRe      = regexp.MustCompile(landPattern(landQuoted))
+	landLooseRe = regexp.MustCompile(landPattern(landQuotedLoose))
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,
@@ -123,10 +132,14 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	// allow must not let a direct-to-main land through (L1). The raw text is
 	// matched, quotes included (`bash -c '…'` runs what it quotes): a quoted
 	// mention can deny, never hide a land.
-	if landRe.MatchString(shellx.JoinContinuations(in.Command)) {
+	joined := shellx.JoinContinuations(in.Command)
+	if landRe.MatchString(joined) {
 		if d, ok := landGate(ctx, areasDir, in); ok {
 			return d, true
 		}
+	}
+	if d, ok := unplacedLandGate(areasDir, joined); ok {
+		return d, true
 	}
 	if !gitPushRe.MatchString(in.Command) {
 		return "", false
@@ -191,6 +204,58 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		}
 	}
 	return "", false
+}
+
+// unplacedLandGate denies a land landLooseRe finds and landRe can't place
+// (a quoted flag value holding a separator or line break, `--repo "a;b"`),
+// so its target can't be read, when the area files declare any repository
+// PR-only, unless the land reads plainly as `--strategy pr` or `local` with
+// nothing in the command naming direct-to-main. command has its
+// continuations joined.
+func unplacedLandGate(areasDir, command string) (string, bool) {
+	ends := map[int]bool{}
+	for _, loc := range landRe.FindAllStringIndex(command, -1) {
+		ends[loc[1]] = true
+	}
+	for _, loc := range landLooseRe.FindAllStringIndex(command, -1) {
+		if ends[loc[1]] {
+			continue
+		}
+		plain := strings.ReplaceAll(command, `\`, "")
+		// The land's words: the match and the rest of its own command.
+		words := command[loc[0]:loc[1]] + " " + ownCommand(command[loc[1]:])
+		vals := allStrategyValues(strings.ReplaceAll(words, `\`, ""))
+		explicit := len(vals) > 0 && !strings.Contains(plain, workspace.StrategyDirectToMain)
+		for _, v := range vals {
+			explicit = explicit && (v == workspace.StrategyPR || v == workspace.StrategyLocal)
+		}
+		if explicit || !anyPRDeclared(areasDir) {
+			continue
+		}
+		return permission("deny", "this command runs `cg worktree land` with a quoted flag value holding ;, &, | or a line break, which this check can't follow, so it can't tell which repository the land pushes to; "+
+			"run the land with plain flag values, or with `--strategy pr` or `local` and nothing in the command naming `direct-to-main`"), true
+	}
+	return "", false
+}
+
+// anyPRDeclared reports whether any area file in areasDir declares a
+// repository's policy `pr`.
+func anyPRDeclared(areasDir string) bool {
+	files, _ := filepath.Glob(filepath.Join(areasDir, "*.md"))
+	for _, f := range files {
+		data, err := os.ReadFile(f) //nolint:gosec // area files under the workspace
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			for _, cell := range strings.Split(line, "|") {
+				if strings.TrimSpace(cell) == PR {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // createdWorktreeRepos maps a target inside a `<repo>--<slug>` worktree that

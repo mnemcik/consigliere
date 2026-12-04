@@ -549,31 +549,44 @@ func gitWriteDir(args []string, dir string) (string, bool) {
 	return dir, true
 }
 
+// applyReadOnlyOpts are `git apply` options that write nothing of their own
+// (with applying turned off, as readOnlyForm requires).
+var applyReadOnlyOpts = map[string]bool{
+	"--index": true, "--cached": true, "-z": true, "-v": true, "--verbose": true,
+	"-q": true, "--quiet": true, "-R": true, "--reverse": true, "--recount": true,
+	"--unidiff-zero": true, "--allow-empty": true, "--inaccurate-eof": true,
+	"--ignore-space-change": true, "--ignore-whitespace": true, "--no-add": true,
+}
+
 // readOnlyForm reports the read-only forms of watched subcommands (Q6).
 func readOnlyForm(sub string, rest []string) bool {
 	switch sub {
 	case "stash":
 		return len(rest) > 0 && (rest[0] == "list" || rest[0] == "show")
 	case "apply":
-		// --check, --stat, --numstat and --summary turn applying off (the
-		// last of `--x` and `--no-x` wins) unless --apply, or an
-		// abbreviation of it, turns it back on; options end at `--`.
-		off := map[string]bool{}
+		// Read-only only when --check, --stat, --numstat or --summary turns
+		// applying off and every option before `--` is one known not to
+		// write (fail closed: an abbreviation, a `--no-` form, or
+		// --build-fake-ancestor counts as a write).
+		off := false
 		for _, a := range rest {
 			if a == "--" {
 				break
 			}
-			if len(a) > 2 && strings.HasPrefix("--apply", a) {
+			if !strings.HasPrefix(a, "-") || a == "-" {
+				continue // a patch file, or stdin
+			}
+			switch {
+			case a == "--check" || a == "--stat" || a == "--numstat" || a == "--summary":
+				off = true
+			case applyReadOnlyOpts[a], strings.HasPrefix(a, "-p"), strings.HasPrefix(a, "-C"),
+				strings.HasPrefix(a, "--exclude="), strings.HasPrefix(a, "--include="),
+				strings.HasPrefix(a, "--directory="), strings.HasPrefix(a, "--whitespace="):
+			default:
 				return false
 			}
-			switch a {
-			case "--check", "--stat", "--numstat", "--summary":
-				off[a] = true
-			case "--no-check", "--no-stat", "--no-numstat", "--no-summary":
-				delete(off, "--"+strings.TrimPrefix(a, "--no-"))
-			}
 		}
-		return len(off) > 0
+		return off
 	}
 	return false
 }
