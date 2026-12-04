@@ -332,18 +332,19 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 				}
 				rs = append(rs, parseCd(v), parseCdIn(ownCommandQuoted(v, true)))
 			}
+			for _, r := range rs {
+				// A glob or brace pattern the shell may expand (`cd ../ex*`,
+				// `cd ../e{x,}t`, zsh's `cd ../(ext)`) can't be read: as at
+				// the cap, the land is denied unless it says pr or local.
+				if strings.ContainsAny(r.first, "*?[{(") {
+					return out, true
+				}
+			}
 			var ts []string
 			for _, d := range slices.Clone(dirs) {
 				ts = ts[:0]
 				for _, r := range rs {
 					ts = append(ts, r.target(d), r.substTarget(d))
-				}
-				for _, t := range slices.Clone(ts) {
-					// A glob the shell expands (`cd ../ext*`): each match too.
-					if strings.ContainsAny(t, "*?[") {
-						m, _ := filepath.Glob(t)
-						ts = append(ts, m...)
-					}
 				}
 				for _, t := range ts {
 					if t == "" || known[t] {
@@ -426,10 +427,10 @@ func pushdRotates(match, rest string) bool {
 // looseLandText reports whether the text before a land is more than a plain
 // list the cd walk can follow: it holds a quote, a backtick, a # comment, a
 // pipe, a brace, a parenthesis (subshells, substitutions, functions), a
-// redirection or a heredoc, a popd, an & that ends a command, an escaped &
+// redirection or a heredoc, a glob character, a popd, an & that ends a command, an escaped &
 // or ; (`cd R\&D`, which ownCommand cuts), or a compound command's keyword.
 func looseLandText(s string) bool {
-	return strings.ContainsAny(s, "'\"`#|{}()<>") || strings.Contains(s, "popd") ||
+	return strings.ContainsAny(s, "'\"`#|{}()<>*?[") || strings.Contains(s, "popd") ||
 		strings.Contains(s, `\&`) || strings.Contains(s, `\;`) ||
 		singleAmpRe.MatchString(s) || compoundRe.MatchString(s)
 }

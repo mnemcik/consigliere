@@ -323,6 +323,10 @@ func TestGateWorktreeLand(t *testing.T) {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
 	// Escaped or quoted separators, parentheses and blanks in a name.
+	// A directory that has a glob's literal name doesn't make the walk trusted.
+	if err := os.MkdirAll(filepath.Join(base, "ex[t]"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "x}", "a[1]", "café", "it's[1]"} {
 		gitRepo(t, filepath.Join(base, name), "org/pr-repo")
 	}
@@ -348,6 +352,11 @@ func TestGateWorktreeLand(t *testing.T) {
 		`cd ../e?t && cg worktree land --strategy direct-to-main`,
 		`cd ../ex* && cg worktree land --strategy direct-to-main`,
 		`cd ../ex[t] && cg worktree land --strategy direct-to-main`,
+		`cd ../e[!z]t && cg worktree land --strategy direct-to-main`,
+		`cd ../e[[:alpha:]]t && cg worktree land --strategy direct-to-main`,
+		`cd ../e{x,}t && cg worktree land --strategy direct-to-main`,
+		`cd ../(ext) && cg worktree land --strategy direct-to-main`,
+		`cd /*/*/*/*/*/*; cd ../ext && cg worktree land --strategy direct-to-main`,
 		`bash -c 'cd "../it'\''s"\[1\] && cg worktree land --strategy direct-to-main'`,
 		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
 	} {

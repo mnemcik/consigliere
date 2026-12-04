@@ -211,7 +211,7 @@ break; `pushd` counts as `cd`; each relative one against the directory the
 `cwd`; from inside a `<repo>--<slug>` worktree it is identified by its
 `origin` URL. The last `cd` read against the hook's `cwd` is checked too.
 That walk is trusted only for a plain list: commands joined by `&&`, `;` or
-line breaks, with no quote, backtick, `#`, pipe, brace, parenthesis,
+line breaks, with no quote, backtick, `#`, pipe, brace, parenthesis, glob,
 redirection, heredoc, `popd`, backgrounding `&`, backslash-escaped `&` or `;`,
 or compound-command keyword (`if`, `then`, `do`, …), where every `cd` stands
 as a command of its own, has one argument that can be read, goes to a
@@ -221,11 +221,12 @@ hook's `cwd`, every directory on the way, and every `cd` or `pushd` word's
 target, in order, read against each directory found so far, each read as
 written, with one level of quoting undone (`bash -c "cd \"x\""`, `'\''`) and
 with every backslash escaping the next character (`cd x\}`), alone and
-combined, a glob target also read as each match (up to 256 readings; a land that reaches them is denied unless it
-says `--strategy pr` or `local`, nothing in the command names
-`direct-to-main`, no `--strategy` after the land is other than `pr` or
-`local`, and none before it holds a variable such as `"$S"`). A `cd x y` is
-read both as `cd x` and as zsh's `cd old new`. A path inside a
+combined. A `cd` target holding a glob or brace pattern (`*`, `?`, `[`, `{`,
+`(`) can't be read and counts as reaching the cap (up to 256 readings; a land
+that reaches them is denied unless it says `--strategy pr` or `local`, nothing
+in the command names `direct-to-main`, no `--strategy` after the land is other
+than `pr` or `local`, and none before it holds a variable such as `"$S"`). A
+`cd x y` is read both as `cd x` and as zsh's `cd old new`. A path inside a
 `<repo>--<slug>` directory that doesn't exist yet (a worktree the same command
 may create) is checked as `<repo>`. A bare `pushd`, or one with a flag or a
 stack index (`-n`, `+1`), makes the walk unsure; a bare `cd` goes home. So
