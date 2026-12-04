@@ -351,7 +351,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		gitRepo(t, filepath.Join(base, "x>"), "org/pr-repo")
 		gitRepo(t, filepath.Join(base, "a&"), "org/pr-repo")
 		// A cut-off reading that exists doesn't make the walk trusted.
-		if err := os.MkdirAll(filepath.Join(base, `a\`), 0o755); err != nil {
+		if err := os.MkdirAll(base+`/a\`, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		for _, c := range []string{
