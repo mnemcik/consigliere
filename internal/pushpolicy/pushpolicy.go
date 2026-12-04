@@ -74,8 +74,9 @@ var (
 	// landRe matches `cg worktree land`, with root flags (`--no-auto-update`)
 	// between `cg` and `worktree` (L6), also right after a quote
 	// (`eval "cg …"`, `bash -c 'cg …'`), a backtick or a path (`./cg`,
-	// `/usr/local/bin/cg`).
-	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$)`)
+	// `/usr/local/bin/cg`), and `cg.exe`; `land` may end at a separator
+	// (`(cg worktree land)`).
+	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\.exe)?(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$|[;&|)>])`)
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,
@@ -137,7 +138,9 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 // repo PR-only, else no output (L3). The target is the push gate's: the first
 // `cd <dir>` (a relative one against the hook's cwd), else the hook's cwd.
 func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
-	target := resolveTargetCwd(in)
+	joined := in
+	joined.Command = shellx.JoinContinuations(in.Command) // `cd \⏎ ext`
+	target := resolveTargetCwd(joined)
 	if !filepath.IsAbs(target) && in.SessionCWD != "" {
 		target = filepath.Join(in.SessionCWD, target)
 	}
@@ -155,7 +158,13 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	// flag of its own where the repo's default is direct-to-main, is denied.
 	plain := strings.ReplaceAll(shellx.JoinContinuations(in.Command), `\`, "")
 	deny := strings.Contains(plain, workspace.StrategyDirectToMain)
-	for _, v := range allStrategyValues(plain) {
+	// Only the values after the first land: another command's --strategy
+	// before it (`git rebase --strategy=ort`) is not the land's.
+	after := plain
+	if loc := landRe.FindStringIndex(plain); loc != nil {
+		after = plain[loc[0]:]
+	}
+	for _, v := range allStrategyValues(after) {
 		deny = deny || (v != workspace.StrategyPR && v != workspace.StrategyLocal)
 	}
 	for _, strategy := range landStrategies(plain) {
@@ -236,12 +245,16 @@ func landStrategies(command string) []string {
 
 // ownCommand returns s up to the first command separator: ;, |, ||, &&, a
 // newline, or an & that ends a command (not one in a redirection: >&, <&,
-// &>).
+// &>), or up to a # comment.
 func ownCommand(s string) string {
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case ';', '|', '\n':
+		case ';', '|', '\n', '\r':
 			return s[:i]
+		case '#':
+			if i == 0 || s[i-1] == ' ' || s[i-1] == '\t' {
+				return s[:i]
+			}
 		case '&':
 			redirect := (i > 0 && (s[i-1] == '>' || s[i-1] == '<')) || (i+1 < len(s) && s[i+1] == '>')
 			if !redirect {

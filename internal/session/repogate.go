@@ -322,35 +322,56 @@ func gitWriteDirsLoose(command, cwd string) []string {
 		}
 		return r
 	}
+	// Each segment is read twice: as dequoted words (`-C "my repo"`), and
+	// as every word inside it, quotes, $(…) and brackets broken up
+	// (`bash -c 'cd x && git commit'`, `$(git -C x commit)`).
 	split := cmdSplit.Split(command, -1)
-	segs := make([][]string, 0, len(split))
+	words := make([][]string, 0, len(split))
+	soup := make([][]string, 0, len(split))
 	for _, seg := range split {
-		// Quote-aware words, each with its brackets trimmed; a quoted word
-		// holding spaces (`bash -c 'cd x'`) is also read as words of its own.
-		var f []string
-		for _, w := range shellx.Words(seg) {
-			f = append(f, strings.Trim(w, "(){}`"))
-			if strings.ContainsAny(w, " \t") {
-				f = append(f, strings.Fields(strings.Map(unquote, w))...)
-			}
+		ws := shellx.Words(seg)
+		f := make([]string, 0, len(ws))
+		for _, w := range ws {
+			f = append(f, strings.Trim(w, "$(){}`"))
 		}
-		segs = append(segs, f)
+		words = append(words, f)
+		soup = append(soup, strings.Fields(strings.Map(unquote, seg)))
 	}
+	// The directory the cds lead to in order always counts, and so does an
+	// absolute cd target, past the cap; every other directory a cd could
+	// reach from one already seen fills it.
 	dirs := []string{cwd}
-	for _, f := range segs {
-		for k := 0; k+1 < len(f); k++ {
-			if f[k] != "cd" {
-				continue
-			}
-			for _, b := range append([]string(nil), dirs...) {
-				if d, ok := resolveDir(b, f[k+1]); ok && !slices.Contains(dirs, d) && len(dirs) < maxLooseDirs {
-					dirs = append(dirs, d)
+	add := func(d string, force bool) {
+		if d != "" && !slices.Contains(dirs, d) && (force || len(dirs) < maxLooseDirs) {
+			dirs = append(dirs, d)
+		}
+	}
+	seq := cwd
+	for n := range words {
+		// Each distinct cd of the segment once; the dequoted words' cds
+		// also move the in-order directory.
+		seen := map[string]bool{}
+		for pass, f := range [][]string{words[n], soup[n]} {
+			for _, args := range cdArgs(f) {
+				key := strings.Join(args, "\x00")
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				bases := append([]string(nil), dirs...)
+				if pass == 0 && seq != "" {
+					seq = cdTarget(seq, args)
+					add(seq, true)
+				}
+				for _, b := range bases {
+					d := cdTarget(b, args)
+					add(d, d != "" && d == cdTarget("", args))
 				}
 			}
 		}
 	}
 	var out []string
-	for _, f := range segs {
+	for _, f := range append(words, soup...) {
 		for k, w := range f {
 			if w != "git" && w != "git.exe" {
 				continue
@@ -363,6 +384,25 @@ func gitWriteDirsLoose(command, cwd string) []string {
 				}
 			}
 		}
+	}
+	return out
+}
+
+// cdArgs returns the arguments of each cd in f, up to a separator word.
+func cdArgs(f []string) [][]string {
+	var out [][]string
+	for k, w := range f {
+		if w != "cd" {
+			continue
+		}
+		args := f[k+1:]
+		for i, a := range args {
+			if a == "&&" || a == "||" || a == "|" || a == "&" || strings.ContainsRune(a, ';') {
+				args = args[:i]
+				break
+			}
+		}
+		out = append(out, args)
 	}
 	return out
 }

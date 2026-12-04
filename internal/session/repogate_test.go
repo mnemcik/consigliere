@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,7 +36,7 @@ func TestGitWriteDirs(t *testing.T) {
 		{"cd rel && git -C sub add .", []string{j("rel", "sub")}},
 		{"cd ~/x && git add .", []string{filepath.Join(home, "x")}},
 		{"cd a; cd b && git reset --hard", []string{j("a", "b")}},
-		{`cd "with space" && git add .`, []string{cwd, j("with space")}}, // loose
+		{`cd "with space" && git add .`, []string{cwd, j("with space"), j("with"), j("with space", "with")}}, // loose: over-reports
 		{"(cd x && git add .)", []string{j("x")}},
 		{"FOO=1 git commit -m x", []string{cwd}},
 		{"git -c core.x=y --no-pager commit -m x", []string{cwd}},
@@ -79,10 +80,27 @@ func TestGitWriteDirs(t *testing.T) {
 		{"(cd ext && x=$(git rev-parse HEAD; echo) && git add .)", []string{cwd, j("ext")}},
 		{`git commit -m "wip; cd docs" && git add .`, []string{cwd, j("docs")}},
 		{"git commit -F - <<'EOF'\nfix\ncd is now followed\nEOF\ngit add .", []string{cwd, j("is")}},
-		{`echo "a; cd -"; git add .`, []string{cwd, j("-")}},
+		{`echo "a; cd -"; git add .`, []string{cwd}},
+		{`cd -P ext && git commit -m "x"`, []string{cwd, j("ext")}},
+		{`git -C "my repo" add .`, []string{j("my repo")}},
+		{`echo $(git -C "my repo" commit -m x)`, []string{j("my repo")}},
+		{`git -c "user.name=A B" commit -m x`, []string{cwd}},
+		{`cd my\ dir && git add .`, []string{j("my dir")}},
+		{`cd -- ext && git commit -m "x"`, []string{cwd, j("ext")}},
+		{`cd && git commit -m "x"`, []string{cwd, home}},
+		{`echo "$(cd ext && git commit)"`, []string{cwd, j("ext")}},
+		{`echo $(git -C ext commit -m "x")`, []string{j("ext")}},
 		{`git commit -m "a && b" && git add .`, []string{cwd}},
 		{"# don't\ngit commit -m x", []string{cwd}},
 		{"git commit -m \"it's\" && git add .", []string{cwd}},
+	}
+	// An absolute cd target survives the cap on loose candidates too.
+	if got := GitWriteDirs(`cd a; cd b; cd c; cd d; cd e; echo "cd /abs"; git commit -m "x"`, cwd); runtime.GOOS != "windows" && !slices.Contains(got, "/abs") {
+		t.Errorf("absolute target dropped: %q", got)
+	}
+	// The in-order directory survives the cap on loose candidates.
+	if got := GitWriteDirs(`cd a; cd b; cd c; cd d; cd e; cd f; git commit -m "x"`, cwd); !slices.Contains(got, j("a", "b", "c", "d", "e", "f")) {
+		t.Errorf("in-order directory dropped: %q", got)
 	}
 	for _, tc := range cases {
 		got := GitWriteDirs(tc.cmd, cwd)

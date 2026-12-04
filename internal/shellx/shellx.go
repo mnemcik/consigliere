@@ -4,15 +4,23 @@ package shellx
 
 import "strings"
 
-// Words splits s into words on spaces and tabs, removing single and double
-// quotes (best effort: no escapes, expansions or globbing).
+// Words splits s into words on spaces, tabs and line breaks, removing single
+// and double quotes; outside quotes a backslash before a space or tab keeps
+// it in the word (`my\ dir`). Best effort: no other escapes (a Windows path
+// keeps its backslashes), expansions or globbing.
 func Words(s string) []string {
 	var out []string
 	var b strings.Builder
 	in := false
 	var quote rune
-	for _, r := range s {
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
 		switch {
+		case quote == 0 && r == '\\' && i+1 < len(rs) && (rs[i+1] == ' ' || rs[i+1] == '\t'):
+			b.WriteRune(rs[i+1])
+			in = true
+			i++
 		case quote != 0:
 			if r == quote {
 				quote = 0
@@ -21,7 +29,7 @@ func Words(s string) []string {
 			}
 		case r == '"' || r == '\'':
 			quote, in = r, true
-		case r == ' ' || r == '\t':
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			if in {
 				out = append(out, b.String())
 				b.Reset()
