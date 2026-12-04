@@ -203,9 +203,17 @@ func repoGateTargets(in *RepoGateInput) []string {
 			}
 			p = filepath.Join(in.CWD, p)
 		}
-		// An existing file that is a symlink is written where it points.
+		// A file that is a symlink is written where it points, also when
+		// the target doesn't exist yet (the write creates it).
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			p = r
+		} else if fi, lerr := os.Lstat(p); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			if t, rerr := os.Readlink(p); rerr == nil {
+				if !filepath.IsAbs(t) {
+					t = filepath.Join(filepath.Dir(p), t)
+				}
+				p = t
+			}
 		}
 		return []string{existingDir(filepath.Dir(p))}
 	case "Bash":

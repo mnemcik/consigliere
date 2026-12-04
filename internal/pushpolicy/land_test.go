@@ -115,6 +115,9 @@ func TestGateWorktreeLand(t *testing.T) {
 		{configured, "cg worktree --no-auto-update land", "deny"},
 		{configured, "cg worktree --strategy pr land", ""},
 		{configured, "cg worktree --strategy=pr land", ""},
+		// An empty value (`--strategy=`) falls back to the repo's default.
+		{configured, "cg worktree --strategy= land", "deny"},
+		{configured, "cg --strategy= worktree land", "deny"},
 		{inside, "cg worktree land", "deny"},
 		// direct and undeclared repos: no output.
 		{direct, "cg worktree land --strategy direct-to-main", ""},

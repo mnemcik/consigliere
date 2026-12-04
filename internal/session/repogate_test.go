@@ -269,6 +269,14 @@ func TestRepoGateSymlinkedFile(t *testing.T) {
 	if _, deny := RepoGate(context.Background(), f.ws, write("s1", f.ws, link)); !deny {
 		t.Error("write through a link into the primary clone not denied")
 	}
+	// A dangling link: the write creates its target.
+	dangling := filepath.Join(f.ws, "dangling.go")
+	if err := os.Symlink(filepath.Join(f.ext2, "new", "file.go"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if _, deny := RepoGate(context.Background(), f.ws, write("s1", f.ws, dangling)); !deny {
+		t.Error("write through a dangling link into a primary clone not denied")
+	}
 }
 
 // G5: parallel calls for one repo deny once.

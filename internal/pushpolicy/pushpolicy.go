@@ -69,8 +69,9 @@ func Lookup(areasDir, slug string) string {
 }
 
 // landFlags is the flag group landRe accepts before `worktree` and before
-// `land`: `-x`, `--name`, `--name=v` or `--name v`.
-const landFlags = `(\s+--?[A-Za-z][\w-]*((=|\s+)[^\s-]\S*)?)*`
+// `land`: `-x`, `--name`, `--name=v`, `--name=` (an empty value, which cobra
+// takes) or `--name v`.
+const landFlags = `(\s+--?[A-Za-z][\w-]*(=\S*|\s+[^\s-]\S*)?)*`
 
 var (
 	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
