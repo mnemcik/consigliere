@@ -346,9 +346,10 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 	return out, false
 }
 
-// unescapeQuotes turns \" and \' back into quotes, for a cd inside a
-// double-quoted `bash -c` or `eval` string.
-var unescapeQuotes = strings.NewReplacer(`\"`, `"`, `\'`, `'`)
+// unescapeQuotes undoes one level of quoting, for a cd inside a quoted
+// `bash -c` or `eval` string: `\"`, `\'`, `\\`, `\$` and "\`" inside double
+// quotes, and the close-escape-reopen idiom for a quote inside single quotes.
+var unescapeQuotes = strings.NewReplacer(`'\''`, `\'`, `\\`, `\`, `\"`, `"`, `\'`, `'`, `\$`, `$`, "\\`", "`")
 
 // maxLandReadings caps the readings of a land's fail-closed check, so the
 // hook stays fast; a land that reaches it is denied unless it says
@@ -374,10 +375,11 @@ func pushdRotates(match, rest string) bool {
 // looseLandText reports whether the text before a land is more than a plain
 // list the cd walk can follow: it holds a quote, a backtick, a # comment, a
 // pipe, a brace, a parenthesis (subshells, substitutions, functions), a
-// redirection or a heredoc, a popd, an & that ends a command, or a compound
-// command's keyword.
+// redirection or a heredoc, a popd, an & that ends a command, an escaped &
+// or ; (`cd R\&D`, which ownCommand cuts), or a compound command's keyword.
 func looseLandText(s string) bool {
 	return strings.ContainsAny(s, "'\"`#|{}()<>") || strings.Contains(s, "popd") ||
+		strings.Contains(s, `\&`) || strings.Contains(s, `\;`) ||
 		singleAmpRe.MatchString(s) || compoundRe.MatchString(s)
 }
 
@@ -391,7 +393,8 @@ var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 
 // cdArgs is a cd's arguments, parsed once: its first argument that is not a
 // flag or a redirection (a word with a `<` or `>` outside quotes is cut there,
-// and skipped when only an fd number or `&` comes before it; dequoted, trailing `)}'"` and backtick trimmed), the
+// and skipped when only an fd number or `&` comes before it; dequoted, an
+// unquoted trailing `)}'"` or backtick trimmed), the
 // arguments for zsh's `cd old new` reading, and whether more than one
 // argument follows.
 type cdArgs struct {
@@ -456,7 +459,13 @@ func parseCdIn(cmd string) cdArgs {
 		case w == "--" && !dashes:
 			dashes = true // every word after it is an argument
 		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
-			w = strings.TrimRight(w, ")}'\"`")
+			// A closing `)`, `}` or backtick of the enclosing command, not
+			// a quoted or escaped one of the name (`cd "../r (f)"`).
+			n := len(w)
+			for n > 0 && !q[n-1] && strings.ContainsRune(")}'\"`", rune(w[n-1])) {
+				n--
+			}
+			w = w[:n]
 			if len(a.args) == 0 {
 				a.first = w
 			}
@@ -626,7 +635,8 @@ func ownCommandQuoted(s string, quotes bool) string {
 				return s[:i]
 			}
 		case '&':
-			redirect := (i > 0 && (s[i-1] == '>' || s[i-1] == '<')) || (i+1 < len(s) && s[i+1] == '>')
+			// Not after an escaped `>` (`cd x\>&&…`).
+			redirect := (i > 0 && (s[i-1] == '>' || s[i-1] == '<') && !prevEscaped) || (i+1 < len(s) && s[i+1] == '>')
 			if !redirect {
 				return s[:i]
 			}

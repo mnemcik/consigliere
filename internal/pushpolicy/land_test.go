@@ -322,20 +322,44 @@ func TestGateWorktreeLand(t *testing.T) {
 	} {
 		wantDecision(t, gate(t, areas, direct, c), "deny", c)
 	}
+	// Escaped or quoted separators, parentheses and blanks in a name.
+	for _, name := range []string{"R&D", "a;b", "x #y", "r (f)", "x)", "a|b"} {
+		gitRepo(t, filepath.Join(base, name), "org/pr-repo")
+	}
+	for _, c := range []string{
+		`cd ../R\&D && cg worktree land --strategy direct-to-main`,
+		`cd ../a\;b && cg worktree land --strategy direct-to-main`,
+		`cd ../x\ #y && cg worktree land --strategy direct-to-main`,
+		`cd "../r (f)" && cg worktree land --strategy direct-to-main`,
+		`cd ../r\ \(f\) && cg worktree land --strategy direct-to-main`,
+		`cd ../x\) && cg worktree land --strategy direct-to-main`,
+		`cd "../x)" && cg worktree land --strategy direct-to-main`,
+		`(cd "../x)" && cg worktree land --strategy direct-to-main)`,
+		`eval 'cd "../a;b"' && cg worktree land --strategy direct-to-main`,
+		`bash -c "cd \"../a;b\" && cg worktree land --strategy direct-to-main"`,
+		`bash -c "cd ../R\\&D && cg worktree land --strategy direct-to-main"`,
+		`bash -c "cd ../a\\|b && cg worktree land --strategy direct-to-main"`,
+		`eval "cd ../R\\&D" && cg worktree land --strategy direct-to-main`,
+	} {
+		wantDecision(t, gate(t, areas, direct, c), "deny", c)
+	}
 	if runtime.GOOS != "windows" { // no `>` in Windows names
 		gitRepo(t, filepath.Join(base, "we>b"), "org/pr-repo")
 		gitRepo(t, filepath.Join(base, "it's"), "org/pr-repo")
 		gitRepo(t, filepath.Join(base, ">web"), "org/pr-repo")
 		gitRepo(t, filepath.Join(direct, "2>x"), "org/pr-repo")
-		gitRepo(t, filepath.Join(base, "R&D"), "org/pr-repo")
-		gitRepo(t, filepath.Join(base, "a;b"), "org/pr-repo")
-		gitRepo(t, filepath.Join(base, "x #y"), "org/pr-repo")
+		gitRepo(t, filepath.Join(base, "x>"), "org/pr-repo")
+		gitRepo(t, filepath.Join(base, "a&"), "org/pr-repo")
+		// A cut-off reading that exists doesn't make the walk trusted.
+		if err := os.MkdirAll(filepath.Join(base, `a\`), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		for _, c := range []string{
-			`cd ../R\&D && cg worktree land --strategy direct-to-main`,
+			`cd ../x\>&&cg worktree land --strategy direct-to-main`,
 			`cd ../a\;b && cg worktree land --strategy direct-to-main`,
-			`cd ../x\ #y && cg worktree land --strategy direct-to-main`,
-			`eval 'cd "../a;b"' && cg worktree land --strategy direct-to-main`,
-			`bash -c "cd \"../a;b\" && cg worktree land --strategy direct-to-main"`,
+			`cd ../a\;b; cg worktree land --strategy direct-to-main`,
+			`cd ../a\&&&cg worktree land --strategy direct-to-main`, // into a&
+			`bash -c 'cd ../it'\''s && cg worktree land --strategy direct-to-main'`,
 			`cd "../we>b" && cg worktree land --strategy direct-to-main`,
 			`cd -- "../>web" && cg worktree land --strategy direct-to-main`,
 			`cd ">web" && cg worktree land --strategy direct-to-main`,
@@ -487,7 +511,8 @@ func TestParseCd(t *testing.T) {
 // The quote-aware reading of a cd's own text keeps quoted separators.
 func TestParseCdQuoted(t *testing.T) {
 	for rest, want := range map[string]string{`"x;y"`: "x;y", `"x&">y`: "x&", `2>"&" x; y`: "x",
-		`R\&D && y`: "R&D", `a\;b; y`: "a;b", `x\ #y`: "x #y", `"a;b"' && y`: "a;b", `"a\"b;c" d`: `a"b;c`} {
+		`R\&D && y`: "R&D", `a\;b; y`: "a;b", `x\ #y`: "x #y", `"a;b"' && y`: "a;b", `"a\"b;c" d`: `a"b;c`,
+		`x\>&&y`: "x>", `"r (f)")`: "r (f)", `x\)`: "x)"} {
 		if got := parseCdIn(ownCommandQuoted(rest, true)).first; got != want {
 			t.Errorf("quoted reading of %q = %q, want %q", rest, got, want)
 		}
