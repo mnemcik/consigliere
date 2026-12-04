@@ -176,14 +176,14 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	// After the first land every value counts; before it only one the check
 	// can't read (`echo --strategy "$S" | xargs cg worktree land`): another
 	// command's own (`git rebase --strategy=ort`) is not the land's.
-	before, after := "", plain
+	before, after, lead := "", plain, ""
 	if loc := landRe.FindStringIndex(plain); loc != nil {
-		before, after = plain[:loc[0]], plain[loc[0]:]
+		before, after, lead = plain[:loc[0]], plain[loc[0]:], landLead(plain, loc[0])
 	}
 	for _, v := range allStrategyValues(after) {
 		anyDirect = anyDirect || (v != workspace.StrategyPR && v != workspace.StrategyLocal)
 	}
-	anyDirect = anyDirect || unreadableStrategy(before)
+	anyDirect = anyDirect || unreadableStrategy(before) || fedLand(lead)
 	strategies := landStrategies(joined)
 	for n, loc := range landRe.FindAllStringIndex(joined, -1) {
 		end := loc[0]
@@ -232,7 +232,8 @@ func unplacedLandGate(areasDir, command string) (string, bool) {
 		}
 		// Before the land only a value the check can't read counts, as in
 		// landGate (`echo --strategy "$S" | xargs cg worktree land`).
-		explicit = explicit && !unreadableStrategy(strings.ReplaceAll(command[:loc[0]], `\`, ""))
+		explicit = explicit && !unreadableStrategy(strings.ReplaceAll(command[:loc[0]], `\`, "")) &&
+			!fedLand(strings.ReplaceAll(landLead(command, loc[0]), `\`, ""))
 		if explicit || !anyPRDeclared(areasDir) {
 			continue
 		}
@@ -740,6 +741,36 @@ func unreadableStrategy(command string) bool {
 		}
 	}
 	return len(plainStrategyRe.FindAllStringIndex(command, -1)) != inText || inWords > inText
+}
+
+// landLead is the text of s before the land match starting at start, with
+// the match's leading boundary byte (a separator, a blank, a quote or a path
+// separator) kept, unless the match starts at `cg` itself.
+func landLead(s string, start int) string {
+	if start < len(s) && s[start] != 'c' {
+		return s[:start+1]
+	}
+	return s[:start]
+}
+
+// fedLand reports whether the land that lead (landLead) comes before may get
+// flags from the text before it, when that text holds an expansion: the land
+// reads a pipe (`… | cg worktree land`), or another word runs it in its own
+// command (`… | xargs cg worktree land`, however that word is spelled, `env
+// cg …`, `bash -c 'cg …'`). A path glued to `cg` (`/usr/bin/cg`) is cg's.
+func fedLand(lead string) bool {
+	if !strings.ContainsAny(lead, "$`{}*?[") {
+		return false
+	}
+	i := strings.LastIndexAny(lead, ";&|\n()") // not braces: `${u:-xargs} cg`
+	if i >= 0 && lead[i] == '|' && (i == 0 || lead[i-1] != '|') {
+		return true
+	}
+	tail := lead[i+1:]
+	if k := strings.LastIndexAny(tail, " \t"); k < len(tail)-1 {
+		tail = tail[:k+1] // drop the word glued to cg: its path or a quote
+	}
+	return strings.TrimLeft(tail, "{ \t") != "" // a group's `{` runs nothing
 }
 
 // strategyFlag is land's --strategy flag.

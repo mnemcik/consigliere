@@ -211,9 +211,10 @@ command is harder to read it fails closed and denies too: when it names
 expands. Where the text before the land holds an expansion (`$`, a backtick, a
 brace or glob character), it also denies when any `--strategy` there doesn't
 read plainly as `--strategy=<word>` or `--strategy <word>`, when a flag there
-is built by expansion, and when that text runs `xargs` or `parallel`, which may
-turn it into the land's flags. So a commit message that mentions the land can
-be denied. Otherwise it says nothing about the land. Each land's target
+is built by expansion, and when that text may turn into the land's flags: it
+runs `xargs` or `parallel`, the land reads a pipe, or another command runs the
+land (`xargs cg …`, `env cg …`, `bash -c 'cg …'`), however these are spelled.
+So a commit message that mentions the land can be denied. Otherwise it says nothing about the land. Each land's target
 repository is the last `cd <dir>` before it that is a command of its own (at
 the start of the command, after `;`, `&&`, `||`, `|`, `&`, `(`, `{` or a line
 break; `pushd` counts as `cd`; each relative one against the directory the
