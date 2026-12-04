@@ -172,7 +172,7 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	// --strategy value other than pr or local (`"$S"`), or a land without a
 	// flag of its own where the repo's default is direct-to-main, is denied.
 	plain := strings.ReplaceAll(joined, `\`, "")
-	anyDirect := strings.Contains(plain, workspace.StrategyDirectToMain)
+	anyDirect := namesDirect(plain)
 	// After the first land every value counts; before it only one the check
 	// can't read (`echo --strategy "$S" | xargs cg worktree land`): another
 	// command's own (`git rebase --strategy=ort`) is not the land's.
@@ -226,7 +226,7 @@ func unplacedLandGate(areasDir, command string) (string, bool) {
 		// too, as in landGate.
 		own := allStrategyValues(strings.ReplaceAll(ownCommandQuoted(command[loc[0]:], true), `\`, ""))
 		vals := allStrategyValues(strings.ReplaceAll(command[loc[0]:], `\`, ""))
-		explicit := len(own) > 0 && !strings.Contains(plain, workspace.StrategyDirectToMain)
+		explicit := len(own) > 0 && !namesDirect(plain)
 		for _, v := range append(own, vals...) {
 			explicit = explicit && (v == workspace.StrategyPR || v == workspace.StrategyLocal)
 		}
@@ -240,6 +240,14 @@ func unplacedLandGate(areasDir, command string) (string, bool) {
 			"run the land with plain flag values, or with `--strategy pr` or `local` and nothing in the command naming `direct-to-main`"), true
 	}
 	return "", false
+}
+
+// namesDirect reports whether command names direct-to-main, as written or
+// once its words are dequoted (`di"rect-to-main"|xargs …`, a value split
+// across quotes or with punctuation attached).
+func namesDirect(command string) bool {
+	return strings.Contains(command, workspace.StrategyDirectToMain) ||
+		strings.Contains(strings.Join(shellx.Words(command), " "), workspace.StrategyDirectToMain)
 }
 
 // anyPRDeclared reports whether any area file in areasDir declares a
