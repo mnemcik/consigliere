@@ -196,7 +196,7 @@ func TestValidBranchName(t *testing.T) {
 }
 
 func outsideOpts(root string) Options {
-	return Options{Root: root, BranchPrefix: "session/", LandingBranch: "master", PathSessions: true}
+	return Options{Root: root, BranchPrefix: "session/", LandingBranch: "master"}
 }
 
 // fakeGh puts a gh on PATH that records its arguments and prints a PR URL.
@@ -221,9 +221,8 @@ func TestBranchWorktreeLifecycle(t *testing.T) {
 	ctx, root := setupOutside(t)
 	argsFile := fakeGh(t)
 	opt := outsideOpts(root)
-	opt.Branch = "feat/x"
 	var log bytes.Buffer
-	path, err := Create(ctx, "x", opt, &log)
+	path, err := CreateOn(ctx, "x", "feat/x", opt, &log)
 	if err != nil {
 		t.Fatalf("create: %v\n%s", err, log.String())
 	}
@@ -237,7 +236,7 @@ func TestBranchWorktreeLifecycle(t *testing.T) {
 		t.Error("session/x created too")
 	}
 
-	entries, err := List(ctx, opt)
+	entries, err := ListOutside(ctx, opt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,20 +271,21 @@ func TestBranchWorktreeLifecycle(t *testing.T) {
 
 	// remove: the branch is the one checked out there; unlanded commits refuse.
 	rm := outsideOpts(root)
-	if rm.Branch, err = CheckedOutBranch(ctx, root, rm.Path("x"), "master"); err != nil || rm.Branch != "feat/x" {
-		t.Fatalf("CheckedOutBranch %q, %v", rm.Branch, err)
+	branch, err := CheckedOutBranch(ctx, root, rm.Path("x"), "master")
+	if err != nil || branch != "feat/x" {
+		t.Fatalf("CheckedOutBranch %q, %v", branch, err)
 	}
-	wantExitMsg(t, Remove(ctx, "x", rm, &log), cgerr.ExitDirty, "unlanded")
+	wantExitMsg(t, RemoveOn(ctx, "x", branch, rm, &log), cgerr.ExitDirty, "unlanded")
 	// Landed, but a dirty tree still refuses.
 	mustGit(t, ctx, root, "push", "--quiet", "origin", "feat/x:master")
 	if err := os.WriteFile(filepath.Join(path, "untracked"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantExitMsg(t, Remove(ctx, "x", rm, &log), cgerr.ExitDirty, "uncommitted")
+	wantExitMsg(t, RemoveOn(ctx, "x", branch, rm, &log), cgerr.ExitDirty, "uncommitted")
 	if err := os.Remove(filepath.Join(path, "untracked")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Remove(ctx, "x", rm, &log); err != nil {
+	if err := RemoveOn(ctx, "x", branch, rm, &log); err != nil {
 		t.Fatalf("remove: %v\n%s", err, log.String())
 	}
 	if gitx.RefExists(ctx, root, "refs/heads/feat/x") {

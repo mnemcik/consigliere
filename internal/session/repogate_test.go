@@ -52,22 +52,23 @@ func TestGitWriteDirs(t *testing.T) {
 		{"git apply --check p.diff", nil},
 		{"git apply --stat p.diff", nil},
 		{"git apply p.diff", []string{cwd}},
+		{"git apply --stat --apply p.diff", []string{cwd}},
+		{"git apply --numstat p.diff", []string{cwd}},
 		{"git --git-dir=/x/.git add .", nil},
 		{"git --work-tree /x add .", nil},
 		{"cd $DIR && git add .", nil},
 		{"echo git add", nil},
 		{"git", nil},
 	}
-	for _, sub := range []string{"add", "rm", "mv", "restore", "reset", "commit", "switch", "checkout", "rebase", "merge", "cherry-pick", "revert", "pull", "am", "clean"} {
-		cases = append(cases, struct {
-			cmd  string
-			want []string
-		}{"git " + sub, []string{cwd}})
-	}
 	for _, tc := range cases {
 		got := GitWriteDirs(tc.cmd, cwd)
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
 			t.Errorf("GitWriteDirs(%q) = %q, want %q", tc.cmd, got, tc.want)
+		}
+	}
+	for _, sub := range []string{"add", "rm", "mv", "restore", "reset", "commit", "switch", "checkout", "rebase", "merge", "cherry-pick", "revert", "pull", "am", "clean"} {
+		if got := GitWriteDirs("git "+sub, cwd); len(got) != 1 || got[0] != cwd {
+			t.Errorf("git %s: got %q, want %q", sub, got, cwd)
 		}
 	}
 }

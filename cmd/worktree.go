@@ -170,14 +170,13 @@ func runWorktreeCreate(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	path, err := worktree.Create(ctx, args[0], worktree.Options{
+	path, err := worktree.CreateOn(ctx, args[0], worktreeCreateBranch, worktree.Options{
 		Root:          t.root,
 		Prefix:        t.w.Root,
 		BranchPrefix:  t.w.BranchPrefix,
 		LandingBranch: t.w.LandingBranch,
 		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
 		Force:         worktreeCreateForce,
-		Branch:        worktreeCreateBranch,
 	}, cmd.ErrOrStderr())
 	if err != nil {
 		return err
@@ -370,15 +369,16 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
 		Force:         worktreeRemoveForce,
 	}
+	var branch string
 	if t.outside && worktree.ValidSlug(args[0]) {
 		// The branch is the one checked out at <repo>--<slug>, whatever its
 		// name (--branch, Q4); with no worktree there, session/<slug>.
-		if opts.Branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
+		if branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
 			return err
 		}
 	}
 	path := recordPath(opts.Path(args[0]))
-	if err := worktree.Remove(ctx, args[0], opts, cmd.ErrOrStderr()); err != nil {
+	if err := worktree.RemoveOn(ctx, args[0], branch, opts, cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 	// Every session's record of this worktree goes with it (S37), so a
@@ -459,13 +459,16 @@ func runWorktreeList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	entries, err := worktree.List(ctx, worktree.Options{
+	list := worktree.List
+	if t.outside {
+		list = worktree.ListOutside
+	}
+	entries, err := list(ctx, worktree.Options{
 		Root:          t.root,
 		Prefix:        t.w.Root,
 		BranchPrefix:  t.w.BranchPrefix,
 		LandingBranch: t.w.LandingBranch,
 		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
-		PathSessions:  t.outside,
 	})
 	if err != nil {
 		return err

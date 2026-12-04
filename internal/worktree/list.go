@@ -27,6 +27,17 @@ func (e ListEntry) IsSession() bool { return e.Slug != "" }
 // is computed against the local remote-tracking ref and is -1 when that ref is
 // unavailable.
 func List(ctx context.Context, opt Options) ([]ListEntry, error) {
+	return list(ctx, &opt, false)
+}
+
+// ListOutside is List for a repository outside a workspace: a linked worktree
+// at "<root>--<slug>" is a session worktree whatever its branch (Q4), unless
+// it is on the landing branch.
+func ListOutside(ctx context.Context, opt Options) ([]ListEntry, error) {
+	return list(ctx, &opt, true)
+}
+
+func list(ctx context.Context, opt *Options, pathSessions bool) ([]ListEntry, error) {
 	worktrees, err := gitx.WorktreeList(ctx, opt.Root)
 	if err != nil {
 		return nil, err
@@ -44,7 +55,7 @@ func List(ctx context.Context, opt Options) ([]ListEntry, error) {
 		switch {
 		case !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix):
 			e.Slug = strings.TrimPrefix(wt.Branch, opt.BranchPrefix)
-		case opt.PathSessions:
+		case pathSessions:
 			// Outside a workspace a worktree at <root>--<slug> is a session
 			// worktree whatever its branch (--branch); not the landing branch.
 			if s := slugOfPath(opt.Root, wt.Path); s != "" && wt.Branch != opt.LandingBranch {

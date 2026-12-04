@@ -44,13 +44,6 @@ type Options struct {
 	Local bool
 	// Force proceeds even when the branch/worktree has unlanded commits.
 	Force bool
-	// Branch, when set, is the session branch instead of BranchPrefix+slug:
-	// `cg worktree create --branch` outside a workspace, and remove of such a
-	// worktree (the branch checked out at its path).
-	Branch string
-	// PathSessions marks a linked worktree at "<Root>--<slug>" as a session
-	// worktree in List whatever its branch (outside a workspace, Q4).
-	PathSessions bool
 }
 
 // Path is the worktree directory for slug: "<prefix>--<slug>", absolute.
@@ -69,12 +62,7 @@ func (o Options) worktreePath(slug string) string {
 	return prefix + "--" + slug
 }
 
-func (o Options) branch(slug string) string {
-	if o.Branch != "" {
-		return o.Branch
-	}
-	return o.BranchPrefix + slug
-}
+func (o Options) branch(slug string) string { return o.BranchPrefix + slug }
 
 func (o Options) landingRef() string {
 	if o.Local {
@@ -146,6 +134,13 @@ func requireOrigin(ctx context.Context, dir, what string) error {
 //     unless the branch is paused, i.e. it carries a resume.md).
 //  4. Fresh → create branch + worktree off the landing ref.
 func Create(ctx context.Context, slug string, opt Options, logw io.Writer) (string, error) {
+	return CreateOn(ctx, slug, "", opt, logw)
+}
+
+// CreateOn is Create with branch, when not empty, as the session branch
+// instead of BranchPrefix+slug: `cg worktree create --branch` outside a
+// workspace (the caller checks the name with ValidBranchName).
+func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) (string, error) {
 	if !ValidSlug(slug) {
 		return "", cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
@@ -155,7 +150,9 @@ func Create(ctx context.Context, slug string, opt Options, logw io.Writer) (stri
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(logw, format, a...) }
 
 	worktreePath := opt.worktreePath(slug)
-	branch := opt.branch(slug)
+	if branch == "" {
+		branch = opt.branch(slug)
+	}
 	landing := opt.landingRef()
 
 	if err := opt.fetchLanding(ctx); err != nil {

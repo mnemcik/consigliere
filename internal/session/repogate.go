@@ -288,7 +288,6 @@ func GitWriteDirs(command, cwd string) []string {
 // watched.
 func gitWriteDir(args []string, dir string) (string, bool) {
 	i := 0
-opts:
 	for i < len(args) {
 		a := args[i]
 		switch {
@@ -312,7 +311,7 @@ opts:
 			i++
 			continue
 		}
-		break opts
+		break
 	}
 	if i >= len(args) || !watchedGit[args[i]] || readOnlyForm(args[i], args[i+1:]) {
 		return "", false
@@ -331,7 +330,7 @@ func readOnlyForm(sub string, rest []string) bool {
 			switch a {
 			case "--apply", "--index", "--cached", "--3way", "-3":
 				return false
-			case "--check", "--stat", "--numstat", "--summary":
+			case "--check", "--stat":
 				ro = true
 			}
 		}
