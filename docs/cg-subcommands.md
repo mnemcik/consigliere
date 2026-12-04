@@ -21,10 +21,10 @@ template.
 | Subcommand | Promotes | Status |
 |------------|----------|--------|
 | `cg start [agent args…]`; bare `cg` in a workspace from a terminal (through an extension's `launcher` when one is installed) | none | **shipped** |
-| `cg worktree create <slug> [--force]` | `create-session-worktree.sh` | **shipped** |
+| `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
-| `cg worktree remove <slug> [--force]` | `remove-session-worktree.sh` | **shipped** |
-| `cg worktree list` | `git worktree list` parsing | **shipped** |
+| `cg worktree remove <slug> [--force] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree list [--repo <path>]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
 | `cg session mark-dirty` | `mark-session-dirty.sh` | **shipped** |
 | `cg session pull-latest` | `pull-latest-main.sh` | **shipped** |
@@ -33,6 +33,7 @@ template.
 | `cg session release [--session-id …]` | wrap's `jq` `dirty: false` edit | **shipped** |
 | `cg session end` (SessionEnd hook body) | none | **shipped** |
 | `cg session pause [--session-id …]` | none | **shipped** |
+| `cg session repo-gate` (PreToolUse hook body) | none | **shipped** |
 | `cg push-policy lookup <owner/repo>` | `lookup-push-policy.sh` | **shipped** |
 | `cg push-policy gate` | `external-repo-push-policy.sh` | **shipped** |
 | `cg active [--slugs\|--json] [--all] [--session-id …]` | `active-projects.sh` | **shipped** |
@@ -136,6 +137,133 @@ Under `local`:
   worktree.
 - `pr` is unavailable (it needs a remote).
 
+## Repositories outside a workspace
+
+A session often changes another repository than its workspace's: a code
+repository it opens a pull request on, say. Its main checkout (the **primary
+clone**) has one git index, shared with every other session working there, so
+`cg worktree` works there too, and a hook asks once before the first write to
+it.
+
+**`cg worktree` outside a workspace.** A repository counts as outside a
+workspace when it has no `.cg.json` at its main worktree root and none is
+found walking up from the current directory (or the `--repo` path) without
+leaving its working tree; a workspace nested below the git top level counts as
+inside. Inside a workspace nothing below applies: the defaults, `.cg.json`
+settings and output are as described above. Outside one:
+
+- **The landing branch** is the remote's default branch, read from
+  `refs/remotes/origin/HEAD`. When that ref is unset (common after `git init`
+  and `git remote add`), every `cg worktree` command fails with a usage error
+  naming `git remote set-head origin --auto`; cg writes nothing to the
+  repository. A repository with no `origin` lands locally (the `local`
+  strategy) onto the branch checked out in its main worktree when the command
+  runs; a detached main worktree is a usage error.
+- **`land` opens a pull request by default** (`pr`): it pushes the session
+  branch and runs `gh pr create` against the landing branch, so it needs the
+  GitHub CLI (`gh`) on `PATH`; without it, `land` fails with a usage error
+  naming `gh`. On a host `gh` doesn't serve, push the branch by hand
+  (`git push origin HEAD`) and open the pull request there.
+  `--strategy direct-to-main` lands directly (the push-policy gate below can
+  deny it); `--strategy local` is refused, as everywhere.
+- **Paths and branches** are as in a workspace: the worktree is the sibling
+  directory `<repo>--<slug>`, on `session/<slug>`. Such a sibling may sit
+  outside the directories the agent may work in, so edits there can prompt.
+  Submodules and Git LFS files are not set up in the new worktree.
+- **`--repo <path>`** (`create`, `remove`, `list`) acts on the repository
+  containing `<path>` from any directory, so the agent can run them from its
+  workspace. It doesn't change directory: the session's badge root still comes
+  from `CG_WORKSPACE` or the current directory. A `<path>` outside any git
+  repository is a usage error. `land` takes no `--repo`: run it from inside the
+  worktree it lands.
+- **`--branch <name>`** (`create`, outside a workspace only) puts the worktree
+  at `<repo>--<slug>` on `<name>` instead of `session/<slug>`, for a
+  repository's own branch naming; `<name>` must pass
+  `git check-ref-format --branch` and differ from the landing branch. `land`
+  accepts the branch of a linked worktree at `<repo>--<slug>` whatever its name
+  (never the landing branch), `remove <slug>` removes the worktree there and the
+  branch checked out in it, with the same unlanded-commit and dirty-tree
+  refusals, and `list` marks it as a session worktree. Inside a workspace
+  `--branch` is a usage error.
+
+**The push-policy gate covers `cg worktree land`.** `cg push-policy gate`, the
+PreToolUse hook on Bash, matches `cg worktree land` as it matches `git push`,
+root flags between `cg` and `worktree` included (`cg --no-auto-update worktree
+land`); aliases, scripts and quoted forms don't match. When the land's
+effective strategy is `direct-to-main` (`--strategy x` or `--strategy=x` in
+the command, else the target repository's `worktree.landingStrategy`, else its
+default as above) and the area files declare the target repository `pr`, it
+denies the call with a reason naming the repository, its policy and the fix
+(`--strategy pr`). Otherwise it says nothing about the land. The target
+repository is found as for `git push`: the first `cd <dir>` in the command (a
+relative one against the hook's `cwd`), else the hook's `cwd`; from inside a
+`<repo>--<slug>` worktree it is identified by its `origin` URL.
+
+**Which workspace the hooks read.** The push-policy gate and the repo-gate use
+the session's workspace: `CG_WORKSPACE`, else the workspace of
+`$CLAUDE_PROJECT_DIR`, else the workspace of the hook's `cwd`; only when none
+is found do they stay silent. So a `git push` run with the hook's `cwd` in an
+external repository gets the decisions the area files make for it (including
+their `allow` for a repository declared `direct` and for a feature branch of
+one declared `pr`), where it used to get the normal permission flow, and a
+session whose `cwd` is inside another workspace keeps its own workspace's
+tables.
+
+**The repo-gate (`cg session repo-gate`).** The first watched call per
+external repository per session whose target is in that repository's primary
+clone is denied. The reason names the repository, says another session may
+share its index, gives `cg worktree create --repo <repo> <slug>` (then work in
+the printed path), and says that retrying the same call is allowed when working
+in the primary clone is intended: the repository is recorded as told before the
+deny, and later calls there pass.
+
+- **Watched calls:** `Write`, `Edit` and `NotebookEdit` (the target is the
+  directory of `tool_input.file_path` or `notebook_path`, or its nearest
+  existing ancestor), through the wrapper `.claude/hooks/repo-gate.sh` on a
+  PreToolUse entry with matcher `Write|Edit|NotebookEdit`; and Bash commands
+  with a git subcommand that changes the index, the branch or the working
+  tree (`add`, `rm`, `mv`, `restore`, `reset`, `commit`, `switch`, `checkout`,
+  `stash`, `rebase`, `merge`, `cherry-pick`, `revert`, `pull`, `am`, `apply`,
+  `clean`) in any segment of the command. Not `push` (the push-policy gate's),
+  not `branch`, and not the read-only forms `stash list`, `stash show`,
+  `apply --check` and `apply --stat`. The Bash target is the git invocation's
+  `-C <dir>`, else the last `cd <dir>` before it, else the hook's `cwd`; a
+  relative directory resolves against the one in effect before it, `~/` is
+  expanded, and Windows drive paths are absolute. Matching is best effort:
+  forms it can't parse (variables, `--git-dir`, `--work-tree`) are not watched.
+- **The Bash half runs inside `cg push-policy gate`**, before the push and land
+  decisions, so it needs no wiring of its own. When it denies, that deny is the
+  hook's only output, so a push-policy `allow` can't carry
+  `git add -A && git commit && git push` into a primary clone unasked.
+- **Not watched:** a linked worktree of any repository, the workspace's own
+  repository (its main worktree included: that is the start gate's warning),
+  a directory in no repository, and a bare repository. Another Consigliere
+  workspace counts as an external repository.
+- **State** is one file per session, `<session-id>.repogate` next to the
+  badges (`.claude/session-context/` at the session workspace's main worktree
+  root), with one repository root per line. It is read and appended under the
+  session's badge lock, so parallel calls for one repository deny once (best
+  effort: after the lock's one-second wait the hook runs unlocked). The start
+  gate prunes it like a lock file: older than `session.pruneDays` and its badge
+  gone.
+- **It fails open:** malformed input, no session ID, no session workspace, a
+  git or file error, or a state file that can't be written mean no output, so
+  the call goes through the normal permission flow. Inside
+  `cg push-policy gate` that means no repo-gate output only; the push and land
+  decisions still run.
+- **A home directory that is a git repository** (dotfiles) is a primary clone
+  too: the first write under it denies once per session.
+- **On Windows** the hooks need Git for Windows: a shell-form PreToolUse hook
+  that fails to start can block the call there, which the push-policy hook
+  already could for Bash and the repo-gate's entry extends to file edits.
+
+**The start gate names the repository.** When the start gate runs with its
+`cwd` in the main worktree of an external repository, `{{worktree_warning}}` is
+a variant that names that repository and gives
+`cg worktree create --repo <repo> <slug>`. The badge file it names stays in the
+session's workspace. In the workspace's own main worktree the warning is
+unchanged.
+
 ## `.cg.json` v1.1 schema
 
 All three blocks below are **optional and additive**. An absent block (or an
@@ -190,7 +318,7 @@ unchanged.
 | `worktree.root` | main workspace root |
 | `worktree.branchPrefix` | `session/` |
 | `worktree.landingBranch` | `main` |
-| `worktree.landingStrategy` | `direct-to-main`; `local` when the repository has no `origin` remote |
+| `worktree.landingStrategy` | `direct-to-main`; `local` when the repository has no `origin` remote; outside a workspace, `pr` ([Repositories outside a workspace](#repositories-outside-a-workspace)) |
 | `session.activeWindowMin` | `240` |
 | `session.dirtyWindowMin` | `2880` |
 | `session.pruneDays` | `7` |

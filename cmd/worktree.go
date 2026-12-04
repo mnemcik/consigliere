@@ -118,7 +118,15 @@ sessions from sharing a git index.
 
 Each session works on a branch "<branchPrefix><slug>" (default prefix
 "session/") in a sibling worktree directory "<workspace-root>--<slug>", and
-lands its commits onto the landing branch (default "main").`,
+lands its commits onto the landing branch (default "main").
+
+In a repository outside a workspace (no .cg.json at its root, none found
+walking up from the current directory or --repo within it) the landing branch
+is origin's default branch (refs/remotes/origin/HEAD; unset is an error naming
+git remote set-head origin --auto), or the main worktree's branch when there is
+no origin, and land opens a pull request by default (pr; local without an
+origin). --repo <path> lets create, remove and list act on such a repository
+from any directory.`,
 }
 
 var worktreeCreateCmd = &cobra.Command{
@@ -226,15 +234,16 @@ var worktreeLandCmd = &cobra.Command{
 	Long: `Land the current session worktree's HEAD onto the landing branch (default
 "main"), run from inside the worktree.
 
-direct-to-main (default): pushes HEAD → origin/<landingBranch>; on a non-ff
+direct-to-main (default in a workspace): pushes HEAD → origin/<landingBranch>; on a non-ff
 rejection it rebases onto the landing branch and retries. A rebase conflict
 leaves the rebase in progress and exits 3. Prints the landed SHA on success.
 If the remote becomes unreachable after the push succeeded, the land still
 exits 0 but warns "push succeeded; could not verify" on stderr with the command
 that confirms it, and prints a second stdout line, "unverified", after the SHA.
 
-pr: pushes the session branch and opens a pull request via 'gh'; prints the PR
-URL.
+pr (default outside a workspace): pushes the session branch and opens a pull
+request via 'gh'; prints the PR URL. Outside a workspace a worktree at
+<repo>--<slug> may be on any branch but the landing branch (create --branch).
 
 local (no remote): rebases onto the local landing branch if needed and
 fast-forwards it to HEAD, together with the worktree that has it checked out
@@ -434,8 +443,9 @@ var worktreeListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List worktrees, annotating session worktrees",
 	Long: `List every worktree of the repository. Session worktrees (branch with the
-configured prefix) are annotated with their slug and how many commits they are
-ahead of the local landing ref (no network access; "?" when unknown).`,
+configured prefix, or outside a workspace a linked worktree at <repo>--<slug>)
+are annotated with their slug and how many commits they are ahead of the local
+landing ref (no network access; "?" when unknown).`,
 	Args: cobra.NoArgs,
 	RunE: runWorktreeList,
 }
