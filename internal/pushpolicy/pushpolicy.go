@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
@@ -136,9 +137,8 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 
 // landGate decides a `cg worktree land` (L1–L4): a deny when a land's
 // effective strategy is direct-to-main and the area files declare its target
-// repo PR-only, else no output (L3). Each land's target is the last `cd <dir>`
-// before it that is a command of its own (landCdRe), a relative one against
-// the hook's cwd, else the hook's cwd; `git push` keeps resolveTargetCwd.
+// repo PR-only, else no output (L3). Each land is checked against the
+// directories landTargets lists for it; `git push` keeps resolveTargetCwd.
 func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	joined := shellx.JoinContinuations(in.Command) // `cd \⏎ ext`
 	// Fail closed, as quoting the gate can't follow must never let a
@@ -162,40 +162,63 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	}
 	strategies := landStrategies(joined)
 	for n, loc := range landRe.FindAllStringIndex(joined, -1) {
-		target := landTarget(joined[:loc[0]], in)
-		remote, err := gitx.RemoteURL(ctx, target, "origin")
-		if err != nil || remote == "" {
-			continue
-		}
-		slug := slugFromRemote(remote)
-		if Lookup(areasDir, slug) != PR {
-			continue
-		}
-		deny := anyDirect
-		if !deny && n < len(strategies) && strategies[n] == "" {
-			if r, err := worktree.ResolveRepo(ctx, target); err == nil {
-				deny = r.Strategy == workspace.StrategyDirectToMain
-			} // else cg can't read the repo either: that land fails
-		}
-		if deny {
-			return permission("deny", "area declares PR-only policy for "+slug+
-				" — this command runs `cg worktree land` with direct-to-main, or names direct-to-main or a --strategy value this check can't read, and a direct-to-main land pushes straight to the default branch; "+
-				"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead, with no other mention of direct-to-main in the same command"), true
+		for _, target := range landTargets(joined[:loc[0]], in) {
+			if d, ok := landDeny(ctx, areasDir, target, anyDirect, n < len(strategies) && strategies[n] == ""); ok {
+				return d, true
+			}
 		}
 	}
 	return "", false
 }
 
-// landCdRe matches a `cd <dir>` that is a command of its own: at the start of
-// the command or after ;, &&, ||, | or ( (L4, for `cg worktree land`), or at
-// the start of a quoted or backticked command (`bash -c 'cd x; …'`).
-var landCdRe = regexp.MustCompile("(^|;|&&|\\|\\||\\||\\(|['\"`])\\s*cd\\s+")
+// landDeny decides one land against one target directory: a deny when the
+// area files declare its repo PR-only and the land is direct-to-main
+// (direct), or has no --strategy of its own (noFlag) where the repo's
+// default is direct-to-main.
+func landDeny(ctx context.Context, areasDir, target string, direct, noFlag bool) (string, bool) {
+	remote, err := gitx.RemoteURL(ctx, target, "origin")
+	if err != nil || remote == "" {
+		return "", false
+	}
+	slug := slugFromRemote(remote)
+	if Lookup(areasDir, slug) != PR {
+		return "", false
+	}
+	deny := direct
+	if !deny && noFlag {
+		if r, err := worktree.ResolveRepo(ctx, target); err == nil {
+			deny = r.Strategy == workspace.StrategyDirectToMain
+		} // else cg can't read the repo either: that land fails
+	}
+	if !deny {
+		return "", false
+	}
+	return permission("deny", "area declares PR-only policy for "+slug+
+		" — this command runs `cg worktree land` with direct-to-main, or names direct-to-main or a --strategy value this check can't read, and a direct-to-main land pushes straight to the default branch; "+
+		"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead, with no other mention of direct-to-main in the same command"), true
+}
 
-// landTarget is the directory a land runs in when before is the command text
-// ahead of it: the last landCdRe `cd` there (its first argument that is not
-// a flag, dequoted, ~/ expanded, a relative one against the hook's cwd), else
-// the hook's cwd.
-func landTarget(before string, in GateInput) string {
+// landCdRe matches a `cd <dir>` (or `pushd <dir>`) that is a command of its
+// own: at the start of the command or after ;, &&, ||, | or ( (L4, for
+// `cg worktree land`), after &, a line break, which ends a command as ; does,
+// or after `{`, `then`, `do` or `else`.
+var landCdRe = regexp.MustCompile(`(^|[;&|(\n\r{]|(^|[\s;&|(])(then|do|else))\s*(cd|pushd)\s+`)
+
+// quotedCdRe matches a `cd <dir>` at the start of a quoted or backticked
+// command (`bash -c 'cd x && …'`), or of a quoted message that only reads so.
+var quotedCdRe = regexp.MustCompile("['\"`]\\s*(cd|pushd)\\s+")
+
+// landTargets lists the directories a land is checked against when before is
+// the command text ahead of it; the land is denied if any of them is. The
+// first is its target (L4): where the landCdRe `cd`s there lead, in order,
+// each relative one against the directory the one before reached, else the
+// hook's cwd. Where that reading may be wrong it fails closed with more: the
+// hook's cwd and every directory on the way when a `cd` holds a variable or a
+// substitution, goes to a directory that doesn't exist (so it fails and the
+// land runs where the shell was; its target read against the hook's cwd is
+// checked too), or sits in a subshell that closes before
+// the land; and the target of every `cd` that starts a quoted command.
+func landTargets(before string, in GateInput) []string {
 	base := in.ToolInputCWD
 	if base == "" {
 		base = in.SessionCWD
@@ -203,29 +226,96 @@ func landTarget(before string, in GateInput) string {
 	if base == "" {
 		base = "."
 	}
-	locs := landCdRe.FindAllStringIndex(before, -1)
-	if len(locs) == 0 {
-		return base
+	var out []string
+	add := func(d string) {
+		if d != "" && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
 	}
+	cur, seen, unsure := base, []string{base}, false
+	for _, l := range landCdRe.FindAllStringIndex(before, -1) {
+		t, ok := cdArgTarget(before[l[1]:], cur)
+		if subshellCloses(before, l[1]) {
+			unsure = true
+			if ok {
+				seen = append(seen, t)
+			}
+			continue
+		}
+		if !ok {
+			unsure = true
+			continue
+		}
+		if _, err := os.Stat(t); err != nil {
+			// The cd fails; the hook's cwd is the other reading of it.
+			unsure = true
+			if t, ok := cdArgTarget(before[l[1]:], base); ok {
+				seen = append(seen, t)
+			}
+			continue
+		}
+		cur = t
+		seen = append(seen, t)
+	}
+	add(cur)
+	if unsure {
+		for _, d := range seen {
+			add(d)
+		}
+	}
+	for _, l := range quotedCdRe.FindAllStringIndex(before, -1) {
+		if t, ok := cdArgTarget(before[l[1]:], base); ok {
+			add(t)
+		}
+	}
+	return out
+}
+
+// cdArgTarget is the directory `cd` goes to from base when rest is the text
+// after `cd `: its first argument that is not a flag, dequoted, ~ expanded, a
+// relative one against base; a bare `cd` goes home. ok is false when that
+// argument holds a variable or a substitution, which the check can't read
+// (`cd -` and `~user` read as directories that don't exist, see landTargets).
+func cdArgTarget(rest, base string) (string, bool) {
 	p := ""
-	for _, w := range shellx.Words(ownCommand(before[locs[len(locs)-1][1]:])) {
-		if !strings.HasPrefix(w, "-") {
-			p = strings.TrimRight(w, ")}")
+	for _, w := range shellx.Words(ownCommand(rest)) {
+		if w == "-" || !strings.HasPrefix(w, "-") { // `cd -` isn't a bare cd
+			p = strings.TrimRight(w, ")}'\"`")
 			break
 		}
 	}
-	if p == "" {
-		return base
+	if strings.ContainsAny(p, "$`") {
+		return "", false
 	}
-	if strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			p = filepath.Join(home, p[2:])
+	if p == "" || p == "~" || strings.HasPrefix(p, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", false
 		}
+		p = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(p, "~"), "/"))
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	return p
+	return p, true
+}
+
+// subshellCloses reports whether a `)` after position at in s closes a
+// subshell open there (`(cd x && make); cg worktree land`, `$(cd x)`).
+func subshellCloses(s string, at int) bool {
+	depth := 0
+	for _, r := range s[at:] {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // allStrategyValues returns every --strategy value in command, whichever
@@ -275,8 +365,10 @@ func landStrategies(command string) []string {
 		if command[start-1] != 'd' {
 			start--
 		}
+		// A root flag before `worktree` (`cg --strategy pr worktree land`)
+		// reaches land too; the last one wins, as cobra reads them.
 		strategy := ""
-		words := shellx.Words(strings.ReplaceAll(ownCommand(command[start:end]), `\`, ""))
+		words := shellx.Words(strings.ReplaceAll(command[loc[0]:start]+" "+ownCommand(command[start:end]), `\`, ""))
 		for i, w := range words {
 			switch {
 			case w == "--strategy" && i+1 < len(words):
