@@ -103,6 +103,13 @@ tables; `if` has no minimum-version note there.
   `internal/pushpolicy/pushpolicy.go:116-132`): the first `cd <dir>` in the command (`~/` expanded; a relative dir
   resolves against the hook's `cwd`), else the hook's `cwd`. That rule is unchanged for `git push`. A land run from inside `<repo>--<slug>` resolves
   the repo by its `origin` URL, as the push gate does from a linked worktree.
+  *Amended by the owner* ([#277 comment](https://github.com/mnemcik/consigliere/issues/277#issuecomment-7414836616)):
+  for `cg worktree land`, a `cd <dir>` target is read only when `<dir>` is one plain literal path (a single argument
+  with no `$`, backtick, glob or brace characters, after removing plain quotes); for any other `cd` target the
+  hook's `cwd` is used, as when there is no `cd`. *Amended by the owner*
+  ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421341092)): when a command isn't a
+  plain list, a land is checked against up to 256 possible readings of it, and denied (L1) if any reading reaches a
+  repository outside the workspace.
 - **L5** The policy tables are read from the session's workspace (Terms); only when none is found does the hook
   stay silent. Today the hook reads only the hook `cwd`'s workspace and returns silently outside one
   (`cmd/pushpolicy.go:69-74`). For `git push` this is a change (Q16): a push run with the hook's `cwd` outside the
@@ -110,8 +117,9 @@ tables; `if` has no minimum-version note there.
   a feature branch of a repo declared `pr` (`internal/pushpolicy/pushpolicy.go:107,177`), where today it gets the
   normal permission flow.
 - **L6** Matching is best effort, as for `git push`: `cg worktree land` with root flags between `cg` and `worktree`
-  (`cg --no-auto-update worktree land`) matches; aliases, scripts and quoted forms don't. The `git push` decisions
-  are unchanged.
+  (`cg --no-auto-update worktree land`) matches; aliases and scripts don't. The `git push` decisions are unchanged.
+  *Amended by the owner* ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421341092)):
+  quoted forms match too, and the land check fails closed on them.
 
 ### The prompt at write time (decisions 2, 3, 12)
 
@@ -136,7 +144,10 @@ tables; `if` has no minimum-version note there.
   The Bash target is the `-C <dir>` of that git invocation, else the last `cd <dir>` before it, else the hook's
   `cwd`. A relative `cd` or `-C` resolves against the directory in effect before it (the hook's `cwd`, then each
   earlier `cd` in order); `~/` is expanded; Windows drive paths (`C:\…`, `C:/…`) are absolute. Best effort, as the
-  push gate: unparsable forms are not watched.
+  push gate: unparsable forms are not watched. *Amended by the owner*
+  ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421341092)): a command read in loose
+  mode (quotes, substitutions, heredocs or comments) fails closed, so some forms this item calls unparsable are
+  reported.
 - **G5** "Told" state is per session, in `<id>.repogate` under the badge root's `.claude/session-context/`
   (outside the `*.json` and `*.lock` globs badge readers and pruning use), one repo common root per line with `/`
   separators. The hook creates that directory if missing, then reads and appends under the session's badge lock, so
