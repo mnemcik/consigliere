@@ -331,11 +331,17 @@ func gitWriteDirsLoose(command, cwd string) []string {
 	for _, seg := range split {
 		ws := shellx.Words(seg)
 		f := make([]string, 0, len(ws))
+		mixed := strings.Fields(strings.Map(unquote, seg))
 		for _, w := range ws {
-			f = append(f, strings.Trim(w, "$(){}`"))
+			f = append(f, strings.Trim(strings.TrimPrefix(w, "$("), "(){}`"))
+			if strings.ContainsAny(w, " \t") { // `bash -c "cd 'my repo' && …"`
+				for _, iw := range shellx.Words(w) {
+					mixed = append(mixed, strings.Trim(strings.TrimPrefix(iw, "$("), "(){}`"))
+				}
+			}
 		}
 		words = append(words, f)
-		soup = append(soup, strings.Fields(strings.Map(unquote, seg)))
+		soup = append(soup, mixed)
 	}
 	// The directory the cds lead to in order always counts, and so does an
 	// absolute cd target, past the cap; every other directory a cd could
@@ -353,7 +359,13 @@ func gitWriteDirsLoose(command, cwd string) []string {
 		seen := map[string]bool{}
 		for pass, f := range [][]string{words[n], soup[n]} {
 			for _, args := range cdArgs(f) {
-				key := strings.Join(args, "\x00")
+				key := "" // the cd's own target: its first argument that is no flag
+				for _, a := range args {
+					if !strings.HasPrefix(a, "-") || a == "-" {
+						key = a
+						break
+					}
+				}
 				if seen[key] {
 					continue
 				}
@@ -397,7 +409,7 @@ func cdArgs(f []string) [][]string {
 		}
 		args := f[k+1:]
 		for i, a := range args {
-			if a == "&&" || a == "||" || a == "|" || a == "&" || strings.ContainsRune(a, ';') {
+			if a == "&&" || a == "||" || a == "|" || a == "&" || strings.ContainsRune(a, ';') || strings.HasPrefix(a, "#") {
 				args = args[:i]
 				break
 			}

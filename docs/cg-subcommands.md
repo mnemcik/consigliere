@@ -149,7 +149,10 @@ it.
 workspace when it has no `.cg.json` at its main worktree root and none is
 found walking up from the current directory (or the `--repo` path) without
 leaving its working tree; a workspace nested below the git top level counts as
-inside. Inside a workspace nothing below applies: the defaults, `.cg.json`
+inside. For such a nested workspace, run `cg worktree` from the workspace's
+directory, in the main worktree or the session worktree: from the session
+worktree's top level, walking up finds no `.cg.json`, so it counts as outside.
+Inside a workspace nothing below applies: the defaults, `.cg.json`
 settings and output are as described above. Outside one:
 
 - **The landing branch** is the remote's default branch, read from
@@ -187,17 +190,26 @@ settings and output are as described above. Outside one:
   `--branch` is a usage error.
 
 **The push-policy gate covers `cg worktree land`.** `cg push-policy gate`, the
-PreToolUse hook on Bash, matches `cg worktree land` as it matches `git push`,
-root flags between `cg` and `worktree` included (`cg --no-auto-update worktree
-land`); aliases, scripts and quoted forms don't match. When the land's
-effective strategy is `direct-to-main` (`--strategy x` or `--strategy=x` in
-the command, else the target repository's `worktree.landingStrategy`, else its
-default as above) and the area files declare the target repository `pr`, it
-denies the call with a reason naming the repository, its policy and the fix
-(`--strategy pr`). Otherwise it says nothing about the land. The target
-repository is found as for `git push`: the first `cd <dir>` in the command (a
-relative one against the hook's `cwd`), else the hook's `cwd`; from inside a
-`<repo>--<slug>` worktree it is identified by its `origin` URL.
+PreToolUse hook on Bash, matches `cg worktree land` in the raw command, quotes
+included (`bash -c '…'`, `eval "…"`, backticks), with flags between `cg` and
+`worktree` (`cg --no-auto-update worktree land`), through a path (`./cg`) or as
+`cg.exe`, and across a backslash-newline. Aliases, scripts and disguised forms
+(escapes inside a word, a variable holding part of the command) don't match.
+When the area files declare a land's target repository `pr`, it denies the
+call with a reason naming the repository, its policy and the fix
+(`--strategy pr`), if the land's effective strategy is `direct-to-main`
+(`--strategy x` or `--strategy=x`, the last one when repeated, else the target
+repository's `worktree.landingStrategy`, else its default as above). Where the
+command is harder to read it fails closed and denies too: when it names
+`direct-to-main` anywhere, or has a `--strategy` value after the land other
+than `pr` or `local` (`"$S"`). So a commit message that mentions the land can
+be denied. Otherwise it says nothing about the land. Each land's target
+repository is the last `cd <dir>` before it that is a command of its own (at
+the start of the command, after `;`, `&&`, `||`, `|` or `(`, or at the start of
+a quoted or backticked command; a relative one against the hook's `cwd`), else
+the hook's `cwd`; from inside a `<repo>--<slug>` worktree it is identified by
+its `origin` URL. `git push` keeps its own rule (the first `cd <dir>` in the
+command).
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of
@@ -228,9 +240,14 @@ deny, and later calls there pass.
   not `branch`, and not the read-only forms `stash list`, `stash show`,
   `apply --check` and `apply --stat`. The Bash target is the git invocation's
   `-C <dir>`, else the last `cd <dir>` before it, else the hook's `cwd`; a
-  relative directory resolves against the one in effect before it, `~/` is
-  expanded, and Windows drive paths are absolute. Matching is best effort:
-  forms it can't parse (variables, `--git-dir`, `--work-tree`) are not watched.
+  relative directory resolves against the one in effect before it, `~/` and a
+  bare `cd` go home, a `cd` inside `( … )` ends with the subshell, and Windows
+  drive paths are absolute. A command with quotes, `$(…)`, backticks, a heredoc
+  or a `#` comment is read loosely and fails closed: each watched git call in
+  it, inside quotes too, counts in every directory a `cd` anywhere in it could
+  reach, so it may ask about a repository the command doesn't write to.
+  Matching is best effort: forms it can't parse (variables, `--git-dir`,
+  `--work-tree`) are not watched.
 - **The Bash half runs inside `cg push-policy gate`**, before the push and land
   decisions, so it needs no wiring of its own. When it denies, that deny is the
   hook's only output, so a push-policy `allow` can't carry

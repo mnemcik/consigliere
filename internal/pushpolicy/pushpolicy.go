@@ -71,12 +71,13 @@ var (
 	cdRe      = regexp.MustCompile(`cd\s+([^\s&|;()]+)`)
 	segSplit  = regexp.MustCompile(`\s*(\|\||&&|;|\|)\s*`)
 	broadRe   = regexp.MustCompile(`(^|\s)(--?all|--?mirror)(\s|=|$)`)
-	// landRe matches `cg worktree land`, with root flags (`--no-auto-update`)
-	// between `cg` and `worktree` (L6), also right after a quote
+	// landRe matches `cg worktree land`, with flags (`--no-auto-update`,
+	// `--strategy x`: cobra passes them on to land) between `cg` and
+	// `worktree` (L6), also right after a quote
 	// (`eval "cg …"`, `bash -c 'cg …'`), a backtick or a path (`./cg`,
-	// `/usr/local/bin/cg`), and `cg.exe`; `land` may end at a separator
-	// (`(cg worktree land)`).
-	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\.exe)?(\s+--?[A-Za-z][\w-]*(=\S*)?)*\s+worktree\s+land(\s|$|[;&|)>])`)
+	// `/usr/local/bin/cg`), and `cg.exe`; `land` may end at a separator, a
+	// quote or a backtick (`(cg worktree land)`, `bash -c 'cg worktree land'`).
+	landRe = regexp.MustCompile(`(^|[\s;&|()'"/` + "`" + `])cg(\.exe)?(\s+--?[A-Za-z][\w-]*((=|\s+)[^\s-]\S*)?)*\s+worktree\s+land(\s|$|[;&|)>'"` + "`" + `])`)
 	// flags that consume the following token as their value
 	valueFlags = map[string]bool{
 		"--repo": true, "--receive-pack": true, "--exec": true,
@@ -133,58 +134,98 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	}
 }
 
-// landGate decides a `cg worktree land` (L1–L4): a deny when the land's
-// effective strategy is direct-to-main and the area files declare the target
-// repo PR-only, else no output (L3). The target is the push gate's: the first
-// `cd <dir>` (a relative one against the hook's cwd), else the hook's cwd.
+// landGate decides a `cg worktree land` (L1–L4): a deny when a land's
+// effective strategy is direct-to-main and the area files declare its target
+// repo PR-only, else no output (L3). Each land's target is the last `cd <dir>`
+// before it that is a command of its own (landCdRe), a relative one against
+// the hook's cwd, else the hook's cwd; `git push` keeps resolveTargetCwd.
 func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
-	joined := in
-	joined.Command = shellx.JoinContinuations(in.Command) // `cd \⏎ ext`
-	target := resolveTargetCwd(joined)
-	if !filepath.IsAbs(target) && in.SessionCWD != "" {
-		target = filepath.Join(in.SessionCWD, target)
-	}
-	remote, err := gitx.RemoteURL(ctx, target, "origin")
-	if err != nil || remote == "" {
-		return "", false
-	}
-	slug := slugFromRemote(remote)
-	if Lookup(areasDir, slug) != PR {
-		return "", false
-	}
+	joined := shellx.JoinContinuations(in.Command) // `cd \⏎ ext`
 	// Fail closed, as quoting the gate can't follow must never let a
 	// direct-to-main land through: direct-to-main anywhere in the command, a
 	// --strategy value other than pr or local (`"$S"`), or a land without a
 	// flag of its own where the repo's default is direct-to-main, is denied.
-	plain := strings.ReplaceAll(shellx.JoinContinuations(in.Command), `\`, "")
-	deny := strings.Contains(plain, workspace.StrategyDirectToMain)
-	// Only the values after the first land: another command's --strategy
-	// before it (`git rebase --strategy=ort`) is not the land's.
-	after := plain
+	plain := strings.ReplaceAll(joined, `\`, "")
+	anyDirect := strings.Contains(plain, workspace.StrategyDirectToMain)
+	// After the first land every value counts; before it only one the check
+	// can't read (`echo --strategy "$S" | xargs cg worktree land`): another
+	// command's own (`git rebase --strategy=ort`) is not the land's.
+	before, after := "", plain
 	if loc := landRe.FindStringIndex(plain); loc != nil {
-		after = plain[loc[0]:]
+		before, after = plain[:loc[0]], plain[loc[0]:]
 	}
 	for _, v := range allStrategyValues(after) {
-		deny = deny || (v != workspace.StrategyPR && v != workspace.StrategyLocal)
+		anyDirect = anyDirect || (v != workspace.StrategyPR && v != workspace.StrategyLocal)
 	}
-	for _, strategy := range landStrategies(plain) {
+	for _, v := range allStrategyValues(before) {
+		anyDirect = anyDirect || strings.ContainsAny(v, "$`")
+	}
+	strategies := landStrategies(joined)
+	for n, loc := range landRe.FindAllStringIndex(joined, -1) {
+		target := landTarget(joined[:loc[0]], in)
+		remote, err := gitx.RemoteURL(ctx, target, "origin")
+		if err != nil || remote == "" {
+			continue
+		}
+		slug := slugFromRemote(remote)
+		if Lookup(areasDir, slug) != PR {
+			continue
+		}
+		deny := anyDirect
+		if !deny && n < len(strategies) && strategies[n] == "" {
+			if r, err := worktree.ResolveRepo(ctx, target); err == nil {
+				deny = r.Strategy == workspace.StrategyDirectToMain
+			} // else cg can't read the repo either: that land fails
+		}
 		if deny {
+			return permission("deny", "area declares PR-only policy for "+slug+
+				" — this command runs `cg worktree land` with direct-to-main, or names direct-to-main or a --strategy value this check can't read, and a direct-to-main land pushes straight to the default branch; "+
+				"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead, with no other mention of direct-to-main in the same command"), true
+		}
+	}
+	return "", false
+}
+
+// landCdRe matches a `cd <dir>` that is a command of its own: at the start of
+// the command or after ;, &&, ||, | or ( (L4, for `cg worktree land`), or at
+// the start of a quoted or backticked command (`bash -c 'cd x; …'`).
+var landCdRe = regexp.MustCompile("(^|;|&&|\\|\\||\\||\\(|['\"`])\\s*cd\\s+")
+
+// landTarget is the directory a land runs in when before is the command text
+// ahead of it: the last landCdRe `cd` there (its first argument that is not
+// a flag, dequoted, ~/ expanded, a relative one against the hook's cwd), else
+// the hook's cwd.
+func landTarget(before string, in GateInput) string {
+	base := in.ToolInputCWD
+	if base == "" {
+		base = in.SessionCWD
+	}
+	if base == "" {
+		base = "."
+	}
+	locs := landCdRe.FindAllStringIndex(before, -1)
+	if len(locs) == 0 {
+		return base
+	}
+	p := ""
+	for _, w := range shellx.Words(ownCommand(before[locs[len(locs)-1][1]:])) {
+		if !strings.HasPrefix(w, "-") {
+			p = strings.TrimRight(w, ")}")
 			break
 		}
-		if strategy == "" {
-			r, err := worktree.ResolveRepo(ctx, target)
-			if err != nil {
-				continue // cg can't read the repo either: that land fails
-			}
-			deny = r.Strategy == workspace.StrategyDirectToMain
+	}
+	if p == "" {
+		return base
+	}
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(home, p[2:])
 		}
 	}
-	if !deny {
-		return "", false
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
 	}
-	return permission("deny", "area declares PR-only policy for "+slug+
-		" — this command runs `cg worktree land` with direct-to-main, or names direct-to-main or a --strategy value this check can't read, and a direct-to-main land pushes straight to the default branch; "+
-		"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead, with no other mention of direct-to-main in the same command"), true
+	return p
 }
 
 // allStrategyValues returns every --strategy value in command, whichever
@@ -228,8 +269,14 @@ func landStrategies(command string) []string {
 		if n+1 < len(locs) {
 			end = locs[n+1][0]
 		}
+		// The land's words start at the character that ended `land` (a ;,
+		// a newline, the > of a redirection), which landRe consumed.
+		start := loc[1]
+		if command[start-1] != 'd' {
+			start--
+		}
 		strategy := ""
-		words := shellx.Words(ownCommand(command[loc[1]:end]))
+		words := shellx.Words(strings.ReplaceAll(ownCommand(command[start:end]), `\`, ""))
 		for i, w := range words {
 			switch {
 			case w == "--strategy" && i+1 < len(words):
