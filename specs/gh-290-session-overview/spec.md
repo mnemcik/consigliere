@@ -102,8 +102,8 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   | **Working** | `working` | `busy` |
   | **Ended** | `failed`, `stopped` | (none) |
 
-  An interactive session without `status`, or a background one without a known `state`, goes in **Working** with
-  the detail `status unknown` (Q8).
+  An interactive session without a `status` or with a value outside `busy` / `waiting` / `idle`, or a background one
+  without a known `state`, goes in **Working** with the detail `status unknown` (Q8).
 - **B7** **Claim only:** a badge with state `live` that joins no agent session (the session is gone, isn't a Claude
   Code session, or runs under another config folder, Q6). With `--stale`, badges with state `stale` that join no
   agent session are listed here too, marked `stale`. A `stale` badge that joins an agent session is shown in that
@@ -116,12 +116,13 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
 ### Rows
 
 - **B10** One line per row: the session's `name`, else the first 8 characters of `sessionId`, else the background
-  `id`, else the last component of `cwd` (a badge-only row: the first 8 characters of its session ID); the project and
-  area from the badge (`no project` when there is no badge or the badge has none), the badge's `worktree` when set,
-  else the agent's `cwd`, and the detail: `waitingFor` in **Waiting on you** (none when the agent gives none), the
-  badge's age from `mtime_rfc3339` in **Claim only** and **Paused**, `background` for background sessions, `stale` /
-  `paused` / `this session` marks where they apply. `this session` marks the row whose session ID is the caller's
-  (`CG_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`).
+  `id`, else the last component of `cwd` (a badge-only row: the first 8 characters of its session ID; a paused entry
+  without a badge: its project); the project and area from the `cg active` entry (`no project` when there is no entry
+  or the entry has none; for a paused entry without a badge, the area is left out when it is empty), the badge's
+  `worktree` when set, else the agent's `cwd`, and the detail: `waitingFor` in **Waiting on you** (none when the agent
+  gives none), the entry's age from `mtime_rfc3339` in **Claim only** and **Paused**, `background` for background
+  sessions, `stale` / `paused` / `this session` marks where they apply. `this session` marks the row whose session ID
+  is the caller's (`CG_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`).
 - **B11** Paths under the user's home directory print with `~`. Nothing is printed that the two sources don't give.
   Control characters in any printed value (`name`, `cwd`, `waitingFor`, badge fields) are replaced with `?`, so
   no source can send terminal escape sequences.
@@ -144,8 +145,9 @@ https://code.claude.com/docs/en/hooks, https://code.claude.com/docs/en/cli-refer
   SECONDS only when it is all digits (`--watch --stale` uses the default); a number outside 2–3600 exits 2. It
   starts each draw with a clear screen and runs until interrupted; Ctrl-C exits 0 without a stack of partial output.
 - **B15** In watch mode a row in **Waiting on you** shows `waiting <duration>` counted from the first draw in which
-  that session was waiting; the count restarts when it leaves the group. A one-shot run shows no waiting duration
-  (the agent gives no start time for it).
+  that session was waiting; the count restarts when it leaves the group. The "first seen waiting" record is keyed
+  on the session's `sessionId`, else its background `id`; a session with neither shows no waiting duration. A
+  one-shot run shows no waiting duration (the agent gives no start time for it).
 - **B16** A draw that fails (B12, B13) shows its message and the next draw tries again; watch mode doesn't exit on it.
 
 ### Documentation and platforms
@@ -188,11 +190,12 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
 8. Fixture with one interactive session per `status` (`waiting` with each documented `waitingFor`, `idle`, `busy`)
    and one background session per `state` lists each in the group of B6, in the order of B9 (B6, B9).
 9. A background session with `state: working` and `status: idle` is in **Working**; one with `state: blocked` and no
-   `status` is in **Waiting on you** without a reason (B6).
+   `status` is in **Waiting on you** without a reason; an interactive session with a `status` outside `busy` /
+   `waiting` / `idle` is in **Working** with `status unknown` (B6).
 10. A badge with no agent session is in **Claim only** when `live`, absent when `stale`, present and marked `stale`
     with `--stale`; a `stale` badge joined to a `busy` session is in **Working** (B7).
 11. A paused entry is in **Paused**; a paused badge joined to an `idle` session also shows in **Turn ended** marked
-    `paused` (B8).
+    `paused` (B8); a paused entry without a badge is labelled with its project, and its empty area is left out (B10).
 12. An agent session whose `cwd` is a workspace linked worktree, or a subdirectory of the main checkout, is kept; one
     in a sibling directory whose name starts with the workspace's (`<root>-other`), or another repo, is left out and
     counted in the last line; with `--everywhere` it is listed (B5). A background session without `sessionId` or
@@ -202,7 +205,8 @@ Extension (shown by `tests/run.sh` with fixtures, in cg-extensions CI):
     the B13 message; with it failing otherwise, exit 1 with its own stderr.
 14. `--watch 2` with a fixture that turns a session from `busy` to `waiting` shows `waiting 0s`-style durations that
     grow on later draws and restart when it leaves the group (B14, B15); `--watch 1` exits 2; `--watch --stale`
-    uses the default interval. A `name` holding an escape sequence prints with `?` in its place (B11).
+    uses the default interval; a waiting session with neither `sessionId` nor `id` shows no waiting duration on any
+    draw (B15). A `name` holding an escape sequence prints with `?` in its place (B11).
 15. The caller's session row is marked `this session` (B10); unknown arguments exit 2 (B2). Run with no
     `CG_EXTENSION_WORKSPACE`, from inside workspace X while `CG_WORKSPACE` names workspace W, the fake cg is called
     from X without `CG_WORKSPACE` and `git worktree list` runs in X; from a directory in no workspace with no
