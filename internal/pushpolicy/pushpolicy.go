@@ -714,7 +714,9 @@ func allStrategyValues(command string) []string {
 // expansion, every --strategy in it must also read plainly, as
 // `--strategy=<word>` or `--strategy <word>` in the text as written, with as
 // many in the text as in its dequoted words: otherwise one may take its value
-// from elsewhere (`echo "--strategy"; echo $'…'`), so it is unreadable.
+// from elsewhere (`echo "--strategy"; echo $'…'`), so it is unreadable, as
+// is any flag the shell builds by expansion, and any text that xargs or
+// parallel may turn into the land's flags.
 func unreadableStrategy(command string) bool {
 	for _, v := range rawStrategyValues(command) {
 		if strings.ContainsAny(v, "$`{}*?[") || v == workspace.StrategyDirectToMain {
@@ -728,6 +730,14 @@ func unreadableStrategy(command string) bool {
 	inWords := 0
 	for _, w := range shellx.Words(command) {
 		inWords += strings.Count(w, strategyFlag)
+		if strings.HasPrefix(w, "-") && strings.ContainsAny(w, "$`{") {
+			return true // a flag the shell builds by expansion
+		}
+		for _, piece := range strings.FieldsFunc(w, func(r rune) bool { return strings.ContainsRune(";&|(){}<>", r) }) {
+			if b := filepath.Base(piece); b == "xargs" || b == "parallel" {
+				return true // the land's flags may come from the expanded text
+			}
+		}
 	}
 	return len(plainStrategyRe.FindAllStringIndex(command, -1)) != inText || inWords > inText
 }

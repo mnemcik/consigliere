@@ -205,8 +205,14 @@ call with a reason naming the repository, its policy and the fix
 (`--strategy x` or `--strategy=x`, the last one when repeated, else the target
 repository's `worktree.landingStrategy`, else its default as above). Where the
 command is harder to read it fails closed and denies too: when it names
-`direct-to-main` anywhere, or has a `--strategy` value after the land other
-than `pr` or `local` (`"$S"`). So a commit message that mentions the land can
+`direct-to-main` anywhere, also once its quotes are removed
+(`di"rect-to-main"`), or has a `--strategy` value after the land other than
+`pr` or `local` (`"$S"`), or, before the land, a `--strategy` value the shell
+expands. Where the text before the land holds an expansion (`$`, a backtick, a
+brace or glob character), it also denies when any `--strategy` there doesn't
+read plainly as `--strategy=<word>` or `--strategy <word>`, when a flag there
+is built by expansion, and when that text runs `xargs` or `parallel`, which may
+turn it into the land's flags. So a commit message that mentions the land can
 be denied. Otherwise it says nothing about the land. Each land's target
 repository is the last `cd <dir>` before it that is a command of its own (at
 the start of the command, after `;`, `&&`, `||`, `|`, `&`, `(`, `{` or a line
