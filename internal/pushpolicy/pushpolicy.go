@@ -338,6 +338,13 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 				for _, r := range rs {
 					ts = append(ts, r.target(d), r.substTarget(d))
 				}
+				for _, t := range slices.Clone(ts) {
+					// A glob the shell expands (`cd ../ext*`): each match too.
+					if strings.ContainsAny(t, "*?[") {
+						m, _ := filepath.Glob(t)
+						ts = append(ts, m...)
+					}
+				}
 				for _, t := range ts {
 					if t == "" || known[t] {
 						continue

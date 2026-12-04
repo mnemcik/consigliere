@@ -221,7 +221,7 @@ hook's `cwd`, every directory on the way, and every `cd` or `pushd` word's
 target, in order, read against each directory found so far, each read as
 written, with one level of quoting undone (`bash -c "cd \"x\""`, `'\''`) and
 with every backslash escaping the next character (`cd x\}`), alone and
-combined (up to 256 readings; a land that reaches them is denied unless it
+combined, a glob target also read as each match (up to 256 readings; a land that reaches them is denied unless it
 says `--strategy pr` or `local`, nothing in the command names
 `direct-to-main`, no `--strategy` after the land is other than `pr` or
 `local`, and none before it holds a variable such as `"$S"`). A `cd x y` is

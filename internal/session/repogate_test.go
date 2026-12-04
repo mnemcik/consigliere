@@ -101,13 +101,13 @@ func TestGitWriteDirs(t *testing.T) {
 	if got := GitWriteDirs(`cd a; cd b; cd c; cd d; cd e; echo "cd /abs"; git commit -m "x"`, cwd); runtime.GOOS != "windows" && !slices.Contains(got, "/abs") {
 		t.Errorf("absolute target dropped: %q", got)
 	}
-	// The in-order directory survives the cap on loose candidates.
 	// An escaped } is the name's, not a group's.
 	for _, c := range []string{`cd x\} && git commit -m m`, `git -C x\} commit -m m`, `{ cd x\}; git commit -m m; }`} {
 		if got := GitWriteDirs(c, cwd); !slices.Contains(got, j("x}")) {
 			t.Errorf("GitWriteDirs(%q) = %q, want it to hold %q", c, got, j("x}"))
 		}
 	}
+	// The in-order directory survives the cap on loose candidates.
 	if got := GitWriteDirs(`cd a; cd b; cd c; cd d; cd e; cd f; git commit -m "x"`, cwd); !slices.Contains(got, j("a", "b", "c", "d", "e", "f")) {
 		t.Errorf("in-order directory dropped: %q", got)
 	}
