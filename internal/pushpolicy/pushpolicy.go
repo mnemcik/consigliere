@@ -710,26 +710,29 @@ func allStrategyValues(command string) []string {
 // unreadableStrategy reports whether a --strategy value in command holds
 // what the shell expands (a `$`, a backtick, a brace or glob pattern), read
 // before any trimming (a backtick substitution trims to nothing), or is
-// direct-to-main once dequoted (`di"rect-to-main"`). A --strategy word whose
-// value its own command doesn't give (`echo --strategy; echo $'…'`) is
-// unreadable when anything after it is expanded.
+// direct-to-main once dequoted (`di"rect-to-main"`). Where a word dequotes
+// to a bare --strategy (`--strategy`, `"--strategy"`, `--strategy=`, a
+// separator attached), its value may come from anywhere (`echo --strategy;
+// echo $'…'`), so any expansion in command makes it unreadable.
+// strategyFlag is land's --strategy flag.
+const strategyFlag = "--strategy"
+
 func unreadableStrategy(command string) bool {
 	for _, v := range rawStrategyValues(command) {
 		if strings.ContainsAny(v, "$`{}*?[") || v == workspace.StrategyDirectToMain {
 			return true
 		}
 	}
-	for _, loc := range bareStrategyRe.FindAllStringIndex(command, -1) {
-		if strings.ContainsAny(command[loc[1]:], "$`{}*?[") {
+	if !strings.ContainsAny(command, "$`{}*?[") {
+		return false
+	}
+	for _, w := range shellx.Words(command) {
+		if w = strings.TrimRight(w, ";&|)} \t"); w == strategyFlag || w == strategyFlag+"=" {
 			return true
 		}
 	}
 	return false
 }
-
-// bareStrategyRe matches a --strategy word with no value in its own command:
-// at the end of the text or right before a separator or closing bracket.
-var bareStrategyRe = regexp.MustCompile(`--strategy=?\s*([;&|)}\n]|$)`)
 
 // rawStrategyValues returns every --strategy value in command as the words
 // give it, untrimmed.
@@ -739,7 +742,7 @@ func rawStrategyValues(command string) []string {
 	for i, w := range words {
 		v, ok := "", false
 		switch {
-		case w == "--strategy":
+		case w == strategyFlag:
 			if i+1 < len(words) {
 				v, ok = words[i+1], true
 			} else {
@@ -784,7 +787,7 @@ func landStrategies(command string) []string {
 		words := shellx.Words(strings.ReplaceAll(prefix+" "+ownCommand(command[start:end]), `\`, ""))
 		for i, w := range words {
 			switch {
-			case w == "--strategy" && i+1 < len(words):
+			case w == strategyFlag && i+1 < len(words):
 				strategy = words[i+1]
 			case strings.HasPrefix(w, "--strategy="):
 				strategy = strings.TrimPrefix(w, "--strategy=")

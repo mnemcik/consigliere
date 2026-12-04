@@ -135,6 +135,13 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, `{ echo --strategy; echo di$()rect-to-main; }|xargs cg worktree --repo "a;b" land --strategy pr`, "deny"},
 		{outside, "(echo --strategy\necho di`true`rect-to-main)|xargs cg worktree land --strategy pr", "deny"},
 		{outside, `{ echo --strategy; echo direct-to-{main,}; }|xargs cg worktree land --strategy pr`, "deny"},
+		{outside, `{ echo "--strategy"; echo di$()rect-to-main; }|xargs cg worktree land --strategy pr`, "deny"},
+		{outside, `{ echo --strat''egy; echo di$()rect-to-main; }|xargs cg worktree --repo "a;b" land --strategy pr`, "deny"},
+		{outside, `{ echo --strategy >/dev/stdout; echo di$()rect-to-main; }|xargs cg worktree land --strategy pr`, "deny"},
+		{outside, "{ echo --strategy #c\necho di$()rect-to-main; }|xargs cg worktree land --strategy pr", "deny"},
+		{outside, `{ echo --strategy ''; echo di$()rect-to-main; }|xargs cg worktree land --strategy pr`, "deny"},
+		{outside, `{ echo -n "--strategy "; echo di$()rect-to-main; }|xargs cg worktree land --strategy pr`, "deny"},
+		{outside, `{ echo --str""ategy 2>/dev/null; echo di$()rect-to-main; }|xargs cg worktree land --strategy pr`, "deny"},
 		{outside, `git rebase --strategy=ort && ls *.go && cg worktree land --strategy pr`, ""},
 		{direct, `cg worktree --repo "a;b" land`, "deny"},
 		// A stray quote in an earlier word doesn't carry a match into the land.
