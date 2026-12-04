@@ -96,7 +96,8 @@ tables; `if` has no minimum-version note there.
   repo, its policy, and `cg worktree land` without `--strategy` (or `--strategy pr`) as the fix.
 - **L2** The effective strategy is what `land` would use in the target repo: `--strategy x` or `--strategy=x` in the
   command, else the target repo's `.cg.json` `worktree.landingStrategy`, else the default for that repo (W2/W3
-  outside a workspace; today's inside one).
+  outside a workspace; today's inside one). *Amended by the owner* ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421673137)): a `--strategy` value
+  before the land is judged for shell-expansion characters, as a script would be.
 - **L3** WHEN the effective strategy is `pr` or `local`, or the repo is declared `direct`, or not declared THEN the
   hook emits nothing for the land and the call goes through the normal permission flow.
 - **L4** The target repo is found with the push gate's existing rule (`resolveTargetCwd`,
@@ -124,7 +125,9 @@ tables; `if` has no minimum-version note there.
 - **L6** Matching is best effort, as for `git push`: `cg worktree land` with root flags between `cg` and `worktree`
   (`cg --no-auto-update worktree land`) matches; aliases and scripts don't. The `git push` decisions are unchanged.
   *Amended by the owner* ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421341092)):
-  quoted forms match too, and the land check fails closed on them.
+  quoted forms match too, and the land check fails closed on them. *Amended by the owner*
+  ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421673137)): a land the strict pattern can't place is denied wherever any repository is declared `pr`,
+  unless it reads plainly as `--strategy pr` or `local`.
 
 ### The prompt at write time (decisions 2, 3, 12)
 
@@ -152,7 +155,8 @@ tables; `if` has no minimum-version note there.
   push gate: unparsable forms are not watched. *Amended by the owner*
   ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421341092)): a command read in loose
   mode (quotes, substitutions, heredocs or comments) fails closed, so some forms this item calls unparsable are
-  reported.
+  reported. *Amended by the owner* ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421673137)): `git apply --numstat` and `--summary` count as read-only
+  next to Q6's `--check` and `--stat`.
 - **G5** "Told" state is per session, in `<id>.repogate` under the badge root's `.claude/session-context/`
   (outside the `*.json` and `*.lock` globs badge readers and pruning use), one repo common root per line with `/`
   separators. The hook creates that directory if missing, then reads and appends under the session's badge lock, so
