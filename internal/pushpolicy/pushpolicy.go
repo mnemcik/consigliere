@@ -710,15 +710,26 @@ func allStrategyValues(command string) []string {
 // unreadableStrategy reports whether a --strategy value in command holds
 // what the shell expands (a `$`, a backtick, a brace or glob pattern), read
 // before any trimming (a backtick substitution trims to nothing), or is
-// direct-to-main once dequoted (`di"rect-to-main"`).
+// direct-to-main once dequoted (`di"rect-to-main"`). A --strategy word whose
+// value its own command doesn't give (`echo --strategy; echo $'…'`) is
+// unreadable when anything after it is expanded.
 func unreadableStrategy(command string) bool {
 	for _, v := range rawStrategyValues(command) {
 		if strings.ContainsAny(v, "$`{}*?[") || v == workspace.StrategyDirectToMain {
 			return true
 		}
 	}
+	for _, loc := range bareStrategyRe.FindAllStringIndex(command, -1) {
+		if strings.ContainsAny(command[loc[1]:], "$`{}*?[") {
+			return true
+		}
+	}
 	return false
 }
+
+// bareStrategyRe matches a --strategy word with no value in its own command:
+// at the end of the text or right before a separator or closing bracket.
+var bareStrategyRe = regexp.MustCompile(`--strategy=?\s*([;&|)}\n]|$)`)
 
 // rawStrategyValues returns every --strategy value in command as the words
 // give it, untrimmed.
