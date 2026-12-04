@@ -336,6 +336,10 @@ func TestGateWorktreeLand(t *testing.T) {
 			`cd 2>"e.log" ` + outside + ` && cg worktree land --strategy direct-to-main`,
 			`cd "../we>"b>/dev/null && cg worktree land --strategy direct-to-main`,
 			`cd ../we\>b && cg worktree land --strategy direct-to-main`,
+			`cd >">" ../ext && cg worktree land --strategy direct-to-main`,
+			`cd 2>"&" ../ext && cg worktree land --strategy direct-to-main`,
+			`cd ../ext>"<" && cg worktree land --strategy direct-to-main`,
+			`cd .. && cd "pr9">/dev/null && cg worktree land --strategy direct-to-main`,
 			`cg worktree create new && cd "../we>b--new" && cg worktree land --strategy direct-to-main`,
 			`cg worktree create new && cd -- "../we>b--new/sub" && cg worktree land --strategy direct-to-main`,
 			`cg worktree create new && cd ">web--new" && cg worktree land --strategy direct-to-main`,
@@ -436,7 +440,7 @@ func TestLandStrategies(t *testing.T) {
 }
 
 func TestParseCd(t *testing.T) {
-	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-"} {
+	for rest, want := range map[string]string{"-- -dir": "-dir", "-P x": "x", `"a>b"`: "a>b", `-- ">b"`: ">b", `2>"e.log" x`: "x", `"a>"b>x`: "a>b", `"2">x`: "2", `>">" x`: "x", `x>"<"`: "x", `x\\>y`: `x\\`, `"x;y"`: "x;y", `"x&">y`: "x&", "x>/dev/null": "x", "x2>/dev/null": "x2", "x&>/dev/null": "x", "-- x>/dev/null": "x", "-- x 2>/dev/null": "x", "-- x)": "x", "x> /dev/null": "x", "- x": "-"} {
 		if a := parseCd(rest); a.first != want || a.extra && rest != "- x" {
 			t.Errorf("parseCd(%q) = %q (extra %v), want %q", rest, a.first, a.extra, want)
 		}

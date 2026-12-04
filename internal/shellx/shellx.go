@@ -9,51 +9,61 @@ import "strings"
 // it in the word (`my\ dir`), as before a `<` or `>` (`a\>b`). Best effort: no other escapes (a Windows path
 // keeps its backslashes), expansions or globbing.
 func Words(s string) []string {
-	out, _ := WordsOps(s)
+	out, _ := WordsMask(s)
 	return out
 }
 
-// WordsOps is Words that also reports, for each word, the byte index in it of
-// its first `<` or `>` outside quotes, or -1: a caller can tell a redirection
-// (`2>"e.log"`, `"x">/dev/null`) from a quoted `>` in a name (`"a>b"`).
-func WordsOps(s string) (out []string, ops []int) {
+// WordsMask is Words that also reports, for each word, which of its bytes
+// were quoted (inside quotes, or after a backslash): a caller can tell a
+// redirection (`2>"e.log"`, `"x">/dev/null`) from a quoted `>` in a name
+// (`"a>b"`) or a quoted fd-like prefix (`"2">x`). Outside quotes `\\` is kept
+// as a pair, so it escapes nothing after it.
+func WordsMask(s string) (out []string, masks [][]bool) {
 	var b strings.Builder
-	in, op := false, -1
+	var m []bool
+	in := false
 	var quote rune
+	write := func(r rune, q bool) {
+		n := b.Len()
+		b.WriteRune(r)
+		for range b.Len() - n {
+			m = append(m, q)
+		}
+		in = true
+	}
 	rs := []rune(s)
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
 		switch {
+		case quote == 0 && r == '\\' && i+1 < len(rs) && rs[i+1] == '\\':
+			write(r, false)
+			write(r, false)
+			i++
 		case quote == 0 && r == '\\' && i+1 < len(rs) && strings.ContainsRune(" \t<>", rs[i+1]):
-			b.WriteRune(rs[i+1])
-			in = true
+			write(rs[i+1], true)
 			i++
 		case quote != 0:
 			if r == quote {
 				quote = 0
 			} else {
-				b.WriteRune(r)
+				write(r, true)
 			}
 		case r == '"' || r == '\'':
 			quote, in = r, true
 		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			if in {
-				out, ops = append(out, b.String()), append(ops, op)
+				out, masks = append(out, b.String()), append(masks, m)
 				b.Reset()
-				in, op = false, -1
+				m, in = nil, false
 			}
 		default:
-			if (r == '<' || r == '>') && op < 0 {
-				op = b.Len()
-			}
-			b.WriteRune(r)
-			in = true
+			write(r, false)
 		}
 	}
 	if in {
-		out, ops = append(out, b.String()), append(ops, op)
+		out, masks = append(out, b.String()), append(masks, m)
 	}
-	return out, ops
+	return out, masks
 }
 
 // JoinContinuations joins the lines a backslash-newline continues, as the

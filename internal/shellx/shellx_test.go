@@ -12,13 +12,21 @@ func TestWords(t *testing.T) {
 	}
 }
 
-func TestWordsOps(t *testing.T) {
-	words, ops := WordsOps(`a "b>c" '' d>e 2>"e.log" "x">y "p>q"r>s u\>v a>b>c`)
-	if want := []string{"a", "b>c", "", "d>e", "2>e.log", "x>y", "p>qr>s", "u>v", "a>b>c"}; !slices.Equal(words, want) {
+func TestWordsMask(t *testing.T) {
+	words, masks := WordsMask(`a "b>c" x'y' '' d>e 2>"e.log" "2">x u\>v w\\>z`)
+	want := []string{"a", "b>c", "xy", "", "d>e", "2>e.log", "2>x", "u>v", `w\\>z`}
+	wantMask := []string{".", "qqq", ".q", "", "...", "..qqqqq", "q..", ".q.", "....."}
+	if !slices.Equal(words, want) {
 		t.Errorf("words = %q, want %q", words, want)
 	}
-	if want := []int{-1, -1, -1, 1, 1, 1, 4, -1, 1}; !slices.Equal(ops, want) {
-		t.Errorf("ops = %v, want %v", ops, want)
+	for k, m := range masks {
+		got := ""
+		for _, q := range m {
+			got += map[bool]string{true: "q", false: "."}[q]
+		}
+		if k < len(wantMask) && got != wantMask[k] {
+			t.Errorf("mask of %q = %s, want %s", words[k], got, wantMask[k])
+		}
 	}
 }
 

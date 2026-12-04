@@ -374,7 +374,8 @@ var compoundRe = regexp.MustCompile(`(?m)(^|[\s;&|])(if|then|else|elif|fi|do|don
 var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 
 // cdArgs is a cd's arguments, parsed once: its first argument that is not a
-// flag or a redirection (one with a `<` or `>` outside quotes; dequoted, trailing `)}'"` and backtick trimmed), the
+// flag or a redirection (a word with a `<` or `>` outside quotes is cut there,
+// and skipped when only an fd number or `&` comes before it; dequoted, trailing `)}'"` and backtick trimmed), the
 // arguments for zsh's `cd old new` reading, and whether more than one
 // argument follows.
 type cdArgs struct {
@@ -386,27 +387,48 @@ type cdArgs struct {
 // parseCd parses the text after `cd ` up to the end of its own command.
 func parseCd(rest string) cdArgs {
 	var a cdArgs
-	// Only a `<` or `>` outside quotes is a redirection: a quoted one is part
-	// of the name (`cd "web>v2"`, even one the command creates first).
-	words, ops := shellx.WordsOps(ownCommand(rest))
+	// Only unquoted text counts as shell syntax: a quoted `<` or `>` is part
+	// of the name (`cd "web>v2"`, even one the command creates first), a
+	// quoted number is an argument (`cd "2">x`), and a quoted operator is a
+	// redirection's target (`cd >">" dir`).
+	words, masks := shellx.WordsMask(ownCommand(rest))
 	dashes := false
 	for i := 0; i < len(words); i++ {
-		w := words[i]
-		switch j := ops[i]; {
+		w, q := words[i], masks[i]
+		unquoted := func(from, to int, set string) bool { // w[from:to] all unquoted and in set
+			for k := from; k < to; k++ {
+				if q[k] || !strings.ContainsRune(set, rune(w[k])) {
+					return false
+				}
+			}
+			return true
+		}
+		j := -1
+		for k := range len(w) {
+			if (w[k] == '<' || w[k] == '>') && !q[k] {
+				j = k
+				break
+			}
+		}
+		switch {
 		case j < 0:
-		case strings.TrimLeft(w[:j], "0123456789&") == "":
-			// Redirections apply whether or not `--` came first.
-			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
-				i++ // `> /dev/null`: the operator's target is the next word
+		case unquoted(0, j, "0123456789&"):
+			// A redirection, whether or not `--` came first; a lone
+			// operator's target is the next word (`> /dev/null`).
+			if unquoted(j, len(w), "<>&") {
+				i++
 			}
 			continue
 		default:
 			// `cd ext>/dev/null`, `cd ext&>x`; digits glued to a name are
 			// the name's (`cd app2>x` goes to app2).
-			if strings.Trim(w[j:], "<>&") == "" {
+			if unquoted(j, len(w), "<>&") {
 				i++ // `cd ext> /dev/null`
 			}
-			w = strings.TrimSuffix(w[:j], "&")
+			if w[j-1] == '&' && !q[j-1] {
+				j--
+			}
+			w = w[:j]
 		}
 		switch {
 		case w == "--" && !dashes:
@@ -536,7 +558,18 @@ func landStrategies(command string) []string {
 // newline, or an & that ends a command (not one in a redirection: >&, <&,
 // &>), or up to a # comment.
 func ownCommand(s string) string {
+	var quote byte
 	for i := 0; i < len(s); i++ {
+		switch {
+		case quote != 0:
+			if s[i] == quote {
+				quote = 0
+			}
+			continue
+		case s[i] == '"' || s[i] == '\'':
+			quote = s[i]
+			continue
+		}
 		switch s[i] {
 		case ';', '|', '\n', '\r':
 			return s[:i]
