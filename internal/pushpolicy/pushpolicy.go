@@ -167,7 +167,7 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 			end++ // keep the separator landRe consumed (`a && cd x⏎cg …`)
 		}
 		targets, capped := landTargets(joined[:end], in)
-		if capped && (anyDirect || n < len(strategies) && strategies[n] == workspace.StrategyDirectToMain) {
+		if capped && (anyDirect || n < len(strategies) && (strategies[n] == workspace.StrategyDirectToMain || strategies[n] == "")) {
 			return permission("deny", "this command changes directory in more ways than this check follows before `cg worktree land` with direct-to-main, so it can't tell which repository the land pushes to; "+
 				"run the land as a command of its own, from the repository it lands"), true
 		}
@@ -303,38 +303,37 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		for _, d := range seen {
 			add(d)
 		}
-		// Read against the hook's cwd and the walk's directories always;
-		// the chained readings stop at maxLandDirs.
+		// Each cd word's arguments are parsed once; past maxLandReadings
+		// the check stops, and the caller denies a direct-to-main land.
+		known := map[string]bool{}
+		for _, d := range out {
+			known[d] = true
+		}
 		dirs := slices.Clone(out)
-		walked := len(dirs)
 		for _, l := range all {
-			for i, d := range slices.Clone(dirs) {
-				for _, read := range []func(string, string) (string, bool){cdArgTarget, cdSubstTarget} {
-					t, _ := read(before[l[1]:], d)
-					if t == "" || slices.Contains(dirs, t) {
+			a := parseCd(before[l[1]:])
+			for _, d := range slices.Clone(dirs) {
+				for _, t := range []string{a.target(d), a.substTarget(d)} {
+					if t == "" || known[t] {
 						continue
 					}
-					if len(dirs) < maxLandReadings && (i < walked || len(dirs) < maxLandDirs) {
-						dirs = append(dirs, t)
-						add(t)
-					} else {
-						capped = true
+					if len(dirs) >= maxLandReadings {
+						return out, true
 					}
+					known[t] = true
+					dirs = append(dirs, t)
+					add(t)
 				}
 			}
 		}
 	}
-	return out, capped
+	return out, false
 }
 
-// maxLandReadings caps all readings of a land's fail-closed check, so the
-// hook stays fast; a direct-to-main land that reaches it is denied.
+// maxLandReadings caps the readings of a land's fail-closed check, so the
+// hook stays fast; a land that reaches it is denied unless it says
+// --strategy pr or local.
 const maxLandReadings = 256
-
-// maxLandDirs caps the chained readings of a land's fail-closed check; each
-// cd word read against the hook's cwd and the walk's directories always
-// counts.
-const maxLandDirs = 64
 
 // pushdRotates reports whether the pushd whose matched text is match and
 // whose text after it is rest doesn't simply go to a directory: a bare
@@ -370,61 +369,91 @@ var compoundRe = regexp.MustCompile(`(?m)(^|[\s;&|])(if|then|else|elif|fi|do|don
 // not one of && or a redirection (>&, &>).
 var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 
-// cdArgTarget is the directory `cd` goes to from base when rest is the text
-// after `cd `: its first argument that is not a flag, dequoted, ~ expanded, a
-// relative one against base; a bare `cd` goes home. ok is false when that
-// argument holds a variable or a substitution, which the check can't read
-// (target ""), or when more than one argument follows, which shells read
-// differently (target: the first argument's directory)
-// (`cd -` and `~user` read as directories that don't exist, see landTargets).
-func cdArgTarget(rest, base string) (string, bool) {
-	p, extra := "", false
+// cdArgs is a cd's arguments, parsed once: its first argument that is not a
+// flag or a redirection (dequoted, trailing `)}'"` and backtick trimmed), the
+// arguments for zsh's `cd old new` reading, and whether more than one
+// argument follows.
+type cdArgs struct {
+	first string
+	args  []string
+	extra bool
+}
+
+// parseCd parses the text after `cd ` up to the end of its own command.
+func parseCd(rest string) cdArgs {
+	var a cdArgs
 	words := shellx.Words(ownCommand(rest))
 	for i := 0; i < len(words); i++ {
 		w := words[i]
-		if r := strings.TrimLeft(w, "0123456789&"); r != "" && (r[0] == '<' || r[0] == '>') {
-			if strings.Trim(r, "<>&") == "" {
+		switch {
+		case isRedirect(w):
+			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
 				i++ // `> /dev/null`: the operator's target is the next word
 			}
-			continue // a redirection (`>/dev/null`, `2>&1`), not the directory
-		}
-		if w == "-" || !strings.HasPrefix(w, "-") { // `cd -` isn't a bare cd
-			if p != "" {
-				extra = true // `cd x y`: bash refuses it, zsh substitutes, old bash goes to x
-				break
+		case w == "-" || w != "" && !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
+			w = strings.TrimRight(w, ")}'\"`")
+			if len(a.args) == 0 {
+				a.first = w
+			} else {
+				a.extra = true // `cd x y`: bash refuses it, zsh substitutes, old bash goes to x
 			}
-			p = strings.TrimRight(w, ")}'\"`")
+			a.args = append(a.args, w)
 		}
 	}
+	return a
+}
+
+// target is the directory the cd goes to from base: its first argument, ~
+// expanded, a relative one against base; a bare cd goes home. It is "" when
+// that argument holds a variable or a substitution, which the check can't
+// read (`cd -` and `~user` read as directories that don't exist, see
+// landTargets).
+func (a cdArgs) target(base string) string {
+	p := a.first
 	if strings.ContainsAny(p, "$`") {
-		return "", false
+		return ""
 	}
 	if p == "" || p == "~" || strings.HasPrefix(p, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", false
+			return ""
 		}
 		p = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(p, "~"), "/"))
 	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	return p, !extra
+	return p
 }
 
-// cdSubstTarget is zsh's reading of a two-argument `cd old new` from base:
-// base with old replaced by new; ok is false for any other form.
+// substTarget is zsh's reading of a two-argument `cd old new` from base:
+// base with old replaced by new, else "".
+func (a cdArgs) substTarget(base string) string {
+	if len(a.args) != 2 || a.args[0] == "" || !strings.Contains(base, a.args[0]) {
+		return ""
+	}
+	return strings.Replace(base, a.args[0], a.args[1], 1)
+}
+
+// cdArgTarget is the directory `cd` goes to from base when rest is the text
+// after `cd ` (cdArgs.target); ok is false when it can't be read or when more
+// than one argument follows, which shells read differently.
+func cdArgTarget(rest, base string) (string, bool) {
+	a := parseCd(rest)
+	t := a.target(base)
+	return t, t != "" && !a.extra
+}
+
+// cdSubstTarget is cdArgs.substTarget for the text after `cd `.
 func cdSubstTarget(rest, base string) (string, bool) {
-	var args []string
-	for _, w := range shellx.Words(ownCommand(rest)) {
-		if !strings.HasPrefix(w, "-") && !strings.ContainsAny(w[:1], "<>0123456789&") {
-			args = append(args, w)
-		}
-	}
-	if len(args) != 2 || !strings.Contains(base, args[0]) {
-		return "", false
-	}
-	return strings.Replace(base, args[0], args[1], 1), true
+	t := parseCd(rest).substTarget(base)
+	return t, t != ""
+}
+
+// isRedirect reports whether a word is a redirection (`>x`, `2>&1`, `<`).
+func isRedirect(w string) bool {
+	r := strings.TrimLeft(w, "0123456789&")
+	return r != "" && (r[0] == '<' || r[0] == '>')
 }
 
 // allStrategyValues returns every --strategy value in command, whichever

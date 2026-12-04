@@ -218,13 +218,11 @@ has one argument that can be read, goes to a directory that exists and surely
 runs (not `a && cd x; …`). Otherwise the land is checked against every
 reading, and denied if any of them is PR-only: the hook's `cwd`, every
 directory on the way, and every `cd` or `pushd` word's target, in order, read
-against each directory found so far (each read against the hook's `cwd` and
-the walk's directories always counts; chained readings stop at 64, and a
-direct-to-main land whose readings reach that cap, or 256 readings in all, is
-denied). A `cd x y` is read both as `cd x` and as zsh's `cd old new`. A path
-inside a `<repo>--<slug>` directory that doesn't exist yet (a worktree the same
-command may create) is checked as `<repo>`. A bare `pushd`, or one with a flag or a
-stack index (`-n`, `+1`), makes the walk unsure; a bare `cd` goes home. So
+against each directory found so far (up to 256 readings; a land that reaches
+them is denied unless it says `--strategy pr` or `local`). A `cd x y` is read
+both as `cd x` and as zsh's `cd old new`. A path inside a `<repo>--<slug>`
+directory that doesn't exist yet (a worktree the same command may create) is
+checked as `<repo>`. A bare `pushd`, or one with a flag or a stack index (`-n`, `+1`), makes the walk unsure; a bare `cd` goes home. So
 `cd ../other && git commit -m "…" && cg worktree land --strategy direct-to-main`
 run from a PR-only repository is denied; run the land as its own command.
 `git push` keeps its own rule (the first `cd <dir>` in the command).

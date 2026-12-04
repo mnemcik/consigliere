@@ -225,6 +225,8 @@ func TestGateWorktreeLand(t *testing.T) {
 		{outside, "pushd -n " + undeclared + "; cg worktree land --strategy direct-to-main", "deny"},
 		{direct, "cd " + outside + " extra; cg worktree land --strategy direct-to-main", "deny"},
 		{direct, "cd dir ext; cg worktree land --strategy direct-to-main", "deny"}, // zsh: cd old new
+		{outside, `cd "" x; cg worktree land --strategy pr`, ""},
+		{outside, `if true; then :; fi; cd "" x; cg worktree land --strategy direct-to-main`, "deny"},
 		{undeclared, "cg worktree  create x && cd " + outside + "--x && cg worktree land --strategy direct-to-main", "deny"},
 		{undeclared, "cg worktree\tcreate x && cd " + outside + "--x && cg worktree land --strategy direct-to-main", "deny"},
 		{outside, "cd " + undeclared + "; cg worktree land --strategy direct-to-main", ""},
@@ -293,6 +295,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	capCmd += `bash -c "cd ` + base + ` && cd ext && cg worktree land --strategy direct-to-main"`
 	wantDecision(t, gate(t, areas, undeclared, capCmd), "deny", "readings dropped at the cap")
 	wantDecision(t, gate(t, areas, undeclared, strings.Replace(capCmd, "direct-to-main", "pr", 1)), "", "capped land with --strategy pr")
+	wantDecision(t, gate(t, areas, undeclared, strings.Replace(capCmd, " --strategy direct-to-main", "", 1)), "deny", "capped land without --strategy")
 	// The readings stay bounded: many cds into existing directories.
 	wide := "if true; then :; fi"
 	for i := range 150 {
@@ -307,12 +310,10 @@ func TestGateWorktreeLand(t *testing.T) {
 	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main", "cd>/dev/null\ncd ext; cg worktree land --strategy direct-to-main"} {
 		wantDecision(t, gate(t, areas, undeclared, c), "deny", c)
 	}
-	// Past the cap on the directories it checks, an absolute cd still counts.
-	many := `echo "x"`
-	for i := range 80 {
-		many += fmt.Sprintf("; cd d%d", i)
+	// A capped land's deny says why.
+	if d := gate(t, areas, undeclared, capCmd); !strings.Contains(d, "more ways than this check follows") {
+		t.Errorf("capped deny reason: %s", d)
 	}
-	wantDecision(t, gate(t, areas, direct, many+"; bash -c 'cd "+outside+" && cg worktree land --strategy direct-to-main'"), "deny", "past the cap")
 	if d := gate(t, areas, outside, "cg worktree land --strategy direct-to-main"); !strings.Contains(d, "org/pr-repo") ||
 		!strings.Contains(d, "PR-only") || !strings.Contains(d, "--strategy pr") {
 		t.Errorf("deny reason does not name the repo, its policy and the fix: %s", d)
@@ -349,6 +350,25 @@ func TestLandStrategies(t *testing.T) {
 		}
 		if strings.Join(got, ",") != want {
 			t.Errorf("landStrategies(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+func TestCdSubstTarget(t *testing.T) {
+	cases := map[string]string{
+		"1 2":             "/src/app2",
+		"app1 web":        "/src/web",
+		"2>/dev/null 1 2": "/src/app2",
+		"> /dev/null 1 2": "/src/app2",
+		`"" 1 2`:          "/src/app2",
+		"1 2 > /dev/null": "/src/app2",
+		"1 2)":            "/src/app2",
+		"1":               "",
+		"x y":             "",
+	}
+	for rest, want := range cases {
+		if got, _ := cdSubstTarget(rest, "/src/app1"); got != want {
+			t.Errorf("cdSubstTarget(%q) = %q, want %q", rest, got, want)
 		}
 	}
 }
