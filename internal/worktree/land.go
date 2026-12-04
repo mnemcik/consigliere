@@ -105,8 +105,9 @@ func Land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, er
 	// case instead of failing, and proceed as if no SHA was given.
 	if opt.TargetSHA != "" {
 		slug, ok := strings.CutPrefix(branch, branchPrefix)
-		if !ok {
-			slug = slugFromWorktree(ctx, dir) // a --branch worktree (AnyBranch)
+		if opt.AnyBranch || !ok {
+			// Outside a workspace the slug is the worktree path's (--branch).
+			slug = slugFromWorktree(ctx, dir)
 		}
 		switch {
 		case opt.TargetSHA == slug || opt.TargetSHA == branch:

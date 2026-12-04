@@ -59,6 +59,15 @@ func TestGitWriteDirs(t *testing.T) {
 		{"cd $DIR && git add .", nil},
 		{"echo git add", nil},
 		{"git", nil},
+		// A subshell's cd ends with it; quoted separators don't split; a
+		// bare cd goes home; cd - is not followed.
+		{"(cd sub && git add .); git commit -m x", []string{j("sub"), cwd}},
+		{"( (cd a) && git add . ) && git commit -m x", []string{cwd, cwd}},
+		{"(cd $X && git add .); git commit -m x", []string{cwd}},
+		{`echo "x; git add ." && git status`, nil},
+		{`git commit -m "a && b" && git add .`, []string{cwd, cwd}},
+		{"cd && git add .", []string{home}},
+		{"cd - && git add .", nil},
 	}
 	for _, tc := range cases {
 		got := GitWriteDirs(tc.cmd, cwd)
@@ -311,5 +320,48 @@ func TestGateExternalWorktreeWarning(t *testing.T) {
 	}
 	if text, _ = Gate(ctx, f.ws, &GateInput{Prompt: "work", SessionID: "s", CWD: f.ext}, "gate.md", 0); strings.Contains(text, "MAIN worktree") {
 		t.Errorf("warning without the token:\n%s", text)
+	}
+}
+
+// G7: a repository whose path begins or ends with a space is told once, not
+// on every call (the state keeps the path as it is).
+func TestRepoGateWhitespacePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows doesn't allow a trailing space in a directory name")
+	}
+	f := newRepoGateFixture(t)
+	ctx := context.Background()
+	for _, name := range []string{"trail ", " lead", "in side"} {
+		repo := filepath.Join(filepath.Dir(f.ext), name)
+		gitRun(t, ctx, "", "init", "--quiet", repo)
+		denies := 0
+		for range 3 {
+			if _, d := RepoGate(ctx, f.ws, write("s1", f.ws, filepath.Join(repo, "x"))); d {
+				denies++
+			}
+		}
+		if denies != 1 {
+			t.Errorf("%q: %d denies, want 1", name, denies)
+		}
+	}
+}
+
+// The repository path in a suggested command is quoted when the shell would
+// read it differently.
+func TestShellWord(t *testing.T) {
+	for in, want := range map[string]string{
+		"/home/me/src/repo": "/home/me/src/repo",
+		"C:/src/repo":       "C:/src/repo",
+		`C:\src\repo`:       `'C:\src\repo'`,
+		"/home/me/my repo":  "'/home/me/my repo'",
+		"/x/it's":           `'/x/it'\''s'`,
+		"/x/$(y)":           "'/x/$(y)'",
+	} {
+		if got := ShellWord(in); got != want {
+			t.Errorf("ShellWord(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if d := repoGateDeny("/x/my repo"); !strings.Contains(d, "--repo '/x/my repo' ") {
+		t.Errorf("deny reason doesn't quote the path: %s", d)
 	}
 }

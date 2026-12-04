@@ -150,7 +150,8 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(logw, format, a...) }
 
 	worktreePath := opt.worktreePath(slug)
-	if branch == "" {
+	named := branch != ""
+	if !named {
 		branch = opt.branch(slug)
 	}
 	landing := opt.landingRef()
@@ -165,6 +166,14 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 		return "", err
 	}
 	if containsPath(paths, worktreePath) {
+		// A --branch naming another branch than the existing worktree's must
+		// not be dropped silently: the user would believe they are on it.
+		if named {
+			if cur, cerr := gitx.SymbolicRefShort(ctx, worktreePath); cerr == nil && cur != branch {
+				return "", cgerr.New(cgerr.ExitUsage,
+					"a worktree already exists at %s on branch %s, not %s — remove it first, or create it without --branch", worktreePath, cur, branch)
+			}
+		}
 		// A failed rev-walk must not be misread as "clean" — that would bypass
 		// the unlanded-commit guard. Surface the error instead.
 		unlanded, err := gitx.LogOneline(ctx, worktreePath, landing+"..HEAD")

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/shellx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
 )
@@ -104,7 +105,8 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	}
 	// A land deny wins over a push decision in the same command: a push
 	// allow must not let a direct-to-main land through (L1).
-	if landRe.MatchString(in.Command) {
+	// Quoted text (a commit message naming the command) is not a land (L6).
+	if landRe.MatchString(shellx.MaskQuoted(in.Command)) {
 		if d, ok := landGate(ctx, areasDir, in); ok {
 			return d, true
 		}
@@ -163,15 +165,21 @@ func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 }
 
 // landStrategyFlag returns the --strategy value of the `cg worktree land` in
-// command (`--strategy x` or `--strategy=x`), or "" when it has none.
+// command (`--strategy x` or `--strategy=x`; the last one when repeated), or
+// "" when it has none.
 func landStrategyFlag(command string) string {
-	for _, seg := range segSplit.Split(command, -1) {
-		loc := landRe.FindStringIndex(seg)
+	for _, seg := range shellx.Split(command, segSplit) {
+		masked := shellx.MaskQuoted(seg)
+		loc := landRe.FindStringIndex(masked)
 		if loc == nil {
 			continue
 		}
-		if m := strategyRe.FindStringSubmatch(" " + seg[loc[1]:]); m != nil {
-			return strings.Trim(m[3], `"'`)
+		// The last --strategy outside quotes wins, as cobra reads repeated
+		// flags; its value is read from the unmasked text.
+		tail := " " + seg[loc[1]:]
+		if ms := strategyRe.FindAllStringSubmatchIndex(" "+masked[loc[1]:], -1); len(ms) > 0 {
+			m := ms[len(ms)-1]
+			return strings.Trim(tail[m[6]:m[7]], `"'`)
 		}
 		return ""
 	}

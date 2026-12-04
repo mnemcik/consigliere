@@ -61,7 +61,7 @@ before writing files if your workflow uses them.`
 func externalWorktreeWarning(repo string) string {
 	return "⚠️ You are in the MAIN worktree of " + repo + ", a repository outside this\n" +
 		"session's workspace — its git index is shared with every other session working\n" +
-		"there. Create a session worktree for it (cg worktree create --repo " + repo + " <slug>)\n" +
+		"there. Create a session worktree for it (cg worktree create --repo " + ShellWord(repo) + " <slug>)\n" +
 		"and work in the printed path before writing files there."
 }
 
@@ -242,7 +242,7 @@ func pruneStaleContexts(root string, pruneDays int) {
 		}
 	}
 	// A repo-gate file goes by the lock files' rule (G6), before the lock
-	// files themselves; a session that used it within pruneDays touched it.
+	// files themselves: old, and its session's badge gone.
 	if told, err := filepath.Glob(filepath.Join(ContextDir(root), "*"+repoGateSuffix)); err == nil {
 		for _, t := range told {
 			if old(t) && !fileExists(strings.TrimSuffix(t, repoGateSuffix)+".json") {

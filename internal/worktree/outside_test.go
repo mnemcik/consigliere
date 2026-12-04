@@ -215,6 +215,42 @@ func fakeGh(t *testing.T) (argsFile string) {
 	return argsFile
 }
 
+// W8, Q4: a --branch naming another session's prefixed branch keeps the
+// path's slug in list and land, and a reuse with another --branch is refused.
+func TestBranchWorktreeSlugAndReuse(t *testing.T) {
+	ctx, root := setupOutside(t)
+	opt := outsideOpts(root)
+	var log bytes.Buffer
+	path, err := CreateOn(ctx, "s2", "session/other", opt, &log)
+	if err != nil {
+		t.Fatalf("create: %v\n%s", err, log.String())
+	}
+	entries, err := ListOutside(ctx, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.Branch == "session/other" && e.Slug != "s2" {
+			t.Errorf("slug %q, want the path's s2", e.Slug)
+		}
+	}
+	// land's <sha> slug tolerance takes the path's slug too.
+	_, err = Land(ctx, &LandOptions{WorktreeDir: path, BranchPrefix: "session/", LandingBranch: "master",
+		Strategy: workspace.StrategyLocal, AnyBranch: true, TargetSHA: "s2"}, &log)
+	if err != nil {
+		t.Fatalf("land s2: %v\n%s", err, log.String())
+	}
+
+	_, err = CreateOn(ctx, "s2", "feat/y", opt, &log)
+	wantExitMsg(t, err, cgerr.ExitUsage, "not feat/y")
+	if _, err := CreateOn(ctx, "s2", "session/other", opt, &log); err != nil {
+		t.Errorf("reuse with the same --branch: %v", err)
+	}
+	if _, err := CreateOn(ctx, "s2", "", opt, &log); err != nil {
+		t.Errorf("reuse without --branch: %v", err)
+	}
+}
+
 // W8, Q4, W2: a --branch worktree is created off the landing branch, lands
 // with pr against it, and is removed with the same refusals.
 func TestBranchWorktreeLifecycle(t *testing.T) {

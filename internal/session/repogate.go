@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/shellx"
 )
 
 // The repo-gate (G1–G8) is the write-time prompt: the first watched call per
@@ -94,7 +95,7 @@ func RepoGate(ctx context.Context, badgeRoot string, in *RepoGateInput) (string,
 func repoGateDeny(repo string) string {
 	reason := repo + " is the primary clone (main worktree) of a repository outside this session's workspace, " +
 		"and another session may share this checkout's git index. To work in a worktree of your own, run " +
-		"`cg worktree create --repo " + repo + " <slug>` and work in the path it prints. " +
+		"`cg worktree create --repo " + ShellWord(repo) + " <slug>` and work in the path it prints. " +
 		"If working in the primary clone is intended, retry the same call: this session is not asked again for this repository."
 	b, _ := json.Marshal(map[string]any{
 		"hookSpecificOutput": map[string]any{
@@ -120,7 +121,9 @@ func readTold(path string) ([]string, error) {
 	var out []string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if l := strings.TrimSpace(sc.Text()); l != "" {
+		// Only the line ending is removed: a repository path may begin or
+		// end with a space, and must still match the path it was told for.
+		if l := strings.TrimSuffix(sc.Text(), "\r"); l != "" {
 			out = append(out, l)
 		}
 	}
@@ -241,46 +244,75 @@ var cmdSplit = regexp.MustCompile(`\s*(\|\||&&|;|\||&|\n)\s*`)
 // GitWriteDirs returns the directory each watched git invocation in command
 // runs in (G4): its -C <dir> (each relative one against the one before), else
 // the last `cd <dir>` before it, else cwd. A relative cd resolves against the
-// directory in effect before it; ~/ is expanded; Windows drive paths are
-// absolute. Best effort: forms it can't parse (quoting it can't follow,
-// --git-dir, --work-tree, variables) are not watched.
+// directory in effect before it; a bare cd and ~/ go to the home directory;
+// Windows drive paths are absolute; a cd inside `( … )` ends with the
+// subshell; separators inside quotes don't split. Best effort: forms it can't
+// parse (quoting it can't follow, --git-dir, --work-tree, variables) are not
+// watched.
 func GitWriteDirs(command, cwd string) []string {
 	var out []string
 	cur := cwd
-	for _, seg := range cmdSplit.Split(command, -1) {
-		toks := shellWords(seg)
-		if len(toks) > 0 {
-			toks[0] = strings.TrimLeft(toks[0], "({")
-		}
-		for len(toks) > 0 && (toks[0] == "" || isAssignment(toks[0])) {
-			toks = toks[1:]
-		}
-		if len(toks) == 0 {
-			continue
-		}
-		switch toks[0] {
-		case "cd":
-			for _, a := range toks[1:] {
-				if strings.HasPrefix(a, "-") {
-					continue
-				}
-				if d, ok := resolveDir(cur, a); ok {
-					cur = d
-				} else {
-					cur = "" // a directory it can't follow: stop watching later segments
-				}
+	var saved []string // the directory before each open subshell
+	for _, seg := range shellx.Split(command, cmdSplit) {
+		masked := strings.TrimSpace(shellx.MaskQuoted(seg))
+		for _, c := range masked {
+			if c == '(' {
+				saved = append(saved, cur)
+			} else if c != ' ' && c != '\t' && c != '{' {
 				break
 			}
-		case "git", "git.exe":
+		}
+		toks := shellWords(seg)
+		for len(toks) > 0 {
+			toks[0] = strings.TrimLeft(toks[0], "({")
+			if toks[0] != "" && !isAssignment(toks[0]) {
+				break
+			}
+			toks = toks[1:]
+		}
+		switch {
+		case len(toks) == 0 || cur == "":
+		case toks[0] == "cd":
+			cur = cdTarget(cur, toks[1:])
+		case toks[0] == "git" || toks[0] == "git.exe":
 			if d, ok := gitWriteDir(toks[1:], cur); ok {
 				out = append(out, d)
 			}
 		}
-		if cur == "" {
-			return out
+		for i := len(masked) - 1; i >= 0 && len(saved) > 0; i-- {
+			if masked[i] == ')' {
+				cur, saved = saved[len(saved)-1], saved[:len(saved)-1]
+			} else if masked[i] != ' ' && masked[i] != '\t' && masked[i] != '}' {
+				break
+			}
+		}
+		if cur == "" && len(saved) == 0 {
+			return out // a directory it can't follow: stop watching later segments
 		}
 	}
 	return out
+}
+
+// cdTarget is the directory `cd args…` run in cur moves to, or "" when the
+// parser can't follow it.
+func cdTarget(cur string, args []string) string {
+	for _, a := range args {
+		if a == "-" {
+			return "" // the previous directory: not followed
+		}
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		a = strings.TrimRight(a, ")}")
+		if d, ok := resolveDir(cur, a); ok {
+			return d
+		}
+		return ""
+	}
+	if d, ok := resolveDir(cur, "~"); ok { // a bare cd goes home
+		return d
+	}
+	return ""
 }
 
 // gitWriteDir parses git's global options and the subcommand in args, and
@@ -409,4 +441,16 @@ func shellWords(s string) []string {
 		out = append(out, b.String())
 	}
 	return out
+}
+
+// safeWord matches a word the shell reads as it is.
+var safeWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// ShellWord quotes p for a POSIX shell when it holds anything but plain path
+// characters, so a command shown to the agent can be run as printed.
+func ShellWord(p string) string {
+	if safeWord.MatchString(p) {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }

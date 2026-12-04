@@ -140,7 +140,9 @@ in once a file is recorded, or once one of the files on disk is a version cg
 shipped. A file of your own at one of these paths, such as a `statusline.sh` you
 wrote, does not opt you in to the rest.
 
-**Hooks need wiring.** A hook wrapper only runs if `.claude/settings.json` calls
+### Hooks need wiring
+
+A hook wrapper only runs if `.claude/settings.json` calls
 it, and `settings.json` is yours, so `cg sync` never edits it. A hook that a
 later cg release adds is installed by sync but does nothing until you add it to
 `settings.json`. A hook cg stops shipping is reported as `removed`, and

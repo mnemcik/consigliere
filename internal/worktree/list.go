@@ -53,14 +53,16 @@ func list(ctx context.Context, opt *Options, pathSessions bool) ([]ListEntry, er
 			Ahead:    -1,
 		}
 		switch {
-		case !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix):
-			e.Slug = strings.TrimPrefix(wt.Branch, opt.BranchPrefix)
 		case pathSessions:
 			// Outside a workspace a worktree at <root>--<slug> is a session
 			// worktree whatever its branch (--branch); not the landing branch.
+			// Its slug is the path's, which `remove --repo` takes, even when
+			// --branch named another session's prefixed branch.
 			if s := slugOfPath(opt.Root, wt.Path); s != "" && wt.Branch != opt.LandingBranch {
 				e.Slug = s
 			}
+		case !wt.Detached && opt.BranchPrefix != "" && strings.HasPrefix(wt.Branch, opt.BranchPrefix):
+			e.Slug = strings.TrimPrefix(wt.Branch, opt.BranchPrefix)
 		}
 		if e.Slug != "" && !wt.Detached {
 			if out, lerr := gitx.LogOneline(ctx, opt.Root, landing+"..refs/heads/"+wt.Branch); lerr == nil {

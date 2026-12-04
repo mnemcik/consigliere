@@ -107,6 +107,8 @@ func TestGateWorktreeLand(t *testing.T) {
 		// Not a land: `cg worktree list`, quoted text.
 		{outside, "cg worktree list", ""},
 		{outside, "echo cg-worktree-land", ""},
+		{configured, `git commit -m "docs: run cg worktree land after review"`, ""}, // quoted (L6)
+		{outside, `git commit -m "cg worktree land" && cg worktree land --strategy direct-to-main`, "deny"},
 		// git push decisions unchanged (U2).
 		{outside, "git push origin feature", "allow"},
 		{outside, "git push origin HEAD:main", "deny"},
@@ -123,12 +125,17 @@ func TestGateWorktreeLand(t *testing.T) {
 
 func TestLandStrategyFlag(t *testing.T) {
 	cases := map[string]string{
-		"cg worktree land":                                       "",
-		"cg worktree land --strategy pr":                         "pr",
-		"cg worktree land --strategy=local":                      "local",
-		"cg worktree land abc --strategy 'direct-to-main'":       "direct-to-main",
-		"cd x && cg worktree land --strategy pr && echo ok":      "pr",
-		"cg worktree land && git push --strategy direct-to-main": "",
+		"cg worktree land":                                                "",
+		"cg worktree land --strategy pr":                                  "pr",
+		"cg worktree land --strategy=local":                               "local",
+		"cg worktree land abc --strategy 'direct-to-main'":                "direct-to-main",
+		"cd x && cg worktree land --strategy pr && echo ok":               "pr",
+		"cg worktree land && git push --strategy direct-to-main":          "",
+		"cg worktree land --strategy pr --strategy direct-to-main":        "direct-to-main",
+		"cg worktree land --strategy=direct-to-main --strategy pr":        "pr",
+		`git commit -m "x; cg worktree land --strategy pr"`:               "",
+		`cg worktree land --strategy direct-to-main -x "y --strategy pr"`: "direct-to-main",
+		`echo "a && b" && cg worktree land --strategy=pr`:                 "pr",
 	}
 	for cmd, want := range cases {
 		if got := landStrategyFlag(cmd); got != want {
