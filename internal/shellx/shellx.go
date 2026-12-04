@@ -6,24 +6,25 @@ import "strings"
 
 // Words splits s into words on spaces, tabs and line breaks, removing single
 // and double quotes; outside quotes a backslash before a space or tab keeps
-// it in the word (`my\ dir`). Best effort: no other escapes (a Windows path
+// it in the word (`my\ dir`), as before a `<` or `>` (`a\>b`). Best effort: no other escapes (a Windows path
 // keeps its backslashes), expansions or globbing.
 func Words(s string) []string {
-	out, _ := WordsQuoted(s)
+	out, _ := WordsOps(s)
 	return out
 }
 
-// WordsQuoted is Words that also reports, for each word, whether any of it
-// was quoted, so a caller can tell a quoted `>` from a redirection.
-func WordsQuoted(s string) (out []string, quoted []bool) {
+// WordsOps is Words that also reports, for each word, the byte index in it of
+// its first `<` or `>` outside quotes, or -1: a caller can tell a redirection
+// (`2>"e.log"`, `"x">/dev/null`) from a quoted `>` in a name (`"a>b"`).
+func WordsOps(s string) (out []string, ops []int) {
 	var b strings.Builder
-	in, q := false, false
+	in, op := false, -1
 	var quote rune
 	rs := []rune(s)
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
 		switch {
-		case quote == 0 && r == '\\' && i+1 < len(rs) && (rs[i+1] == ' ' || rs[i+1] == '\t'):
+		case quote == 0 && r == '\\' && i+1 < len(rs) && strings.ContainsRune(" \t<>", rs[i+1]):
 			b.WriteRune(rs[i+1])
 			in = true
 			i++
@@ -34,22 +35,25 @@ func WordsQuoted(s string) (out []string, quoted []bool) {
 				b.WriteRune(r)
 			}
 		case r == '"' || r == '\'':
-			quote, in, q = r, true, true
+			quote, in = r, true
 		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			if in {
-				out, quoted = append(out, b.String()), append(quoted, q)
+				out, ops = append(out, b.String()), append(ops, op)
 				b.Reset()
-				in, q = false, false
+				in, op = false, -1
 			}
 		default:
+			if (r == '<' || r == '>') && op < 0 {
+				op = b.Len()
+			}
 			b.WriteRune(r)
 			in = true
 		}
 	}
 	if in {
-		out, quoted = append(out, b.String()), append(quoted, q)
+		out, ops = append(out, b.String()), append(ops, op)
 	}
-	return out, quoted
+	return out, ops
 }
 
 // JoinContinuations joins the lines a backslash-newline continues, as the

@@ -12,13 +12,13 @@ func TestWords(t *testing.T) {
 	}
 }
 
-func TestWordsQuoted(t *testing.T) {
-	words, quoted := WordsQuoted(`a "b>c" x'y' '' d>e`)
-	if want := []string{"a", "b>c", "xy", "", "d>e"}; !slices.Equal(words, want) {
+func TestWordsOps(t *testing.T) {
+	words, ops := WordsOps(`a "b>c" '' d>e 2>"e.log" "x">y "p>q"r>s u\>v a>b>c`)
+	if want := []string{"a", "b>c", "", "d>e", "2>e.log", "x>y", "p>qr>s", "u>v", "a>b>c"}; !slices.Equal(words, want) {
 		t.Errorf("words = %q, want %q", words, want)
 	}
-	if want := []bool{false, true, true, true, false}; !slices.Equal(quoted, want) {
-		t.Errorf("quoted = %v, want %v", quoted, want)
+	if want := []int{-1, -1, -1, 1, 1, 1, 4, -1, 1}; !slices.Equal(ops, want) {
+		t.Errorf("ops = %v, want %v", ops, want)
 	}
 }
 

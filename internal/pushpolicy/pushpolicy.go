@@ -317,7 +317,7 @@ func landTargets(before string, in GateInput) (out []string, capped bool) {
 		for _, l := range all {
 			a := parseCd(before[l[1]:])
 			for _, d := range slices.Clone(dirs) {
-				for _, t := range append([]string{a.target(d), a.substTarget(d)}, a.altTargets(d)...) {
+				for _, t := range []string{a.target(d), a.substTarget(d)} {
 					if t == "" || known[t] {
 						continue
 					}
@@ -374,12 +374,11 @@ var compoundRe = regexp.MustCompile(`(?m)(^|[\s;&|])(if|then|else|elif|fi|do|don
 var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 
 // cdArgs is a cd's arguments, parsed once: its first argument that is not a
-// flag or a redirection (dequoted, trailing `)}'"` and backtick trimmed), the
+// flag or a redirection (one with a `<` or `>` outside quotes; dequoted, trailing `)}'"` and backtick trimmed), the
 // arguments for zsh's `cd old new` reading, and whether more than one
 // argument follows.
 type cdArgs struct {
 	first string
-	alts  []string // a partly quoted word's reading cut at its `<`/`>` (`"a">x`)
 	args  []string
 	extra bool
 }
@@ -387,20 +386,15 @@ type cdArgs struct {
 // parseCd parses the text after `cd ` up to the end of its own command.
 func parseCd(rest string) cdArgs {
 	var a cdArgs
-	words, quoted := shellx.WordsQuoted(ownCommand(rest))
+	// Only a `<` or `>` outside quotes is a redirection: a quoted one is part
+	// of the name (`cd "web>v2"`, even one the command creates first).
+	words, ops := shellx.WordsOps(ownCommand(rest))
 	dashes := false
 	for i := 0; i < len(words); i++ {
 		w := words[i]
-		switch j := strings.IndexAny(w, "<>"); {
+		switch j := ops[i]; {
 		case j < 0:
-		case quoted[i]:
-			// A quoted `<` or `>` is part of the name (`cd "web>v2"`, even
-			// one the command creates first); for a partly quoted word
-			// (`"a">x`) the cut reading is an alternative.
-			if j > 0 {
-				a.alts = append(a.alts, strings.TrimSuffix(w[:j], "&"))
-			}
-		case isRedirect(w):
+		case strings.TrimLeft(w[:j], "0123456789&") == "":
 			// Redirections apply whether or not `--` came first.
 			if strings.Trim(strings.TrimLeft(w, "0123456789&"), "<>&") == "" {
 				i++ // `> /dev/null`: the operator's target is the next word
@@ -452,18 +446,6 @@ func (a cdArgs) target(base string) string {
 	return p
 }
 
-// altTargets are where the cd's alternative readings (cdArgs.alts) go from
-// base.
-func (a cdArgs) altTargets(base string) []string {
-	var out []string
-	for _, w := range a.alts {
-		if t := (cdArgs{first: w}).target(base); w != "" && t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
 // substTarget is zsh's reading of a two-argument `cd old new` from base:
 // base with old replaced by new, else "".
 func (a cdArgs) substTarget(base string) string {
@@ -480,12 +462,6 @@ func cdArgTarget(rest, base string) (string, bool) {
 	a := parseCd(rest)
 	t := a.target(base)
 	return t, t != "" && !a.extra
-}
-
-// isRedirect reports whether a word is a redirection (`>x`, `2>&1`, `<`).
-func isRedirect(w string) bool {
-	r := strings.TrimLeft(w, "0123456789&")
-	return r != "" && (r[0] == '<' || r[0] == '>')
 }
 
 // allStrategyValues returns every --strategy value in command, whichever
