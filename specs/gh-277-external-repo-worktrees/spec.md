@@ -113,7 +113,8 @@ tables; `if` has no minimum-version note there.
   `cd`. *Amended by the owner*
   ([#353 comment](https://github.com/mnemcik/consigliere/pull/353#issuecomment-7421341092)): when a command isn't a
   plain list, a land is checked against up to 256 possible readings of it, and denied (L1) if any reading reaches a
-  repository declared `pr`; a land with more readings is denied unless it plainly says `--strategy pr` or `local`.
+  repository declared `pr`; a land with more readings is denied unless it plainly says `--strategy pr` or `local`
+  (no other `--strategy` after the land, none before it holding a variable, nothing naming `direct-to-main`).
 - **L5** The policy tables are read from the session's workspace (Terms); only when none is found does the hook
   stay silent. Today the hook reads only the hook `cwd`'s workspace and returns silently outside one
   (`cmd/pushpolicy.go:69-74`). For `git push` this is a change (Q16): a push run with the hook's `cwd` outside the
