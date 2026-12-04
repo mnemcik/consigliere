@@ -438,8 +438,8 @@ var singleAmpRe = regexp.MustCompile(`(^|[^&>])&([^&>]|$)`)
 // cdArgs is a cd's arguments, parsed once: its first argument that is not a
 // flag or a redirection (a word with a `<` or `>` outside quotes is cut there,
 // and skipped when only an fd number or `&` comes before it; dequoted, an
-// unquoted trailing `)}'"` or backtick trimmed), all its arguments, and
-// whether more than one follows (bash refuses `cd x y`, zsh substitutes, bash
+// unquoted trailing `)}'"` or backtick trimmed; a word of only unquoted `)`
+// or `}` ends them), all its arguments, and whether more than one follows (bash refuses `cd x y`, zsh substitutes, bash
 // 3.2 goes to x: such a cd is not read).
 type cdArgs struct {
 	first string
@@ -465,7 +465,7 @@ func parseCdIn(cmd string) cdArgs {
 	// redirection's target (`cd >">" dir`).
 	words, masks := shellx.WordsMask(cmd)
 	dashes := false
-words:
+scan:
 	for i := 0; i < len(words); i++ {
 		w, q := words[i], masks[i]
 		unquoted := func(from, to int, set string) bool { // w[from:to] all unquoted and in set
@@ -507,11 +507,12 @@ words:
 		case w == "--" && !dashes:
 			dashes = true // every word after it is an argument
 		case dashes || w == "" || w == "-" || !strings.HasPrefix(w, "-"): // `cd -` isn't a bare cd
-			// A word of only unquoted closers ends the enclosing command
+			// A word of only unquoted `)` or `}` ends the enclosing command
 			// (`{ cd ../x }`, zsh's `{ cd ../x } always { … }`): it and
-			// what follows are no arguments of the cd.
-			if w != "" && unquoted(0, len(w), ")}'\"`") {
-				break words
+			// what follows are no arguments of the cd. A lone backtick
+			// opens a substitution instead, so it doesn't end them.
+			if w != "" && unquoted(0, len(w), ")}") {
+				break scan
 			}
 			// A closing `)`, `}` or backtick of the enclosing command, not
 			// a quoted or escaped one of the name (`cd "../r (f)"`).
