@@ -509,8 +509,9 @@ use the session's workspace.
   from every session's file under the session's workspace and the removed
   worktree's repository, deleting an array left empty. `cg worktree list
   --session` prints the current session's entries (columns `REPO`, `BRANCH`,
-  `PATH`; a detached worktree's branch is `-`) from any directory, and nothing
-  when there are none or no session is known; it can't be combined with
+  `PATH`; a detached worktree's branch is `-`) from any directory while the
+  session's workspace is found (`CG_WORKSPACE`, else the current directory's),
+  and nothing when there are none or no session is known; it can't be combined with
   `--repo`; `/wrap` reads them before it releases the claim, since the release
   deletes the file and the record with it.
 - A file with only `worktree` or `repoWorktrees` (no area or project) shows
