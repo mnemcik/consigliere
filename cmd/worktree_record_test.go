@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -104,6 +105,23 @@ func TestWorktreeCreateRecordsExternal(t *testing.T) {
 		got := repoWorktrees(t, ws)
 		if len(got) != 1 || got[0].Branch != "feat/y" || got[0].Repo != ext || !samePath(got[0].Path, filepath.Join(filepath.Dir(ext), "repo--y")) {
 			t.Errorf("recorded %+v", got)
+		}
+	})
+	t.Run("a workspace worktree whose root samePath can't resolve", func(t *testing.T) {
+		ws, _ := recordFixture(t)
+		t.Setenv("CG_SESSION_ID", "s1")
+		out, err := runCg(t, ws, "worktree", "create", "own")
+		if err != nil {
+			t.Fatalf("create own: %v\n%s", err, out)
+		}
+		path := strings.TrimSpace(lastLine(out))
+		t.Chdir(ws)
+		var errb bytes.Buffer
+		// A root spelled so samePath can't resolve it (as a bind mount or a
+		// junction can be): the worktree is still the session repo's.
+		recordRepoWorktree(context.Background(), &errb, &worktreeTarget{root: filepath.Join(ws, "missing")}, path)
+		if got := repoWorktrees(t, ws); len(got) != 0 {
+			t.Errorf("a workspace worktree was recorded as external: %+v (%s)", got, errb.String())
 		}
 	})
 	t.Run("another workspace counts as external", func(t *testing.T) {
