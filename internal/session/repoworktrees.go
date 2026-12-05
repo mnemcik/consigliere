@@ -53,8 +53,9 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 	}
 	cleared := false
 	// withBadgeLock without hiding whether the lock was taken: the
-	// modification time is restored only under the lock, so a writer that
-	// went ahead unlocked never has its newer time rolled back.
+	// modification time is kept only under the lock, so a write that went
+	// ahead unlocked between the read and the rename doesn't get the older
+	// time.
 	lock := acquireBadgeLock(lockFile(root, sessionID))
 	if lock != nil {
 		defer unlockFile(lock)
@@ -80,14 +81,13 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 		cleared = true
 		// The badge's modification time is its liveness (cg active): keep
 		// it, so clearing a record doesn't make a stale session live again.
-		fi, serr := os.Stat(file)
-		if err := writeJSONAtomic(file, m); err != nil {
-			return err
+		// The time is set on the replacement before it is renamed into
+		// place, so a writer that later went ahead unlocked keeps its own.
+		var keep time.Time
+		if fi, serr := os.Stat(file); serr == nil && lock != nil {
+			keep = fi.ModTime()
 		}
-		if serr == nil && lock != nil {
-			_ = os.Chtimes(file, fi.ModTime(), fi.ModTime())
-		}
-		return nil
+		return writeJSONAtomicAt(file, m, keep)
 	}()
 	return cleared, err
 }

@@ -293,9 +293,25 @@ func TestWorktreeListSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Columns are matched in order, not split on spaces: a path may hold one.
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
-	if len(lines) != 2 || strings.Fields(lines[0])[0] != "REPO" ||
-		!reflect.DeepEqual(strings.Fields(lines[1]), []string{ext, "session/x", recordPath(filepath.Join(filepath.Dir(ext), "repo--x"))}) {
+	row := func(line string, cols ...string) bool {
+		for i, c := range cols {
+			if !strings.HasPrefix(line, c) {
+				return false
+			}
+			line = line[len(c):]
+			if i < len(cols)-1 {
+				if !strings.HasPrefix(line, "  ") {
+					return false
+				}
+				line = strings.TrimLeft(line, " ")
+			}
+		}
+		return line == ""
+	}
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "REPO ") ||
+		!row(lines[1], ext, "session/x", recordPath(filepath.Join(filepath.Dir(ext), "repo--x"))) {
 		t.Errorf("list --session:\n%s", stdout)
 	}
 	if _, _, err := runCgSplit(t, ws, "worktree", "list", "--session", "--repo", ext); err == nil {

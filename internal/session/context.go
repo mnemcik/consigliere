@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // isWindows selects Windows rules (case-insensitive paths, the upstream
@@ -217,6 +218,13 @@ func IsContextPath(root, p string) bool {
 // writeJSONAtomic writes v as indented JSON to path via a temp file + rename so
 // a concurrent reader never sees a partial file.
 func writeJSONAtomic(path string, v any) error {
+	return writeJSONAtomicAt(path, v, time.Time{})
+}
+
+// writeJSONAtomicAt is writeJSONAtomic that, for a non-zero mtime, gives the
+// temporary file that modification time before the rename, so the file never
+// appears with a fresh one and no later writer's time is changed.
+func writeJSONAtomicAt(path string, v any, mtime time.Time) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
@@ -234,6 +242,11 @@ func writeJSONAtomic(path string, v any) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	if !mtime.IsZero() {
+		if err := os.Chtimes(tmpName, mtime, mtime); err != nil {
+			return err
+		}
 	}
 	return os.Rename(tmpName, path)
 }
