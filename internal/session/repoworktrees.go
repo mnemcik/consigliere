@@ -45,7 +45,8 @@ func AddRepoWorktree(root, sessionID string, e RepoWorktree) error {
 
 // ClearRepoWorktree removes the session's "repoWorktrees" entries for path,
 // deleting the array when it is left empty, and reports whether it removed
-// any. A missing state file is left missing.
+// any. The file keeps its modification time. A missing state file is left
+// missing.
 func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 	if !ValidSessionID(sessionID) {
 		return false, fmt.Errorf("invalid session id %q", sessionID)
@@ -70,7 +71,16 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 			m[keyRepoWorktrees] = list
 		}
 		cleared = true
-		return writeJSONAtomic(file, m)
+		// The badge's modification time is its liveness (cg active): keep
+		// it, so clearing a record doesn't make a stale session live again.
+		fi, serr := os.Stat(file)
+		if err := writeJSONAtomic(file, m); err != nil {
+			return err
+		}
+		if serr == nil {
+			_ = os.Chtimes(file, fi.ModTime(), fi.ModTime())
+		}
+		return nil
 	})
 	return cleared, err
 }

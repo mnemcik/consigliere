@@ -148,6 +148,21 @@ func TestWorktreeCreateExternalNotRecorded(t *testing.T) {
 			t.Error("state written under the external repo")
 		}
 	})
+	t.Run("a workspace via --repo, no session workspace", func(t *testing.T) {
+		recordFixture(t)
+		other := gitWorkspace(t)
+		t.Setenv("CG_SESSION_ID", "s1")
+		stdout, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "create", "--repo", other, "x")
+		if err != nil || strings.TrimSpace(stdout) == "" {
+			t.Fatalf("create: %v\n%s%s", err, stdout, stderr)
+		}
+		if strings.Count(stderr, "not recorded") != 1 || !strings.Contains(stderr, "no session workspace") {
+			t.Errorf("stderr:\n%s", stderr)
+		}
+		if _, err := os.Stat(session.ContextDir(other)); !os.IsNotExist(err) {
+			t.Error("state written under the target workspace")
+		}
+	})
 	t.Run("workspace worktree: no note", func(t *testing.T) {
 		ws, _ := recordFixture(t)
 		_, stderr, err := runCgSplit(t, ws, "worktree", "create", "own")

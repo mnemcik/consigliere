@@ -100,7 +100,8 @@ func TestClearRepoWorktreeAll(t *testing.T) {
 	if err := ClearRepoWorktreeAll(root, `/r--x`); err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := ReadContext(root, "s1"); !reflect.DeepEqual(c.RepoWorktrees, []RepoWorktree{y}) {
+	osY := RepoWorktree{Repo: filepath.FromSlash(y.Repo), Path: filepath.FromSlash(y.Path), Branch: y.Branch} // ReadContext returns the OS form
+	if c, _ := ReadContext(root, "s1"); !reflect.DeepEqual(c.RepoWorktrees, []RepoWorktree{osY}) {
 		t.Errorf("s1 entries = %+v, want only y", c.RepoWorktrees)
 	}
 	if _, ok := rawState(t, root, "s2")[keyRepoWorktrees]; ok {
@@ -183,5 +184,31 @@ func TestRepoWorktreeHolders(t *testing.T) {
 	}
 	if got, err := RepoWorktreeHolders(filepath.Join(root, "none"), "/r", ActiveOptions{Now: now}); got != nil || err != nil {
 		t.Errorf("no directory: %v %v", got, err)
+	}
+}
+
+// R5, R6: clearing a record keeps the file's modification time, so a stale
+// session doesn't count as live again.
+func TestClearRepoWorktreeKeepsMTime(t *testing.T) {
+	root := t.TempDir()
+	if err := AddRepoWorktree(root, "s1", RepoWorktree{Repo: "/r", Path: "/r--x", Branch: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-10 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(ContextFile(root, "s1"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearRepoWorktreeAll(root, "/r--x"); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(ContextFile(root, "s1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.ModTime().Equal(old) {
+		t.Errorf("mtime %v, want %v", fi.ModTime(), old)
+	}
+	if c, _ := ReadContext(root, "s1"); len(c.RepoWorktrees) != 0 {
+		t.Errorf("entry left: %+v", c.RepoWorktrees)
 	}
 }

@@ -225,8 +225,8 @@ func recordSessionWorktree(ctx context.Context, errw io.Writer, path string) {
 // recordRepoWorktree records path, a worktree of the target repository t, in
 // the "repoWorktrees" array of the session's state file under the session
 // repo's badge root, when t is an external repo: another repository than the
-// session repo's (a workspace other than the session's counts), or, with no
-// session repo root, a repository outside a workspace. Before recording it
+// session repo's (a workspace other than the session's counts), or any
+// repository when there is no session repo root. Before recording it
 // warns, one line per session, about other live sessions of the same
 // workspace that record a worktree of the same repository. Without a session
 // ID or a session repo root it notes that the worktree isn't recorded. A
@@ -238,10 +238,7 @@ func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, 
 		return
 	}
 	badge, srr, cfg := sessionRoots(ctx, cwd)
-	switch {
-	case srr == "" && !t.outside:
-		return // no session repo root: a workspace may be the session's own
-	case srr != "" && samePath(badge, t.root):
+	if srr != "" && samePath(badge, t.root) {
 		return // the session repo: recordSessionWorktree's
 	}
 	id := resolveSessionID("")
