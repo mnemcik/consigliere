@@ -244,9 +244,8 @@ func writeJSONAtomicAt(path string, v any, mtime time.Time) error {
 		return err
 	}
 	if !mtime.IsZero() {
-		if err := os.Chtimes(tmpName, mtime, mtime); err != nil {
-			return err
-		}
+		// Best effort: a filesystem that refuses it still gets the content.
+		_ = os.Chtimes(tmpName, mtime, mtime)
 	}
 	return os.Rename(tmpName, path)
 }

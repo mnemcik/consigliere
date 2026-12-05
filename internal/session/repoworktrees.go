@@ -62,6 +62,9 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 	}
 	err := func() error {
 		file := ContextFile(root, sessionID)
+		// Stat before the read, so the time kept is no newer than the
+		// content the replacement is built from.
+		fi, serr := os.Stat(file)
 		m, err := readContextMap(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -82,9 +85,10 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 		// The badge's modification time is its liveness (cg active): keep
 		// it, so clearing a record doesn't make a stale session live again.
 		// The time is set on the replacement before it is renamed into
-		// place, so a writer that later went ahead unlocked keeps its own.
+		// place, so a writer whose rename comes after this one keeps its
+		// own time.
 		var keep time.Time
-		if fi, serr := os.Stat(file); serr == nil && lock != nil {
+		if serr == nil && lock != nil {
 			keep = fi.ModTime()
 		}
 		return writeJSONAtomicAt(file, m, keep)
