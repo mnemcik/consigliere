@@ -212,3 +212,35 @@ func TestClearRepoWorktreeKeepsMTime(t *testing.T) {
 		t.Errorf("entry left: %+v", c.RepoWorktrees)
 	}
 }
+
+// R5: without the badge lock (another writer holds it past lockWait), the
+// clear still runs but doesn't restore the modification time, so it can't
+// roll back a newer time an unlocked writer set.
+func TestClearRepoWorktreeUnlockedKeepsFreshMTime(t *testing.T) {
+	root := t.TempDir()
+	if err := AddRepoWorktree(root, "s1", RepoWorktree{Repo: "/r", Path: "/r--x", Branch: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-10 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(ContextFile(root, "s1"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	held := acquireBadgeLock(lockFile(root, "s1"))
+	if held == nil {
+		t.Fatal("could not take the lock")
+	}
+	defer unlockFile(held)
+	saved := lockWait
+	lockWait = 20 * time.Millisecond
+	t.Cleanup(func() { lockWait = saved })
+	if cleared, err := ClearRepoWorktree(root, "s1", "/r--x"); !cleared || err != nil {
+		t.Fatalf("cleared=%v err=%v", cleared, err)
+	}
+	fi, err := os.Stat(ContextFile(root, "s1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.ModTime().Equal(old) {
+		t.Error("the old time was restored without the lock")
+	}
+}

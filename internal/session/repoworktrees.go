@@ -45,14 +45,21 @@ func AddRepoWorktree(root, sessionID string, e RepoWorktree) error {
 
 // ClearRepoWorktree removes the session's "repoWorktrees" entries for path,
 // deleting the array when it is left empty, and reports whether it removed
-// any. The file keeps its modification time. A missing state file is left
-// missing.
+// any. The file keeps its modification time when the badge lock was taken.
+// A missing state file is left missing.
 func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 	if !ValidSessionID(sessionID) {
 		return false, fmt.Errorf("invalid session id %q", sessionID)
 	}
 	cleared := false
-	err := withBadgeLock(root, sessionID, func() error {
+	// withBadgeLock without hiding whether the lock was taken: the
+	// modification time is restored only under the lock, so a writer that
+	// went ahead unlocked never has its newer time rolled back.
+	lock := acquireBadgeLock(lockFile(root, sessionID))
+	if lock != nil {
+		defer unlockFile(lock)
+	}
+	err := func() error {
 		file := ContextFile(root, sessionID)
 		m, err := readContextMap(file)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -77,11 +84,11 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 		if err := writeJSONAtomic(file, m); err != nil {
 			return err
 		}
-		if serr == nil {
+		if serr == nil && lock != nil {
 			_ = os.Chtimes(file, fi.ModTime(), fi.ModTime())
 		}
 		return nil
-	})
+	}()
 	return cleared, err
 }
 
