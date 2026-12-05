@@ -53,9 +53,10 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 	}
 	cleared := false
 	// withBadgeLock without hiding whether the lock was taken: the
-	// modification time is kept only under the lock, so a write that went
-	// ahead unlocked between the read and the rename doesn't get the older
-	// time.
+	// modification time is kept only under the lock. acquireBadgeLock fails
+	// open after its wait, so a writer that went ahead unlocked and renamed
+	// between the stat and this rename loses its content to this one, which
+	// carries the older time; the window is the read-modify-write's own.
 	lock := acquireBadgeLock(lockFile(root, sessionID))
 	if lock != nil {
 		defer unlockFile(lock)
