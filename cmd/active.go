@@ -58,7 +58,9 @@ mtime, session, state (an empty project or area is an empty field). Use
 --slugs for distinct live project slugs or --json for records. Each JSON
 record has the keys project, area, dirty, mtime, session_id and state, then
 mtime_rfc3339 (the same time in RFC 3339 with the local offset, Z in UTC) and
-worktree (the session's recorded worktree, or "").
+worktree (the session's recorded worktree, or ""), and repo_worktrees (the
+session's recorded worktrees of external repositories, each with repo, path
+and branch) when it records any.
 
 ` + sessionIDHelp,
 	Args: cobra.NoArgs,
@@ -110,12 +112,14 @@ func runActive(cmd *cobra.Command, _ []string) error {
 			State     string `json:"state"`
 			MTimeRFC  string `json:"mtime_rfc3339"`
 			Worktree  string `json:"worktree"`
+			// RepoWorktrees is left out when the state file records none.
+			RepoWorktrees []repoWorktreeRec `json:"repo_worktrees,omitempty"`
 		}
 		recs := make([]rec, 0, len(sessions))
 		for _, s := range sessions {
 			recs = append(recs, rec{
 				s.Project, s.Area, s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State,
-				s.MTime.Format(time.RFC3339), s.Worktree,
+				s.MTime.Format(time.RFC3339), s.Worktree, repoWorktreeRecs(s.RepoWorktrees),
 			})
 		}
 		data, merr := json.MarshalIndent(recs, "", "  ")
@@ -138,4 +142,21 @@ func runActive(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	return nil
+}
+
+// repoWorktreeRec is one entry of a cg active --json record's repo_worktrees.
+type repoWorktreeRec struct {
+	Repo   string `json:"repo"`
+	Path   string `json:"path"`
+	Branch string `json:"branch"`
+}
+
+// repoWorktreeRecs converts recorded external worktrees for JSON output, nil
+// for none (so the key is left out).
+func repoWorktreeRecs(ws []session.RepoWorktree) []repoWorktreeRec {
+	var out []repoWorktreeRec
+	for _, w := range ws {
+		out = append(out, repoWorktreeRec(w))
+	}
+	return out
 }
