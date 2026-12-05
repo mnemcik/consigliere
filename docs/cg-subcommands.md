@@ -24,7 +24,7 @@ template.
 | `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
 | `cg worktree remove <slug> [--force] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
-| `cg worktree list [--repo <path>]` | `git worktree list` parsing | **shipped** |
+| `cg worktree list [--repo <path> \| --session]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
 | `cg session mark-dirty` | `mark-session-dirty.sh` | **shipped** |
 | `cg session pull-latest` | `pull-latest-main.sh` | **shipped** |
@@ -188,6 +188,11 @@ settings and output are as described above. Outside one:
   branch checked out in it, with the same unlanded-commit and dirty-tree
   refusals, and `list` marks it as a session worktree. Inside a workspace
   `--branch` is a usage error.
+- **The session's record.** `create` records the worktree in the session's
+  state file, and warns when another live session of the workspace has a
+  worktree of the same repository; `cg worktree list --session` lists the
+  session's, and `/wrap` cleans them up. This holds for any external repo,
+  outside a workspace or not ([`repoWorktrees`](#session-badge-file)).
 
 **The push-policy gate covers `cg worktree land`.** `cg push-policy gate`, the
 PreToolUse hook on Bash, matches `cg worktree land` in the raw command, quotes
@@ -469,23 +474,48 @@ use the session's workspace.
   "paused": true,           // only on the badge of the session that paused
   "pausedAt": "2026-09-29T14:00:00Z", //   its project (`cg session pause`);
                             //   cleared by `cg session set-context`
-  "worktree": "/home/me/ws--api-gateway" // the session's worktree (absolute):
+  "worktree": "/home/me/ws--api-gateway", // the session's worktree (absolute):
                             //   set by `cg worktree create` and `cg session
                             //   set-context --worktree`, cleared from every
                             //   session's file by `cg worktree remove` of
                             //   that worktree
+  "repoWorktrees": [        // the session's worktrees of external repos
+                            //   (below)
+    {"repo": "/home/me/code/app", "path": "/home/me/code/app--fix-x", "branch": "session/fix-x"}
+  ]
 }
 ```
 
 - The session ID must match `[A-Za-z0-9_-]+`; cg reads and writes no file for
   any other ID. `cg worktree create` takes it from `CG_SESSION_ID`, else
   `CLAUDE_CODE_SESSION_ID`, and records nothing without a valid one. It records
-  only a linked worktree of the session's workspace repo: one created in an
-  external repo the session works in leaves the record unchanged.
+  only a linked worktree of the session's workspace repo under `worktree`: one
+  created in an external repo the session works in leaves `worktree` unchanged.
   `cg worktree remove` clears the removed worktree from every session's file,
   with or without a session ID.
-- A file with only `worktree` (no area or project) shows no badge and no
-  session in `cg active` (it is listed only with `cg active --all`).
+- **`repoWorktrees`.** `cg worktree create` in an external repo (any
+  repository other than the session's workspace repo, another Consigliere
+  workspace included) adds `{repo, path, branch}` to the session's
+  `repoWorktrees`, replacing an entry with the same path: `repo` is the
+  repository's main worktree root, paths are absolute with `/`. It needs the
+  session ID and the session's workspace (`CG_WORKSPACE`, else the current
+  directory's, which `--repo` from the workspace provides); without either it
+  creates the worktree and prints a note on stderr that it isn't recorded, and
+  a failed write is a warning; it exits 0 either way. Before recording, it
+  prints a warning on stderr for each other live session of the same workspace
+  (badge within the windows `cg active` uses, with or without a project) that
+  records a worktree of the same repository, naming the session, its project
+  and the worktree paths, and goes on. `cg worktree remove` removes the entry
+  from every session's file under the session's workspace and the removed
+  worktree's repository, deleting an array left empty. `cg worktree list
+  --session` prints the current session's entries (columns `REPO`, `BRANCH`,
+  `PATH`; a detached worktree's branch is `-`) from any directory, and nothing
+  when there are none or no session is known; it can't be combined with
+  `--repo`; `/wrap` reads them before it releases the claim, since the release
+  deletes the file and the record with it.
+- A file with only `worktree` or `repoWorktrees` (no area or project) shows
+  no badge and no session in `cg active` (it is listed only with `cg active
+  --all`); neither key changes the badge or `cg active`'s text output.
 - `cg session set-context --worktree <path>` records a worktree the
   workspace's own scripts created; it must be one of the workspace repo's
   linked worktrees (in `git worktree list`, and not the main checkout, so
@@ -557,8 +587,10 @@ Each `cg active --json` record, with or without `--all`, has the keys
 `project`, `area`, `dirty`, `mtime` (`2006-01-02 15:04`), `session_id` and
 `state`, then `mtime_rfc3339` (the same time in RFC 3339 with the local offset,
 `2026-12-03T17:12:42+01:00`, or `Z` when the local zone is UTC) and `worktree`
-(the badge's recorded worktree, in the OS's path form, or `""`). A paused entry
-without a badge has `session_id` and `worktree` `""`.
+(the badge's recorded worktree, in the OS's path form, or `""`). A record whose
+state file has `repoWorktrees` entries adds `repo_worktrees`, an array of
+`{repo, path, branch}` in the OS's path form; the key is left out otherwise. A
+paused entry without a badge has `session_id` and `worktree` `""`.
 
 ### Claude Code adapter: the `SessionEnd` hook
 

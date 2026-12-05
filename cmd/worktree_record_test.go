@@ -27,11 +27,11 @@ func runCgSplit(t *testing.T, dir string, args ...string) (stdout, stderr string
 	return out.String(), errb.String(), err
 }
 
-// repoWorktrees returns the external worktrees the session's state file under
+// repoWorktrees returns the external worktrees session s1's state file under
 // ws records.
-func repoWorktrees(t *testing.T, ws, id string) []session.RepoWorktree {
+func repoWorktrees(t *testing.T, ws string) []session.RepoWorktree {
 	t.Helper()
-	c, err := session.ReadContext(ws, id)
+	c, err := session.ReadContext(ws, "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,13 +71,13 @@ func TestWorktreeCreateRecordsExternal(t *testing.T) {
 		}
 		path := strings.TrimSpace(lastLine(out))
 		want := []session.RepoWorktree{{Repo: ext, Path: recordPath(path), Branch: "session/x"}}
-		if got := repoWorktrees(t, ws, "s1"); !reflect.DeepEqual(got, want) {
+		if got := repoWorktrees(t, ws); !reflect.DeepEqual(got, want) {
 			t.Fatalf("recorded %+v, want %+v", got, want)
 		}
 		if out, err := runCg(t, ext, "worktree", "create", "x"); err != nil {
 			t.Fatalf("reuse: %v\n%s", err, out)
 		}
-		if got := repoWorktrees(t, ws, "s1"); !reflect.DeepEqual(got, want) {
+		if got := repoWorktrees(t, ws); !reflect.DeepEqual(got, want) {
 			t.Errorf("after reuse, recorded %+v, want %+v", got, want)
 		}
 		if got := recordedWorktree(t, ws, "s1"); got != "" {
@@ -87,7 +87,7 @@ func TestWorktreeCreateRecordsExternal(t *testing.T) {
 		if out, err := runCg(t, ws, "worktree", "create", "own"); err != nil {
 			t.Fatalf("create own: %v\n%s", err, out)
 		}
-		if got := repoWorktrees(t, ws, "s1"); !reflect.DeepEqual(got, want) {
+		if got := repoWorktrees(t, ws); !reflect.DeepEqual(got, want) {
 			t.Errorf("a workspace worktree changed repoWorktrees: %+v", got)
 		}
 		if got := recordedWorktree(t, ws, "s1"); !strings.HasSuffix(filepath.ToSlash(got), "--own") {
@@ -101,7 +101,7 @@ func TestWorktreeCreateRecordsExternal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create: %v\n%s", err, out)
 		}
-		got := repoWorktrees(t, ws, "s1")
+		got := repoWorktrees(t, ws)
 		if len(got) != 1 || got[0].Branch != "feat/y" || got[0].Repo != ext || !samePath(got[0].Path, filepath.Join(filepath.Dir(ext), "repo--y")) {
 			t.Errorf("recorded %+v", got)
 		}
@@ -114,7 +114,7 @@ func TestWorktreeCreateRecordsExternal(t *testing.T) {
 		if out, err := runCg(t, other, "worktree", "create", "z"); err != nil {
 			t.Fatalf("create: %v\n%s", err, out)
 		}
-		if got := repoWorktrees(t, ws, "s1"); len(got) != 1 || got[0].Repo != other {
+		if got := repoWorktrees(t, ws); len(got) != 1 || got[0].Repo != other {
 			t.Errorf("recorded %+v, want one entry for %s", got, other)
 		}
 	})
@@ -192,14 +192,14 @@ func TestWorktreeRemoveClearsExternalRecords(t *testing.T) {
 			t.Fatalf("create %s: %v\n%s", slug, err, out)
 		}
 	}
-	x := repoWorktrees(t, ws, "s1")[0]
+	x := repoWorktrees(t, ws)[0]
 	if err := session.AddRepoWorktree(ws, "other", x); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := runCg(t, ws, "worktree", "remove", "--repo", ext, "x"); err != nil {
 		t.Fatalf("remove: %v\n%s", err, out)
 	}
-	if got := repoWorktrees(t, ws, "s1"); len(got) != 1 || !strings.HasSuffix(filepath.ToSlash(got[0].Path), "repo--y") {
+	if got := repoWorktrees(t, ws); len(got) != 1 || !strings.HasSuffix(filepath.ToSlash(got[0].Path), "repo--y") {
 		t.Errorf("s1 after remove: %+v", got)
 	}
 	data, err := os.ReadFile(session.ContextFile(ws, "other"))

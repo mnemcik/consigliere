@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -105,7 +106,7 @@ func TestClearRepoWorktreeAll(t *testing.T) {
 	if _, ok := rawState(t, root, "s2")[keyRepoWorktrees]; ok {
 		t.Error("s2's empty array was kept")
 	}
-	if after3, _ := os.ReadFile(ContextFile(root, "s3")); string(after3) != string(before3) {
+	if after3, _ := os.ReadFile(ContextFile(root, "s3")); !bytes.Equal(after3, before3) {
 		t.Error("a file without the entry was rewritten")
 	}
 	if cleared, err := ClearRepoWorktree(root, "none", "/r--y"); cleared || err != nil {

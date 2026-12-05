@@ -116,7 +116,8 @@ func runActive(cmd *cobra.Command, _ []string) error {
 			RepoWorktrees []repoWorktreeRec `json:"repo_worktrees,omitempty"`
 		}
 		recs := make([]rec, 0, len(sessions))
-		for _, s := range sessions {
+		for i := range sessions {
+			s := &sessions[i]
 			recs = append(recs, rec{
 				s.Project, s.Area, s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State,
 				s.MTime.Format(time.RFC3339), s.Worktree, repoWorktreeRecs(s.RepoWorktrees),
@@ -129,14 +130,16 @@ func runActive(cmd *cobra.Command, _ []string) error {
 		_, _ = fmt.Fprintln(out, string(data))
 	case activeSlugs:
 		seen := map[string]bool{}
-		for _, s := range sessions {
+		for i := range sessions {
+			s := &sessions[i]
 			if s.State == session.StateLive && !seen[s.Project] {
 				seen[s.Project] = true
 				_, _ = fmt.Fprintln(out, s.Project)
 			}
 		}
 	default:
-		for _, s := range sessions {
+		for i := range sessions {
+			s := &sessions[i]
 			_, _ = fmt.Fprintf(out, "%s\t%s\t%t\t%s\t%s\t%s\n",
 				s.Project, s.Area, s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State)
 		}
@@ -151,10 +154,9 @@ type repoWorktreeRec struct {
 	Branch string `json:"branch"`
 }
 
-// repoWorktreeRecs converts recorded external worktrees for JSON output, nil
-// for none (so the key is left out).
+// repoWorktreeRecs converts recorded external worktrees for JSON output.
 func repoWorktreeRecs(ws []session.RepoWorktree) []repoWorktreeRec {
-	var out []repoWorktreeRec
+	out := make([]repoWorktreeRec, 0, len(ws)) // empty is left out too
 	for _, w := range ws {
 		out = append(out, repoWorktreeRec(w))
 	}

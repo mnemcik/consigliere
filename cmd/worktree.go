@@ -194,7 +194,7 @@ func runWorktreeCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	recordSessionWorktree(ctx, cmd.ErrOrStderr(), path)
-	recordRepoWorktree(ctx, cmd.ErrOrStderr(), t, path)
+	recordRepoWorktree(ctx, cmd.ErrOrStderr(), &t, path)
 
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), path)
 	return nil
@@ -231,7 +231,7 @@ func recordSessionWorktree(ctx context.Context, errw io.Writer, path string) {
 // workspace that record a worktree of the same repository. Without a session
 // ID or a session repo root it notes that the worktree isn't recorded. A
 // failure is a warning: the worktree itself is ready.
-func recordRepoWorktree(ctx context.Context, errw io.Writer, t worktreeTarget, path string) {
+func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, path string) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		_, _ = fmt.Fprintf(errw, "warning: the worktree is not recorded for the session: %v\n", err)
