@@ -238,7 +238,9 @@ func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, 
 		return
 	}
 	badge, srr, cfg := sessionRoots(ctx, cwd)
-	if srr != "" && samePath(badge, t.root) {
+	// The session repo, by either test recordSessionWorktree's side uses or
+	// implies: a path one of them can't resolve is never taken for external.
+	if srr != "" && (samePath(badge, t.root) || sessionRepoWorktree(ctx, srr, path)) {
 		return // the session repo: recordSessionWorktree's
 	}
 	id := resolveSessionID("")
