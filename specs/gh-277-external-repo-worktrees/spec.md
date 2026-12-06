@@ -240,7 +240,12 @@ tables; `if` has no minimum-version note there.
   every other case `/wrap` asks the user, as C1 says: it offers the unforced removal only, never `--force` (Q11).
   Phase 8's rules that every destructive action is confirmed, that `--force` is never used without asking, and that
   `--force` never replaces the proof of an unforced exit 0 are rescoped to say "except C2's case", where the
-  `/wrap` check above is the proof.
+  `/wrap` check above is the proof. *Amended by the owner*
+  ([#277 comment](https://github.com/mnemcik/consigliere/issues/277#issuecomment-7457754385)): the clean check, both
+  before the removal and before `--force`, is `git status --porcelain --ignored --untracked-files=all` (exits 0 and
+  prints nothing): a `!!` line, an ignored file, makes the tree not clean, so `/wrap` asks as C1 says; and the
+  command is `cg worktree remove --repo <repo> -- <slug>`, with `--` before the slug. Keeping ignored files instead
+  of asking is a later change (#360).
 
 ## Unchanged
 

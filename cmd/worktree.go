@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -25,6 +26,7 @@ var (
 	worktreeLandStrategy string
 	worktreeRemoveForce  bool
 	worktreeRepo         string
+	worktreeListSession  bool
 )
 
 func init() {
@@ -40,6 +42,8 @@ func init() {
 		c.Flags().StringVar(&worktreeRepo, "repo", "",
 			"act on the repository containing this path instead of the current directory's")
 	}
+	worktreeListCmd.Flags().BoolVar(&worktreeListSession, "session", false,
+		"list the current session's recorded worktrees of external repositories instead")
 	worktreeCmd.AddCommand(worktreeCreateCmd)
 	worktreeCmd.AddCommand(worktreeLandCmd)
 	worktreeCmd.AddCommand(worktreeRemoveCmd)
@@ -143,7 +147,15 @@ Exits 2 when the target branch or worktree has unlanded commits; re-run with
 --force: it carries a projects/*/resume.md left by /wrap pause that is not on
 the landing branch, and its WIP commits are the pause, so they stay unlanded.
 Exits 7 when origin cannot be reached or refuses the credentials: create fetches the landing branch first (not under the local
-strategy, which has nothing to fetch).`,
+strategy, which has nothing to fetch).
+
+In an external repository (not the session's workspace repository), the
+worktree is recorded in the session's state file (repoWorktrees; see cg
+worktree list --session), and a warning names any other live session of the
+same workspace that records a worktree of that repository. Without a session
+ID (CG_SESSION_ID, else CLAUDE_CODE_SESSION_ID) or a session workspace
+(CG_WORKSPACE, else the current directory's; --repo lets create run from the
+workspace), a note says the worktree isn't recorded.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runWorktreeCreate,
 }
@@ -182,6 +194,7 @@ func runWorktreeCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	recordSessionWorktree(ctx, cmd.ErrOrStderr(), path)
+	recordRepoWorktree(ctx, cmd.ErrOrStderr(), &t, path)
 
 	_, _ = fmt.Fprintln(cmd.OutOrStdout(), path)
 	return nil
@@ -205,6 +218,66 @@ func recordSessionWorktree(ctx context.Context, errw io.Writer, path string) {
 		return
 	}
 	if err := session.SetWorktree(badge, id, recordPath(path)); err != nil {
+		_, _ = fmt.Fprintf(errw, "warning: could not record the worktree for session %s: %v\n", id, err)
+	}
+}
+
+// recordRepoWorktree records path, a worktree of the target repository t, in
+// the "repoWorktrees" array of the session's state file under the session
+// repo's badge root, when t is an external repo: another repository than the
+// session repo's (a workspace other than the session's counts), or any
+// repository when there is no session repo root. Before recording it
+// warns, one line per session, about other live sessions of the same
+// workspace that record a worktree of the same repository. Without a session
+// ID or a session repo root it notes that the worktree isn't recorded. A
+// failure is a warning: the worktree itself is ready.
+func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, path string) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		_, _ = fmt.Fprintf(errw, "warning: the worktree is not recorded for the session: %v\n", err)
+		return
+	}
+	badge, srr, cfg := sessionRoots(ctx, cwd)
+	// The session repo, by either test recordSessionWorktree's side uses or
+	// implies: a path one of them can't resolve is never taken for external.
+	if srr != "" && (samePath(badge, t.root) || sessionRepoWorktree(ctx, srr, path)) {
+		return // the session repo: recordSessionWorktree's
+	}
+	id := resolveSessionID("")
+	repo := canonicalPath(t.root)
+	if srr != "" {
+		s := cfg.SessionSettings()
+		holders, herr := session.RepoWorktreeHolders(badge, repo, session.ActiveOptions{
+			Now:              time.Now(),
+			ActiveWindow:     time.Duration(s.ActiveWindowMin) * time.Minute,
+			DirtyWindow:      time.Duration(s.DirtyWindowMin) * time.Minute,
+			ExcludeSessionID: id,
+		})
+		if herr != nil {
+			_, _ = fmt.Fprintf(errw, "warning: could not read other sessions' worktrees: %v\n", herr)
+		}
+		for _, h := range holders {
+			project := ""
+			if h.Project != "" {
+				project = " (project " + h.Project + ")"
+			}
+			_, _ = fmt.Fprintf(errw, "warning: live session %s%s also has a worktree of %s: %s\n",
+				h.SessionID, project, repo, strings.Join(h.Paths, ", "))
+		}
+	}
+	switch {
+	case id == "":
+		_, _ = fmt.Fprintln(errw, "note: the worktree is not recorded for the session: no session ID (CG_SESSION_ID or CLAUDE_CODE_SESSION_ID)")
+		return
+	case !session.ValidSessionID(id):
+		_, _ = fmt.Fprintf(errw, "note: the worktree is not recorded for the session: invalid session ID %q\n", id)
+		return
+	case srr == "":
+		_, _ = fmt.Fprintln(errw, "note: the worktree is not recorded for the session: no session workspace (CG_WORKSPACE, or run from the workspace with --repo)")
+		return
+	}
+	branch, _ := gitx.SymbolicRefShort(ctx, path) // "" when detached
+	if err := session.AddRepoWorktree(badge, id, session.RepoWorktree{Repo: repo, Path: recordPath(path), Branch: branch}); err != nil {
 		_, _ = fmt.Fprintf(errw, "warning: could not record the worktree for session %s: %v\n", id, err)
 	}
 }
@@ -391,6 +464,9 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		if err := session.ClearWorktreeAll(badge, path); err != nil {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear worktree records of %s: %v\n", path, err)
 		}
+		if err := session.ClearRepoWorktreeAll(badge, path); err != nil {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear external worktree records of %s: %v\n", path, err)
+		}
 	}
 	return nil
 }
@@ -445,7 +521,15 @@ var worktreeListCmd = &cobra.Command{
 	Long: `List every worktree of the repository. Session worktrees (branch with the
 configured prefix, or outside a workspace a linked worktree at <repo>--<slug>)
 are annotated with their slug and how many commits they are ahead of the local
-landing ref (no network access; "?" when unknown).`,
+landing ref (no network access; "?" when unknown).
+
+--session lists instead the worktrees of external repositories that cg
+worktree create recorded for the current session (columns REPO, BRANCH, PATH;
+a detached worktree's branch is "-"), from any directory: the session ID comes
+from CG_SESSION_ID, else CLAUDE_CODE_SESSION_ID, and its state file from the
+session's workspace (CG_WORKSPACE, else the current directory's). It prints
+nothing when there are none or no session is known. --session can't be
+combined with --repo.`,
 	Args: cobra.NoArgs,
 	RunE: runWorktreeList,
 }
@@ -454,6 +538,12 @@ func runWorktreeList(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 
 	ctx := cmd.Context()
+	if worktreeListSession {
+		if worktreeRepo != "" {
+			return cgerr.New(cgerr.ExitUsage, "--session and --repo are mutually exclusive")
+		}
+		return listSessionRepoWorktrees(ctx, cmd.OutOrStdout())
+	}
 	t, err := worktreeRootConfig(ctx, cmd.ErrOrStderr(), worktreeRepo)
 	if err != nil {
 		return err
@@ -494,6 +584,41 @@ func runWorktreeList(cmd *cobra.Command, args []string) error {
 			}
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", slug, ahead, branch, e.Path)
+	}
+	return tw.Flush()
+}
+
+// listSessionRepoWorktrees prints the current session's recorded worktrees of
+// external repositories (cg worktree list --session): nothing when no session
+// ID or session repo root is known, or the session records none.
+func listSessionRepoWorktrees(ctx context.Context, w io.Writer) error {
+	id := resolveSessionID("")
+	if !session.ValidSessionID(id) {
+		return nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	badge, _, _ := sessionRoots(ctx, cwd)
+	if badge == "" {
+		return nil
+	}
+	c, err := session.ReadContext(badge, id)
+	if err != nil {
+		return err
+	}
+	if c == nil || len(c.RepoWorktrees) == 0 {
+		return nil
+	}
+	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "REPO\tBRANCH\tPATH")
+	for _, e := range c.RepoWorktrees {
+		branch := e.Branch
+		if branch == "" {
+			branch = "-"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", e.Repo, branch, e.Path)
 	}
 	return tw.Flush()
 }

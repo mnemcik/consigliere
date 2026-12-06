@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // isWindows selects Windows rules (case-insensitive paths, the upstream
@@ -43,7 +44,19 @@ const (
 	keyPaused   = "paused"
 	keyPausedAt = "pausedAt"
 	keyWorktree = "worktree"
+	// keyRepoWorktrees holds the session's worktrees of external repositories
+	// (cg worktree create in a repository other than the workspace's).
+	keyRepoWorktrees = "repoWorktrees"
 )
+
+// RepoWorktree is a session worktree of an external repository, as the state
+// file records it under "repoWorktrees": the repository's main worktree root,
+// the worktree's path and its branch ("" when detached).
+type RepoWorktree struct {
+	Repo   string `json:"repo"`
+	Path   string `json:"path"`
+	Branch string `json:"branch"`
+}
 
 // Context is the per-session badge state the status line renders.
 type Context struct {
@@ -57,6 +70,11 @@ type Context struct {
 	// Worktree is the session's worktree (absolute path), recorded by
 	// cg worktree create or cg session set-context --worktree.
 	Worktree string `json:"worktree,omitempty"`
+	// RepoWorktrees are the session's worktrees of external repositories
+	// (OS path form), recorded by cg worktree create. ReadContext fills it
+	// leniently, so a malformed value never costs the badge; nothing renders
+	// it.
+	RepoWorktrees []RepoWorktree `json:"-"`
 }
 
 // Claim is what a session records in its badge when it takes on work: the
@@ -85,7 +103,34 @@ func ReadContext(root, sessionID string) (*Context, error) {
 		return nil, err
 	}
 	c.Worktree = filepath.FromSlash(c.Worktree)
+	c.RepoWorktrees = parseRepoWorktrees(data)
 	return &c, nil
+}
+
+// parseRepoWorktrees reads the "repoWorktrees" array of a state file, in the
+// OS's path form. A value that isn't an array is ignored, and so is an
+// element that isn't an object with a non-empty path.
+func parseRepoWorktrees(data []byte) []RepoWorktree {
+	var f struct {
+		R json.RawMessage `json:"repoWorktrees"`
+	}
+	if json.Unmarshal(data, &f) != nil || len(f.R) == 0 {
+		return nil
+	}
+	var raw []json.RawMessage
+	if json.Unmarshal(f.R, &raw) != nil {
+		return nil
+	}
+	var out []RepoWorktree
+	for _, r := range raw {
+		var e RepoWorktree
+		if json.Unmarshal(r, &e) != nil || e.Path == "" {
+			continue
+		}
+		e.Repo, e.Path = filepath.FromSlash(e.Repo), filepath.FromSlash(e.Path)
+		out = append(out, e)
+	}
+	return out
 }
 
 // sessionIDPattern is the allowlist for session IDs used as badge file names.
@@ -173,6 +218,13 @@ func IsContextPath(root, p string) bool {
 // writeJSONAtomic writes v as indented JSON to path via a temp file + rename so
 // a concurrent reader never sees a partial file.
 func writeJSONAtomic(path string, v any) error {
+	return writeJSONAtomicAt(path, v, time.Time{})
+}
+
+// writeJSONAtomicAt is writeJSONAtomic that, for a non-zero mtime, gives the
+// temporary file that modification time before the rename, so the file never
+// appears with a fresh one and no later writer's time is changed.
+func writeJSONAtomicAt(path string, v any, mtime time.Time) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
@@ -190,6 +242,10 @@ func writeJSONAtomic(path string, v any) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	if !mtime.IsZero() {
+		// Best effort: a filesystem that refuses it still gets the content.
+		_ = os.Chtimes(tmpName, mtime, mtime)
 	}
 	return os.Rename(tmpName, path)
 }
@@ -246,10 +302,19 @@ func ClearWorktree(root, sessionID, path string) (bool, error) {
 
 // ClearWorktreeAll clears every session's record of the worktree path, so a
 // worktree created again at that path later isn't taken for theirs.
-// The directory is listed, not globbed: the root's path may contain glob
-// metacharacters. A file whose record doesn't match is read without its lock,
-// so sessions this doesn't concern aren't waited on.
 func ClearWorktreeAll(root, path string) error {
+	return forEachRecording(root, func(m map[string]any) bool { return sameRecord(m, path) },
+		func(id string) error {
+			_, err := ClearWorktree(root, id, path)
+			return err
+		})
+}
+
+// forEachRecording calls fn for every session whose state file under root
+// matches. The directory is listed, not globbed: the root's path may contain
+// glob metacharacters. A file that doesn't match is read without its lock, so
+// sessions this doesn't concern aren't waited on; fn takes the lock itself.
+func forEachRecording(root string, match func(map[string]any) bool, fn func(id string) error) error {
 	entries, err := os.ReadDir(ContextDir(root))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -270,10 +335,10 @@ func ClearWorktreeAll(root, path string) error {
 			}
 			continue
 		}
-		if !sameRecord(m, path) {
+		if !match(m) {
 			continue
 		}
-		if _, err := ClearWorktree(root, id, path); err != nil {
+		if err := fn(id); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -285,6 +350,12 @@ func ClearWorktreeAll(root, path string) error {
 // earlier build still matches).
 func sameRecord(m map[string]any, path string) bool {
 	v, _ := m[keyWorktree].(string)
+	return sameRecordedPath(v, path)
+}
+
+// sameRecordedPath reports whether the recorded path v (any separator) names
+// path. An empty record names nothing.
+func sameRecordedPath(v, path string) bool {
 	if v == "" {
 		return false
 	}
