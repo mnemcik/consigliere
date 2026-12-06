@@ -631,7 +631,8 @@ func printResumeNotice(w io.Writer, project string, resumes []session.Resume, br
 		// The notice is neutralised below, which turns an invisible character
 		// in a path into "?", a pathspec wildcard to git: such a command could
 		// remove and commit another project's cursor. Literal pathspecs make
-		// it fail instead. Paths that print unchanged keep today's command.
+		// it fail instead. Paths that print unchanged keep today's command,
+		// glob characters in a real folder name included.
 		git := "git"
 		if session.Neutralise(r.Checkout.Dir) != r.Checkout.Dir || session.Neutralise(r.File) != r.File {
 			git = "git --literal-pathspecs"

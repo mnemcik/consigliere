@@ -101,8 +101,16 @@ func TestSetContextNeutralisesEcho(t *testing.T) {
 	}
 	// "?" is a git pathspec wildcard: the printed commands use literal
 	// pathspecs, so they can't remove another project's cursor (pxq).
-	if strings.Count(out, "git --literal-pathspecs -C ") != 2 {
-		t.Errorf("resume notice commands aren't literal: %q", out)
+	var cmdLine string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, " rm -f -- ") {
+			cmdLine = l
+		}
+	}
+	if !strings.HasPrefix(cmdLine, "      git --literal-pathspecs -C ") ||
+		!strings.Contains(cmdLine, " && git --literal-pathspecs -C ") ||
+		strings.Count(cmdLine, "git --literal-pathspecs -C ") != 2 {
+		t.Errorf("resume notice commands aren't literal: %q", cmdLine)
 	}
 
 	// A path that prints unchanged keeps today's command.
