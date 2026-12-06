@@ -178,3 +178,40 @@ func TestActiveProjectsAll(t *testing.T) {
 		t.Fatalf("listing without All:\n got %v\nwant %v", keys, want)
 	}
 }
+
+// Only regular files are read as badges: a link named like a badge (to a
+// regular badge elsewhere) and a directory named like one are skipped, and
+// the regular badge beside them is still listed with its own time.
+func TestActiveProjectsReadsOnlyRegularBadges(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	opts := ActiveOptions{Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour, All: true}
+
+	writeCtx(t, root, "real", `{"area":"a","project":"p-real","dirty":false}`)
+	mt := now.Add(-time.Hour).Truncate(time.Second)
+	touch(t, ContextFile(root, "real"), mt)
+
+	if err := os.Mkdir(ContextFile(root, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"area":"a","project":"p-linked","dirty":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linked := true
+	if err := os.Symlink(target, ContextFile(root, "linked")); err != nil {
+		linked = false // e.g. Windows without the symlink privilege
+		t.Logf("symlink not created, link case not checked: %v", err)
+	}
+
+	got, err := ActiveProjects(root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].SessionID != "real" || got[0].Project != "p-real" {
+		t.Fatalf("got %+v, want only the regular badge %q (link checked: %t)", got, "real", linked)
+	}
+	if !got[0].MTime.Equal(mt) {
+		t.Errorf("MTime = %v, want %v", got[0].MTime, mt)
+	}
+}

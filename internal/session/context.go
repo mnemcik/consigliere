@@ -98,6 +98,11 @@ func ReadContext(root, sessionID string) (*Context, error) {
 		}
 		return nil, err
 	}
+	return parseContext(data)
+}
+
+// parseContext decodes the content of a badge state file.
+func parseContext(data []byte) (*Context, error) {
 	var c Context
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, err
