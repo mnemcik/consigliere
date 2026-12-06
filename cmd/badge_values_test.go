@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -180,5 +181,36 @@ func TestResumeNoticeNewlineInPath(t *testing.T) {
 	if !strings.HasSuffix(pickup, want) || !strings.Contains(byHand, want+": its path") ||
 		strings.Contains(out, " rm -f -- ") {
 		t.Errorf("resume notice split by a newline:\n%s", out)
+	}
+}
+
+// #343 review: a newline (or another control character) in a checkout
+// directory doesn't split the "move into", "another pause cursor" and
+// "re-enter" lines; the values are neutralised before formatting.
+func TestResumeNoticeNewlineInCheckoutDir(t *testing.T) {
+	var out bytes.Buffer
+	printResumeNotice(&out, "p", []session.Resume{
+		{Project: "p", File: "/a\nb/projects/p/resume.md", Checkout: session.Checkout{Dir: "/a\nb", Branch: "session/p\x1bfix"}},
+		{Project: "p", File: "/c\nd/projects/p/resume.md", Checkout: session.Checkout{Dir: "/c\nd", Branch: "session/q"}},
+	}, "session/")
+	got := out.String()
+	for _, want := range []string{
+		"  - re-enter its worktree: cg worktree create p?fix\n",
+		"  - move into '/a?b' and do all further work there",
+		"  - another pause cursor for it is in '/c?d'\n",
+		"  - read its pickup context: '/a?b/projects/p/resume.md'\n",
+		"  - read its pickup context: '/c?d/projects/p/resume.md'\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("notice lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.ContainsAny(got, "\x1b") || strings.Contains(got, " rm -f -- ") {
+		t.Errorf("notice holds a raw value or a command for a changed path:\n%s", got)
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
+		if !strings.HasPrefix(l, "  ") && !strings.HasPrefix(l, "Project ") {
+			t.Errorf("line split off: %q", l)
+		}
 	}
 }
