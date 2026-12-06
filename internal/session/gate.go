@@ -36,7 +36,7 @@ const defaultGate = `⚠️ SESSION-START — before making changes, confirm:
 const setContextBlock = `Session ID: {{session_id}}
 Badge state file for this session: {{badge_file}}
 Once the area and project are confirmed, record them for the status line:
-  cg session set-context --session-id {{session_id}} --area <area-slug> --project <project-slug>`
+  cg session set-context --session-id {{session_id}} --area <area-slug>[,<area-slug>…] --project <project-slug>`
 
 // setContextPlaceholder places the set-context block in a gate template.
 const setContextPlaceholder = "{{set_context}}"

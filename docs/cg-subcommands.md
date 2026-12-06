@@ -29,7 +29,7 @@ template.
 | `cg session mark-dirty` | `mark-session-dirty.sh` | **shipped** |
 | `cg session pull-latest` | `pull-latest-main.sh` | **shipped** |
 | `cg session statusline` | `statusline.sh` | **shipped** |
-| `cg session set-context [--session-id …] --area … --project …` | manual badge-file write | **shipped** |
+| `cg session set-context [--session-id …] --area <name>[,<name>…] --project <name>` | manual badge-file write | **shipped** |
 | `cg session release [--session-id …]` | wrap's `jq` `dirty: false` edit | **shipped** |
 | `cg session end` (SessionEnd hook body) | none | **shipped** |
 | `cg session pause [--session-id …]` | none | **shipped** |
@@ -467,7 +467,7 @@ use the session's workspace.
 
 ```jsonc
 {
-  "area": "platform",       // area slug, set by `cg session set-context`
+  "area": "platform",       // area name(s), joined by ",", set by `cg session set-context`
   "project": "api-gateway", // project slug, set by `cg session set-context`
   "dirty": false,           // true once the session edits files
                             //   (`cg session mark-dirty`)
@@ -524,6 +524,23 @@ use the session's workspace.
   or with `--area` and `--project`. The worktree is recorded in the session's
   workspace's file wherever the command runs; in another Consigliere workspace
   the claim goes to that workspace's file (above).
+- **Writing the values.** `cg session set-context` (and `session.WriteContext`
+  behind it) accepts as `project` only a **name**, and as `area` one or more
+  names joined by `,` with nothing between them: a name matches
+  `^[a-z0-9][a-z0-9._-]*$`, doesn't end in `.`, is at most 64 bytes long and
+  isn't a Windows device name (`con`, `nul`, `com1`, `nul.txt`, …), on every
+  platform. `--area` may list names separated by commas with spaces around
+  them (`--area 'platform, billing'` stores `platform,billing`). Any other
+  value is refused before anything is written, a `--worktree` given with it
+  included; the error names the flag, the value (with characters cg doesn't
+  print shown as `?`) and the rule. After a claim, each name with no entry
+  spelled exactly `projects/<project>` (a directory) or `areas/<area>.md` (a
+  file) in any worktree of the workspace gets a warning on stderr; the badge is
+  still written and the command exits 0, since a project can exist only on a
+  branch that isn't landed, or not yet. When listing the worktrees times out
+  (400 ms), only the current checkout is looked at, so such a warning can be
+  wrong. Badges written before this rule, or by other tools, stay readable
+  (below).
 - **Reading the values.** A badge file can hold any string, so readers treat
   `area`, `project` and the `repoWorktrees` fields as data. Wherever cg prints
   them to a terminal (`cg active`'s text and `--slugs` output, the status

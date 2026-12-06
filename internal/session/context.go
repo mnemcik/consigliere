@@ -145,13 +145,20 @@ func ValidSessionID(id string) bool {
 }
 
 // WriteContext records a session's claim (area and project) in its badge state
-// file, creating the session-context directory and file when absent. Fields
+// file, creating the session-context directory and file when absent. The
+// project must be a name and the area an area list (CheckClaim); otherwise
+// nothing is written. It checks no existence: that is set-context's. Fields
 // already present (dirty, or keys added by other tools) are preserved, so it
 // is safe to call again when a session switches area or project. The pause
 // marker is cleared.
 func WriteContext(root, sessionID string, c Claim) error {
 	if !ValidSessionID(sessionID) {
 		return fmt.Errorf("invalid session id %q", sessionID)
+	}
+	// The name rule, before anything is created or locked: a refused claim
+	// writes nothing.
+	if err := CheckClaim(c); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
 		return err
