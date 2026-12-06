@@ -5,6 +5,7 @@ item: "https://github.com/mnemcik/consigliere/issues/343"
 depth: full
 change_size: M
 verdict: needs clarification
+decided: 2026-12-05
 ---
 
 # Analysis — badge area and project values aren't checked on write or on read (#343)
@@ -304,14 +305,14 @@ Confirmed (triage estimate M).
 
 | # | Decision | Recommended answer | Status |
 |---|---|---|---|
-| 1 | What is a valid name? | cg's worktree slug rule `^[a-z0-9][a-z0-9._-]*$`, not ending in `.`, not a Windows device name, at most 64 characters, for project and each area element: one rule cg already uses, the same result on every platform, and no case mismatch for `--slugs` consumers. Cost: a workspace with upper-case project folders can't claim them, which makes the write rule a breaking change and its release a major one (decision 6). (Looser: also allow upper case — then the existence check must compare spellings exactly, and two spellings of one project can both be claimed on macOS and Windows.) | open |
-| 2 | May `--area` carry several areas, and how? | Yes: comma-separated; spaces around elements trimmed; stored joined with `,`; each element checked against decision 1 (64 characters each) and for existence; the status line keeps skipping the colour lookup for a list. Documented in the help and the badge format doc. | open |
-| 3 | What does "exists" mean, and what happens when a name doesn't exist? | A directory entry spelled exactly `projects/<project>` or `areas/<area>.md` in any checkout of the workspace (the paths cg already reads), not a row in the index files; a missing one is a stderr warning, never a refusal. | open |
-| 4 | Which characters does the output helper replace? | The same set as the session-overview extension's B11 (C0, DEL, C1, plus the invisible and bidi formatting characters it lists), so cg and the extension agree. (Smaller: C0, DEL and C1 only.) | open |
-| 5 | How is a value from an existing badge handled on read? | Listed and rendered with `?` replacements, never hidden or rewritten; used as a path component only when path-safe (the looser read-side test, not decision 1's rule), so existing projects of any spelling keep working. | open |
-| 6 | Is the write rule a breaking change for the release notes? | Tied to decision 1. With the lower-case rule: yes — a `BREAKING CHANGE` footer, because a workspace with an upper-case or otherwise non-matching project folder that claims it today can't after the upgrade until the folder is renamed (a major release under release-please). With the looser rule (upper case allowed): no `!` and no footer, since only undocumented values (spaces, separators, control characters) are refused; the PR description names the rule and the list form. | open |
-| 7 | One PR for all three parts, or split? | Split, two PRs under this issue: first parts 2 and 3 (output helper and path guard) as a `fix:` — a patch release, which the auto-updater installs for `install.sh`-managed binaries with auto-update on (`docs/auto-update.md:62-69`; Homebrew and other installs upgrade by hand either way) and which changes nothing for any accepted input; then part 1 (the write rule and existence warning), breaking or not per decision 6, released whenever the owner chooses. One PR is right only with the looser rule of decision 1 (no major release); together the two PRs are still one M milestone. | open |
-| 8 | Publish: commit and push this `analysis.md` on `gh-343-badge-values`. | Yes. | open |
+| 1 | What is a valid name? | cg's worktree slug rule `^[a-z0-9][a-z0-9._-]*$`, not ending in `.`, not a Windows device name, at most 64 characters, for project and each area element: one rule cg already uses, the same result on every platform, and no case mismatch for `--slugs` consumers. Cost: a workspace with upper-case project folders can't claim them, which makes the write rule a breaking change and its release a major one (decision 6). (Looser: also allow upper case — then the existence check must compare spellings exactly, and two spellings of one project can both be claimed on macOS and Windows.) | decided: as recommended |
+| 2 | May `--area` carry several areas, and how? | Yes: comma-separated; spaces around elements trimmed; stored joined with `,`; each element checked against decision 1 (64 characters each) and for existence; the status line keeps skipping the colour lookup for a list. Documented in the help and the badge format doc. | decided: as recommended |
+| 3 | What does "exists" mean, and what happens when a name doesn't exist? | A directory entry spelled exactly `projects/<project>` or `areas/<area>.md` in any checkout of the workspace (the paths cg already reads), not a row in the index files; a missing one is a stderr warning, never a refusal. | decided: as recommended |
+| 4 | Which characters does the output helper replace? | The same set as the session-overview extension's B11 (C0, DEL, C1, plus the invisible and bidi formatting characters it lists), so cg and the extension agree. (Smaller: C0, DEL and C1 only.) | decided: as recommended |
+| 5 | How is a value from an existing badge handled on read? | Listed and rendered with `?` replacements, never hidden or rewritten; used as a path component only when path-safe (the looser read-side test, not decision 1's rule), so existing projects of any spelling keep working. | decided: as recommended |
+| 6 | Is the write rule a breaking change for the release notes? | Tied to decision 1. With the lower-case rule: yes — a `BREAKING CHANGE` footer, because a workspace with an upper-case or otherwise non-matching project folder that claims it today can't after the upgrade until the folder is renamed (a major release under release-please). With the looser rule (upper case allowed): no `!` and no footer, since only undocumented values (spaces, separators, control characters) are refused; the PR description names the rule and the list form. | decided: as recommended |
+| 7 | One PR for all three parts, or split? | Split, two PRs under this issue: first parts 2 and 3 (output helper and path guard) as a `fix:` — a patch release, which the auto-updater installs for `install.sh`-managed binaries with auto-update on (`docs/auto-update.md:62-69`; Homebrew and other installs upgrade by hand either way) and which changes nothing for any accepted input; then part 1 (the write rule and existence warning), breaking or not per decision 6, released whenever the owner chooses. One PR is right only with the looser rule of decision 1 (no major release); together the two PRs are still one M milestone. | decided: as recommended |
+| 8 | Publish: commit and push this `analysis.md` on `gh-343-badge-values`. | Yes. | decided: as recommended |
 
 ## Review
 
@@ -367,4 +368,6 @@ rule a breaking change, which is why the read side is proposed as a separate pat
 
 ## Q→A log
 
-- (none yet)
+- 2026-12-05, the owner on the issue (https://github.com/mnemcik/consigliere/issues/343#issuecomment-7445268579):
+  decisions 1–8 as proposed (option A), decision 1 lower case only, so the write rule is a breaking change released
+  as decision 6 says, in two PRs as decision 7 says. The spec is [spec.md](spec.md), the delivery [plan.md](plan.md).
