@@ -4,6 +4,8 @@ package session
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -16,9 +18,10 @@ import (
 // file system, so the open can't block on one. FILE_FLAG_BACKUP_SEMANTICS
 // lets a directory named like a badge be opened too, so that badgeIsFile
 // refuses it. The share mode lets another session replace the badge (rename
-// over it) while it is open.
+// over it) while it is open. A long path is opened in its \\?\ form
+// (longPath), as the os package does for its own opens.
 func openBadge(path string) (*os.File, error) {
-	p, err := syscall.UTF16PtrFromString(path)
+	p, err := syscall.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -32,6 +35,27 @@ func openBadge(path string) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
+// longPathMin is the length from which the os package opens an absolute path
+// in its \\?\ form (MAX_PATH less room for an 8.3 file name), so that
+// Windows builds without long-path support can open it.
+const longPathMin = 248
+
+// longPath returns an absolute drive or UNC path of at least longPathMin
+// characters in its \\?\ form (cleaned first, since that form turns off the
+// system's own normalisation), and any other path unchanged.
+func longPath(path string) string {
+	if len(path) < longPathMin || strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) {
+		return path
+	}
+	switch {
+	case len(path) >= 3 && path[1] == ':' && os.IsPathSeparator(path[2]):
+		return `\\?\` + filepath.Clean(path)
+	case os.IsPathSeparator(path[0]) && os.IsPathSeparator(path[1]):
+		return `\\?\UNC\` + filepath.Clean(path)[2:]
+	}
+	return path
+}
+
 // fileAttributeTagInfo is FILE_ATTRIBUTE_TAG_INFO.
 type fileAttributeTagInfo struct {
 	FileAttributes uint32
@@ -43,27 +67,35 @@ type fileAttributeTagInfo struct {
 // or a junction (IsReparseTagNameSurrogate).
 const reparseTagNameSurrogate = 0x20000000
 
+// queryAttributeTag reads an open file's attributes and reparse tag. It is a
+// variable so tests can make the query fail.
+var queryAttributeTag = func(h windows.Handle, ti *fileAttributeTagInfo) error {
+	return windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo,
+		(*byte)(unsafe.Pointer(ti)), uint32(unsafe.Sizeof(*ti))) //nolint:gosec // FILE_ATTRIBUTE_TAG_INFO buffer of its own size
+}
+
 // badgeIsFile reports whether the opened badge is a file cg reads: a regular
 // file, or a file whose reparse point holds its own data rather than naming
 // another entry (such as a file a cloud sync client manages, which Go reports
 // as irregular). A link, a junction, a directory, a pipe, a device or a
-// socket is refused.
-func badgeIsFile(f *os.File, fi os.FileInfo) bool {
+// socket is refused. A failed query of the reparse tag is an error, not a
+// refusal, so the caller doesn't take a badge it couldn't classify for no
+// badge.
+func badgeIsFile(f *os.File, fi os.FileInfo) (bool, error) {
 	m := fi.Mode()
 	if m.IsRegular() {
-		return true
+		return true, nil
 	}
 	if m&os.ModeType != os.ModeIrregular {
-		return false
+		return false, nil
 	}
 	var ti fileAttributeTagInfo
-	if err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileAttributeTagInfo,
-		(*byte)(unsafe.Pointer(&ti)), uint32(unsafe.Sizeof(ti))); err != nil { //nolint:gosec // FILE_ATTRIBUTE_TAG_INFO buffer of its own size
-		return false
+	if err := queryAttributeTag(windows.Handle(f.Fd()), &ti); err != nil {
+		return false, &os.PathError{Op: "GetFileInformationByHandleEx", Path: f.Name(), Err: err}
 	}
 	return ti.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 &&
 		ti.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 &&
-		ti.ReparseTag&reparseTagNameSurrogate == 0
+		ti.ReparseTag&reparseTagNameSurrogate == 0, nil
 }
 
 // isNotFileOpenErr reports whether openBadge failed because the entry isn't a

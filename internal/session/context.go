@@ -162,7 +162,11 @@ func readBadgeFile(path string) ([]byte, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	if !badgeIsFile(f, fi) {
+	ok, err := badgeIsFile(f, fi)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !ok {
 		return nil, time.Time{}, notBadgeFile(path)
 	}
 	data, err := io.ReadAll(f)

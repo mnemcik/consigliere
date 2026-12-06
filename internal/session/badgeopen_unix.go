@@ -18,8 +18,8 @@ func openBadge(path string) (*os.File, error) {
 
 // badgeIsFile reports whether the opened badge is a file cg reads: a regular
 // file.
-func badgeIsFile(_ *os.File, fi os.FileInfo) bool {
-	return fi.Mode().IsRegular()
+func badgeIsFile(_ *os.File, fi os.FileInfo) (bool, error) {
+	return fi.Mode().IsRegular(), nil
 }
 
 // isNotFileOpenErr reports whether openBadge failed because the entry isn't a
