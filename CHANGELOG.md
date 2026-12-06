@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.1](https://github.com/mnemcik/consigliere/compare/v2.5.0...v2.5.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* neutralise badge values on output and build paths only from path-safe ones ([#363](https://github.com/mnemcik/consigliere/issues/363)) ([8ad90b1](https://github.com/mnemcik/consigliere/commit/8ad90b18cabbb6f64e457ec84803869498807a3c))
+
 ## [2.5.0](https://github.com/mnemcik/consigliere/compare/v2.4.0...v2.5.0) (2026-12-06)
 
 
