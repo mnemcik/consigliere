@@ -41,9 +41,10 @@ const longPathMin = 248
 // longPath returns an absolute drive or UNC path of at least longPathMin
 // characters in its \\?\ form, and any other path unchanged. The path is
 // normalised first with GetFullPathName, as the os package does, since the
-// \\?\ form turns the system's own normalisation off (it would otherwise
-// trim trailing dots and spaces, so a reader and a writer could name
-// different entries). It always prefixes such a path, even where the system
+// \\?\ form turns the system's own normalisation off (which trims the
+// trailing dots and spaces of the last component and a single trailing dot
+// of the others, so a reader and a writer could otherwise name different
+// entries). It always prefixes such a path, even where the system
 // supports long paths, which is harmless; relative paths are left alone
 // (badge paths are absolute). If normalising fails, the path is unchanged.
 func longPath(path string) string {
@@ -86,8 +87,8 @@ func fullPathName(path string) (string, error) {
 }
 
 // hasDevicePrefix reports whether path already starts with an extended or
-// device prefix (\\?\, \\.\ or \??\, with either separator), which longPath
-// leaves alone.
+// device prefix (\\?\ or \\.\ with either separator, or exactly \??\),
+// which longPath leaves alone.
 func hasDevicePrefix(path string) bool {
 	if len(path) < 4 || !os.IsPathSeparator(path[3]) {
 		return false
@@ -95,7 +96,7 @@ func hasDevicePrefix(path string) bool {
 	switch {
 	case os.IsPathSeparator(path[0]) && os.IsPathSeparator(path[1]):
 		return path[2] == '?' || path[2] == '.'
-	case os.IsPathSeparator(path[0]) && path[1] == '?' && path[2] == '?':
+	case path[:4] == `\??\`:
 		return true
 	}
 	return false
