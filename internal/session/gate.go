@@ -265,9 +265,14 @@ func pruneStaleContexts(root string, pruneDays int) {
 			continue
 		}
 		// A lock entry that isn't a regular file (a link, say) is never
-		// opened: taking the lock opens with O_CREATE and follows links. No
-		// writer can hold a lock on it through this path, so it is removed
-		// as it is (os.Remove removes the entry, not a link's target).
+		// opened: taking the lock opens with O_CREATE and follows links. cg
+		// never creates such an entry, so it is removed as it is (os.Remove
+		// removes the entry, not a link's target), without the lock. A writer
+		// holding a lock through a planted link may then overlap with a new
+		// writer, which the lock already allows when it fails open. On
+		// Windows, a file Go reports as irregular (a cloud-managed one) takes
+		// this path too; an open lock file can't be deleted there, so a held
+		// lock is still never removed.
 		if fi, err := os.Lstat(l); err != nil || !fi.Mode().IsRegular() {
 			if err == nil {
 				_ = os.Remove(l)
