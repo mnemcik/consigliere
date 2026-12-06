@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -453,6 +455,43 @@ func TestSessionHooksReportUninspectableStateFile(t *testing.T) {
 	}
 	if c, _ := session.ReadContext(w, "s17"); c == nil || !c.Dirty {
 		t.Errorf("W's claim: %+v, want marked dirty (and kept by end)", c)
+	}
+}
+
+// A badge in X that is a link counts as no state file for the hooks: they
+// leave no lock file in X and W's claim is still handled.
+func TestSessionHooksSkipLinkStateFile(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	w := committedWorkspace(t, cfgHome)
+	x := committedWorkspace(t, cfgHome)
+	t.Setenv(envWorkspace, w)
+	if err := session.WriteContext(w, "s19", session.Claim{Area: "a", Project: "wproj"}); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"area":"a","project":"xproj"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(session.ContextDir(x), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, session.ContextFile(x, "s19")); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	in := `{"session_id":"s19","cwd":"` + filepath.ToSlash(x) + `","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(x, "notes.md")) + `"}}`
+	if out, err := runSession(t, x, in, "mark-dirty"); err != nil {
+		t.Fatalf("mark-dirty: %v\n%s", err, out)
+	}
+	if _, err := os.Lstat(filepath.Join(session.ContextDir(x), "s19.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("lock file in X: %v, want none", err)
+	}
+	if c, _ := session.ReadContext(w, "s19"); c == nil || !c.Dirty {
+		t.Errorf("W's claim: %+v, want marked dirty", c)
+	}
+	if got, _ := os.ReadFile(target); string(got) != `{"area":"a","project":"xproj"}` {
+		t.Errorf("link target changed: %s", got)
 	}
 }
 

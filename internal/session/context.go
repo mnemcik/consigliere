@@ -243,20 +243,27 @@ func WriteContext(root, sessionID string, c Claim) error {
 // missing file, or an entry that isn't a file cg reads (readBadgeFile),
 // returns an error satisfying errors.Is(err, fs.ErrNotExist).
 func readContextMap(path string) (map[string]any, error) {
-	data, _, err := readBadgeFile(path)
+	m, _, err := readContextMapAt(path)
+	return m, err
+}
+
+// readContextMapAt is readContextMap that also returns the file's
+// modification time, taken from the same open file as the content.
+func readContextMapAt(path string) (map[string]any, time.Time, error) {
+	data, mtime, err := readBadgeFile(path)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var m map[string]any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := dec.Decode(&m); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if m == nil {
 		m = map[string]any{}
 	}
-	return m, nil
+	return m, mtime, nil
 }
 
 // IsContextPath reports whether p targets the session-context directory (or a
