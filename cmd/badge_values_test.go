@@ -77,25 +77,27 @@ func TestActiveNeutralisesValues(t *testing.T) {
 	}
 }
 
-// #343 O6, Q3: set-context's confirmation line and resume notice print the
-// values neutralised.
+// #343 O6, Q3: set-context's refusal and resume notice print values
+// neutralised. Since #343 N3 refuses non-names, a value holding a control
+// character reaches only the error, and the resume notice is fed a paused
+// directory name directly.
 func TestSetContextNeutralisesEcho(t *testing.T) {
 	clearSessionEnv(t)
 	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", `{"type":"consigliere"}`)
 	out, err := runSession(t, repo, "", "set-context", "--session-id", "s1", "--area", "a\x1b[2J", "--project", "p\x07")
-	if err != nil {
-		t.Fatalf("set-context: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "Session badge set: [a?[2J/p?]") || strings.ContainsAny(out, "\x1b\x07") {
-		t.Errorf("confirmation = %q", out)
+	if err == nil || !strings.Contains(err.Error(), `"a?[2J"`) || strings.ContainsAny(err.Error()+out, "\x1b\x07") {
+		t.Errorf("refusal = %v, output %q", err, out)
 	}
 
 	const paused = "p\u200bq" // path-safe, holds an invisible character
 	writeFile(t, repo, "projects/"+paused+"/resume.md", "cursor\n")
-	out, err = runSession(t, repo, "", "set-context", "--session-id", "s2", "--area", "a", "--project", paused)
+	resumes, err := session.FindResume(repo, paused)
 	if err != nil {
-		t.Fatalf("set-context: %v\n%s", err, out)
+		t.Fatal(err)
 	}
+	var buf bytes.Buffer
+	printResumeNotice(&buf, paused, resumes, "session/")
+	out = buf.String()
 	if !strings.Contains(out, "Project p?q is paused") || strings.Contains(out, "\u200b") ||
 		!strings.Contains(out, filepath.Join("projects", "p?q", "resume.md")) {
 		t.Errorf("resume notice = %q", out)
@@ -125,9 +127,8 @@ func TestWorktreeNeutralisesBadgeValues(t *testing.T) {
 	ws, ext := recordFixture(t)
 	t.Setenv(envWorkspace, ws)
 	t.Setenv("CG_SESSION_ID", "s1")
-	if err := session.WriteContext(ws, "other", session.Claim{Area: "a", Project: "p\x1b[2J"}); err != nil {
-		t.Fatal(err)
-	}
+	// Written directly: set-context and WriteContext refuse such a value (#343 N1).
+	writeBadge(t, ws, "other", `{"area":"a","project":"p\u001b[2J","dirty":false}`, time.Now())
 	if err := session.AddRepoWorktree(ws, "other", session.RepoWorktree{Repo: ext, Path: "/elsewhere/r\x1b--a", Branch: "b"}); err != nil {
 		t.Fatal(err)
 	}

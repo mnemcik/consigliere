@@ -347,6 +347,17 @@ cg active lists sessions from it. Run it once the session-start gate's area and
 project are confirmed, and again whenever the session switches either one.
 Existing fields such as the dirty flag are preserved. It refuses to run
 outside a Consigliere workspace. The session ID must match [A-Za-z0-9_-]+.
+
+--project takes one name and --area one or more names separated by commas
+(spaces around them are trimmed; the badge stores them joined with ","). A
+name is lower-case letters, digits, ".", "_" and "-", starts with a letter
+or digit, doesn't end in ".", is at most 64 bytes long and isn't a Windows
+device name (con, nul, com1, nul.txt, …), on every platform. Any other value
+is refused and nothing is written. A name with no projects/<project> folder
+or areas/<area>.md file in any worktree of the workspace (spelled exactly)
+gets a warning on stderr; the badge is still written, since a project can
+exist only on a branch that isn't landed, or not yet. Badges written before
+this rule stay readable.
 The file format is described in docs/cg-subcommands.md, "Session badge file".
 
 When the project is paused (projects/<project>/resume.md exists in any worktree
@@ -363,6 +374,7 @@ never sent there). It may be given alone, or with --area and --project.
 
 ` + sessionIDHelp,
 	Example: `  cg session set-context --session-id 1b2c... --area platform --project api-gateway
+  cg session set-context --session-id 1b2c... --area platform,billing --project api-gateway
   cg session set-context --worktree "$(pwd)"`,
 	Args: cobra.NoArgs,
 	RunE: runSessionSetContext,
@@ -371,8 +383,8 @@ never sent there). It may be given alone, or with --area and --project.
 func init() {
 	f := sessionSetContextCmd.Flags()
 	f.StringVar(&setContextSessionID, "session-id", "", "session ID (shown in the session-start gate; see below for defaults)")
-	f.StringVar(&setContextArea, "area", "", "area slug the session works in")
-	f.StringVar(&setContextProject, "project", "", "project slug the session works on")
+	f.StringVar(&setContextArea, "area", "", "area slug(s), comma-separated")
+	f.StringVar(&setContextProject, "project", "", "project slug")
 	f.StringVar(&setContextWorktree, "worktree", "", "path of the session's worktree (one of the repository's linked worktrees, not the main checkout)")
 	sessionSetContextCmd.MarkFlagsRequiredTogether("area", "project")
 	sessionReleaseCmd.Flags().StringVar(&releaseSessionID, "session-id", "", "session ID (see below for defaults)")
@@ -503,6 +515,19 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 		// must not record wherever the command happens to run.
 		return fmt.Errorf("--worktree must be non-empty")
 	}
+	if claim {
+		// The name rule, right after the flag checks above and before the
+		// workspace lookup and the --worktree validation, so its error names the
+		// flag and wins over theirs (#343 N2, N3).
+		area, err := setContextAreaList(setContextArea)
+		if err != nil {
+			return err
+		}
+		setContextArea = area
+		if !session.ValidName(setContextProject) {
+			return fmt.Errorf("invalid --project %q: %s", session.Neutralise(setContextProject), session.NameRule)
+		}
+	}
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -555,6 +580,16 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	}
 	_, _ = fmt.Fprintf(out, "Session badge set: [%s/%s] (%s)\n",
 		session.Neutralise(setContextArea), session.Neutralise(setContextProject), session.ContextFile(root, id))
+	// Existence only warns: a project can exist only on an unlanded branch, or
+	// not yet (#343 X1–X4).
+	errOut := cmd.ErrOrStderr()
+	noProject, noAreas := session.MissingNames(wsRoot, session.Claim{Area: setContextArea, Project: setContextProject})
+	if noProject {
+		_, _ = fmt.Fprintf(errOut, "warning: no project folder projects/%s in any checkout of the workspace\n", setContextProject)
+	}
+	for _, a := range noAreas {
+		_, _ = fmt.Fprintf(errOut, "warning: no area file areas/%s.md in any checkout of the workspace\n", a)
+	}
 	retired, err := session.HandOver(root, wsRoot, id, setContextProject)
 	if err != nil {
 		return err
@@ -568,6 +603,24 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	}
 	printResumeNotice(out, setContextProject, resumes, cfg.WorktreeSettings().BranchPrefix)
 	return nil
+}
+
+// setContextAreaList trims white space around each ","-separated element of
+// --area, checks each against the name rule and returns them joined with ","
+// (`a, b` → `a,b`). An empty element (`a,,b`, `a,`, `,a`) is refused.
+func setContextAreaList(v string) (string, error) {
+	parts := strings.Split(v, ",")
+	for i, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return "", fmt.Errorf("invalid --area %q: an empty element; give one or more names separated by ',', where %s", session.Neutralise(v), session.NameRule)
+		}
+		if !session.ValidName(p) {
+			return "", fmt.Errorf("invalid --area element %q: %s", session.Neutralise(p), session.NameRule)
+		}
+		parts[i] = p
+	}
+	return strings.Join(parts, ","), nil
 }
 
 // listedWorktree resolves p (relative to the current directory) and, when it is
