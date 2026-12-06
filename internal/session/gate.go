@@ -219,7 +219,8 @@ func inMainWorktree(ctx context.Context, cwd, root string) bool {
 
 // pruneStaleContexts removes badge files older than pruneDays, and lock files
 // and repo-gate state files (*.repogate) whose badge is gone and that nobody
-// has used for pruneDays (best-effort).
+// has used for pruneDays (best-effort). A badge path holding a link or a
+// special file counts as gone (badgeFilePresent), as it does for the readers.
 // A lock file is deleted only while pruning holds its lock, so no writer holds
 // it at that moment, and a writer that opened it earlier notices the deletion
 // after locking and retries on the new file (see lockOpened). A lock file in
@@ -230,8 +231,10 @@ func pruneStaleContexts(root string, pruneDays int) {
 		return
 	}
 	cutoff := time.Now().Add(-time.Duration(pruneDays) * 24 * time.Hour)
+	// The entry's own time: a link isn't followed, so a link named like a
+	// badge ages and is removed like any other leftover.
 	old := func(p string) bool {
-		fi, err := os.Stat(p)
+		fi, err := os.Lstat(p)
 		return err == nil && fi.ModTime().Before(cutoff)
 	}
 	badges, err := filepath.Glob(filepath.Join(ContextDir(root), "*.json"))
@@ -247,7 +250,7 @@ func pruneStaleContexts(root string, pruneDays int) {
 	// files themselves: old, and its session's badge gone.
 	if told, err := filepath.Glob(filepath.Join(ContextDir(root), "*"+repoGateSuffix)); err == nil {
 		for _, t := range told {
-			if old(t) && !fileExists(strings.TrimSuffix(t, repoGateSuffix)+".json") {
+			if old(t) && !badgeFilePresent(strings.TrimSuffix(t, repoGateSuffix)+".json") {
 				_ = os.Remove(t)
 			}
 		}
@@ -258,14 +261,14 @@ func pruneStaleContexts(root string, pruneDays int) {
 	}
 	for _, l := range locks {
 		badge := strings.TrimSuffix(l, ".lock") + ".json"
-		if !old(l) || fileExists(badge) {
+		if !old(l) || badgeFilePresent(badge) {
 			continue
 		}
 		f, _, err := tryLockFile(l)
 		if err != nil || f == nil {
 			continue // in use, or cannot lock: leave it
 		}
-		removeLocked(f, l, !fileExists(badge)) // a writer may have claimed the session meanwhile
+		removeLocked(f, l, !badgeFilePresent(badge)) // a writer may have claimed the session meanwhile
 	}
 }
 

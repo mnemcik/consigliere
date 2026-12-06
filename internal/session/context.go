@@ -120,6 +120,22 @@ func readContextAt(root, sessionID string) (*Context, time.Time, error) {
 // treats it as no badge, and a writer replaces it with a new file.
 var errNotBadgeFile = fmt.Errorf("not a regular file (%w)", fs.ErrNotExist)
 
+// IsBadgeFileMode reports whether an entry of mode m, as os.Lstat reports it
+// (links not followed), can be a badge file: not a link, a directory, a FIFO,
+// a device or a socket. It is the existence checks' counterpart of the
+// readers' check on the open file; on Windows a file Go reports as irregular
+// (such as one a cloud sync client manages) passes, and the readers decide.
+func IsBadgeFileMode(m os.FileMode) bool {
+	return m&(os.ModeSymlink|os.ModeDir|os.ModeNamedPipe|os.ModeDevice|os.ModeSocket) == 0
+}
+
+// badgeFilePresent reports whether p is an entry that can be a badge file
+// (IsBadgeFileMode), without following a link.
+func badgeFilePresent(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && IsBadgeFileMode(fi.Mode())
+}
+
 // notBadgeFile is the error for an entry at path that isn't a file cg reads.
 func notBadgeFile(path string) error {
 	return &fs.PathError{Op: "read", Path: path, Err: errNotBadgeFile}
@@ -127,7 +143,8 @@ func notBadgeFile(path string) error {
 
 // readBadgeFile reads a badge state file and its modification time. The file
 // is opened once (openBadge: a link isn't followed, and the open doesn't
-// block), must be a file cg reads on the open file (badgeIsFile), and both
+// block; an open that fails because the entry is a link or a socket counts as
+// such an entry), must be a file cg reads on the open file (badgeIsFile), and both
 // the content and the time come from that open file, so a link, a FIFO, a
 // device or a directory at the path is never read or waited on, and an entry
 // swapped in between a listing and the read is checked like any other. Such
@@ -135,7 +152,7 @@ func notBadgeFile(path string) error {
 func readBadgeFile(path string) ([]byte, time.Time, error) {
 	f, err := openBadge(path)
 	if err != nil {
-		if isLinkOpenErr(err) {
+		if isNotFileOpenErr(err) {
 			return nil, time.Time{}, notBadgeFile(path)
 		}
 		return nil, time.Time{}, err

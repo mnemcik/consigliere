@@ -815,7 +815,8 @@ func sessionStateRoots(ctx context.Context, cwd string) []stateRoot {
 
 // stateFileExists reports whether the session's state file under the badge
 // root exists. A link, a directory, a FIFO, a device or a socket at its path
-// counts as no file, as it does for the badge readers. Absence is silent; any
+// counts as no file (session.IsBadgeFileMode), as it does for the badge
+// readers. Absence is silent; any
 // other error (permission denied, I/O) is reported on errw as
 // `cg session <hook>: …`, and the root counts as without the file, so the
 // hook goes on with the other root.
@@ -824,7 +825,7 @@ func stateFileExists(errw io.Writer, hook, root, id string) bool {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) { // ENOTDIR: a file where a directory on the path should be
 		_, _ = fmt.Fprintf(errw, "cg session %s: %v\n", hook, err)
 	}
-	return err == nil && fi.Mode()&(os.ModeSymlink|os.ModeDir|os.ModeNamedPipe|os.ModeDevice|os.ModeSocket) == 0
+	return err == nil && session.IsBadgeFileMode(fi.Mode())
 }
 
 // clearSessionGitEnv removes git's repository variables from the process

@@ -4,6 +4,8 @@ package session
 
 import (
 	"fmt"
+	"net"
+	"os"
 	"syscall"
 	"testing"
 	"time"
@@ -76,5 +78,32 @@ func TestBadgeReadersSkipFIFO(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("a badge reader blocked on a FIFO named like a badge")
+	}
+}
+
+// A socket named like a badge is no badge for ReadContext, and a claim
+// replaces it.
+func TestReadContextSkipsSocket(t *testing.T) {
+	root, err := os.MkdirTemp("/tmp", "cgs") // short: socket paths are limited to about 100 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", ContextFile(root, "sock"))
+	if err != nil {
+		t.Skipf("unix socket: %v", err)
+	}
+	defer func() { _ = l.Close() }()
+	if c, err := ReadContext(root, "sock"); c != nil || err != nil {
+		t.Fatalf("ReadContext = (%+v, %v), want (nil, nil)", c, err)
+	}
+	if err := WriteContext(root, "sock", Claim{Area: "a", Project: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := ReadContext(root, "sock"); err != nil || c == nil || c.Project != "p" {
+		t.Fatalf("after claim: ReadContext = (%+v, %v), want project p", c, err)
 	}
 }

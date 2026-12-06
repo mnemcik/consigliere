@@ -66,7 +66,7 @@ func badgeIsFile(f *os.File, fi os.FileInfo) bool {
 		ti.ReparseTag&reparseTagNameSurrogate == 0
 }
 
-// isLinkOpenErr reports whether openBadge failed because the path is a link.
-// On Windows the open doesn't follow links, so it never fails for that
-// reason: badgeIsFile refuses a link on the open handle.
-func isLinkOpenErr(error) bool { return false }
+// isNotFileOpenErr reports whether openBadge failed because the entry isn't a
+// file cg reads. On Windows the open doesn't follow links, so it never fails
+// for that reason: badgeIsFile refuses such an entry on the open handle.
+func isNotFileOpenErr(error) bool { return false }

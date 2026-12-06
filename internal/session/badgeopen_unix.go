@@ -22,8 +22,9 @@ func badgeIsFile(_ *os.File, fi os.FileInfo) bool {
 	return fi.Mode().IsRegular()
 }
 
-// isLinkOpenErr reports whether openBadge failed because the path is a link
-// (O_NOFOLLOW).
-func isLinkOpenErr(err error) bool {
-	return errors.Is(err, syscall.ELOOP)
+// isNotFileOpenErr reports whether openBadge failed because the entry isn't a
+// file cg reads: a link (ELOOP from O_NOFOLLOW), or a socket (ENXIO on Linux,
+// EOPNOTSUPP on macOS).
+func isNotFileOpenErr(err error) bool {
+	return errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EOPNOTSUPP)
 }
