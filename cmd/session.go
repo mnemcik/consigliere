@@ -593,31 +593,31 @@ func listedWorktree(ctx context.Context, repoRoot, p string) (string, error) {
 // worktree's session slug can differ from the project slug, so the command to
 // re-enter it is derived from its branch.
 //
-// The notice is built first and printed with each line neutralised (project
-// name and paths), as the gate's paused notice is.
-func printResumeNotice(w io.Writer, project string, resumes []session.Resume, branchPrefix string) {
+// Every value in the notice (project name, branch-derived slug, paths) is
+// neutralised before it is formatted, as the gate's paused notice is, so a
+// control character in one, a newline included, can't break a line.
+func printResumeNotice(out io.Writer, project string, resumes []session.Resume, branchPrefix string) {
 	if len(resumes) == 0 {
 		return
 	}
-	var b strings.Builder
-	out := &b
-	_, _ = fmt.Fprintf(out, "Project %s is paused (/wrap pause). To resume it:\n", project)
+	n := session.Neutralise
+	_, _ = fmt.Fprintf(out, "Project %s is paused (/wrap pause). To resume it:\n", n(project))
 	entered := false
 	for _, r := range resumes {
 		if !r.Checkout.Own {
 			if !entered {
 				if slug, ok := strings.CutPrefix(r.Checkout.Branch, branchPrefix); ok && slug != "" && branchPrefix != "" {
-					_, _ = fmt.Fprintf(out, "  - re-enter its worktree: cg worktree create %s\n", slug)
+					_, _ = fmt.Fprintf(out, "  - re-enter its worktree: cg worktree create %s\n", n(slug))
 				}
 				// cg worktree create prints the path but does not change directory.
 				_, _ = fmt.Fprintf(out, "  - move into %s and do all further work there (Claude Code: EnterWorktree with that path),\n"+
-					"    not in this checkout\n", shellQuote(r.Checkout.Dir))
+					"    not in this checkout\n", shellQuote(n(r.Checkout.Dir)))
 				entered = true
 			} else {
-				_, _ = fmt.Fprintf(out, "  - another pause cursor for it is in %s\n", shellQuote(r.Checkout.Dir))
+				_, _ = fmt.Fprintf(out, "  - another pause cursor for it is in %s\n", shellQuote(n(r.Checkout.Dir)))
 			}
 		}
-		_, _ = fmt.Fprintf(out, "  - read its pickup context: %s\n", shellQuote(r.File))
+		_, _ = fmt.Fprintf(out, "  - read its pickup context: %s\n", shellQuote(n(r.File)))
 	}
 	_, _ = fmt.Fprintln(out, "  - once the user confirms work has resumed, delete each pickup file listed above in the\n"+
 		"    checkout that holds it and commit only that deletion; cg worktree land refuses to land it:")
@@ -626,21 +626,20 @@ func printResumeNotice(w io.Writer, project string, resumes []session.Resume, br
 		// and plain git rm refuses a file with local modifications. The commit
 		// pathspec leaves anything else staged in that checkout (in the main
 		// checkout, possibly another session's files) out of the commit.
-		dir, file := shellQuote(r.Checkout.Dir), shellQuote(r.File)
-		msg := shellQuote("Resume " + project + ": drop pause cursor")
-		// The notice is neutralised below, which turns an invisible character
-		// in a path into "?", a pathspec wildcard to git: such a command could
-		// remove and commit another project's cursor. Literal pathspecs make
-		// it fail instead. Paths that print unchanged keep today's command,
-		// glob characters in a real folder name included.
+		dir, file := shellQuote(n(r.Checkout.Dir)), shellQuote(n(r.File))
+		msg := shellQuote("Resume " + n(project) + ": drop pause cursor")
+		// Neutralising turns an invisible character in a path into "?", a
+		// pathspec wildcard to git: such a command could remove and commit
+		// another project's cursor. Literal pathspecs make it fail instead.
+		// Paths that print unchanged keep today's command, glob characters in
+		// a real folder name included.
 		git := "git"
-		if session.Neutralise(r.Checkout.Dir) != r.Checkout.Dir || session.Neutralise(r.File) != r.File {
+		if n(r.Checkout.Dir) != r.Checkout.Dir || n(r.File) != r.File {
 			git = "git --literal-pathspecs"
 		}
 		_, _ = fmt.Fprintf(out, "      %s -C %s rm -f -- %s && %s -C %s commit -m %s -- %s\n",
 			git, dir, file, git, dir, msg, file)
 	}
-	_, _ = io.WriteString(w, session.NeutraliseLines(b.String()))
 }
 
 // shellQuote single-quotes a path for a POSIX shell, so nothing in it is

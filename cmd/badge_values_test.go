@@ -157,3 +157,34 @@ func TestWorktreeNeutralisesBadgeValues(t *testing.T) {
 		t.Errorf("list --session = %q", stdout)
 	}
 }
+
+// #343 review: a newline in a checkout path (here the workspace root) can't
+// break a line of the resume notice; every value is neutralised before it is
+// formatted.
+func TestResumeNoticeNewlineInPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't create a directory name with a newline")
+	}
+	clearSessionEnv(t)
+	name := "ws\nx"
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), name), ".", `{"type":"consigliere"}`)
+	writeFile(t, repo, "projects/p/resume.md", "cursor\n")
+	out, err := runSession(t, repo, "", "set-context", "--session-id", "s1", "--area", "a", "--project", "p")
+	if err != nil {
+		t.Fatalf("set-context: %v\n%s", err, out)
+	}
+	var pickup, cmdLine string
+	for _, l := range strings.Split(out, "\n") {
+		switch {
+		case strings.HasPrefix(l, "  - read its pickup context: "):
+			pickup = l
+		case strings.Contains(l, " rm -f -- "):
+			cmdLine = l
+		}
+	}
+	want := filepath.Join("ws?x", "projects", "p", "resume.md") + "'"
+	if !strings.HasSuffix(pickup, want) || !strings.HasSuffix(cmdLine, want) ||
+		!strings.HasPrefix(cmdLine, "      git --literal-pathspecs -C ") {
+		t.Errorf("resume notice split by a newline:\n%s", out)
+	}
+}

@@ -72,16 +72,6 @@ func Neutralise(s string) string {
 	return b.String()
 }
 
-// NeutraliseLines neutralises each line of s and keeps the line breaks, for
-// multi-line messages cg builds around badge values.
-func NeutraliseLines(s string) string {
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = Neutralise(l)
-	}
-	return strings.Join(lines, "\n")
-}
-
 // deviceNames are the Windows reserved names, lower case
 // (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
 var deviceNames = map[string]bool{

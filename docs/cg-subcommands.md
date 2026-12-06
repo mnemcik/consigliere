@@ -537,8 +537,9 @@ use the session's workspace.
   `areas/<area>.md`) only when it is one path component: not empty, `.` or
   `..`, no `/` and no control character, and on Windows no `\` or `:` and not
   a device name such as `con` or `nul.txt`. A project that isn't counts as not
-  paused; the status line takes its colour from the value's hash instead. No
-  badge is hidden, rewritten or deleted because of its values.
+  paused; the status line skips that value's colour file (project, then
+  area, then the hash colour). No badge is hidden, rewritten or deleted
+  because of its values.
 - Writers merge into the existing file and keep fields they do not own.
 - Each read-modify-write holds a per-session OS advisory lock (`flock` on
   Linux and macOS, `LockFileEx` on Windows) on `<session-id>.lock` next to the

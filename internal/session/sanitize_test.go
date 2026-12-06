@@ -50,12 +50,6 @@ func TestNeutralise(t *testing.T) {
 	}
 }
 
-func TestNeutraliseLines(t *testing.T) {
-	if got := NeutraliseLines("a\x1b\nb\tc\n"); got != "a?\nb?c\n" {
-		t.Errorf("NeutraliseLines = %q", got)
-	}
-}
-
 // #343 path-safe, P6: both platform rules are tested on every runner.
 func TestPathSafe(t *testing.T) {
 	cases := []struct {
