@@ -4,8 +4,6 @@ package session
 
 import (
 	"os"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"unsafe"
 
@@ -19,7 +17,7 @@ import (
 // lets a directory named like a badge be opened too, so that badgeIsFile
 // refuses it. The share mode lets another session replace the badge (rename
 // over it) while it is open. A long path is opened in its \\?\ form
-// (longPath), as the os package does for its own opens.
+// (longPath), as the os package's own opens can do.
 func openBadge(path string) (*os.File, error) {
 	p, err := syscall.UTF16PtrFromString(longPath(path))
 	if err != nil {
@@ -41,19 +39,66 @@ func openBadge(path string) (*os.File, error) {
 const longPathMin = 248
 
 // longPath returns an absolute drive or UNC path of at least longPathMin
-// characters in its \\?\ form (cleaned first, since that form turns off the
-// system's own normalisation), and any other path unchanged.
+// characters in its \\?\ form, and any other path unchanged. The path is
+// normalised first with GetFullPathName, as the os package does, since the
+// \\?\ form turns the system's own normalisation off (it would otherwise
+// trim trailing dots and spaces, so a reader and a writer could name
+// different entries). It always prefixes such a path, even where the system
+// supports long paths, which is harmless; relative paths are left alone
+// (badge paths are absolute). If normalising fails, the path is unchanged.
 func longPath(path string) string {
-	if len(path) < longPathMin || strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`) {
+	if len(path) < longPathMin || hasDevicePrefix(path) {
 		return path
 	}
-	switch {
-	case len(path) >= 3 && path[1] == ':' && os.IsPathSeparator(path[2]):
-		return `\\?\` + filepath.Clean(path)
-	case os.IsPathSeparator(path[0]) && os.IsPathSeparator(path[1]):
-		return `\\?\UNC\` + filepath.Clean(path)[2:]
+	unc := os.IsPathSeparator(path[0]) && os.IsPathSeparator(path[1])
+	drive := len(path) >= 3 && path[1] == ':' && os.IsPathSeparator(path[2])
+	if !unc && !drive {
+		return path
 	}
-	return path
+	full, err := fullPathName(path)
+	if err != nil {
+		return path
+	}
+	if unc {
+		return `\\?\UNC\` + full[2:]
+	}
+	return `\\?\` + full
+}
+
+// fullPathName is GetFullPathName.
+func fullPathName(path string) (string, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", err
+	}
+	n := uint32(1024) // grown below when the full path is longer
+	for {
+		buf := make([]uint16, n)
+		got, err := windows.GetFullPathName(p, n, &buf[0], nil)
+		if err != nil {
+			return "", err
+		}
+		if got < n {
+			return windows.UTF16ToString(buf[:got]), nil
+		}
+		n = got
+	}
+}
+
+// hasDevicePrefix reports whether path already starts with an extended or
+// device prefix (\\?\, \\.\ or \??\, with either separator), which longPath
+// leaves alone.
+func hasDevicePrefix(path string) bool {
+	if len(path) < 4 || !os.IsPathSeparator(path[3]) {
+		return false
+	}
+	switch {
+	case os.IsPathSeparator(path[0]) && os.IsPathSeparator(path[1]):
+		return path[2] == '?' || path[2] == '.'
+	case os.IsPathSeparator(path[0]) && path[1] == '?' && path[2] == '?':
+		return true
+	}
+	return false
 }
 
 // fileAttributeTagInfo is FILE_ATTRIBUTE_TAG_INFO.

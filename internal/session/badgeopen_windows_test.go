@@ -21,6 +21,10 @@ func TestLongPath(t *testing.T) {
 		{`\\srv\share\` + long + `\x.json`, `\\?\UNC\srv\share\` + long + `\x.json`},
 		{`\\?\C:\` + long, `\\?\C:\` + long},
 		{`rel\` + long, `rel\` + long},
+		{`C:\` + long + `\trail. \x.json`, `\\?\C:\` + long + `\trail\x.json`},
+		{`//?/C:/` + long, `//?/C:/` + long},
+		{`\??\C:\` + long, `\??\C:\` + long},
+		{`\\.\pipe\` + long, `\\.\pipe\` + long},
 	} {
 		if got := longPath(c.in); got != c.want {
 			t.Errorf("longPath(%q) = %q, want %q", c.in, got, c.want)
