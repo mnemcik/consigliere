@@ -115,7 +115,7 @@ func renderBadge(root string, c *Context, badgeFormat string) string {
 	if badgeFormat == "" {
 		badgeFormat = "[{area}/{project}]"
 	}
-	label := strings.NewReplacer("{area}", c.Area, "{project}", c.Project).Replace(badgeFormat)
+	label := strings.NewReplacer("{area}", Neutralise(c.Area), "{project}", Neutralise(c.Project)).Replace(badgeFormat)
 	// Collapse an empty side of "area/project" when only one is set.
 	label = strings.ReplaceAll(label, "[/", "[")
 	label = strings.ReplaceAll(label, "/]", "]")
@@ -140,14 +140,15 @@ var colorCodes = map[string]int{
 }
 
 // resolveColor picks the badge color: project README **Color:**, then area
-// **Color:**, then a deterministic hash of the slug.
+// **Color:**, then a deterministic hash of the slug. A file is read only for a
+// PathSafe value.
 func resolveColor(root string, c *Context) int {
-	if c.Project != "" {
+	if PathSafe(c.Project) {
 		if code, ok := colorCodes[readColor(filepath.Join(root, "projects", c.Project, "README.md"))]; ok {
 			return code
 		}
 	}
-	if c.Area != "" {
+	if PathSafe(c.Area) {
 		if code, ok := colorCodes[readColor(filepath.Join(root, "areas", c.Area+".md"))]; ok {
 			return code
 		}

@@ -524,6 +524,22 @@ use the session's workspace.
   or with `--area` and `--project`. The worktree is recorded in the session's
   workspace's file wherever the command runs; in another Consigliere workspace
   the claim goes to that workspace's file (above).
+- **Reading the values.** A badge file can hold any string, so readers treat
+  `area`, `project` and the `repoWorktrees` fields as data. Wherever cg prints
+  them to a terminal (`cg active`'s text and `--slugs` output, the status
+  line, `set-context`'s confirmation and resume notice, `cg worktree create`'s
+  warning about another session, `cg worktree list --session`), and where it
+  prints a paused project's directory name (`cg active`, the session-start
+  gate), it replaces each control character (C0, DEL, C1), each invisible or
+  formatting character of the session-overview extension's list, and each
+  byte that isn't valid UTF-8 with `?`. `cg active --json` prints the stored
+  values. A project or area is used to build a path (`projects/<project>/`,
+  `areas/<area>.md`) only when it is one path component: not empty, `.` or
+  `..`, no `/` and no control character, and on Windows no `\` or `:`, not
+  a device name such as `con` or `nul.txt`, and not only dots and spaces. A project that isn't counts as not
+  paused; the status line skips that value's colour file (project, then
+  area, then the hash colour). No badge is hidden, rewritten or deleted
+  because of its values.
 - Writers merge into the existing file and keep fields they do not own.
 - Each read-modify-write holds a per-session OS advisory lock (`flock` on
   Linux and macOS, `LockFileEx` on Windows) on `<session-id>.lock` next to the

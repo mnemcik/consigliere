@@ -106,7 +106,13 @@ func FindResume(wsRoot, project string) ([]Resume, error) {
 // skipped. Any other error is returned when it comes from the caller's own
 // checkout; from another worktree (a sibling directory the caller cannot read,
 // an odd mount) it is skipped, so one bad worktree cannot break every lookup.
+//
+// A project that isn't PathSafe (a badge value such as "../x") builds no path:
+// it has no resume, so it is never paused.
 func findResume(cs []Checkout, project string) ([]Resume, error) {
+	if !PathSafe(project) {
+		return nil, nil
+	}
 	var found []Resume
 	for _, c := range cs {
 		f := ResumeFile(c.Dir, project)

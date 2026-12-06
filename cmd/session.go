@@ -554,7 +554,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "Session badge set: [%s/%s] (%s)\n",
-		setContextArea, setContextProject, session.ContextFile(root, id))
+		session.Neutralise(setContextArea), session.Neutralise(setContextProject), session.ContextFile(root, id))
 	retired, err := session.HandOver(root, wsRoot, id, setContextProject)
 	if err != nil {
 		return err
@@ -592,27 +592,32 @@ func listedWorktree(ctx context.Context, repoRoot, p string) (string, error) {
 // main checkout would not find it at projects/<slug>/resume.md there. The
 // worktree's session slug can differ from the project slug, so the command to
 // re-enter it is derived from its branch.
+//
+// Every value in the notice (project name, branch-derived slug, paths) is
+// neutralised before it is formatted, as the gate's paused notice is, so a
+// control character in one, a newline included, can't break a line.
 func printResumeNotice(out io.Writer, project string, resumes []session.Resume, branchPrefix string) {
 	if len(resumes) == 0 {
 		return
 	}
-	_, _ = fmt.Fprintf(out, "Project %s is paused (/wrap pause). To resume it:\n", project)
+	n := session.Neutralise
+	_, _ = fmt.Fprintf(out, "Project %s is paused (/wrap pause). To resume it:\n", n(project))
 	entered := false
 	for _, r := range resumes {
 		if !r.Checkout.Own {
 			if !entered {
 				if slug, ok := strings.CutPrefix(r.Checkout.Branch, branchPrefix); ok && slug != "" && branchPrefix != "" {
-					_, _ = fmt.Fprintf(out, "  - re-enter its worktree: cg worktree create %s\n", slug)
+					_, _ = fmt.Fprintf(out, "  - re-enter its worktree: cg worktree create %s\n", n(slug))
 				}
 				// cg worktree create prints the path but does not change directory.
 				_, _ = fmt.Fprintf(out, "  - move into %s and do all further work there (Claude Code: EnterWorktree with that path),\n"+
-					"    not in this checkout\n", shellQuote(r.Checkout.Dir))
+					"    not in this checkout\n", shellQuote(n(r.Checkout.Dir)))
 				entered = true
 			} else {
-				_, _ = fmt.Fprintf(out, "  - another pause cursor for it is in %s\n", shellQuote(r.Checkout.Dir))
+				_, _ = fmt.Fprintf(out, "  - another pause cursor for it is in %s\n", shellQuote(n(r.Checkout.Dir)))
 			}
 		}
-		_, _ = fmt.Fprintf(out, "  - read its pickup context: %s\n", shellQuote(r.File))
+		_, _ = fmt.Fprintf(out, "  - read its pickup context: %s\n", shellQuote(n(r.File)))
 	}
 	_, _ = fmt.Fprintln(out, "  - once the user confirms work has resumed, delete each pickup file listed above in the\n"+
 		"    checkout that holds it and commit only that deletion; cg worktree land refuses to land it:")
@@ -621,8 +626,16 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 		// and plain git rm refuses a file with local modifications. The commit
 		// pathspec leaves anything else staged in that checkout (in the main
 		// checkout, possibly another session's files) out of the commit.
+		// A path that neutralising changed can't be printed as a command: the
+		// "?" in it is a pathspec wildcard to git, and even a literal pathspec
+		// could name another real file spelled with "?". Say so instead.
+		if n(r.Checkout.Dir) != r.Checkout.Dir || n(r.File) != r.File {
+			_, _ = fmt.Fprintf(out, "      %s: its path holds characters cg doesn't print (shown as ?), so no command is given;\n"+
+				"      delete that file and commit the deletion by hand\n", shellQuote(n(r.File)))
+			continue
+		}
 		dir, file := shellQuote(r.Checkout.Dir), shellQuote(r.File)
-		msg := shellQuote("Resume " + project + ": drop pause cursor")
+		msg := shellQuote("Resume " + n(project) + ": drop pause cursor")
 		_, _ = fmt.Fprintf(out, "      git -C %s rm -f -- %s && git -C %s commit -m %s -- %s\n",
 			dir, file, dir, msg, file)
 	}

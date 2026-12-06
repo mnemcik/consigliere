@@ -20,6 +20,14 @@ func runCgSplit(t *testing.T, dir string, args ...string) (stdout, stderr string
 	if _, err := runCg(t, dir, "--version"); err != nil { // resets the worktree flags
 		t.Fatal(err)
 	}
+	// That run leaves --version set; clear it so a later test that runs bare
+	// cg doesn't print the version instead.
+	t.Cleanup(func() {
+		if f := rootCmd.Flags().Lookup("version"); f != nil {
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		}
+	})
 	var out, errb bytes.Buffer
 	rootCmd.SetOut(&out)
 	rootCmd.SetErr(&errb)
