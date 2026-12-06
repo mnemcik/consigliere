@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.0](https://github.com/mnemcik/consigliere/compare/v2.4.0...v2.5.0) (2026-12-06)
+
+
+### Features
+
+* record, list and clean up session worktrees of external repositories ([#359](https://github.com/mnemcik/consigliere/issues/359)) ([77090ab](https://github.com/mnemcik/consigliere/commit/77090ab92a875b9d44c29fbbe5424c8873a9ef62))
+
 ## [2.4.0](https://github.com/mnemcik/consigliere/compare/v2.3.0...v2.4.0) (2026-12-04)
 
 
