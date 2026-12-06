@@ -537,10 +537,12 @@ use the session's workspace.
   spelled exactly `projects/<project>` (a directory) or `areas/<area>.md` (a
   file) in any worktree of the workspace gets a warning on stderr; the badge is
   still written and the command exits 0, since a project can exist only on a
-  branch that isn't landed, or not yet. When listing the worktrees times out
-  (400 ms), only the current checkout is looked at, so such a warning can be
-  wrong. Badges written before this rule, or by other tools, stay readable
-  (below).
+  branch that isn't landed, or not yet. When the worktrees can't be listed
+  (it takes over 400 ms, or git fails), only the current checkout is looked
+  at, so such a warning can be wrong. A project or area whose folder or file
+  name isn't a name (upper case, for example) can't be claimed, nor a paused
+  one resumed, until it is renamed. Badges written before this rule, or by
+  other tools, stay readable (below).
 - **Reading the values.** A badge file can hold any string, so readers treat
   `area`, `project` and the `repoWorktrees` fields as data. Wherever cg prints
   them to a terminal (`cg active`'s text and `--slugs` output, the status

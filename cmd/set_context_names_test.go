@@ -89,10 +89,8 @@ func TestSetContextRefusesNonNames(t *testing.T) {
 				strings.ContainsAny(msg, "\x1b\x07\u200b") {
 				t.Errorf("error = %q, want the flag %s and the value %s, neutralised", msg, tc.flag, tc.shown)
 			}
-			if tc.flag == "--project" || !strings.Contains(msg, "empty element") {
-				if !strings.Contains(msg, "lower-case") {
-					t.Errorf("error doesn't state the rule: %q", msg)
-				}
+			if !strings.Contains(msg, "lower-case") {
+				t.Errorf("error doesn't state the rule: %q", msg)
 			}
 			if _, serr := os.Stat(session.ContextFile(repo, "s1")); !errors.Is(serr, fs.ErrNotExist) {
 				t.Errorf("badge written after a refusal: %v", serr)

@@ -64,8 +64,9 @@ func CheckClaim(c Claim) error {
 // file (links followed). Entries are listed and compared byte for byte rather
 // than stat'ed by name, so a differently cased entry doesn't count on a
 // case-insensitive file system. A missing or unreadable projects/ or areas/
-// counts as no entry. When listing the worktrees times out, only wsRoot is
-// checked, so a name that exists only in another worktree can be reported.
+// counts as no entry. When the worktrees can't be listed (the 400 ms timeout,
+// or git failing), only wsRoot is checked, so a name that exists only in
+// another worktree can be reported.
 // The values must already pass CheckClaim, so each is one path component.
 func MissingNames(wsRoot string, c Claim) (project bool, areas []string) {
 	checkouts := Checkouts(wsRoot)

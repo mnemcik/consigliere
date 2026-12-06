@@ -516,8 +516,9 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("--worktree must be non-empty")
 	}
 	if claim {
-		// The name rule, before the workspace lookup and the --worktree check,
-		// so its error names the flag and wins over later ones (#343 N2, N3).
+		// The name rule, right after the flag checks above and before the
+		// workspace lookup and the --worktree validation, so its error names the
+		// flag and wins over theirs (#343 N2, N3).
 		area, err := setContextAreaList(setContextArea)
 		if err != nil {
 			return err
@@ -612,7 +613,7 @@ func setContextAreaList(v string) (string, error) {
 	for i, p := range parts {
 		p = strings.TrimSpace(p)
 		if p == "" {
-			return "", fmt.Errorf("invalid --area %q: an empty element; give one or more names separated by ','", session.Neutralise(v))
+			return "", fmt.Errorf("invalid --area %q: an empty element; give one or more names separated by ',', where %s", session.Neutralise(v), session.NameRule)
 		}
 		if !session.ValidName(p) {
 			return "", fmt.Errorf("invalid --area element %q: %s", session.Neutralise(p), session.NameRule)
