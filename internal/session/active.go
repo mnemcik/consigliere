@@ -27,6 +27,9 @@ type ActiveSession struct {
 	State     string
 	// Worktree is the badge's recorded worktree (OS path form), or "".
 	Worktree string
+	// RepoWorktrees are the badge's recorded worktrees of external
+	// repositories (OS path form).
+	RepoWorktrees []RepoWorktree
 }
 
 // ActiveOptions configures ActiveProjects.
@@ -86,7 +89,7 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 		s := ActiveSession{
 			Project: c.Project, Area: c.Area, Dirty: c.Dirty,
 			MTime: fi.ModTime(), SessionID: sid, State: StateLive,
-			Worktree: c.Worktree,
+			Worktree: c.Worktree, RepoWorktrees: c.RepoWorktrees,
 		}
 		if c.Project != "" {
 			paused, perr := pausedIn(checkouts, c.Project)
@@ -100,11 +103,7 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 				continue
 			}
 		}
-		window := opts.ActiveWindow
-		if c.Dirty {
-			window = opts.DirtyWindow
-		}
-		if opts.Now.Sub(fi.ModTime()) > window {
+		if !withinWindow(c.Dirty, fi.ModTime(), &opts) {
 			if opts.All {
 				s.State = StateStale // listed, but covers no paused project
 				out = append(out, s)
