@@ -99,6 +99,21 @@ func TestSetContextNeutralisesEcho(t *testing.T) {
 		!strings.Contains(out, filepath.Join("projects", "p?q", "resume.md")) {
 		t.Errorf("resume notice = %q", out)
 	}
+	// "?" is a git pathspec wildcard: the printed commands use literal
+	// pathspecs, so they can't remove another project's cursor (pxq).
+	if strings.Count(out, "git --literal-pathspecs -C ") != 2 {
+		t.Errorf("resume notice commands aren't literal: %q", out)
+	}
+
+	// A path that prints unchanged keeps today's command.
+	writeFile(t, repo, "projects/plain/resume.md", "cursor\n")
+	out, err = runSession(t, repo, "", "set-context", "--session-id", "s3", "--area", "a", "--project", "plain")
+	if err != nil {
+		t.Fatalf("set-context: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "--literal-pathspecs") || strings.Count(out, "git -C ") != 2 {
+		t.Errorf("plain resume notice changed: %q", out)
+	}
 }
 
 // #343 O6, Q2: cg worktree create's warning about another session and
@@ -107,14 +122,6 @@ func TestWorktreeNeutralisesBadgeValues(t *testing.T) {
 	ws, ext := recordFixture(t)
 	t.Setenv(envWorkspace, ws)
 	t.Setenv("CG_SESSION_ID", "s1")
-	// runCgSplit resets the worktree flags by running cg --version, which
-	// leaves --version set for the tests that follow this file.
-	t.Cleanup(func() {
-		if f := rootCmd.Flags().Lookup("version"); f != nil {
-			_ = f.Value.Set(f.DefValue)
-			f.Changed = false
-		}
-	})
 	if err := session.WriteContext(ws, "other", session.Claim{Area: "a", Project: "p\x1b[2J"}); err != nil {
 		t.Fatal(err)
 	}

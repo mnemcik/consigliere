@@ -56,8 +56,9 @@ paused entry. --all can't be combined with --slugs.
 Default output is one tab-separated line per entry: project, area, dirty,
 mtime, session, state (an empty project or area is an empty field). Use
 --slugs for distinct live project slugs or --json for records. Text and
---slugs output replace control characters (and invisible formatting
-characters) in a project or area with "?"; --json prints the stored values. Each JSON
+--slugs output replace control characters, invisible formatting characters
+and bytes that aren't valid UTF-8 in a project or area with "?"; --json
+prints the stored values. Each JSON
 record has the keys project, area, dirty, mtime, session_id and state, then
 mtime_rfc3339 (the same time in RFC 3339 with the local offset, Z in UTC) and
 worktree (the session's recorded worktree, or ""), and repo_worktrees (the

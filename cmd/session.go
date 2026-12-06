@@ -628,8 +628,16 @@ func printResumeNotice(w io.Writer, project string, resumes []session.Resume, br
 		// checkout, possibly another session's files) out of the commit.
 		dir, file := shellQuote(r.Checkout.Dir), shellQuote(r.File)
 		msg := shellQuote("Resume " + project + ": drop pause cursor")
-		_, _ = fmt.Fprintf(out, "      git -C %s rm -f -- %s && git -C %s commit -m %s -- %s\n",
-			dir, file, dir, msg, file)
+		// The notice is neutralised below, which turns an invisible character
+		// in a path into "?", a pathspec wildcard to git: such a command could
+		// remove and commit another project's cursor. Literal pathspecs make
+		// it fail instead. Paths that print unchanged keep today's command.
+		git := "git"
+		if session.Neutralise(r.Checkout.Dir) != r.Checkout.Dir || session.Neutralise(r.File) != r.File {
+			git = "git --literal-pathspecs"
+		}
+		_, _ = fmt.Fprintf(out, "      %s -C %s rm -f -- %s && %s -C %s commit -m %s -- %s\n",
+			git, dir, file, git, dir, msg, file)
 	}
 	_, _ = io.WriteString(w, session.NeutraliseLines(b.String()))
 }
