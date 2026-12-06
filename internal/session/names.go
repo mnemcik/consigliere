@@ -60,7 +60,8 @@ func CheckClaim(c Claim) error {
 // MissingNames returns the claim's names that exist in no checkout of the
 // workspace (Checkouts(wsRoot)): the project when no checkout has a directory
 // entry spelled exactly <project> in projects/ that is a directory, and each
-// area with no entry spelled exactly <area>.md in areas/ that is a regular
+// area (once, however often it is repeated) with no entry spelled exactly
+// <area>.md in areas/ that is a regular
 // file (links followed). Entries are listed and compared byte for byte rather
 // than stat'ed by name, so a differently cased entry doesn't count on a
 // case-insensitive file system. A missing or unreadable projects/ or areas/
@@ -71,7 +72,12 @@ func CheckClaim(c Claim) error {
 func MissingNames(wsRoot string, c Claim) (project bool, areas []string) {
 	checkouts := Checkouts(wsRoot)
 	project = !anyCheckoutHas(checkouts, "projects", c.Project, true)
+	seen := map[string]bool{}
 	for _, a := range AreaNames(c.Area) {
+		if seen[a] { // a repeated area is reported once
+			continue
+		}
+		seen[a] = true
 		if !anyCheckoutHas(checkouts, "areas", a+".md", false) {
 			areas = append(areas, a)
 		}

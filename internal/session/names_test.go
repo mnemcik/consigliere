@@ -148,6 +148,7 @@ func TestMissingNames(t *testing.T) {
 	}{
 		{"both exist", Claim{Area: "a", Project: "p"}, false, nil},
 		{"one area missing", Claim{Area: "a,b", Project: "p"}, false, []string{"b"}},
+		{"repeated missing area reported once", Claim{Area: "b,a,b", Project: "p"}, false, []string{"b"}},
 		{"project missing", Claim{Area: "a", Project: "q"}, true, nil},
 		{"project is a file", Claim{Area: "a", Project: "file-not-dir"}, true, nil},
 		{"area is a directory", Claim{Area: "dir", Project: "p"}, false, []string{"dir"}},
