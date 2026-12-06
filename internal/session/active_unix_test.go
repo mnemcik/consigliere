@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // A FIFO named like a badge is skipped without blocking on it.
@@ -105,5 +108,32 @@ func TestReadContextSkipsSocket(t *testing.T) {
 	}
 	if c, err := ReadContext(root, "sock"); err != nil || c == nil || c.Project != "p" {
 		t.Fatalf("after claim: ReadContext = (%+v, %v), want project p", c, err)
+	}
+}
+
+// Pruning removes an old lock entry that is a dangling link without opening
+// it, so nothing is created at the link's target.
+func TestPruneRemovesLinkLockWithoutOpening(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "made-by-prune")
+	if err := os.Symlink(target, lockFile(root, "gone")); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	tv := unix.NsecToTimeval(old.UnixNano())
+	if err := unix.Lutimes(lockFile(root, "gone"), []unix.Timeval{tv, tv}); err != nil {
+		t.Skipf("setting a link's own time: %v", err)
+	}
+
+	pruneStaleContexts(root, 7)
+
+	if _, err := os.Lstat(target); err == nil {
+		t.Error("pruning created a file at the lock link's target")
+	}
+	if _, err := os.Lstat(lockFile(root, "gone")); err == nil {
+		t.Error("old lock link kept after pruning, want removed")
 	}
 }

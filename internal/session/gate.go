@@ -264,6 +264,16 @@ func pruneStaleContexts(root string, pruneDays int) {
 		if !old(l) || badgeFilePresent(badge) {
 			continue
 		}
+		// A lock entry that isn't a regular file (a link, say) is never
+		// opened: taking the lock opens with O_CREATE and follows links. No
+		// writer can hold a lock on it through this path, so it is removed
+		// as it is (os.Remove removes the entry, not a link's target).
+		if fi, err := os.Lstat(l); err != nil || !fi.Mode().IsRegular() {
+			if err == nil {
+				_ = os.Remove(l)
+			}
+			continue
+		}
 		f, _, err := tryLockFile(l)
 		if err != nil || f == nil {
 			continue // in use, or cannot lock: leave it

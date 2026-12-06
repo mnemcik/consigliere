@@ -520,7 +520,8 @@ use the session's workspace.
 - cg reads a badge file only when it is a regular file: a link, a FIFO, a
   device, a socket or a directory named like a badge counts as no badge, in
   `cg active`, the status line, the session hooks, `cg worktree`, `cg
-  external` and the session-start pruning of old lock files alike (on Windows, a link or junction counts as no badge, and a file a cloud sync
+  external` and the session-start pruning of old lock and repo-gate files
+  alike (on Windows, a link or junction counts as no badge, and a file a cloud sync
   client manages is read when its content is on disk). `cg session
   set-context` then writes a new badge file in place of a link or FIFO. Each
   badge is opened once, and its content and modification time come from that
