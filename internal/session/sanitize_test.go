@@ -87,6 +87,12 @@ func TestPathSafe(t *testing.T) {
 		{"com0", true, true},
 		{"console", true, true},
 		{"x.con", true, true},
+		{".. ", true, false},
+		{"...", true, false},
+		{" ", true, false},
+		{". .", true, false},
+		{"a.", true, true},
+		{"..a", true, true},
 	}
 	for _, c := range cases {
 		if got := pathSafe(c.v, false); got != c.unix {

@@ -99,18 +99,12 @@ func TestSetContextNeutralisesEcho(t *testing.T) {
 		!strings.Contains(out, filepath.Join("projects", "p?q", "resume.md")) {
 		t.Errorf("resume notice = %q", out)
 	}
-	// "?" is a git pathspec wildcard: the printed commands use literal
-	// pathspecs, so they can't remove another project's cursor (pxq).
-	var cmdLine string
-	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, " rm -f -- ") {
-			cmdLine = l
-		}
-	}
-	if !strings.HasPrefix(cmdLine, "      git --literal-pathspecs -C ") ||
-		!strings.Contains(cmdLine, " && git --literal-pathspecs -C ") ||
-		strings.Count(cmdLine, "git --literal-pathspecs -C ") != 2 {
-		t.Errorf("resume notice commands aren't literal: %q", cmdLine)
+	// "?" is a git pathspec wildcard, and a literal "?" could name another
+	// real file: no command is printed for a path neutralising changed.
+	if strings.Contains(out, " rm -f -- ") ||
+		!strings.Contains(out, "      '"+filepath.Join(repo, "projects", "p?q", "resume.md")+"': its path holds characters cg doesn't print (shown as ?), so no command is given;\n"+
+			"      delete that file and commit the deletion by hand\n") {
+		t.Errorf("resume notice for a changed path: %q", out)
 	}
 
 	// A path that prints unchanged keeps today's command.
@@ -119,7 +113,7 @@ func TestSetContextNeutralisesEcho(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set-context: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "--literal-pathspecs") || strings.Count(out, "git -C ") != 2 {
+	if strings.Contains(out, "by hand") || strings.Count(out, "git -C ") != 2 {
 		t.Errorf("plain resume notice changed: %q", out)
 	}
 }
@@ -173,18 +167,18 @@ func TestResumeNoticeNewlineInPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set-context: %v\n%s", err, out)
 	}
-	var pickup, cmdLine string
+	var pickup, byHand string
 	for _, l := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(l, "  - read its pickup context: "):
 			pickup = l
-		case strings.Contains(l, " rm -f -- "):
-			cmdLine = l
+		case strings.Contains(l, "no command is given"):
+			byHand = l
 		}
 	}
 	want := filepath.Join("ws?x", "projects", "p", "resume.md") + "'"
-	if !strings.HasSuffix(pickup, want) || !strings.HasSuffix(cmdLine, want) ||
-		!strings.HasPrefix(cmdLine, "      git --literal-pathspecs -C ") {
+	if !strings.HasSuffix(pickup, want) || !strings.Contains(byHand, want+": its path") ||
+		strings.Contains(out, " rm -f -- ") {
 		t.Errorf("resume notice split by a newline:\n%s", out)
 	}
 }

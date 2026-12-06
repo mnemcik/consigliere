@@ -626,19 +626,18 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 		// and plain git rm refuses a file with local modifications. The commit
 		// pathspec leaves anything else staged in that checkout (in the main
 		// checkout, possibly another session's files) out of the commit.
-		dir, file := shellQuote(n(r.Checkout.Dir)), shellQuote(n(r.File))
-		msg := shellQuote("Resume " + n(project) + ": drop pause cursor")
-		// Neutralising turns an invisible character in a path into "?", a
-		// pathspec wildcard to git: such a command could remove and commit
-		// another project's cursor. Literal pathspecs make it fail instead.
-		// Paths that print unchanged keep today's command, glob characters in
-		// a real folder name included.
-		git := "git"
+		// A path that neutralising changed can't be printed as a command: the
+		// "?" in it is a pathspec wildcard to git, and even a literal pathspec
+		// could name another real file spelled with "?". Say so instead.
 		if n(r.Checkout.Dir) != r.Checkout.Dir || n(r.File) != r.File {
-			git = "git --literal-pathspecs"
+			_, _ = fmt.Fprintf(out, "      %s: its path holds characters cg doesn't print (shown as ?), so no command is given;\n"+
+				"      delete that file and commit the deletion by hand\n", shellQuote(n(r.File)))
+			continue
 		}
-		_, _ = fmt.Fprintf(out, "      %s -C %s rm -f -- %s && %s -C %s commit -m %s -- %s\n",
-			git, dir, file, git, dir, msg, file)
+		dir, file := shellQuote(r.Checkout.Dir), shellQuote(r.File)
+		msg := shellQuote("Resume " + n(project) + ": drop pause cursor")
+		_, _ = fmt.Fprintf(out, "      git -C %s rm -f -- %s && git -C %s commit -m %s -- %s\n",
+			dir, file, dir, msg, file)
 	}
 }
 

@@ -535,8 +535,8 @@ use the session's workspace.
   byte that isn't valid UTF-8 with `?`. `cg active --json` prints the stored
   values. A project or area is used to build a path (`projects/<project>/`,
   `areas/<area>.md`) only when it is one path component: not empty, `.` or
-  `..`, no `/` and no control character, and on Windows no `\` or `:` and not
-  a device name such as `con` or `nul.txt`. A project that isn't counts as not
+  `..`, no `/` and no control character, and on Windows no `\` or `:`, not
+  a device name such as `con` or `nul.txt`, and not only dots and spaces. A project that isn't counts as not
   paused; the status line skips that value's colour file (project, then
   area, then the hash colour). No badge is hidden, rewritten or deleted
   because of its values.

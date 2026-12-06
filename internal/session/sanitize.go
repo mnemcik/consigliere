@@ -100,10 +100,11 @@ func PathSafe(v string) bool { return pathSafe(v, isWindows) }
 
 // pathSafe reports whether v is one path component: non-empty, no "/", not
 // "." or "..", no control character (C0, DEL, C1); with windows also no "\"
-// or ":" and not a device name. Upper case, spaces and other characters a
-// folder name can hold pass, so a real folder of any spelling keeps working.
-// On Windows a value ending in "." or a space resolves to the folder without
-// it, which only ever names another folder in the same directory.
+// or ":", not a device name and not made only of dots and spaces. Upper case,
+// spaces and other characters a folder name can hold pass, so a real folder
+// of any spelling keeps working. On Windows any other value ending in "." or
+// a space resolves to the folder without it, which only ever names another
+// folder in the same directory.
 func pathSafe(v string, windows bool) bool {
 	if v == "" || v == "." || v == ".." || strings.Contains(v, "/") {
 		return false
@@ -113,7 +114,9 @@ func pathSafe(v string, windows bool) bool {
 			return false
 		}
 	}
-	if windows && (strings.ContainsAny(v, `\:`) || isDeviceName(v)) {
+	// Windows drops trailing dots and spaces from a path component, so ".. "
+	// or "..." would name the parent or the directory itself.
+	if windows && (strings.ContainsAny(v, `\:`) || isDeviceName(v) || strings.TrimRight(v, ". ") == "") {
 		return false
 	}
 	return true
