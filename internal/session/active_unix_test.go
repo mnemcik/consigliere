@@ -3,6 +3,7 @@
 package session
 
 import (
+	"fmt"
 	"syscall"
 	"testing"
 	"time"
@@ -36,5 +37,44 @@ func TestActiveProjectsSkipsFIFOBadge(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("ActiveProjects blocked on a FIFO named like a badge")
+	}
+}
+
+// ReadContext, RepoWorktreeHolders and a claim treat a FIFO named like a
+// badge as no badge, without blocking on it.
+func TestBadgeReadersSkipFIFO(t *testing.T) {
+	root := t.TempDir()
+	writeCtx(t, root, "real", `{"project":"p"}`)
+	if err := syscall.Mkfifo(ContextFile(root, "fifo"), 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		if c, err := ReadContext(root, "fifo"); c != nil || err != nil {
+			done <- fmt.Errorf("ReadContext = (%+v, %w), want (nil, nil)", c, err)
+			return
+		}
+		if _, err := RepoWorktreeHolders(root, "/r", ActiveOptions{Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour}); err != nil {
+			done <- err
+			return
+		}
+		if err := WriteContext(root, "fifo", Claim{Area: "a", Project: "q"}); err != nil {
+			done <- err
+			return
+		}
+		c, err := ReadContext(root, "fifo")
+		if err != nil || c == nil || c.Project != "q" {
+			done <- fmt.Errorf("after claim: ReadContext = (%+v, %w), want project q", c, err)
+			return
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a badge reader blocked on a FIFO named like a badge")
 	}
 }

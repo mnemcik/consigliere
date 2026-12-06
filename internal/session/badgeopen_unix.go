@@ -3,6 +3,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"syscall"
 )
@@ -19,4 +20,10 @@ func openBadge(path string) (*os.File, error) {
 // file.
 func badgeIsFile(_ *os.File, fi os.FileInfo) bool {
 	return fi.Mode().IsRegular()
+}
+
+// isLinkOpenErr reports whether openBadge failed because the path is a link
+// (O_NOFOLLOW).
+func isLinkOpenErr(err error) bool {
+	return errors.Is(err, syscall.ELOOP)
 }

@@ -517,11 +517,14 @@ use the session's workspace.
 - A file with only `worktree` or `repoWorktrees` (no area or project) shows
   no badge and no session in `cg active` (it is listed only with `cg active
   --all`); neither key changes the badge or `cg active`'s text output.
-- `cg active` reads a badge file only when it is a regular file: a link, a
-  FIFO, a device or a directory named like a badge is skipped (on Windows, a
-  link or junction is skipped, and a file a cloud sync client manages is
-  read when its content is on disk). Each badge is opened once, and its content and modification time
-  come from that one open file.
+- cg reads a badge file only when it is a regular file: a link, a FIFO, a
+  device or a directory named like a badge counts as no badge, in `cg active`,
+  the status line, the session hooks, `cg worktree` and `cg external` alike
+  (on Windows, a link or junction counts as no badge, and a file a cloud sync
+  client manages is read when its content is on disk). `cg session
+  set-context` then writes a new badge file in place of a link or FIFO. Each
+  badge is opened once, and its content and modification time come from that
+  one open file.
 - `cg session set-context --worktree <path>` records a worktree the
   workspace's own scripts created; it must be one of the workspace repo's
   linked worktrees (in `git worktree list`, and not the main checkout, so

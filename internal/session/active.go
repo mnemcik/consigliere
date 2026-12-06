@@ -1,8 +1,6 @@
 package session
 
 import (
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -80,7 +78,7 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 		if !opts.All && sid == opts.ExcludeSessionID {
 			continue
 		}
-		c, mtime, rerr := readBadge(f, sid)
+		c, mtime, rerr := readContextAt(root, sid)
 		if rerr != nil || (c.Project == "" && !opts.All) {
 			continue
 		}
@@ -124,40 +122,6 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 		return out[i].SessionID < out[j].SessionID
 	})
 	return out, nil
-}
-
-// readBadge reads one badge state file for the listing: the badge and its
-// modification time. The file is opened once (see openBadge: links aren't
-// followed, and the open doesn't block), must be a regular file on the open
-// descriptor (see badgeIsFile), and both the content and the time come from
-// that descriptor, so a link, a FIFO, a device or a directory named like a
-// badge is skipped rather than read or waited on, and an entry swapped in
-// after the listing was taken is checked like any other.
-func readBadge(path, sid string) (*Context, time.Time, error) {
-	if !ValidSessionID(sid) {
-		return nil, time.Time{}, fmt.Errorf("invalid session id %q", sid)
-	}
-	f, err := openBadge(path)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	if !badgeIsFile(f, fi) {
-		return nil, time.Time{}, fmt.Errorf("%s: not a regular file", path)
-	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	c, err := parseContext(data)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	return c, fi.ModTime(), nil
 }
 
 // pausedWithoutBadge lists paused projects (projects/*/resume.md in any

@@ -158,12 +158,8 @@ func RepoWorktreeHolders(root, repo string, opts ActiveOptions) ([]RepoWorktreeH
 		if !ok || e.IsDir() || !ValidSessionID(id) || id == opts.ExcludeSessionID {
 			continue
 		}
-		fi, serr := os.Stat(ContextFile(root, id))
-		if serr != nil {
-			continue
-		}
-		c, rerr := ReadContext(root, id)
-		if rerr != nil || c == nil || !withinWindow(c.Dirty, fi.ModTime(), &opts) {
+		c, mtime, rerr := readContextAt(root, id)
+		if rerr != nil || !withinWindow(c.Dirty, mtime, &opts) {
 			continue
 		}
 		var paths []string
