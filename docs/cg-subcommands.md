@@ -520,7 +520,7 @@ use the session's workspace.
 - `cg active` reads a badge file only when it is a regular file: a link, a
   FIFO, a device or a directory named like a badge is skipped (on Windows, a
   link or junction is skipped, and a file a cloud sync client manages is
-  read). Each badge is opened once, and its content and modification time
+  read when its content is on disk). Each badge is opened once, and its content and modification time
   come from that one open file.
 - `cg session set-context --worktree <path>` records a worktree the
   workspace's own scripts created; it must be one of the workspace repo's
