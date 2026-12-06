@@ -192,7 +192,9 @@ func pausedNotice(paused []Resume) string {
 	b.WriteString("⏸️ Paused projects (/wrap pause). If this prompt resumes one, run cg session set-context\n" +
 		"for it, which prints how to pick it up, and read its resume.md before working:")
 	for _, r := range paused {
-		b.WriteString("\n  - " + r.Project + ": " + r.File)
+		// The directory name can hold any character: neutralise the line,
+		// name and path.
+		b.WriteString("\n  - " + Neutralise(r.Project+": "+r.File))
 	}
 	return b.String()
 }

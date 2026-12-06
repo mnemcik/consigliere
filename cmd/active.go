@@ -55,7 +55,9 @@ paused entry. --all can't be combined with --slugs.
 
 Default output is one tab-separated line per entry: project, area, dirty,
 mtime, session, state (an empty project or area is an empty field). Use
---slugs for distinct live project slugs or --json for records. Each JSON
+--slugs for distinct live project slugs or --json for records. Text and
+--slugs output replace control characters (and invisible formatting
+characters) in a project or area with "?"; --json prints the stored values. Each JSON
 record has the keys project, area, dirty, mtime, session_id and state, then
 mtime_rfc3339 (the same time in RFC 3339 with the local offset, Z in UTC) and
 worktree (the session's recorded worktree, or ""), and repo_worktrees (the
@@ -134,14 +136,14 @@ func runActive(cmd *cobra.Command, _ []string) error {
 			s := &sessions[i]
 			if s.State == session.StateLive && !seen[s.Project] {
 				seen[s.Project] = true
-				_, _ = fmt.Fprintln(out, s.Project)
+				_, _ = fmt.Fprintln(out, session.Neutralise(s.Project))
 			}
 		}
 	default:
 		for i := range sessions {
 			s := &sessions[i]
 			_, _ = fmt.Fprintf(out, "%s\t%s\t%t\t%s\t%s\t%s\n",
-				s.Project, s.Area, s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State)
+				session.Neutralise(s.Project), session.Neutralise(s.Area), s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State)
 		}
 	}
 	return nil

@@ -259,10 +259,10 @@ func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, 
 		for _, h := range holders {
 			project := ""
 			if h.Project != "" {
-				project = " (project " + h.Project + ")"
+				project = " (project " + session.Neutralise(h.Project) + ")"
 			}
 			_, _ = fmt.Fprintf(errw, "warning: live session %s%s also has a worktree of %s: %s\n",
-				h.SessionID, project, repo, strings.Join(h.Paths, ", "))
+				h.SessionID, project, repo, session.Neutralise(strings.Join(h.Paths, ", ")))
 		}
 	}
 	switch {
@@ -618,7 +618,7 @@ func listSessionRepoWorktrees(ctx context.Context, w io.Writer) error {
 		if branch == "" {
 			branch = "-"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", e.Repo, branch, e.Path)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", session.Neutralise(e.Repo), session.Neutralise(branch), session.Neutralise(e.Path))
 	}
 	return tw.Flush()
 }

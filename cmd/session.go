@@ -554,7 +554,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "Session badge set: [%s/%s] (%s)\n",
-		setContextArea, setContextProject, session.ContextFile(root, id))
+		session.Neutralise(setContextArea), session.Neutralise(setContextProject), session.ContextFile(root, id))
 	retired, err := session.HandOver(root, wsRoot, id, setContextProject)
 	if err != nil {
 		return err
@@ -592,10 +592,15 @@ func listedWorktree(ctx context.Context, repoRoot, p string) (string, error) {
 // main checkout would not find it at projects/<slug>/resume.md there. The
 // worktree's session slug can differ from the project slug, so the command to
 // re-enter it is derived from its branch.
-func printResumeNotice(out io.Writer, project string, resumes []session.Resume, branchPrefix string) {
+//
+// The notice is built first and printed with each line neutralised (project
+// name and paths), as the gate's paused notice is.
+func printResumeNotice(w io.Writer, project string, resumes []session.Resume, branchPrefix string) {
 	if len(resumes) == 0 {
 		return
 	}
+	var b strings.Builder
+	out := &b
 	_, _ = fmt.Fprintf(out, "Project %s is paused (/wrap pause). To resume it:\n", project)
 	entered := false
 	for _, r := range resumes {
@@ -626,6 +631,7 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 		_, _ = fmt.Fprintf(out, "      git -C %s rm -f -- %s && git -C %s commit -m %s -- %s\n",
 			dir, file, dir, msg, file)
 	}
+	_, _ = io.WriteString(w, session.NeutraliseLines(b.String()))
 }
 
 // shellQuote single-quotes a path for a POSIX shell, so nothing in it is
