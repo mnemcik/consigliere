@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.2](https://github.com/mnemcik/consigliere/compare/v2.5.1...v2.5.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* read session badges once, as regular files only ([#369](https://github.com/mnemcik/consigliere/issues/369)) ([533258e](https://github.com/mnemcik/consigliere/commit/533258ef4fc19465df16843b2174f721ee2b55e8))
+
 ## [2.5.1](https://github.com/mnemcik/consigliere/compare/v2.5.0...v2.5.1) (2026-12-06)
 
 
