@@ -78,17 +78,13 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 		if !opts.All && sid == opts.ExcludeSessionID {
 			continue
 		}
-		fi, serr := os.Stat(f)
-		if serr != nil {
-			continue
-		}
-		c, rerr := ReadContext(root, sid)
-		if rerr != nil || c == nil || (c.Project == "" && !opts.All) {
+		c, mtime, rerr := readContextAt(root, sid)
+		if rerr != nil || (c.Project == "" && !opts.All) {
 			continue
 		}
 		s := ActiveSession{
 			Project: c.Project, Area: c.Area, Dirty: c.Dirty,
-			MTime: fi.ModTime(), SessionID: sid, State: StateLive,
+			MTime: mtime, SessionID: sid, State: StateLive,
 			Worktree: c.Worktree, RepoWorktrees: c.RepoWorktrees,
 		}
 		if c.Project != "" {
@@ -103,7 +99,7 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 				continue
 			}
 		}
-		if !withinWindow(c.Dirty, fi.ModTime(), &opts) {
+		if !withinWindow(c.Dirty, mtime, &opts) {
 			if opts.All {
 				s.State = StateStale // listed, but covers no paused project
 				out = append(out, s)

@@ -55,7 +55,7 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 	// withBadgeLock without hiding whether the lock was taken: the
 	// modification time is kept only under the lock. acquireBadgeLock fails
 	// open after its wait, so a writer that went ahead unlocked and renamed
-	// between the stat and this rename loses its content to this one, which
+	// between the read and this rename loses its content to this one, which
 	// carries the older time; the window is the read-modify-write's own.
 	lock := acquireBadgeLock(lockFile(root, sessionID))
 	if lock != nil {
@@ -63,10 +63,9 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 	}
 	err := func() error {
 		file := ContextFile(root, sessionID)
-		// Stat before the read, so the time kept is no newer than the
-		// content the replacement is built from.
-		fi, serr := os.Stat(file)
-		m, err := readContextMap(file)
+		// The time kept comes from the same open file as the content the
+		// replacement is built from.
+		m, mtime, err := readContextMapAt(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -89,8 +88,8 @@ func ClearRepoWorktree(root, sessionID, path string) (bool, error) {
 		// place, so a writer whose rename comes after this one keeps its
 		// own time.
 		var keep time.Time
-		if serr == nil && lock != nil {
-			keep = fi.ModTime()
+		if lock != nil {
+			keep = mtime
 		}
 		return writeJSONAtomicAt(file, m, keep)
 	}()
@@ -158,12 +157,8 @@ func RepoWorktreeHolders(root, repo string, opts ActiveOptions) ([]RepoWorktreeH
 		if !ok || e.IsDir() || !ValidSessionID(id) || id == opts.ExcludeSessionID {
 			continue
 		}
-		fi, serr := os.Stat(ContextFile(root, id))
-		if serr != nil {
-			continue
-		}
-		c, rerr := ReadContext(root, id)
-		if rerr != nil || c == nil || !withinWindow(c.Dirty, fi.ModTime(), &opts) {
+		c, mtime, rerr := readContextAt(root, id)
+		if rerr != nil || !withinWindow(c.Dirty, mtime, &opts) {
 			continue
 		}
 		var paths []string

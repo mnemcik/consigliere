@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -85,19 +86,98 @@ type Claim struct {
 }
 
 // ReadContext loads the badge state for a session. It returns (nil, nil) when
-// the file does not exist (tracking is opt-in — no file means no badge). An
+// there is no badge file (tracking is opt-in — no file means no badge), and
+// when the entry at its path isn't a file cg reads (see readBadgeFile). An
 // invalid session ID is an error, and no file is read.
 func ReadContext(root, sessionID string) (*Context, error) {
+	c, _, err := readContextAt(root, sessionID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return c, err
+}
+
+// readContextAt loads a session's badge and its modification time, both from
+// one open of the file (readBadgeFile). An entry that isn't a file cg reads
+// is an error satisfying errors.Is(err, fs.ErrNotExist), as a missing file is.
+func readContextAt(root, sessionID string) (*Context, time.Time, error) {
 	if !ValidSessionID(sessionID) {
-		return nil, fmt.Errorf("invalid session id %q", sessionID)
+		return nil, time.Time{}, fmt.Errorf("invalid session id %q", sessionID)
 	}
-	data, err := os.ReadFile(ContextFile(root, sessionID))
+	data, mtime, err := readBadgeFile(ContextFile(root, sessionID))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
+		return nil, time.Time{}, err
 	}
+	c, err := parseContext(data)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return c, mtime, nil
+}
+
+// errNotBadgeFile is why an entry named like a badge isn't read: it isn't a
+// file cg reads. It satisfies errors.Is(err, fs.ErrNotExist), so every reader
+// treats it as no badge, and a writer replaces it with a new file.
+var errNotBadgeFile = fmt.Errorf("not a regular file (%w)", fs.ErrNotExist)
+
+// IsBadgeFileMode reports whether an entry of mode m, as os.Lstat reports it
+// (links not followed), can be a badge file: not a link, a directory, a FIFO,
+// a device or a socket. It is the existence checks' counterpart of the
+// readers' check on the open file; on Windows a file Go reports as irregular
+// (such as one a cloud sync client manages) passes, and the readers decide.
+func IsBadgeFileMode(m os.FileMode) bool {
+	return m&(os.ModeSymlink|os.ModeDir|os.ModeNamedPipe|os.ModeDevice|os.ModeSocket) == 0
+}
+
+// badgeFilePresent reports whether p is an entry that can be a badge file
+// (IsBadgeFileMode), without following a link.
+func badgeFilePresent(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && IsBadgeFileMode(fi.Mode())
+}
+
+// notBadgeFile is the error for an entry at path that isn't a file cg reads.
+func notBadgeFile(path string) error {
+	return &fs.PathError{Op: "read", Path: path, Err: errNotBadgeFile}
+}
+
+// readBadgeFile reads a badge state file and its modification time. The file
+// is opened once (openBadge: a link isn't followed, and the open doesn't
+// block; an open that fails because the entry is a link or a socket counts as
+// such an entry), must be a file cg reads on the open file (badgeIsFile), and both
+// the content and the time come from that open file, so a link, a FIFO, a
+// device or a directory at the path is never read or waited on, and an entry
+// swapped in between a listing and the read is checked like any other. Such
+// an entry is an error wrapping errNotBadgeFile.
+func readBadgeFile(path string) ([]byte, time.Time, error) {
+	f, err := openBadge(path)
+	if err != nil {
+		if isNotFileOpenErr(err) {
+			return nil, time.Time{}, notBadgeFile(path)
+		}
+		return nil, time.Time{}, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	ok, err := badgeIsFile(f, fi)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	if !ok {
+		return nil, time.Time{}, notBadgeFile(path)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return data, fi.ModTime(), nil
+}
+
+// parseContext decodes the content of a badge state file.
+func parseContext(data []byte) (*Context, error) {
 	var c Context
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, err
@@ -181,22 +261,30 @@ func WriteContext(root, sessionID string, c Claim) error {
 // readContextMap loads a badge file as a generic map so writers can update
 // their own fields and keep the rest. UseNumber keeps numeric fields written
 // by other tools exact instead of round-tripping them through float64. A
-// missing file returns an error satisfying errors.Is(err, fs.ErrNotExist).
+// missing file, or an entry that isn't a file cg reads (readBadgeFile),
+// returns an error satisfying errors.Is(err, fs.ErrNotExist).
 func readContextMap(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	m, _, err := readContextMapAt(path)
+	return m, err
+}
+
+// readContextMapAt is readContextMap that also returns the file's
+// modification time, taken from the same open file as the content.
+func readContextMapAt(path string) (map[string]any, time.Time, error) {
+	data, mtime, err := readBadgeFile(path)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var m map[string]any
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := dec.Decode(&m); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if m == nil {
 		m = map[string]any{}
 	}
-	return m, nil
+	return m, mtime, nil
 }
 
 // IsContextPath reports whether p targets the session-context directory (or a
