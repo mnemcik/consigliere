@@ -370,7 +370,7 @@ func extractFolderSlug(s string) string {
 		}
 		return folderSegment(slug)
 	}
-	return folderSegment(strings.TrimSuffix(strings.TrimSpace(s), "/"))
+	return folderSegment(strings.TrimRight(strings.TrimSpace(s), "/"))
 }
 
 // folderSegment returns slug when it is a single path segment

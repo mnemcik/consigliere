@@ -31,6 +31,7 @@ func TestExtractFolderSlugSingleSegment(t *testing.T) {
 		{"[x](../../outside/)", "outside"},
 		{"[x](/abs/path/slug/)", "slug"},
 		{"Mixed Case Folder", "Mixed Case Folder"},
+		{"plain-slug//", "plain-slug"},
 	}
 	if runtime.GOOS == "windows" {
 		tests = append(tests,
@@ -113,5 +114,27 @@ func TestRunMatchNeutralisesCells(t *testing.T) {
 	}
 	if !strings.HasPrefix(out, "NO_MATCH:") {
 		t.Errorf("output = %q, want NO_MATCH", out)
+	}
+}
+
+// TestIndexedSlugsSkipsFolderlessRows: a row with no folder is not indexed
+// under an empty slug for cg share.
+func TestIndexedSlugsSkipsFolderlessRows(t *testing.T) {
+	dir := t.TempDir()
+	writeStatusFile(t, dir, "TODO.md", `| # | Project | Status | Areas | Folder |
+|---|---------|--------|-------|--------|
+| 1 | Escape | In Progress | a | ../x |
+| 2 | Alpha | In Progress | a | [alpha](alpha/) |
+`)
+	index := filepath.Join(dir, "TODO.md")
+	slugs, err := indexedSlugs(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slugs[""] || !slugs["alpha"] || len(slugs) != 1 {
+		t.Errorf("indexedSlugs = %v, want only alpha", slugs)
+	}
+	if _, err := indexedProject(index, ""); err == nil {
+		t.Error("indexedProject(\"\") found a row, want none")
 	}
 }
