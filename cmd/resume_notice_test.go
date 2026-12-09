@@ -66,6 +66,46 @@ func TestPrintResumeNotice(t *testing.T) {
 	}
 }
 
+// A branch name is the repository's to choose, so the slug derived from it is
+// printed as a command only when cg worktree create would accept it: nothing
+// in a printed re-enter line can be read by a shell as more than one plain word.
+func TestResumeNoticeReEnterOnlyForValidSlug(t *testing.T) {
+	for _, branch := range []string{
+		"session/x;touch${IFS}pwned",
+		"session/x$(id)",
+		"session/x`id`",
+		"session/x|id",
+		"session/x&&id",
+		"session/x'y",
+		`session/x"y`,
+		"session/x>y",
+		"session/x y",
+		"session/-rf",
+		"session/X",
+		"session/a/b",
+		"session/",
+	} {
+		var out bytes.Buffer
+		printResumeNotice(&out, "p", []session.Resume{{Project: "p", File: "/ws--x/projects/p/resume.md",
+			Checkout: session.Checkout{Dir: "/ws--x", Branch: branch}}}, "session/")
+		got := out.String()
+		if strings.Contains(got, "cg worktree create") {
+			t.Errorf("branch %q: printed a re-enter command:\n%s", branch, got)
+		}
+		if !strings.Contains(got, "no re-enter command is given") || !strings.Contains(got, "move into '/ws--x'") {
+			t.Errorf("branch %q: notice lacks the no-command line or the directory:\n%s", branch, got)
+		}
+	}
+	for _, slug := range []string{"p-fix", "a.b_c", "0x"} {
+		var out bytes.Buffer
+		printResumeNotice(&out, "p", []session.Resume{{Project: "p", File: "/ws--x/projects/p/resume.md",
+			Checkout: session.Checkout{Dir: "/ws--x", Branch: "session/" + slug}}}, "session/")
+		if want := "  - re-enter its worktree: cg worktree create " + slug + "\n"; !strings.Contains(out.String(), want) {
+			t.Errorf("valid slug %q: notice lacks %q:\n%s", slug, want, out.String())
+		}
+	}
+}
+
 // The quoted path must reach the program unchanged through a real POSIX
 // shell: no expansion of $, backticks or quotes, no word splitting.
 func TestShellQuoteRoundTrip(t *testing.T) {
