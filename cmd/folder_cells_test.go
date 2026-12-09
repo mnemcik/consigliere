@@ -45,6 +45,11 @@ func TestExtractFolderSlugSingleSegment(t *testing.T) {
 		{"[alpha](<alpha/>)", "alpha"},
 		{"[alpha]( alpha/ )", "alpha"},
 		{"[x](<>)", ""},
+		{"[My Project](My Project/)", "My Project"},
+		{"[My Project](My Project/ \"T\")", "My Project"},
+		{"[x](<my folder/)", "<my folder"},
+		{"[x](a/b (t)", "b"},
+		{"[x](slug/\t'T')", "slug"},
 	}
 	if runtime.GOOS == "windows" {
 		tests = append(tests,

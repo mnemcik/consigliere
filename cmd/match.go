@@ -395,21 +395,24 @@ func folderSegment(slug string) string {
 
 // linkDestination returns the destination of a markdown link's target text:
 // spaces around it removed, a destination written in angle brackets
-// (<path/>) taken from inside them, otherwise the text up to the first space,
-// which drops a link title ([name](path/ "Title")).
+// (<path/>) taken from inside them, otherwise the text before a link title
+// (spaces or tabs followed by ", ' or "("), as in [name](path/ "Title"). A
+// destination may contain spaces ([My Project](My Project/)).
 func linkDestination(target string) string {
 	target = strings.TrimSpace(target)
 	if strings.HasPrefix(target, "<") {
 		if end := strings.Index(target, ">"); end > 0 {
 			return target[1:end]
 		}
-		return target
 	}
-	if i := strings.IndexAny(target, " \t"); i >= 0 {
-		return target[:i]
+	if loc := linkTitleRe.FindStringIndex(target); loc != nil {
+		return target[:loc[0]]
 	}
 	return target
 }
+
+// linkTitleRe finds where a link title starts in a link's target text.
+var linkTitleRe = regexp.MustCompile(`[ \t]+["'(]`)
 
 func extractAreaSlugs(areas string) []string {
 	// Areas are formatted as: `slug1`, `slug2`
