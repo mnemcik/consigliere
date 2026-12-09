@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -116,15 +118,43 @@ func TestStatuslineSettingsFromExplicitRoot(t *testing.T) {
 	}
 }
 
-// pull-latest acts on the explicit root only: with none it does nothing,
-// whatever the cwd's .cg.json says.
+// pull-latest acts on the explicit root only: with none it pulls nothing,
+// even where the cwd's repository is behind its origin; with one it pulls.
 func TestSessionPullLatestNeedsExplicitRoot(t *testing.T) {
 	clearSessionEnv(t)
-	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".",
-		`{"type":"consigliere","worktree":{"landingBranch":"-x"}}`)
-	out, err := runSession(t, repo, "{}", "pull-latest")
+	ctx := context.Background()
+	origin := newGitRepo(t, filepath.Join(t.TempDir(), "origin"), ".", `{"type":"consigliere"}`)
+	mustGit(t, ctx, origin, "branch", "-M", "main")
+	ws := filepath.Join(filepath.Dir(origin), "ws")
+	mustGit(t, ctx, "", "clone", "--quiet", origin, ws)
+	mustGit(t, ctx, origin, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "ahead")
+	before, err := gitx.RevParse(ctx, ws, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSession(t, ws, "{}", "pull-latest")
 	if err != nil || out != "" {
 		t.Errorf("pull-latest with no explicit root = (%q, %v), want silence", out, err)
+	}
+	if after, _ := gitx.RevParse(ctx, ws, "HEAD"); after != before {
+		t.Errorf("pull-latest with no explicit root moved HEAD %s -> %s", before, after)
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", ws)
+	out, err = runSession(t, ws, "{}", "pull-latest")
+	if err != nil || !strings.Contains(out, "Pulled") {
+		t.Errorf("pull-latest with the explicit root = (%q, %v), want a pull", out, err)
+	}
+}
+
+// A relative project directory is ignored, as a relative CG_WORKSPACE is.
+func TestHookWorkspaceIgnoresRelativeProjectDir(t *testing.T) {
+	ws := policyWorkspace(t, "")
+	t.Chdir(ws)
+	if got := hookWorkspace("."); got != "" {
+		t.Errorf("hookWorkspace(\".\") = %q, want none", got)
+	}
+	if got := hookWorkspace(ws); got == "" {
+		t.Error("hookWorkspace(absolute) found no workspace")
 	}
 }
 

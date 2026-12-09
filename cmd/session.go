@@ -697,7 +697,7 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	// so a session working in an external repo is told its own file. Without
 	// a session repo root, fall back to cwd's repository.
 	ctx := cmd.Context()
-	root, wsRoot, stateCfg := sessionCommandRoots(ctx, cwd)
+	root, wsRoot, _ := sessionCommandRoots(ctx, cwd)
 	if root == "" {
 		var err error
 		if root, err = gitx.CommonRoot(ctx, cwd); err != nil {
@@ -706,7 +706,7 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	}
 	// The settings (template, prune days) come only from the explicit root,
 	// never from a .cg.json found from cwd.
-	dir, cfg := hookConfig(ctx, hookWorkspace(hookProjectDir()), root, wsRoot, stateCfg)
+	dir, cfg := hookConfig(ctx, hookWorkspace(hookProjectDir()), root, wsRoot)
 	s := cfg.SessionSettings()
 	// A relative template belongs to the directory whose .cg.json named it.
 	tpl := s.GateTemplate
@@ -761,12 +761,12 @@ func runSessionStatusline(cmd *cobra.Command, _ []string) error {
 	// root's (one made before moving to another workspace), which is
 	// resolved only when needed: this renders often.
 	ctx := cmd.Context()
-	root, wsRoot, stateCfg := sessionCommandRoots(ctx, cwd)
+	root, wsRoot, _ := sessionCommandRoots(ctx, cwd)
 	stateBadge := root
 	if !holdsClaim(root, in.SessionID) {
 		if rr := sessionRepoRoot(cwd); rr != "" && rr != wsRoot {
-			if r, _, rcfg := rootsOf(ctx, rr); r != "" && r != root && holdsClaim(r, in.SessionID) {
-				root, stateBadge, wsRoot, stateCfg = r, r, rr, rcfg
+			if r, _, _ := rootsOf(ctx, rr); r != "" && r != root && holdsClaim(r, in.SessionID) {
+				root, stateBadge, wsRoot = r, r, rr
 			}
 		}
 	}
@@ -774,7 +774,7 @@ func runSessionStatusline(cmd *cobra.Command, _ []string) error {
 	// the explicit root: CG_WORKSPACE, else the project directory Claude
 	// Code reports. The status line's environment has no documented
 	// $CLAUDE_PROJECT_DIR.
-	_, cfg := hookConfig(ctx, hookWorkspace(in.Workspace.ProjectDir), stateBadge, wsRoot, stateCfg)
+	_, cfg := hookConfig(ctx, hookWorkspace(in.Workspace.ProjectDir), stateBadge, wsRoot)
 	s := cfg.SessionSettings()
 
 	out := session.Statusline(ctx, root, session.StatuslineInput{
@@ -887,24 +887,29 @@ func rootsOf(ctx context.Context, wsRoot string) (badgeRoot, _ string, cfg *work
 // hookConfig is the workspace config a hook reads its settings and policy
 // from, and the directory whose .cg.json it is: those of the explicit root ws
 // (hookWorkspace), read as rootsOf reads them (ws's own .cg.json, else its
-// main worktree root's); "" and nil when ws is "" or has none. stateBadge,
-// stateWS and stateCfg are what rootsOf returned for the hook's badge root;
-// when that is ws, they are reused rather than resolved again.
-func hookConfig(ctx context.Context, ws, stateBadge, stateWS string, stateCfg *workspace.Config) (string, *workspace.Config) {
+// main worktree root's); "" and nil when ws is "" or has none. stateBadge and
+// stateWS are rootsOf's badge root and workspace root for the hook's badges:
+// when stateWS is ws, its main worktree root is stateBadge, so git isn't run
+// again. ws's own .cg.json is read first, so the main worktree root is only
+// resolved when ws has none.
+func hookConfig(ctx context.Context, ws, stateBadge, stateWS string) (string, *workspace.Config) {
 	if ws == "" {
 		return "", nil
 	}
-	badge, cfg := stateBadge, stateCfg
-	if stateWS != ws {
-		badge, _, cfg = rootsOf(ctx, ws)
+	if c, err := workspace.Detect(ws); err == nil && c != nil {
+		return ws, c
 	}
-	if cfg == nil {
+	badge := stateBadge
+	if stateWS != ws {
+		badge, _, _ = rootsOf(ctx, ws)
+	}
+	if badge == "" || badge == ws {
 		return "", nil
 	}
-	if c, err := workspace.Detect(ws); err == nil && c != nil {
-		return ws, cfg
+	if c, err := workspace.Detect(badge); err == nil && c != nil {
+		return badge, c
 	}
-	return badge, cfg
+	return "", nil
 }
 
 // decodeStdin reads all of r and unmarshals the JSON into v.

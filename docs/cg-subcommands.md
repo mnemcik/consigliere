@@ -403,7 +403,8 @@ The hooks (`cg push-policy gate`, `cg session repo-gate`, `start-gate` and
 `pull-latest`) and the status line read settings and
 policy only from the session's workspace: `CG_WORKSPACE`, else the workspace of
 the session's project directory (`$CLAUDE_PROJECT_DIR` for a hook; for the
-status line, `workspace.project_dir` from its input). That covers
+status line, `workspace.project_dir` from its input; a relative one is
+ignored), else a `CG_WORKSPACE` whose `.cg.json` can't be read, as named. That covers
 `session.gateTemplate`, `session.pruneDays`, `session.statuslineUpstream`,
 `session.badgeFormat`, the landing branch and strategy `pull-latest` uses, and
 the push-policy tables. A `.cg.json` found from the hook's current directory is

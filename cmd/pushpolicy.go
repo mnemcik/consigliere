@@ -108,9 +108,10 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 
 // hookWorkspace is the explicit workspace root a hook reads its settings and
 // policy from: CG_WORKSPACE as the session repo root reads it, else the
-// workspace of projectDir (the session's project directory:
-// $CLAUDE_PROJECT_DIR for a hook, workspace.project_dir for the status line);
-// "" when there is neither. It never looks at the current directory: a hook
+// workspace of projectDir (the session's project directory, absolute:
+// $CLAUDE_PROJECT_DIR for a hook, workspace.project_dir for the status line),
+// else a CG_WORKSPACE whose .cg.json can't be read, as named; "" when there is
+// none of these. It never looks at the current directory: a hook
 // runs wherever the session has cd'd to, and a repository cloned from someone
 // else can plant a .cg.json there. With no explicit root a hook acts as it
 // does outside a workspace.
@@ -122,7 +123,9 @@ func hookWorkspace(projectDir string) string {
 	if root != "" && broken == nil {
 		return root
 	}
-	if projectDir != "" {
+	// A relative project directory would be read against the current
+	// directory: ignored, as a relative CG_WORKSPACE is.
+	if projectDir != "" && filepath.IsAbs(projectDir) {
 		if r, _, err := workspace.FindRoot(projectDir); err == nil && r != "" {
 			return r
 		}
