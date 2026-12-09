@@ -2,9 +2,14 @@
 
 package session
 
-import "os"
+import (
+	"os"
+	"time"
+)
 
 // tryLockFile has no advisory lock on this platform; callers proceed unlocked.
-func tryLockFile(string) (*os.File, bool, error) { return nil, false, nil }
+func tryLockFile(string, bool) (*os.File, bool, error) { return nil, false, nil }
+
+func touchLock(*os.File, time.Time) error { return nil }
 
 func unlockFile(*os.File) {}

@@ -221,13 +221,18 @@ func inMainWorktree(ctx context.Context, cwd, root string) bool {
 // and repo-gate state files (*.repogate) whose badge is gone and that nobody
 // has used for pruneDays (best-effort). A badge path holding a link or a
 // special file counts as gone (badgeFilePresent), as it does for the readers.
-// A lock file is deleted only while pruning holds its lock, so no writer holds
-// it at that moment, and a writer that opened it earlier notices the deletion
-// after locking and retries on the new file (see lockOpened). A lock file in
-// use is skipped. On Windows, deleting a file that is open may fail; the file
-// is then left for a later prune.
+// Nothing is pruned when the session-context folder or its parent isn't a
+// real directory (checkContextDir), so pruning never removes entries through
+// a link. A lock file is deleted only while pruning holds its lock, so no
+// writer holds it at that moment, and a writer that opened it earlier notices
+// the deletion after locking and retries on the new file (see lockOpened). A
+// lock file in use is skipped. On Windows, deleting a file that is open may
+// fail; the file is then left for a later prune.
 func pruneStaleContexts(root string, pruneDays int) {
 	if pruneDays <= 0 {
+		return
+	}
+	if checkContextDir(ContextDir(root)) != nil {
 		return
 	}
 	cutoff := time.Now().Add(-time.Duration(pruneDays) * 24 * time.Hour)
@@ -265,23 +270,24 @@ func pruneStaleContexts(root string, pruneDays int) {
 			continue
 		}
 		// A lock entry that isn't a regular file (a link, say) is never
-		// opened: taking the lock opens with O_CREATE and follows links. cg
-		// never creates such an entry, so it is removed as it is (os.Remove
-		// removes the entry, not a link's target), without the lock. A writer
-		// holding a lock through a planted link may then overlap with a new
-		// writer, which the lock already allows when it fails open. On
-		// Windows, a file Go reports as irregular (a cloud-managed one) takes
-		// this path too; an open lock file can't be deleted there, so a held
-		// lock is still never removed.
+		// locked: cg never creates such an entry, so it is removed as it is
+		// (os.Remove removes the entry, not a link's target), without the
+		// lock. A writer refuses such an entry too (tryLockFile), so none
+		// holds a lock through it. On Windows, a file Go reports as irregular
+		// (a cloud-managed one) takes this path too; an open lock file can't
+		// be deleted there, so a held lock is still never removed.
 		if fi, err := os.Lstat(l); err != nil || !fi.Mode().IsRegular() {
 			if err == nil {
 				_ = os.Remove(l)
 			}
 			continue
 		}
-		f, _, err := tryLockFile(l)
+		// The open neither follows a link nor creates a file, and the entry
+		// is checked again on the open file, so an entry swapped in after the
+		// check above is left alone.
+		f, _, err := tryLockFile(l, false)
 		if err != nil || f == nil {
-			continue // in use, or cannot lock: leave it
+			continue // in use, swapped, or cannot lock: leave it
 		}
 		removeLocked(f, l, !badgeFilePresent(badge)) // a writer may have claimed the session meanwhile
 	}

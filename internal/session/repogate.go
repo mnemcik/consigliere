@@ -69,7 +69,7 @@ func RepoGate(ctx context.Context, badgeRoot string, in *RepoGateInput) (string,
 	if len(repos) == 0 {
 		return "", false
 	}
-	if err := os.MkdirAll(ContextDir(badgeRoot), 0o755); err != nil {
+	if err := ensureContextDir(badgeRoot); err != nil {
 		return "", false
 	}
 	var deny string

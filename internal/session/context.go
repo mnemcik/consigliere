@@ -31,6 +31,61 @@ var ContextDirName = filepath.Join(".claude", "session-context")
 // ContextDir returns the session-context directory under the workspace root.
 func ContextDir(root string) string { return filepath.Join(root, ContextDirName) }
 
+// errNotContextDir is why cg doesn't use a session-context folder: it, or
+// its parent (.claude), is a link, a junction or another entry that isn't a
+// real directory, so badges read or written there would land wherever it
+// points. It satisfies errors.Is(err, fs.ErrNotExist), so readers treat such
+// a folder as holding no badges.
+var errNotContextDir = fmt.Errorf("not a real directory (%w)", fs.ErrNotExist)
+
+// checkContextDir reports whether dir, a session-context folder, and its
+// parent are real directories, without following a link at either. A
+// missing one is its Lstat error (fs.ErrNotExist); an entry that isn't a
+// real directory is an error wrapping errNotContextDir. On Windows a
+// directory whose reparse point holds its own data (such as one a cloud sync
+// client manages) counts as a real directory; a link or a junction doesn't.
+func checkContextDir(dir string) error {
+	for _, d := range []string{filepath.Dir(dir), dir} {
+		if err := checkRealDir(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkRealDir reports whether d is a real directory (checkContextDir).
+func checkRealDir(d string) error {
+	fi, err := os.Lstat(d)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return &fs.PathError{Op: opOpen, Path: d, Err: errNotContextDir}
+	}
+	return nil
+}
+
+// ensureContextDir creates the session-context directory under root when
+// absent, one component at a time so that a link at .claude is never
+// followed, and checks that it and its parent are real directories
+// (checkContextDir).
+func ensureContextDir(root string) error {
+	dir := ContextDir(root)
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
+		return err
+	}
+	for _, d := range []string{parent, dir} {
+		if err := os.Mkdir(d, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+		if err := checkRealDir(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ContextFile returns the badge state file path for a session.
 func ContextFile(root, sessionID string) string {
 	return filepath.Join(ContextDir(root), sessionID+".json")
@@ -148,8 +203,12 @@ func notBadgeFile(path string) error {
 // the content and the time come from that open file, so a link, a FIFO, a
 // device or a directory at the path is never read or waited on, and an entry
 // swapped in between a listing and the read is checked like any other. Such
-// an entry is an error wrapping errNotBadgeFile.
+// an entry is an error wrapping errNotBadgeFile. A session-context folder
+// that isn't a real directory (checkContextDir) isn't read at all.
 func readBadgeFile(path string) ([]byte, time.Time, error) {
+	if err := checkContextDir(filepath.Dir(path)); err != nil {
+		return nil, time.Time{}, err
+	}
 	f, err := openBadge(path)
 	if err != nil {
 		if isNotFileOpenErr(err) {
@@ -233,7 +292,7 @@ func WriteContext(root, sessionID string, c Claim) error {
 	if !ValidSessionID(sessionID) {
 		return fmt.Errorf("invalid session id %q", sessionID)
 	}
-	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
+	if err := ensureContextDir(root); err != nil {
 		return err
 	}
 	return withBadgeLock(root, sessionID, func() error {
@@ -304,7 +363,8 @@ func IsContextPath(root, p string) bool {
 }
 
 // writeJSONAtomic writes v as indented JSON to path via a temp file + rename so
-// a concurrent reader never sees a partial file.
+// a concurrent reader never sees a partial file. path is a badge in a
+// session-context folder, which must be a real directory (checkContextDir).
 func writeJSONAtomic(path string, v any) error {
 	return writeJSONAtomicAt(path, v, time.Time{})
 }
@@ -318,6 +378,9 @@ func writeJSONAtomicAt(path string, v any, mtime time.Time) error {
 		return err
 	}
 	data = append(data, '\n')
+	if err := checkContextDir(filepath.Dir(path)); err != nil {
+		return err
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".cg-ctx-*.tmp")
 	if err != nil {
 		return err
@@ -345,7 +408,7 @@ func SetWorktree(root, sessionID, path string) error {
 	if !ValidSessionID(sessionID) {
 		return fmt.Errorf("invalid session id %q", sessionID)
 	}
-	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
+	if err := ensureContextDir(root); err != nil {
 		return err
 	}
 	return withBadgeLock(root, sessionID, func() error {

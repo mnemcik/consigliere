@@ -40,15 +40,22 @@ func withBadgeLock(root, sessionID string, fn func() error) error {
 }
 
 // acquireBadgeLock returns the open, locked lock file, or nil when the caller
-// should proceed unlocked. A successful lock refreshes the file's modification
-// time, which the session gate uses to prune lock files nobody uses.
+// should proceed unlocked. The lock file is opened without following a link
+// and must be a regular file (tryLockFile), and the session-context folder
+// must be a real directory (checkContextDir), so a link planted at either
+// never makes cg create, lock or touch a file elsewhere. A successful lock
+// refreshes the file's modification time through the open file (touchLock),
+// which the session gate uses to prune lock files nobody uses.
 func acquireBadgeLock(path string) *os.File {
+	if checkContextDir(filepath.Dir(path)) != nil {
+		return nil
+	}
 	deadline := time.Now().Add(lockWait)
 	for {
-		f, busy, err := tryLockFile(path)
+		f, busy, err := tryLockFile(path, true)
 		if f != nil {
 			now := time.Now()
-			_ = os.Chtimes(path, now, now)
+			_ = touchLock(f, now)
 			return f
 		}
 		if err != nil || !busy || time.Now().After(deadline) {
@@ -58,8 +65,24 @@ func acquireBadgeLock(path string) *os.File {
 	}
 }
 
-// removeBadge deletes a session's badge file. The caller holds the lock.
+// opOpen is the operation the open errors of badge, lock and folder checks
+// name.
+const opOpen = "open"
+
+// errNotLockFile is why an entry at a lock path isn't locked: it isn't a
+// regular file (a link, a directory, a FIFO, a device or a socket).
+var errNotLockFile = errors.New("lock entry is not a regular file")
+
+// removeBadge deletes a session's badge file. The caller holds the lock. A
+// session-context folder that isn't a real directory holds no badge
+// (checkContextDir), so nothing is deleted through it.
 func removeBadge(root, sessionID string) error {
+	if err := checkContextDir(ContextDir(root)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	if err := os.Remove(ContextFile(root, sessionID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

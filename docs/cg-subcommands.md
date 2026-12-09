@@ -528,6 +528,11 @@ use the session's workspace.
   `cg session set-context` then writes a new badge file in place of a link
   or FIFO. Each badge is opened once, and its content and modification time
   come from that one open file.
+- The session-context folder and its parent `.claude` must be real
+  directories. When either is a link (on Windows, a link or a junction) or
+  another entry, cg reads no badge there, writes none (`cg session
+  set-context` fails), creates no folder through it, and the session-start
+  pruning removes nothing in it.
 - `cg session set-context --worktree <path>` records a worktree the
   workspace's own scripts created; it must be one of the workspace repo's
   linked worktrees (in `git worktree list`, and not the main checkout, so
@@ -558,9 +563,13 @@ use the session's workspace.
   processes) never drop each other's changes. The OS releases the lock when
   its holder exits, so a crashed writer leaves nothing to clean up. The lock
   waits at most 1 s and then proceeds without it, because a hook must never
-  hang the session. Lock files stay in place; the session gate removes one
+  hang the session. The lock file is opened without following a link and
+  must be a regular file; any other entry at its path is not locked, and the
+  change runs without the lock, so nothing is created, locked or touched
+  where a link points. Lock files stay in place; the session gate removes one
   only when its badge is gone and nobody has locked it for
-  `session.pruneDays`, and only while holding its lock. A writer that opened
+  `session.pruneDays`, and only while holding its lock, which it takes on
+  the existing file without following a link or creating one. A writer that opened
   the file before it was removed notices after locking and retries on the
   new file, so two writers never hold locks on different files.
 - `cg session statusline` renders `area` and `project` through

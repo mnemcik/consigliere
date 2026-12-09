@@ -3,7 +3,9 @@
 package session
 
 import (
+	"errors"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -32,7 +34,7 @@ func TestLockOpenedRejectsReplacedFile(t *testing.T) {
 		}
 		t.Fatalf("lockOpened on a replaced file = (%v, %v, %v), want busy so the caller retries", f, busy, err)
 	}
-	fresh, busy, err := tryLockFile(path)
+	fresh, busy, err := tryLockFile(path, true)
 	if fresh == nil || busy || err != nil {
 		t.Fatalf("the retry should lock the new file: (%v, %v, %v)", fresh, busy, err)
 	}
@@ -43,7 +45,7 @@ func TestPruneSkipsHeldLock(t *testing.T) {
 	root := t.TempDir()
 	writeCtx(t, root, "other", `{"area":"a","project":"p","dirty":false}`) // creates the directory
 	path := lockFile(root, "gone")
-	held, _, err := tryLockFile(path)
+	held, _, err := tryLockFile(path, true)
 	if err != nil || held == nil {
 		t.Fatalf("taking the lock: %v", err)
 	}
@@ -54,5 +56,32 @@ func TestPruneSkipsHeldLock(t *testing.T) {
 
 	if _, err := os.Stat(path); err != nil {
 		t.Error("pruning must not delete a lock file that a writer holds")
+	}
+}
+
+// A FIFO at the lock path is refused without blocking.
+func TestTryLockFileRefusesFIFO(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(lockFile(root, "s1"), 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		f, _, err := tryLockFile(lockFile(root, "s1"), true)
+		if f != nil {
+			unlockFile(f)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errNotLockFile) {
+			t.Errorf("tryLockFile on a FIFO = %v, want errNotLockFile", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("tryLockFile blocked on a FIFO")
 	}
 }
