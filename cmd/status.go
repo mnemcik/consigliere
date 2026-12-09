@@ -118,18 +118,42 @@ func isStandingProject(p *project, projectsDir string) bool {
 	if p.Folder == "" {
 		return false
 	}
-	return hasStandingHeading(filepath.Join(projectsDir, p.Folder, "README.md"))
+	// Folder is a single path segment (folderSegment). The project index and
+	// the projects folder can come from a cloned or shared workspace, so the
+	// folder must be a real directory, not a link that leads elsewhere.
+	dir := filepath.Join(projectsDir, p.Folder)
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() { //nolint:gosec // Folder is one path segment (folderSegment); a link is refused here
+		return false
+	}
+	return hasStandingHeading(filepath.Join(dir, "README.md"))
 }
 
 // hasStandingHeading reports whether the markdown file at path has a
 // `## Standard to Maintain` heading outside a fenced code block. A missing or
 // unreadable file has none. Line endings do not matter: a CRLF file matches.
+//
+// Only a regular file is read, never a link (it could lead outside the
+// workspace), a FIFO or a device (one would block or never end). The open
+// looks the path up again, so an entry swapped in between is opened, without
+// following a link or blocking on a FIFO (openNoFollowNoBlock), but never
+// read: the opened file must be regular and the same file the check saw (on
+// Windows os.SameFile looks the path up once more, so that check is weaker
+// there). A folder swapped for a link after isStandingProject's check is not
+// caught; that needs a writer racing cg, not content planted in advance.
 func hasStandingHeading(path string) bool {
-	f, err := os.Open(path) //nolint:gosec // read-only heading check; the folder slug is a single path segment (extractFolderSlug)
+	pre, err := os.Lstat(path) //nolint:gosec // read-only; a link or special file is refused below
+	if err != nil || !pre.Mode().IsRegular() {
+		return false
+	}
+	f, err := openNoFollowNoBlock(path)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(pre, info) {
+		return false
+	}
 
 	fence := "" // the opening fence run while inside a fenced block
 	scanner := bufio.NewScanner(f)

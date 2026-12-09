@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -76,13 +77,18 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	promptWords := tokenize(promptLower)
 
 	for _, p := range projects {
+		// A row with no folder names no project folder to work in.
+		if p.Folder == "" {
+			continue
+		}
 		score := 0
 		nameLower := strings.ToLower(p.Name)
 		folderLower := strings.ToLower(p.Folder)
 		areasLower := strings.ToLower(p.Areas)
 
-		// Exact name contained in prompt (highest signal)
-		if strings.Contains(promptLower, nameLower) {
+		// Exact name contained in prompt (highest signal); an empty name
+		// would be contained in every prompt.
+		if nameLower != "" && strings.Contains(promptLower, nameLower) {
 			score += 100
 		}
 
@@ -143,7 +149,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 
 	// Clear winner: top score is significantly higher than second
 	if len(candidates) == 1 || candidates[0].score > candidates[1].score*2 {
-		p := candidates[0].project
+		p := printable(&candidates[0].project)
 		fmt.Printf("MATCH: %s\n", p.Name)
 		fmt.Printf("SLUG: %s\n", p.Folder)
 		fmt.Printf("PATH: projects/%s/\n", p.Folder)
@@ -158,12 +164,25 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Printf("AMBIGUOUS: %d candidates\n", limit)
 	for i := 0; i < limit; i++ {
-		p := candidates[i].project
+		p := printable(&candidates[i].project)
 		fmt.Printf("CANDIDATE: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
 			p.Name, p.Folder, p.Folder, p.Status)
 	}
 
 	return nil
+}
+
+// printable returns p with every index cell passed through session.Neutralise,
+// so a crafted index can't move the cursor, change colours, split a line or
+// hide text when cg match prints it.
+func printable(p *project) project {
+	return project{
+		Name:    session.Neutralise(p.Name),
+		Status:  session.Neutralise(p.Status),
+		Areas:   session.Neutralise(p.Areas),
+		Folder:  session.Neutralise(p.Folder),
+		Section: session.Neutralise(p.Section),
+	}
 }
 
 // parseProjectIndex reads the project rows from every markdown table in the
@@ -293,7 +312,8 @@ func projectColumns(cells []string) (idx [4]int, ok bool) {
 }
 
 // newProject builds a project from a data row's cells. The folder cell may be
-// a markdown link: [name](path/).
+// a markdown link: [name](path/). Folder is always "" or a single path
+// segment (extractFolderSlug).
 func newProject(name, status, areas, folder, section string) project {
 	return project{
 		Name:    strings.TrimSpace(name),
@@ -330,11 +350,15 @@ func splitTableRow(line string) []string {
 
 var folderLinkRe = regexp.MustCompile(`\[([^\]]+)\]\(([^)]+)\)`)
 
+// extractFolderSlug returns the project folder a Folder cell names: the last
+// segment of a markdown link's target (a trailing markdown file dropped), or
+// the cell itself. Anything that isn't a single path segment yields ""
+// (folderSegment).
 func extractFolderSlug(s string) string {
 	// Match [name](path/) or [name](path)
 	matches := folderLinkRe.FindStringSubmatch(s)
 	if len(matches) >= 3 {
-		slug := strings.TrimSuffix(matches[2], "/")
+		slug := strings.TrimRight(linkDestination(matches[2]), "/")
 		// The Folder column names a folder, but the link may target a file
 		// inside it (e.g. "my-project/README.md"). Editors that only resolve
 		// links to notes -- Obsidian among them -- cannot follow a bare
@@ -349,10 +373,50 @@ func extractFolderSlug(s string) string {
 		if i := strings.LastIndex(slug, "/"); i >= 0 {
 			slug = slug[i+1:]
 		}
-		return slug
+		return folderSegment(slug)
 	}
-	return strings.TrimSuffix(strings.TrimSpace(s), "/")
+	return folderSegment(strings.TrimRight(strings.TrimSpace(s), "/"))
 }
+
+// folderSegment returns slug when it is a single path segment
+// (session.PathSafe: not empty, "." or ".."; no "/" and no control character;
+// on Windows also no "\" or ":", not a device name and not only dots and
+// spaces) that session.Neutralise leaves unchanged (none of the invisible or
+// formatting characters it replaces and no invalid UTF-8, so cg match prints
+// the folder as it is), and "" otherwise, so the row is treated as having no folder.
+// The project index can come from a cloned or shared workspace, and its
+// Folder is joined to the projects folder.
+func folderSegment(slug string) string {
+	if !session.PathSafe(slug) || session.Neutralise(slug) != slug {
+		return ""
+	}
+	return slug
+}
+
+// linkDestination returns the destination of a markdown link's target text:
+// spaces around it removed, a destination written in angle brackets
+// (<path/>) taken from inside them, otherwise the text before a link title
+// in quotes that ends the target, as in [name](path/ "Title") or
+// [name](path/ 'Title'). A destination may contain spaces and quotes
+// ([My Project](My Project/), [x](Dad 'Bday' 2026/)); a target that is only
+// a title has no destination. A title in parentheses isn't recognised:
+// folderLinkRe ends the target at its first ")".
+func linkDestination(target string) string {
+	target = strings.TrimSpace(target)
+	if strings.HasPrefix(target, "<") {
+		if end := strings.Index(target, ">"); end > 0 {
+			return target[1:end]
+		}
+	}
+	if loc := linkTitleRe.FindStringIndex(target); loc != nil {
+		return target[:loc[0]]
+	}
+	return target
+}
+
+// linkTitleRe matches a quoted link title that ends a link's target text,
+// with the spaces or tabs before it (none when the title is the whole text).
+var linkTitleRe = regexp.MustCompile(`(?:^|[ \t]+)(?:"[^"]*"|'[^']*')$`)
 
 func extractAreaSlugs(areas string) []string {
 	// Areas are formatted as: `slug1`, `slug2`

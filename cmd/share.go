@@ -305,7 +305,9 @@ func indexedSlugs(indexPath string) (map[string]bool, error) {
 	}
 	slugs := make(map[string]bool, len(projects))
 	for _, p := range projects {
-		slugs[p.Folder] = true
+		if p.Folder != "" { // a row with no folder names no project
+			slugs[p.Folder] = true
+		}
 	}
 	return slugs, nil
 }
@@ -513,7 +515,7 @@ func indexedProject(indexPath, slug string) (share.Project, error) {
 		return share.Project{}, fmt.Errorf("reading project index: %w", err)
 	}
 	for _, p := range projects {
-		if p.Folder == slug {
+		if p.Folder != "" && p.Folder == slug {
 			return share.Project{Slug: slug, Status: p.Status, Areas: extractAreaSlugs(p.Areas)}, nil
 		}
 	}
