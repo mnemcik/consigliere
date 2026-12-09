@@ -210,7 +210,9 @@ func TestProjectsSummaryIgnoresLinkedFolderAndReadme(t *testing.T) {
 }
 
 // TestHasStandingHeadingNotRegular: a README that isn't a regular file (here a
-// directory, which every platform can create) is not read.
+// directory, which every platform can create) never counts. It checks the
+// outcome on every platform, not the regular-file check itself: reading a
+// directory fails anyway. The link and FIFO tests exercise that check.
 func TestHasStandingHeadingNotRegular(t *testing.T) {
 	dir := t.TempDir()
 	writeStatusFile(t, dir, "p/README.md/inner.md", "## Standard to Maintain\n")
