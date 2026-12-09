@@ -109,6 +109,7 @@ func TestSessionPullLatestApprovesPulledScript(t *testing.T) {
 	mustGit(t, ctx, origin, "add", "-A")
 	mustGit(t, ctx, origin, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "add script")
 
+	t.Setenv("CLAUDE_PROJECT_DIR", ws)
 	out, err := runSession(t, ws, "{}", "pull-latest")
 	if err != nil {
 		t.Fatalf("pull-latest: %v\n%s", err, out)

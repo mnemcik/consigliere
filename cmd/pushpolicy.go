@@ -74,7 +74,7 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 	// The policy tables live in the session's workspace (L5, Q15), not the
 	// push target's repo.
 	ctx := cmd.Context()
-	root := hookWorkspace(in.CWD)
+	root := hookWorkspace(hookProjectDir())
 	if root == "" {
 		return nil
 	}
@@ -106,38 +106,40 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// hookWorkspace is the session's workspace for a PreToolUse hook (spec Terms,
-// Q15): CG_WORKSPACE as the session repo root reads it, else the workspace of
-// $CLAUDE_PROJECT_DIR, else the workspace of the hook's cwd; "" when none is
-// found. The cwd comes last so a session working inside another workspace
-// keeps its own.
-func hookWorkspace(cwd string) string {
+// hookWorkspace is the explicit workspace root a hook reads its settings and
+// policy from: CG_WORKSPACE as the session repo root reads it, else the
+// workspace of projectDir (the session's project directory, absolute:
+// $CLAUDE_PROJECT_DIR for a hook, workspace.project_dir for the status line),
+// else a CG_WORKSPACE whose .cg.json can't be read, as named; "" when there is
+// none of these. It never looks at the current directory: a hook
+// runs wherever the session has cd'd to, and a repository cloned from someone
+// else can plant a .cg.json there. With no explicit root a hook acts as it
+// does outside a workspace.
+func hookWorkspace(projectDir string) string {
 	// A CG_WORKSPACE that reads as a workspace wins. One whose .cg.json is
-	// broken gives way to $CLAUDE_PROJECT_DIR's workspace only, never to
-	// the cwd's (a cloned repo can plant one there), and is used as named
-	// when there is none.
+	// broken gives way to the project directory's workspace, and is used as
+	// named when there is none.
 	value, root, _, broken := readSession()
 	if root != "" && broken == nil {
 		return root
 	}
-	if broken != nil {
-		if d := os.Getenv("CLAUDE_PROJECT_DIR"); d != "" {
-			if r, _, err := workspace.FindRoot(d); err == nil && r != "" {
-				return r
-			}
+	// A relative project directory would be read against the current
+	// directory: ignored, as a relative CG_WORKSPACE is.
+	if projectDir != "" && filepath.IsAbs(projectDir) {
+		if r, _, err := workspace.FindRoot(projectDir); err == nil && r != "" {
+			return r
 		}
-		return filepath.Clean(value)
 	}
-	for _, dir := range []string{os.Getenv("CLAUDE_PROJECT_DIR"), cwd} {
-		if dir == "" {
-			continue
-		}
-		if root, _, err := workspace.FindRoot(dir); err == nil && root != "" {
-			return root
-		}
+	if broken != nil {
+		return filepath.Clean(value)
 	}
 	return ""
 }
+
+// hookProjectDir is the session's project directory a hook is given:
+// $CLAUDE_PROJECT_DIR, which Claude Code sets for hook commands and which
+// stays at the directory the session started in.
+func hookProjectDir() string { return os.Getenv("CLAUDE_PROJECT_DIR") }
 
 // hookBadgeRoot is the badge root of the workspace root ws: its repository's
 // main worktree root, else ws itself outside a git repository.

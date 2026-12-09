@@ -335,7 +335,7 @@ func TestBranchWorktreeLifecycle(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 	args, _ := os.ReadFile(argsFile) //nolint:gosec // test file
-	if !strings.Contains(string(args), "pr create --base master --head feat/x") {
+	if !strings.Contains(string(args), "pr create --base=master --head=feat/x") {
 		t.Errorf("gh args %q", args)
 	}
 

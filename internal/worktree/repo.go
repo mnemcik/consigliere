@@ -117,6 +117,18 @@ func checkLandingBranch(ctx context.Context, root, b, from, fix string) (string,
 	return b, nil
 }
 
+// CheckConfiguredLandingBranch refuses a worktree.landingBranch read from the
+// .cg.json at root that isn't a plain branch name: that file can come with a
+// clone of someone else's repository, and the name reaches git's and gh's argv.
+func CheckConfiguredLandingBranch(ctx context.Context, root, b string) error {
+	if plainBranchName(ctx, root, b) {
+		return nil
+	}
+	return cgerr.New(cgerr.ExitUsage,
+		"worktree.landingBranch in %s names the branch %q, which is not a branch name cg accepts (a leading '-', or one `git check-ref-format --branch` changes) — "+
+			"set it to the branch sessions land onto, then re-run", filepath.Join(root, workspace.ConfigFile), b)
+}
+
 // plainBranchName reports whether name is a branch name git accepts as is
 // (`git check-ref-format --branch` prints it unchanged, so no `@{-1}`
 // shorthand) and doesn't start with '-'.

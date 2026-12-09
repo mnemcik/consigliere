@@ -105,6 +105,9 @@ func worktreeRootConfig(ctx context.Context, logw io.Writer, repo string) (workt
 		}
 		return t, nil
 	}
+	if err := worktree.CheckConfiguredLandingBranch(ctx, r.Root, t.w.LandingBranch); err != nil {
+		return worktreeTarget{}, err
+	}
 	if configured == "" && t.w.LandingStrategy == workspace.StrategyLocal {
 		if remotes, rerr := gitx.Run(ctx, r.Root, "remote"); rerr == nil && remotes != "" {
 			_, _ = fmt.Fprintf(logw, "note: no origin remote, so sessions land locally; other remotes (%s) are not pushed to — set worktree.landingStrategy in %s to choose explicitly\n",

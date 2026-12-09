@@ -103,7 +103,7 @@ func TestWorktreeOutsideWorkspace(t *testing.T) {
 		t.Fatalf("land printed %q, want the PR URL (W2)", out)
 	}
 	args, _ := os.ReadFile(argsFile) //nolint:gosec // test file
-	if !strings.Contains(string(args), "pr create --base master --head session/one") {
+	if !strings.Contains(string(args), "pr create --base=master --head=session/one") {
 		t.Errorf("gh args %q", args)
 	}
 

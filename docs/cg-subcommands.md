@@ -256,13 +256,14 @@ run from a PR-only repository is denied; run the land as its own command.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of
-`$CLAUDE_PROJECT_DIR`, else the workspace of the hook's `cwd`; only when none
-is found do they stay silent. So a `git push` run with the hook's `cwd` in an
+`$CLAUDE_PROJECT_DIR`; with neither they stay silent. They never take the
+workspace from the hook's `cwd`. So a `git push` run with the hook's `cwd` in an
 external repository gets the decisions the area files make for it (including
 their `allow` for a repository declared `direct` and for a feature branch of
 one declared `pr`), where it used to get the normal permission flow, and a
 session whose `cwd` is inside another workspace keeps its own workspace's
-tables.
+tables. ([Settings the hooks read](#settings-the-hooks-read) covers the other
+hooks.)
 
 **The repo-gate (`cg session repo-gate`).** The first watched call per
 external repository per session whose target is in that repository's primary
@@ -390,6 +391,32 @@ unchanged.
 | `session.badgeFormat` | `[{area}/{project}]` |
 | `session.agent` | `["claude"]` |
 | `pushPolicy.source` | `areas` |
+
+`worktree.landingBranch` must be a plain branch name: one `git check-ref-format
+--branch` accepts unchanged, not starting with `-`. `cg worktree` refuses any
+other value with a usage error, and `cg session pull-latest` skips the pull and
+says why.
+
+### Settings the hooks read
+
+The hooks (`cg push-policy gate`, `cg session repo-gate`, `start-gate` and
+`pull-latest`) and the status line read settings and
+policy only from the session's workspace: `CG_WORKSPACE`, else the workspace of
+the session's project directory (`$CLAUDE_PROJECT_DIR` for a hook; for the
+status line, `workspace.project_dir` from its input; a relative one is
+ignored), else a `CG_WORKSPACE` whose `.cg.json` can't be read, as named. That covers
+`session.gateTemplate`, `session.pruneDays`, `session.statuslineUpstream`,
+`session.badgeFormat`, the landing branch and strategy `pull-latest` uses, and
+the push-policy tables. A `.cg.json` found from the hook's current directory is
+never read for them. With neither source a hook reads no `.cg.json` and acts as
+it does outside a workspace: the gates decide nothing, `start-gate` and the
+status line use the built-in defaults, and `pull-latest` does nothing.
+
+Where badges are read and written doesn't change: the session commands root,
+which can be another workspace the session works in. In that case the session
+workspace's settings still apply there: `start-gate` prunes that workspace's
+stale badges after the session workspace's `session.pruneDays` and shows the
+session workspace's gate template.
 
 ### Machine-local settings (`.cg.local.json`)
 

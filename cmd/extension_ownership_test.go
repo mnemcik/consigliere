@@ -314,6 +314,7 @@ func TestSessionStartRaisesPendingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Setenv("CLAUDE_PROJECT_DIR", ws)
 	hook := func() string {
 		t.Helper()
 		var out bytes.Buffer
