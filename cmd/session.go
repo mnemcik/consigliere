@@ -248,6 +248,12 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 			landingBranch = cfg.WorktreeSettings().LandingBranch
 			configured = cfg.ConfiguredLandingStrategy()
 		}
+		// A landing branch that isn't a plain branch name is never passed to
+		// git: say so and skip the pull.
+		if verr := worktree.CheckConfiguredLandingBranch(cmd.Context(), root, landingBranch); verr != nil {
+			notices = append(notices, "Auto-pull skipped: "+verr.Error())
+			return nil
+		}
 		// Local landing moves the main worktree's branch itself, so there is
 		// nothing to pull, and no origin to fetch from.
 		if worktree.EffectiveStrategy(cmd.Context(), root, configured) == workspace.StrategyLocal {

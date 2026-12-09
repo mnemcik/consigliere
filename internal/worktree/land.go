@@ -433,7 +433,7 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, logf fu
 	if !gitx.RefExists(ctx, dir, branchRef) || !gitx.IsAncestor(ctx, dir, branchRef, landingRef) {
 		return
 	}
-	if _, err := gitx.RunEnv(ctx, dir, englishGit, "branch", "-f", landingBranch, landingRef); err != nil {
+	if _, err := gitx.RunEnv(ctx, dir, englishGit, "branch", "-f", "--end-of-options", landingBranch, landingRef); err != nil {
 		logf("note: local %s was not moved to %s: %s\n", landingBranch, landingRef, gitError(err))
 		return
 	}
@@ -648,7 +648,7 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, logf func(st
 func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string) (string, error) {
 	// #nosec G204 -- "gh" is a fixed binary; branch/landingBranch are internal.
 	create := exec.CommandContext(ctx, "gh", "pr", "create",
-		"--base", landingBranch, "--head", branch, "--fill")
+		"--base="+landingBranch, "--head="+branch, "--fill")
 	create.Dir = dir
 	out, createErr := create.Output()
 	if createErr == nil {

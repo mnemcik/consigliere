@@ -346,3 +346,18 @@ func TestSessionPullLatestGitHookTrust(t *testing.T) {
 		t.Errorf("unapproved script not reported: %q", out)
 	}
 }
+
+// A worktree.landingBranch that isn't a plain branch name never reaches git:
+// the session-start pull is skipped and says why.
+func TestSessionPullLatestRefusesOptionLandingBranch(t *testing.T) {
+	clearSessionEnv(t)
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".",
+		`{"type":"consigliere","worktree":{"landingBranch":"--upload-pack=x","landingStrategy":"direct-to-main"}}`)
+	out, err := runSession(t, repo, "{}", "pull-latest")
+	if err != nil {
+		t.Fatalf("pull-latest: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "Auto-pull skipped") || !strings.Contains(out, "worktree.landingBranch") {
+		t.Errorf("pull-latest = %q, want the refused landing branch named", out)
+	}
+}

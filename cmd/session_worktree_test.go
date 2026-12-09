@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -656,5 +658,24 @@ func TestStartGateTemplateFollowsConfigSource(t *testing.T) {
 	}
 	if !strings.Contains(out, "MAIN GATE s1") {
 		t.Errorf("the main checkout's gate template not used:\n%s", out)
+	}
+}
+
+// A worktree.landingBranch that isn't a plain branch name is refused before
+// any worktree command passes it to git or gh.
+func TestWorktreeRefusesOptionLandingBranch(t *testing.T) {
+	requireGit(t)
+	clearSessionEnv(t)
+	ws := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".",
+		`{"type":"consigliere","worktree":{"landingBranch":"-x","landingStrategy":"local"}}`)
+	for _, args := range [][]string{{"worktree", "create", "one"}, {"worktree", "list"}, {"worktree", "land"}} {
+		out, err := runCg(t, ws, args...)
+		var coded *cgerr.CodedError
+		if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitUsage || !strings.Contains(err.Error(), "worktree.landingBranch") {
+			t.Errorf("cg %v = %v (%s), want a usage error naming worktree.landingBranch", args, err, out)
+		}
+	}
+	if _, err := os.Stat(ws + "--one"); !os.IsNotExist(err) {
+		t.Errorf("worktree created despite the refused landing branch: %v", err)
 	}
 }
