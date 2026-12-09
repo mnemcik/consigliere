@@ -83,6 +83,7 @@ func TestResumeNoticeReEnterOnlyForValidSlug(t *testing.T) {
 		"session/-rf",
 		"session/X",
 		"session/a/b",
+		"session/",
 	} {
 		var out bytes.Buffer
 		printResumeNotice(&out, "p", []session.Resume{{Project: "p", File: "/ws--x/projects/p/resume.md",

@@ -620,7 +620,7 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 				// The slug comes from a branch name, which a cloned repository
 				// can set to anything; it's printed as a command only when it is
 				// a slug cg worktree create accepts, which needs no quoting.
-				if slug, ok := strings.CutPrefix(r.Checkout.Branch, branchPrefix); ok && slug != "" && branchPrefix != "" {
+				if slug, ok := strings.CutPrefix(r.Checkout.Branch, branchPrefix); ok && branchPrefix != "" {
 					if worktree.ValidSlug(slug) {
 						_, _ = fmt.Fprintf(out, "  - re-enter its worktree: cg worktree create %s\n", slug)
 					} else {
