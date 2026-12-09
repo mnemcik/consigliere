@@ -209,3 +209,23 @@ func TestEnsureContextDirCreates(t *testing.T) {
 		t.Errorf("checkContextDir after ensureContextDir: %v", err)
 	}
 }
+
+// A writer's error for a linked folder says what is wrong, and still reads as
+// "no badge" to the readers.
+func TestNotContextDirError(t *testing.T) {
+	err := checkRealDir(filepath.Join(t.TempDir(), "missing"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing dir: %v", err)
+	}
+	f := filepath.Join(t.TempDir(), "file")
+	if werr := os.WriteFile(f, nil, 0o600); werr != nil {
+		t.Fatal(werr)
+	}
+	err = checkRealDir(f)
+	if !errors.Is(err, errNotContextDir) || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("checkRealDir(file) = %v, want errNotContextDir and ErrNotExist", err)
+	}
+	if got := err.Error(); got != "open "+f+": is a link or not a directory; cg keeps no session state there" {
+		t.Errorf("message = %q", got)
+	}
+}

@@ -35,8 +35,18 @@ func ContextDir(root string) string { return filepath.Join(root, ContextDirName)
 // its parent (.claude), is a link, a junction or another entry that isn't a
 // real directory, so badges read or written there would land wherever it
 // points. It satisfies errors.Is(err, fs.ErrNotExist), so readers treat such
-// a folder as holding no badges.
-var errNotContextDir = fmt.Errorf("not a real directory (%w)", fs.ErrNotExist)
+// a folder as holding no badges, while its message tells a writer's user
+// that the entry exists but isn't used.
+var errNotContextDir error = notContextDirError{}
+
+// notContextDirError is errNotContextDir's type.
+type notContextDirError struct{}
+
+func (notContextDirError) Error() string {
+	return "is a link or not a directory; cg keeps no session state there"
+}
+
+func (notContextDirError) Is(target error) bool { return target == fs.ErrNotExist }
 
 // checkContextDir reports whether dir, a session-context folder, and its
 // parent are real directories, without following a link at either. A
