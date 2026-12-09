@@ -125,7 +125,7 @@ func isStandingProject(p *project, projectsDir string) bool {
 // `## Standard to Maintain` heading outside a fenced code block. A missing or
 // unreadable file has none. Line endings do not matter: a CRLF file matches.
 func hasStandingHeading(path string) bool {
-	f, err := os.Open(path) //nolint:gosec // read-only heading check; the folder slug is a single path segment (extractFolderSlug)
+	f, err := os.Open(path) //nolint:gosec // read-only heading check; Folder is "" or a single path segment (folderSegment)
 	if err != nil {
 		return false
 	}
