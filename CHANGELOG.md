@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.5](https://github.com/mnemcik/consigliere/compare/v2.5.4...v2.5.5) (2026-12-09)
+
+
+### Bug Fixes
+
+* use a project index Folder cell only when it is a single path segment ([#379](https://github.com/mnemcik/consigliere/issues/379)) ([b3ab977](https://github.com/mnemcik/consigliere/commit/b3ab977b57a5dcd9944090ad4a226f9e8893c854))
+
 ## [2.5.4](https://github.com/mnemcik/consigliere/compare/v2.5.3...v2.5.4) (2026-12-09)
 
 
