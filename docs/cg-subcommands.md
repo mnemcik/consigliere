@@ -413,7 +413,10 @@ it does outside a workspace: the gates decide nothing, `start-gate` and the
 status line use the built-in defaults, and `pull-latest` does nothing.
 
 Where badges are read and written doesn't change: the session commands root,
-which can be another workspace the session works in.
+which can be another workspace the session works in. In that case the session
+workspace's settings still apply there: `start-gate` prunes that workspace's
+stale badges after the session workspace's `session.pruneDays` and shows the
+session workspace's gate template.
 
 ### Machine-local settings (`.cg.local.json`)
 
