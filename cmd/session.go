@@ -603,8 +603,9 @@ func listedWorktree(ctx context.Context, repoRoot, p string) (string, error) {
 // worktree's session slug can differ from the project slug, so the command to
 // re-enter it is derived from its branch.
 //
-// Every value in the notice (project name, branch-derived slug, paths) is
-// neutralised before it is formatted, as the gate's paused notice is, so a
+// The re-enter command is printed only for a branch-derived slug that
+// cg worktree create accepts. Every other value in the notice (project name,
+// paths) is neutralised before it is formatted, as the gate's paused notice is, so a
 // control character in one, a newline included, can't break a line.
 func printResumeNotice(out io.Writer, project string, resumes []session.Resume, branchPrefix string) {
 	if len(resumes) == 0 {
@@ -616,8 +617,15 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 	for _, r := range resumes {
 		if !r.Checkout.Own {
 			if !entered {
+				// The slug comes from a branch name, which a cloned repository
+				// can set to anything; it's printed as a command only when it is
+				// a slug cg worktree create accepts, which needs no quoting.
 				if slug, ok := strings.CutPrefix(r.Checkout.Branch, branchPrefix); ok && slug != "" && branchPrefix != "" {
-					_, _ = fmt.Fprintf(out, "  - re-enter its worktree: cg worktree create %s\n", n(slug))
+					if worktree.ValidSlug(slug) {
+						_, _ = fmt.Fprintf(out, "  - re-enter its worktree: cg worktree create %s\n", slug)
+					} else {
+						_, _ = fmt.Fprintln(out, "  - its branch name gives no valid session slug, so no re-enter command is given")
+					}
 				}
 				// cg worktree create prints the path but does not change directory.
 				_, _ = fmt.Fprintf(out, "  - move into %s and do all further work there (Claude Code: EnterWorktree with that path),\n"+
