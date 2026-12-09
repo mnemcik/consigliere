@@ -92,8 +92,8 @@ func externalClone(t *testing.T, slug string) string {
 	return dir
 }
 
-// L5, Q15, Q16: the push gate reads the session's workspace, not only the
-// hook cwd's: CG_WORKSPACE, else $CLAUDE_PROJECT_DIR, else the cwd.
+// L5, Q15, Q16: the push gate reads the session's workspace, never the hook
+// cwd's: CG_WORKSPACE, else $CLAUDE_PROJECT_DIR.
 func TestPushGateSessionWorkspace(t *testing.T) {
 	ws := policyWorkspace(t, "| org/pr-repo | pr |\n")
 	direct := policyWorkspace(t, "| org/pr-repo | direct |\n")
