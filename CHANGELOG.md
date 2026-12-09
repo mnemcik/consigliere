@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.3](https://github.com/mnemcik/consigliere/compare/v2.5.2...v2.5.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* use session-context lock and state files and their folder only when they are what cg created ([#374](https://github.com/mnemcik/consigliere/issues/374)) ([e265cc8](https://github.com/mnemcik/consigliere/commit/e265cc822ce99852e405a331a511015ea09eeb98))
+
 ## [2.5.2](https://github.com/mnemcik/consigliere/compare/v2.5.1...v2.5.2) (2026-12-07)
 
 
