@@ -30,7 +30,7 @@ func tryLockFile(path string, create bool) (f *os.File, busy bool, err error) {
 		}
 		return nil, false, err
 	}
-	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() || hardLinked(fi) {
+	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() || hasOtherLinks(f, fi) {
 		_ = f.Close()
 		if serr != nil {
 			return nil, false, serr
@@ -64,8 +64,8 @@ func lockOpened(f *os.File, path string) (*os.File, bool, error) {
 	return f, false, nil
 }
 
-// hardLinked reports whether the opened file has more than one link.
-func hardLinked(fi os.FileInfo) bool {
+// hasOtherLinks reports whether the opened file has more than one hard link.
+func hasOtherLinks(_ *os.File, fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && st.Nlink > 1
 }

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -284,10 +285,17 @@ func pruneStaleContexts(root string, pruneDays int) {
 		}
 		// The open neither follows a link nor creates a file, and the entry
 		// is checked again on the open file, so an entry swapped in after the
-		// check above is left alone.
+		// check above is never locked or opened through.
 		f, _, err := tryLockFile(l, false)
+		if errors.Is(err, errNotLockFile) {
+			// A hard link, or an entry swapped in since the check above:
+			// no writer locks it either, so its name is removed as an
+			// irregular entry's is (the other name is left alone).
+			_ = os.Remove(l)
+			continue
+		}
 		if err != nil || f == nil {
-			continue // in use, swapped, or cannot lock: leave it
+			continue // in use, or cannot lock: leave it
 		}
 		removeLocked(f, l, !badgeFilePresent(badge)) // a writer may have claimed the session meanwhile
 	}

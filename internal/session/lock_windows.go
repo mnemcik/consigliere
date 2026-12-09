@@ -32,11 +32,8 @@ func tryLockFile(path string, create bool) (f *os.File, busy bool, err error) {
 			err = &os.PathError{Op: opOpen, Path: path, Err: errNotLockFile}
 		}
 	}
-	if err == nil {
-		var info windows.ByHandleFileInformation
-		if err = windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err == nil && info.NumberOfLinks > 1 {
-			err = &os.PathError{Op: opOpen, Path: path, Err: errNotLockFile}
-		}
+	if err == nil && hasOtherLinks(f, fi) {
+		err = &os.PathError{Op: opOpen, Path: path, Err: errNotLockFile}
 	}
 	if err != nil {
 		_ = f.Close()
@@ -53,6 +50,16 @@ func tryLockFile(path string, create bool) (f *os.File, busy bool, err error) {
 		return nil, false, err
 	}
 	return f, false, nil
+}
+
+// hasOtherLinks reports whether the opened file has more than one hard link.
+// A file whose link count can't be read counts as having others.
+func hasOtherLinks(f *os.File, _ os.FileInfo) bool {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err != nil {
+		return true
+	}
+	return info.NumberOfLinks > 1
 }
 
 // openLockFile opens the lock file at path for reading and writing without

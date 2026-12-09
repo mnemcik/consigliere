@@ -312,3 +312,51 @@ func TestRepoGateStateFileRoundTrip(t *testing.T) {
 		t.Errorf("readTold = (%v, %v), want [/a /b]", told, err)
 	}
 }
+
+// A repo-gate state file with another hard link isn't appended to, so the
+// other name's content never changes.
+func TestRepoGateStateFileHardLink(t *testing.T) {
+	root := t.TempDir()
+	if err := ensureContextDir(root); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(ContextDir(root), "other-name")
+	if err := os.WriteFile(other, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, RepoGateFile(root, "s1")); err != nil {
+		t.Skipf("hard link: %v", err)
+	}
+	if err := appendTold(RepoGateFile(root, "s1"), "/r"); !errors.Is(err, errNotBadgeFile) {
+		t.Errorf("appendTold on a hard link = %v, want refused", err)
+	}
+	if data, _ := os.ReadFile(other); string(data) != "x\n" {
+		t.Errorf("the hard link's other name changed: %q", data)
+	}
+}
+
+// Pruning removes an old, hard-linked lock name without touching the other
+// name.
+func TestPruneRemovesHardLinkedLock(t *testing.T) {
+	root := t.TempDir()
+	if err := ensureContextDir(root); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "other-name")
+	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, lockFile(root, "gone")); err != nil {
+		t.Skipf("hard link: %v", err)
+	}
+	touch(t, lockFile(root, "gone"), time.Now().Add(-30*24*time.Hour))
+
+	pruneStaleContexts(root, 7)
+
+	if _, err := os.Lstat(lockFile(root, "gone")); err == nil {
+		t.Error("old hard-linked lock kept after pruning, want its name removed")
+	}
+	if data, err := os.ReadFile(other); err != nil || string(data) != "x" {
+		t.Errorf("the other name changed: %q, %v", data, err)
+	}
+}

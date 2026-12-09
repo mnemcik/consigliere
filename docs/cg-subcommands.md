@@ -308,7 +308,8 @@ deny, and later calls there pass.
   effort: after the lock's one-second wait the hook runs unlocked). It is
   opened without following a link and must be a file cg reads, as a badge
   is: a link, a FIFO or a directory at its path records nothing, is never
-  waited on, and isn't written to. The start gate prunes it like a lock file:
+  waited on, and isn't written to, and neither is a file with another hard
+  link. The start gate prunes it like a lock file:
   older than `session.pruneDays` and its badge gone.
 - **It fails open:** malformed input, no session ID, no session workspace, a
   git or file error, or a state file that can't be written mean no output, so
@@ -572,9 +573,11 @@ use the session's workspace.
   where a link points. Lock files stay in place; the session gate removes one
   only when its badge is gone and nobody has locked it for
   `session.pruneDays`, and only while holding its lock, which it takes on
-  the existing file without following a link or creating one. A writer that opened
-  the file before it was removed notices after locking and retries on the
-  new file, so two writers never hold locks on different files.
+  the existing file without following a link or creating one. An old entry
+  no writer locks (a link, a special file, or a file with another hard link)
+  has only its own name removed, without the lock. A writer that opened the
+  file before it was removed notices after locking and retries on the new
+  file, so two writers never hold locks on different files.
 - `cg session statusline` renders `area` and `project` through
   `session.badgeFormat`.
 - The session ID comes from `--session-id`, else `$CG_SESSION_ID`, else

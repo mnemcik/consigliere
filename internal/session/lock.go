@@ -70,8 +70,9 @@ func acquireBadgeLock(path string) *os.File {
 const opOpen = "open"
 
 // errNotLockFile is why an entry at a lock path isn't locked: it isn't a
-// regular file (a link, a directory, a FIFO, a device or a socket).
-var errNotLockFile = errors.New("lock entry is not a regular file")
+// regular file (a link, a directory, a FIFO, a device or a socket), or it is
+// one with another hard link.
+var errNotLockFile = errors.New("lock entry is not a regular file with a single link")
 
 // removeBadge deletes a session's badge file. The caller holds the lock. A
 // session-context folder that isn't a real directory holds no badge

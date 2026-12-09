@@ -147,7 +147,8 @@ func readTold(path string) ([]string, error) {
 
 // appendTold records repo in the state file at path. The file is opened
 // without following a link and must be a file cg reads on the open file
-// (openStateAppend, badgeIsFile); any other entry is refused with an error
+// (openStateAppend, badgeIsFile) with no other hard link (hasOtherLinks), as
+// a lock file must; any other entry is refused with an error
 // and nothing is written, so the gate doesn't deny a call it can't record.
 func appendTold(path, repo string) error {
 	f, err := openStateAppend(path)
@@ -160,7 +161,7 @@ func appendTold(path, repo string) error {
 	fi, err := f.Stat()
 	if err == nil {
 		var ok bool
-		if ok, err = badgeIsFile(f, fi); err == nil && !ok {
+		if ok, err = badgeIsFile(f, fi); err == nil && (!ok || hasOtherLinks(f, fi)) {
 			err = notBadgeFile(path)
 		}
 	}
