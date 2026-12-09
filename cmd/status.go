@@ -136,9 +136,9 @@ func isStandingProject(p *project, projectsDir string) bool {
 // workspace), a FIFO or a device (one would block or never end). The open
 // looks the path up again, so an entry swapped in between is opened, without
 // following a link or blocking on a FIFO (openNoFollowNoBlock), but never
-// read: the opened file must be regular and, on Unix, the same file the check
-// saw (on Windows the path is looked up once more, so only the type check
-// holds). A folder swapped for a link after isStandingProject's check is not
+// read: the opened file must be regular and the same file the check saw (on
+// Windows os.SameFile looks the path up once more, so that check is weaker
+// there). A folder swapped for a link after isStandingProject's check is not
 // caught; that needs a writer racing cg, not content planted in advance.
 func hasStandingHeading(path string) bool {
 	pre, err := os.Lstat(path) //nolint:gosec // read-only; a link or special file is refused below

@@ -358,7 +358,7 @@ func extractFolderSlug(s string) string {
 	// Match [name](path/) or [name](path)
 	matches := folderLinkRe.FindStringSubmatch(s)
 	if len(matches) >= 3 {
-		slug := strings.TrimSuffix(matches[2], "/")
+		slug := strings.TrimRight(matches[2], "/")
 		// The Folder column names a folder, but the link may target a file
 		// inside it (e.g. "my-project/README.md"). Editors that only resolve
 		// links to notes -- Obsidian among them -- cannot follow a bare
@@ -381,9 +381,9 @@ func extractFolderSlug(s string) string {
 // folderSegment returns slug when it is a single path segment
 // (session.PathSafe: not empty, "." or ".."; no "/" and no control character;
 // on Windows also no "\" or ":", not a device name and not only dots and
-// spaces) that session.Neutralise leaves unchanged (no invisible or
-// formatting character and no invalid UTF-8, so a printed folder is always
-// the real one), and "" otherwise, so the row is treated as having no folder.
+// spaces) that session.Neutralise leaves unchanged (none of the invisible or
+// formatting characters it replaces and no invalid UTF-8, so cg match prints
+// the folder as it is), and "" otherwise, so the row is treated as having no folder.
 // The project index can come from a cloned or shared workspace, and its
 // Folder is joined to the projects folder.
 func folderSegment(slug string) string {

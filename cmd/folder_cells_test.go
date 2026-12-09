@@ -38,6 +38,7 @@ func TestExtractFolderSlugSingleSegment(t *testing.T) {
 		{"[x](/abs/path/slug/)", "slug"},
 		{"Mixed Case Folder", "Mixed Case Folder"},
 		{"plain-slug//", "plain-slug"},
+		{"[alpha](alpha//)", "alpha"},
 	}
 	if runtime.GOOS == "windows" {
 		tests = append(tests,
@@ -146,7 +147,8 @@ func TestIndexedSlugsSkipsFolderlessRows(t *testing.T) {
 }
 
 // TestRunMatchSkipsFolderlessAndNamelessRows: a row with no folder is never a
-// candidate, even when its name matches, and an empty name matches no prompt.
+// candidate, even when its name matches, and an empty name doesn't match
+// every prompt (it scores nothing).
 func TestRunMatchSkipsFolderlessAndNamelessRows(t *testing.T) {
 	dir := t.TempDir()
 	writeStatusFile(t, dir, ".cg.json", `{"type": "consigliere"}`)
@@ -204,5 +206,18 @@ func TestProjectsSummaryIgnoresLinkedFolderAndReadme(t *testing.T) {
 	want := "Projects: 3 total, 2 active, 1 standing"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestHasStandingHeadingNotRegular: a README that isn't a regular file (here a
+// directory, which every platform can create) is not read.
+func TestHasStandingHeadingNotRegular(t *testing.T) {
+	dir := t.TempDir()
+	writeStatusFile(t, dir, "p/README.md/inner.md", "## Standard to Maintain\n")
+	if hasStandingHeading(filepath.Join(dir, "p", "README.md")) {
+		t.Error("a directory named README.md counted as a standing README")
+	}
+	if !hasStandingHeading(filepath.Join(dir, "p", "README.md", "inner.md")) {
+		t.Error("a regular file with the heading was not read")
 	}
 }
