@@ -77,18 +77,23 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	promptWords := tokenize(promptLower)
 
 	for _, p := range projects {
+		// A row with no folder names no project folder to work in.
+		if p.Folder == "" {
+			continue
+		}
 		score := 0
 		nameLower := strings.ToLower(p.Name)
 		folderLower := strings.ToLower(p.Folder)
 		areasLower := strings.ToLower(p.Areas)
 
-		// Exact name contained in prompt (highest signal)
-		if strings.Contains(promptLower, nameLower) {
+		// Exact name contained in prompt (highest signal); an empty name
+		// would be contained in every prompt.
+		if nameLower != "" && strings.Contains(promptLower, nameLower) {
 			score += 100
 		}
 
-		// Folder slug match; a row with no folder has none to match.
-		if folderLower != "" && strings.Contains(promptLower, folderLower) {
+		// Folder slug match
+		if strings.Contains(promptLower, folderLower) {
 			score += 80
 		}
 
@@ -376,11 +381,13 @@ func extractFolderSlug(s string) string {
 // folderSegment returns slug when it is a single path segment
 // (session.PathSafe: not empty, "." or ".."; no "/" and no control character;
 // on Windows also no "\" or ":", not a device name and not only dots and
-// spaces), and "" otherwise, so the row is treated as having no folder. The
-// project index can come from a cloned or shared workspace, and its Folder is
-// joined to the projects folder.
+// spaces) that session.Neutralise leaves unchanged (no invisible or
+// formatting character and no invalid UTF-8, so a printed folder is always
+// the real one), and "" otherwise, so the row is treated as having no folder.
+// The project index can come from a cloned or shared workspace, and its
+// Folder is joined to the projects folder.
 func folderSegment(slug string) string {
-	if !session.PathSafe(slug) {
+	if !session.PathSafe(slug) || session.Neutralise(slug) != slug {
 		return ""
 	}
 	return slug

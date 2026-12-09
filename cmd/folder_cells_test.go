@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -27,6 +28,11 @@ func TestExtractFolderSlugSingleSegment(t *testing.T) {
 		{"evil\x1b[2Jname", ""},
 		{"[x](evil\x07name/)", ""},
 		{"evil\u0085name", ""},
+		// Characters Neutralise would replace: the printed folder would not
+		// be the real one.
+		{"oauth\u200bstrategy", ""},
+		{"[x](oauth\u202estrategy/)", ""},
+		{"bad\x9bbyte", ""},
 		// The last segment of a link is still the folder, as before.
 		{"[x](../../outside/)", "outside"},
 		{"[x](/abs/path/slug/)", "slug"},
@@ -136,5 +142,67 @@ func TestIndexedSlugsSkipsFolderlessRows(t *testing.T) {
 	}
 	if _, err := indexedProject(index, ""); err == nil {
 		t.Error("indexedProject(\"\") found a row, want none")
+	}
+}
+
+// TestRunMatchSkipsFolderlessAndNamelessRows: a row with no folder is never a
+// candidate, even when its name matches, and an empty name matches no prompt.
+func TestRunMatchSkipsFolderlessAndNamelessRows(t *testing.T) {
+	dir := t.TempDir()
+	writeStatusFile(t, dir, ".cg.json", `{"type": "consigliere"}`)
+	writeStatusFile(t, dir, indexProjectsPath, "## Active Projects\n\n"+
+		"| Project | Status | Areas | Folder |\n"+
+		"|---------|--------|-------|--------|\n"+
+		"| Escape | In Progress | `zqother` | ../outside |\n"+
+		"|  | Defining | | stub |\n"+
+		"| Alpha Work | In Progress | `zqarea` | [alpha](alpha/) |\n")
+	t.Chdir(dir)
+
+	for _, tc := range []struct {
+		prompt []string
+		want   string
+	}{
+		{[]string{"continue", "escape"}, "NO_MATCH:"},
+		{[]string{"anything", "at", "all"}, "NO_MATCH:"},
+		{[]string{"alpha", "work", "escape"}, "MATCH: Alpha Work\nSLUG: alpha\n"},
+	} {
+		var runErr error
+		out := captureStdout(t, func() { runErr = runMatch(matchCmd, tc.prompt) })
+		if runErr != nil {
+			t.Fatal(runErr)
+		}
+		if !strings.HasPrefix(out, tc.want) {
+			t.Errorf("cg match %v = %q, want it to start with %q", tc.prompt, out, tc.want)
+		}
+	}
+}
+
+// TestProjectsSummaryIgnoresLinkedFolderAndReadme: cg status follows no link
+// at the project folder or its README.
+func TestProjectsSummaryIgnoresLinkedFolderAndReadme(t *testing.T) {
+	dir := t.TempDir()
+	projectsDir := filepath.Join(dir, "projects")
+	writeStatusFile(t, projectsDir, "TODO.md", `| # | Project | Status | Areas | Folder |
+|---|---------|--------|-------|--------|
+| 1 | Linked Folder | In Progress | a | [lf](lf/) |
+| 2 | Linked Readme | In Progress | a | [lr](lr/) |
+| 3 | Real | In Progress | a | [real](real/) |
+`)
+	writeStatusFile(t, dir, "outside/README.md", "# Outside\n\n## Standard to Maintain\n")
+	writeStatusFile(t, projectsDir, "real/README.md", "# Real\n\n## Standard to Maintain\n")
+	if err := os.Symlink(filepath.Join(dir, "outside"), filepath.Join(projectsDir, "lf")); err != nil {
+		t.Skipf("can't create a link here: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(projectsDir, "lr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "outside", "README.md"), filepath.Join(projectsDir, "lr", "README.md")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := projectsSummary(filepath.Join(projectsDir, "TODO.md"))
+	want := "Projects: 3 total, 2 active, 1 standing"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
