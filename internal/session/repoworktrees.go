@@ -20,7 +20,7 @@ func AddRepoWorktree(root, sessionID string, e RepoWorktree) error {
 	if !ValidSessionID(sessionID) {
 		return fmt.Errorf("invalid session id %q", sessionID)
 	}
-	if err := os.MkdirAll(ContextDir(root), 0o755); err != nil {
+	if err := ensureContextDir(root); err != nil {
 		return err
 	}
 	return withBadgeLock(root, sessionID, func() error {

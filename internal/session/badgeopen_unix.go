@@ -28,3 +28,13 @@ func badgeIsFile(_ *os.File, fi os.FileInfo) (bool, error) {
 func isNotFileOpenErr(err error) bool {
 	return errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EOPNOTSUPP)
 }
+
+// openStateAppend opens a session state file in the session-context folder
+// for appending, creating it when absent, as openBadge opens a badge: a link
+// isn't followed (the open fails), a FIFO doesn't block it, and a terminal
+// device doesn't become the controlling terminal, so the caller can check the
+// opened file's type before writing.
+func openStateAppend(path string) (*os.File, error) {
+	return os.OpenFile(path, //nolint:gosec // a state file in the session-context folder
+		os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_NOCTTY, 0o644)
+}

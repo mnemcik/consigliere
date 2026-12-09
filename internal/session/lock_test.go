@@ -57,7 +57,7 @@ func TestBadgeLockFailsOpenWhenHeld(t *testing.T) {
 	root := t.TempDir()
 	writeCtx(t, root, "s1", `{"area":"a","project":"p","dirty":false}`)
 	// Another writer holds the lock through its own open file.
-	held, busy, err := tryLockFile(lockFile(root, "s1"))
+	held, busy, err := tryLockFile(lockFile(root, "s1"), true)
 	if err != nil || held == nil || busy {
 		t.Fatalf("taking the lock = (%v, %v, %v)", held, busy, err)
 	}
@@ -76,7 +76,7 @@ func TestBadgeLockFailsOpenWhenHeld(t *testing.T) {
 	if c, _ := ReadContext(root, "s1"); c == nil || !c.Dirty {
 		t.Errorf("a held lock must not block the change: %+v", c)
 	}
-	if f, busy, _ := tryLockFile(lockFile(root, "s1")); f != nil || !busy {
+	if f, busy, _ := tryLockFile(lockFile(root, "s1"), true); f != nil || !busy {
 		if f != nil {
 			unlockFile(f)
 		}
@@ -87,7 +87,7 @@ func TestBadgeLockFailsOpenWhenHeld(t *testing.T) {
 func TestBadgeLockReleasedOnClose(t *testing.T) {
 	root := t.TempDir()
 	writeCtx(t, root, "s1", `{"area":"a","project":"p","dirty":false}`)
-	held, _, err := tryLockFile(lockFile(root, "s1"))
+	held, _, err := tryLockFile(lockFile(root, "s1"), true)
 	if err != nil || held == nil {
 		t.Fatalf("taking the lock: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestBadgeLockIgnoredByBadgeGlobs(t *testing.T) {
 // assertLockFree checks that no writer still holds the session's lock.
 func assertLockFree(t *testing.T, root, sessionID string) {
 	t.Helper()
-	f, busy, err := tryLockFile(lockFile(root, sessionID))
+	f, busy, err := tryLockFile(lockFile(root, sessionID), true)
 	if err != nil || busy || f == nil {
 		t.Errorf("lock for %s is still held (busy=%v, err=%v)", sessionID, busy, err)
 		return
