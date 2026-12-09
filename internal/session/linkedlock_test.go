@@ -335,9 +335,10 @@ func TestRepoGateStateFileHardLink(t *testing.T) {
 	}
 }
 
-// Pruning removes an old, hard-linked lock name without touching the other
-// name.
-func TestPruneRemovesHardLinkedLock(t *testing.T) {
+// Pruning leaves an old, hard-linked lock in place (it can't remove the
+// refused entry itself, only a name a writer might reuse) and never touches
+// the other name.
+func TestPruneKeepsHardLinkedLock(t *testing.T) {
 	root := t.TempDir()
 	if err := ensureContextDir(root); err != nil {
 		t.Fatal(err)
@@ -353,8 +354,8 @@ func TestPruneRemovesHardLinkedLock(t *testing.T) {
 
 	pruneStaleContexts(root, 7)
 
-	if _, err := os.Lstat(lockFile(root, "gone")); err == nil {
-		t.Error("old hard-linked lock kept after pruning, want its name removed")
+	if _, err := os.Lstat(lockFile(root, "gone")); err != nil {
+		t.Errorf("old hard-linked lock removed by pruning, want it left: %v", err)
 	}
 	if data, err := os.ReadFile(other); err != nil || string(data) != "x" {
 		t.Errorf("the other name changed: %q, %v", data, err)

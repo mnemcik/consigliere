@@ -573,9 +573,9 @@ use the session's workspace.
   where a link points. Lock files stay in place; the session gate removes one
   only when its badge is gone and nobody has locked it for
   `session.pruneDays`, and only while holding its lock, which it takes on
-  the existing file without following a link or creating one. An old entry
-  no writer locks (a link, a special file, or a file with another hard link)
-  has only its own name removed, without the lock. A writer that opened the
+  the existing file without following a link or creating one. An old link or
+  special file has only its own name removed, without the lock; a file with
+  another hard link is left in place. A writer that opened the
   file before it was removed notices after locking and retries on the new
   file, so two writers never hold locks on different files.
 - `cg session statusline` renders `area` and `project` through
