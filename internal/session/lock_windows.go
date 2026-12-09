@@ -16,8 +16,9 @@ import (
 // holder has the lock. The open doesn't follow a reparse point at path
 // (FILE_FLAG_OPEN_REPARSE_POINT), and creates the file only when create is
 // set; the opened entry must be a file cg reads (badgeIsFile: not a link, a
-// junction, a directory or a device), or it is refused (errNotLockFile)
-// before it is locked. The share mode is the os package's (no
+// junction, a directory or a device) with no other hard link (whose name
+// could be anywhere on the volume), or it is refused (errNotLockFile) before
+// it is locked. The share mode is the os package's (no
 // FILE_SHARE_DELETE), so a lock file that is open can't be deleted.
 func tryLockFile(path string, create bool) (f *os.File, busy bool, err error) {
 	f, err = openLockFile(path, create)
@@ -28,6 +29,12 @@ func tryLockFile(path string, create bool) (f *os.File, busy bool, err error) {
 	if err == nil {
 		var ok bool
 		if ok, err = badgeIsFile(f, fi); err == nil && !ok {
+			err = &os.PathError{Op: opOpen, Path: path, Err: errNotLockFile}
+		}
+	}
+	if err == nil {
+		var info windows.ByHandleFileInformation
+		if err = windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &info); err == nil && info.NumberOfLinks > 1 {
 			err = &os.PathError{Op: opOpen, Path: path, Err: errNotLockFile}
 		}
 	}

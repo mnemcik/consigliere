@@ -33,6 +33,28 @@ func openBadge(path string) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
+// openStateAppend opens a session state file in the session-context folder
+// for appending, creating it when absent, without following a reparse point
+// at path, as openBadge opens a badge, so that the caller can check the
+// opened entry's type (badgeIsFile) before writing. The access is the os
+// package's for O_APPEND (writes go to the end of the file), with the right
+// to read the attributes the type check needs.
+func openStateAppend(path string) (*os.File, error) {
+	p, err := syscall.UTF16PtrFromString(longPath(path))
+	if err != nil {
+		return nil, &os.PathError{Op: opOpen, Path: path, Err: err}
+	}
+	h, err := syscall.CreateFile(p,
+		windows.FILE_APPEND_DATA|windows.FILE_WRITE_ATTRIBUTES|windows.FILE_WRITE_EA|
+			windows.STANDARD_RIGHTS_WRITE|windows.SYNCHRONIZE|windows.FILE_READ_ATTRIBUTES,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE, nil, syscall.OPEN_ALWAYS,
+		syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: opOpen, Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(h), path), nil
+}
+
 // longPathMin is the length from which the os package opens an absolute path
 // in its \\?\ form (MAX_PATH less room for an 8.3 file name), so that
 // Windows builds without long-path support can open it.

@@ -85,3 +85,40 @@ func TestTryLockFileRefusesFIFO(t *testing.T) {
 		t.Fatal("tryLockFile blocked on a FIFO")
 	}
 }
+
+// A FIFO at the repo-gate state file is neither waited on nor appended to.
+func TestRepoGateStateFileFIFO(t *testing.T) {
+	root := t.TempDir()
+	if err := ensureContextDir(root); err != nil {
+		t.Fatal(err)
+	}
+	path := RepoGateFile(root, "s1")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan error, 2)
+	go func() {
+		told, err := readTold(path)
+		if err == nil && told != nil {
+			err = errors.New("a FIFO recorded something")
+		}
+		done <- err
+	}()
+	go func() {
+		if err := appendTold(path, "/r"); err == nil {
+			done <- errors.New("appendTold wrote to a FIFO")
+			return
+		}
+		done <- nil
+	}()
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the repo-gate state file's FIFO blocked")
+		}
+	}
+}

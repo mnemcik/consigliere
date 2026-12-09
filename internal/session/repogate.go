@@ -113,17 +113,26 @@ func repoGateDeny(repo string) string {
 	return string(b)
 }
 
-// readTold reads the repositories recorded in the state file at path (one per
-// line, / separators); a missing file is an empty list.
+// readTold returns the repositories recorded in the state file at path (one
+// per line, / separators). A missing file, and an entry that isn't a file cg
+// reads (a link, a FIFO, a directory: openBadge and badgeIsFile, as for a
+// badge), record nothing; such an entry is never read or waited on.
 func readTold(path string) ([]string, error) {
-	f, err := os.Open(path) //nolint:gosec // the session's own state file
+	f, err := openBadge(path)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || isNotFileOpenErr(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := badgeIsFile(f, fi); err != nil || !ok {
+		return nil, err
+	}
 	var out []string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
@@ -136,10 +145,27 @@ func readTold(path string) ([]string, error) {
 	return out, sc.Err()
 }
 
-// appendTold records repo in the state file at path.
+// appendTold records repo in the state file at path. The file is opened
+// without following a link and must be a file cg reads on the open file
+// (openStateAppend, badgeIsFile); any other entry is refused with an error
+// and nothing is written, so the gate doesn't deny a call it can't record.
 func appendTold(path, repo string) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644) //nolint:gosec // the session's own state file
+	f, err := openStateAppend(path)
 	if err != nil {
+		if isNotFileOpenErr(err) {
+			return notBadgeFile(path)
+		}
+		return err
+	}
+	fi, err := f.Stat()
+	if err == nil {
+		var ok bool
+		if ok, err = badgeIsFile(f, fi); err == nil && !ok {
+			err = notBadgeFile(path)
+		}
+	}
+	if err != nil {
+		_ = f.Close()
 		return err
 	}
 	if _, err := f.WriteString(filepath.ToSlash(repo) + "\n"); err != nil {

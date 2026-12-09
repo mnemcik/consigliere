@@ -229,3 +229,86 @@ func TestNotContextDirError(t *testing.T) {
 		t.Errorf("message = %q", got)
 	}
 }
+
+// A lock file with another hard link is refused, and the other name's times
+// aren't touched.
+func TestBadgeLockRefusesHardLink(t *testing.T) {
+	root := t.TempDir()
+	writeCtx(t, root, "s1", `{"area":"a","project":"p","dirty":false}`)
+	other := filepath.Join(ContextDir(root), "other-name")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	touch(t, other, old)
+	if err := os.Link(other, lockFile(root, "s1")); err != nil {
+		t.Skipf("hard link: %v", err)
+	}
+	if f, _, err := tryLockFile(lockFile(root, "s1"), true); f != nil || !errors.Is(err, errNotLockFile) {
+		if f != nil {
+			unlockFile(f)
+		}
+		t.Errorf("tryLockFile on a hard link = (%v, %v), want errNotLockFile", f, err)
+	}
+	if err := MarkDirty(root, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(other); err != nil || !fi.ModTime().Equal(old) {
+		t.Errorf("the hard link's other name was touched: %v, %v", fi.ModTime(), err)
+	}
+}
+
+// A link at the repo-gate state file is neither read nor appended to: it
+// records nothing, and the append is refused without creating or changing
+// the link's target.
+func TestRepoGateStateFileLink(t *testing.T) {
+	root := t.TempDir()
+	if err := ensureContextDir(root); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "existing")
+	if err := os.WriteFile(existing, []byte("/some/repo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := RepoGateFile(root, "s1")
+	symlinkOrSkip(t, existing, path)
+	if told, err := readTold(path); err != nil || told != nil {
+		t.Errorf("readTold through a link = (%v, %v), want nothing told", told, err)
+	}
+	if err := appendTold(path, "/other/repo"); !errors.Is(err, errNotBadgeFile) {
+		t.Errorf("appendTold through a link = %v, want refused", err)
+	}
+	if data, _ := os.ReadFile(existing); string(data) != "/some/repo\n" {
+		t.Errorf("the link's target changed: %q", data)
+	}
+
+	missing := filepath.Join(dir, "made-by-append")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, missing, path)
+	if err := appendTold(path, "/other/repo"); err == nil {
+		t.Error("appendTold through a dangling link succeeded")
+	}
+	if _, err := os.Lstat(missing); err == nil {
+		t.Error("appendTold created a file at the link's target")
+	}
+}
+
+// The repo-gate state file is still read and appended to normally.
+func TestRepoGateStateFileRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	if err := ensureContextDir(root); err != nil {
+		t.Fatal(err)
+	}
+	path := RepoGateFile(root, "s1")
+	for _, r := range []string{"/a", "/b"} {
+		if err := appendTold(path, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if told, err := readTold(path); err != nil || len(told) != 2 || told[0] != "/a" || told[1] != "/b" {
+		t.Errorf("readTold = (%v, %v), want [/a /b]", told, err)
+	}
+}

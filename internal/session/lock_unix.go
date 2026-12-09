@@ -5,6 +5,7 @@ package session
 import (
 	"errors"
 	"os"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -15,7 +16,8 @@ import (
 // holder has the lock, or the file was replaced after it was opened. The open
 // doesn't follow a link at path (O_NOFOLLOW), doesn't block on a FIFO, and
 // creates the file only when create is set; an entry that isn't a regular
-// file on the open file is refused (errNotLockFile) before it is locked.
+// file on the open file, or that has another hard link (whose name could be
+// anywhere on the volume), is refused (errNotLockFile) before it is locked.
 func tryLockFile(path string, create bool) (f *os.File, busy bool, err error) {
 	flags := os.O_RDWR | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY
 	if create {
@@ -28,7 +30,7 @@ func tryLockFile(path string, create bool) (f *os.File, busy bool, err error) {
 		}
 		return nil, false, err
 	}
-	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
+	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() || hardLinked(fi) {
 		_ = f.Close()
 		if serr != nil {
 			return nil, false, serr
@@ -60,6 +62,12 @@ func lockOpened(f *os.File, path string) (*os.File, bool, error) {
 		return nil, true, nil
 	}
 	return f, false, nil
+}
+
+// hardLinked reports whether the opened file has more than one link.
+func hardLinked(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink > 1
 }
 
 // touchLock sets the open lock file's access and modification times to t,
