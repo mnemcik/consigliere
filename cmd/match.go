@@ -358,7 +358,7 @@ func extractFolderSlug(s string) string {
 	// Match [name](path/) or [name](path)
 	matches := folderLinkRe.FindStringSubmatch(s)
 	if len(matches) >= 3 {
-		slug := strings.TrimRight(matches[2], "/")
+		slug := strings.TrimRight(linkDestination(matches[2]), "/")
 		// The Folder column names a folder, but the link may target a file
 		// inside it (e.g. "my-project/README.md"). Editors that only resolve
 		// links to notes -- Obsidian among them -- cannot follow a bare
@@ -391,6 +391,24 @@ func folderSegment(slug string) string {
 		return ""
 	}
 	return slug
+}
+
+// linkDestination returns the destination of a markdown link's target text:
+// spaces around it removed, a destination written in angle brackets
+// (<path/>) taken from inside them, otherwise the text up to the first space,
+// which drops a link title ([name](path/ "Title")).
+func linkDestination(target string) string {
+	target = strings.TrimSpace(target)
+	if strings.HasPrefix(target, "<") {
+		if end := strings.Index(target, ">"); end > 0 {
+			return target[1:end]
+		}
+		return target
+	}
+	if i := strings.IndexAny(target, " \t"); i >= 0 {
+		return target[:i]
+	}
+	return target
 }
 
 func extractAreaSlugs(areas string) []string {

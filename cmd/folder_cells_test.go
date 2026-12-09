@@ -39,6 +39,12 @@ func TestExtractFolderSlugSingleSegment(t *testing.T) {
 		{"Mixed Case Folder", "Mixed Case Folder"},
 		{"plain-slug//", "plain-slug"},
 		{"[alpha](alpha//)", "alpha"},
+		// The link's destination, not its title or brackets.
+		{`[alpha](alpha/ "Alpha project")`, "alpha"},
+		{"[alpha](alpha/README.md 'T')", "alpha"},
+		{"[alpha](<alpha/>)", "alpha"},
+		{"[alpha]( alpha/ )", "alpha"},
+		{"[x](<>)", ""},
 	}
 	if runtime.GOOS == "windows" {
 		tests = append(tests,
