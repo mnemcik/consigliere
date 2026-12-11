@@ -33,7 +33,9 @@ import (
 //     argument unless it is a module@version; . or .. anywhere (for npx
 //     only first); python -m <module>, which Python looks up in the current
 //     folder first. An interpreter or wrapper further on (sudo python3 -m x,
-//     sh -c 'go run .') is checked as a command of its own.
+//     sh -c 'go run .') is checked as a command of its own;
+//   - its program comes from a substitution ($(which python3) tools/x.py)
+//     and an argument is a relative path or has a script suffix.
 // Only a few options are interpreted: inline code (-c, -e, -Command), after
 // which a shell's command line is checked and other interpreters' code is
 // not, and some options that take a value, whose value is skipped after
@@ -182,20 +184,23 @@ var flagBundle = regexp.MustCompile(`^-[alnpswWE]{0,3}[eEp]$`)
 type dialect int
 
 const (
-	posixShell dialect = iota // sh, bash, zsh, inline spans and other fences
-	powerShell                // \ is a path separator, not an escape
+	otherText  dialect = iota // inline spans and other fences: \ may be a path separator
+	posixShell                // sh, bash, zsh fences: \ escapes the next character
+	powerShell                // \ is a path separator; ` escapes the next character
 	cmdShell                  // ' is not a quote and # is not a comment
 )
 
 // dialectOf returns the dialect of a fence's language.
 func dialectOf(lang string) dialect {
 	switch lang {
-	case "cmd", "bat":
+	case "cmd", "bat", "batch":
 		return cmdShell
-	case "powershell", "pwsh", "ps1":
+	case "powershell", "pwsh", "ps1", "ps", "posh":
 		return powerShell
+	case "bash", "sh", "shell", "zsh", "console":
+		return posixShell
 	}
-	return posixShell
+	return otherText
 }
 
 // splitCommands splits shell-like text into commands. A newline always ends
@@ -206,8 +211,11 @@ func dialectOf(lang string) dialect {
 // quotes so does a backtick; inside single quotes nothing splits. The body
 // of a $( … ) is a command of its own, and the substitution stands as one
 // word ($_) in the command around it, so "$(pwd)"/x.sh is still a path that
-// may be inside, and cat "$(pwd)/x" stays an argument of cat. A backslash
-// escapes the next character (POSIX shells only). In cmd, quotes are ignored.
+// may be inside, and cat "$(pwd)/x" stays an argument of cat. A ) that
+// closes a ( or ends a case pattern inside the body ends a command there
+// instead. An unclosed $( ends at the line's end. A backslash escapes the
+// next character only in POSIX shell fences, a backtick only in PowerShell
+// (where it is no separator). In cmd, quotes, $( and # mean nothing.
 func splitCommands(code string, d dialect) []string {
 	var cmds []string
 	var cur strings.Builder
@@ -222,6 +230,7 @@ func splitCommands(code string, d dialect) []string {
 		quote byte
 		outer string
 		array int
+		start int // index of the body's first byte
 	}
 	var stack []frame
 	var quote byte
@@ -237,7 +246,7 @@ func splitCommands(code string, d dialect) []string {
 			}
 			quote, array = 0, 0
 			cut()
-		case c == '\\' && d == posixShell && quote != '\'' && i+1 < len(code) && code[i+1] != '\n':
+		case (c == '\\' && d == posixShell || c == '`' && d == powerShell) && quote != '\'' && i+1 < len(code) && code[i+1] != '\n':
 			cur.WriteByte(c)
 			cur.WriteByte(code[i+1])
 			i++
@@ -247,7 +256,7 @@ func splitCommands(code string, d dialect) []string {
 			}
 			cur.WriteByte(c)
 		case c == '$' && i+1 < len(code) && code[i+1] == '(' && d != cmdShell:
-			stack = append(stack, frame{quote, cur.String(), array})
+			stack = append(stack, frame{quote, cur.String(), array, i + 2})
 			cur.Reset()
 			quote, array = 0, 0
 			i++
@@ -274,7 +283,7 @@ func splitCommands(code string, d dialect) []string {
 		case c == ')' && array > 0:
 			array--
 			cur.WriteByte(c)
-		case c == ')' && len(stack) > 0:
+		case c == ')' && len(stack) > 0 && !openInBody(code[stack[len(stack)-1].start:i]):
 			cut()
 			top := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
@@ -294,6 +303,19 @@ func splitCommands(code string, d dialect) []string {
 	}
 	cut()
 	return cmds
+}
+
+// caseWord and esacWord find the case … esac words of a $( … ) body.
+var (
+	caseWord = regexp.MustCompile(`(^|[\s;&|(])case\s`)
+	esacWord = regexp.MustCompile(`(^|[\s;&|])esac\b`)
+)
+
+// openInBody reports whether a $( … ) body so far has an open ( or an
+// unfinished case … esac, so that a ) there does not close the body.
+func openInBody(body string) bool {
+	return strings.Count(body, "(") > strings.Count(body, ")") ||
+		len(caseWord.FindAllString(body, -1)) > len(esacWord.FindAllString(body, -1))
 }
 
 func isNameByte(c byte) bool {
@@ -354,7 +376,7 @@ func scriptArg(word string) bool {
 // a path inside the workspace, or "". strict is true for a shell fence. See
 // the comment at the top of this file for what counts.
 func workspaceProgram(code string, strict bool) string {
-	return workspaceProgramIn(code, strict, posixShell)
+	return workspaceProgramIn(code, strict, otherText)
 }
 
 // workspaceProgramIn is workspaceProgram for text in the shell dialect d.
@@ -370,12 +392,31 @@ func workspaceProgramIn(code string, strict bool, d dialect) string {
 
 func programIn(words []string, strict bool) bool {
 	for len(words) > 0 && (keywords[words[0]] || envAssignment.MatchString(words[0])) {
+		if _, elems, ok := strings.Cut(words[0], "=("); ok && !strings.Contains(elems, ")") {
+			// The elements of name=( … ) up to the one that closes it.
+			j := 1
+			for j < len(words) && !strings.Contains(words[j], ")") {
+				j++
+			}
+			words = words[min(j, len(words)-1):]
+		}
 		words = words[1:]
 	}
 	if len(words) == 0 {
 		return false
 	}
 	first := words[0]
+	if strings.Trim(first, `"'`) == "$_" {
+		// The program comes from a substitution ($(which python3) x.py):
+		// it may be an interpreter, so any argument that looks like a
+		// workspace file counts.
+		for _, w := range words[1:] {
+			if pathLike(w) {
+				return true
+			}
+		}
+		return false
+	}
 	name := commandName(first) // /usr/bin/env counts as env
 	goRun := -1
 	if name == "go" {
@@ -740,6 +781,15 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\ntags=(\"$(git tag)\") && ./scripts/release.sh\n```",
 		"```powershell\nSet-Location \"$env:CLAUDE_PROJECT_DIR\\\"; .\\x.ps1\n```",
 		"```cmd\necho Step #2 & .\\setup.bat\n```",
+		"```bash\necho $(case x in a) ./x;; esac)\n```",
+		"```bash\necho \"$( (cd t); ./x )\"\n```",
+		"`cd ..\\; .\\x.ps1`",
+		"`cd tools\\& .\\x.bat`",
+		"`Set-Location \"..\\\"; .\\x.ps1`",
+		"```batch\ncd tools\\& .\\x.bat\n```",
+		"```ps\ncd ..\\; .\\x.ps1\n```",
+		"```powershell\necho \"`\"\"; .\\x.ps1\n```",
+		"```bash\n$(which python3) tools/x.py\n$(command -v node) ./x.js\n```",
 		"```powershell\nSet-Location \"$env:TEMP\\\"; .\\x.ps1\n```",
 		"```bash\necho \"$(cd tools; ./x)\"\n```",
 		"```bash\necho \"a \\\"b\"; ./x\n```",
@@ -787,6 +837,7 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nmkdir -p \"$(dirname \"$f\")/sub\"\nexport PATH=\"$(pwd)/bin:$PATH\"\n```",
 		"```bash\necho $(date) done\ncp $(which cg) ./bin/\n```",
 		"```bash\nfiles+=( projects/a/README.md )\n```",
+		"```bash\nfiles=( projects/a/README.md )\nfiles=(README.md docs/x.md)\n```",
 		"```bash\ncp \"$(git rev-parse --show-toplevel)\"/x.md docs/\nls $(dirname x)/foo\necho \"$(pwd)/projects exists\"\n```",
 		"```powershell\n& \"${env:LOCALAPPDATA}\\cg\\cg.exe\" sync\n```",
 		"```bash\ngo run -ldflags \"-X main.v=1\" github.com/a/b@latest\n```",
