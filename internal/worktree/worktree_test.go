@@ -218,13 +218,11 @@ func TestCreateOnErrorNeutralised(t *testing.T) {
 	if got := err.Error(); got != "at /x/a?[2Jb" {
 		t.Errorf("Error() = %q", got)
 	}
-	// A multi-line error keeps its line breaks; one inside the prefix (in this
-	// worktree's path or a sibling's) or the branch doesn't.
-	ml := neutralError{
-		err: errors.New("fatal: '/x/a\nb--s' exists\nused at '/x/a\nb--t'\nbranch 'p\nq/s'\nhint: \x1b[2J"),
-		raw: []string{"/x/a\nb", "p\nq/s"},
-	}
-	if got, want := ml.Error(), "fatal: '/x/a?b--s' exists\nused at '/x/a?b--t'\nbranch 'p?q/s'\nhint: ?[2J"; got != want {
+	// A multi-line error stays on one line, its line breaks shown as " | ",
+	// so a line break inside a value it quotes (the prefix, the branch, a
+	// sibling's path) can't start a line either.
+	ml := neutralError{err: errors.New("fatal: '/w\nx\ny/s' is not valid\nhint: \x1b[2J")}
+	if got, want := ml.Error(), "fatal: '/w | x | y/s' is not valid | hint: ?[2J"; got != want {
 		t.Errorf("Error() = %q, want %q", got, want)
 	}
 	var coded *cgerr.CodedError

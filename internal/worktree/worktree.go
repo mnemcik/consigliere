@@ -143,41 +143,27 @@ func Create(ctx context.Context, slug string, opt Options, logw io.Writer) (stri
 // instead of BranchPrefix+slug: `cg worktree create --branch` outside a
 // workspace (the caller checks the name with ValidBranchName).
 //
-// An error it returns reads neutralised: git's errors quote the worktree
-// path, which a cloned workspace's .cg.json can set.
+// An error it returns reads neutralised, on one line: git's errors quote the
+// worktree path and the branch, which a cloned workspace's .cg.json can set
+// (the prefix of both), and git may print the path in another spelling (a
+// sibling worktree's, a resolved symlink). No line break in it survives, so
+// none of these values can start a line; the error's own line breaks show as
+// " | ".
 func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) (string, error) {
 	path, err := createOn(ctx, slug, branch, opt, logw)
 	if err != nil {
-		// The prefix, not the whole path: git's errors can also quote a
-		// sibling worktree's path built from it ("already used by worktree at …").
-		// The branch name carries worktree.branchPrefix from .cg.json too.
-		if branch == "" {
-			branch = opt.branch(slug)
-		}
-		return "", neutralError{err: err, raw: []string{strings.TrimSuffix(opt.worktreePath(slug), "--"+slug), branch}}
+		return "", neutralError{err}
 	}
 	return path, nil
 }
 
-// neutralError is err with its text neutralised; errors.As and errors.Is
-// still reach err (an exit code, for one). The values in raw (the worktree
-// prefix and the branch, both from .cg.json) are replaced with their
-// neutralised form first, so a line break inside one can't start a line, and
-// every line is then neutralised on its own, so a multi-line error (git's
-// hints, a remote failure's hint) keeps its line breaks.
-type neutralError struct {
-	err error
-	raw []string
-}
+// neutralError is err with each line of its text neutralised and the lines
+// joined with " | "; errors.As and errors.Is still reach err (an exit code,
+// for one).
+type neutralError struct{ err error }
 
 func (e neutralError) Error() string {
-	msg := e.err.Error()
-	for _, r := range e.raw {
-		if r != "" {
-			msg = strings.ReplaceAll(msg, r, session.Neutralise(r))
-		}
-	}
-	return neutraliseLines(msg)
+	return strings.Join(strings.Split(neutraliseLines(e.err.Error()), "\n"), " | ")
 }
 
 func (e neutralError) Unwrap() error { return e.err }
