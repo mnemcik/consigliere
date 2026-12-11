@@ -16,9 +16,8 @@ import (
 //
 // The check is a heuristic over shell-like text, not a shell parser. It
 // reads fenced code blocks and inline code spans, splits them into commands
-// (outside quotes on ;, &, |, newlines, backticks and parentheses, except a
-// shell array's =( … ); inside double quotes on $( and backticks), and
-// reports a command
+// (see splitCommands: newlines always, comments skipped, and outside quotes
+// on ;, &, |, backticks and parentheses), and reports a command
 // when:
 //   - its command word is a relative path: always in a shell fence; in an
 //     inline span or another fence only when the path starts with ./ or ../,
@@ -175,53 +174,83 @@ func inlineCodeOption(name string, python bool, opt string) bool {
 }
 
 // flagBundle is a bundle of single-letter flags that take no value (-ne,
-// -pie, -lne), not an option with an attached value (-Mautodie, -rdate, -Ke).
-var flagBundle = regexp.MustCompile(`^-[ailnpswWE]{0,3}[eEp]$`)
+// -lne, -pe), not an option with an attached value (-Mautodie, -rdate, -Ke,
+// or -i with a backup suffix: -ie, -pie).
+var flagBundle = regexp.MustCompile(`^-[alnpswWE]{0,3}[eEp]$`)
 
-// splitCommands splits shell-like text into commands. Outside quotes it
-// splits on ; & | newlines backticks and parentheses, except inside a shell
-// array (name=( … )); inside double quotes on $( and backticks, which still
-// run there; inside single quotes not at all.
-func splitCommands(code string) []string {
+// splitCommands splits shell-like text into commands. A newline always ends
+// a command and any quote, and a # that starts a word comments out the rest
+// of its line, so an apostrophe in a comment or in prose can't hide later
+// lines. Outside quotes it also splits on ; & | backticks and parentheses,
+// except inside a shell array (name=( … )); the body of a $( … ) is split as
+// outside quotes (its output counts as part of the word around it), and
+// inside double quotes so is text after a backtick;
+// inside single quotes nothing splits. A backslash escapes the next
+// character. With quotes false (cmd and bat), quotes are ignored.
+func splitCommands(code string, quotes bool) []string {
 	var cmds []string
 	var cur strings.Builder
 	cut := func() {
 		cmds = append(cmds, cur.String())
 		cur.Reset()
 	}
+	// stack holds the quote state around each open $( … ): 0 outside quotes,
+	// '"' inside double quotes. quote is the current state.
+	var stack []byte
 	var quote byte
 	array := 0
 	for i := 0; i < len(code); i++ {
 		c := code[i]
 		switch {
+		case c == '\n':
+			quote, stack, array = 0, nil, 0
+			cut()
+		case c == '\\' && quote != '\'' && i+1 < len(code) && code[i+1] != '\n':
+			cur.WriteByte(c)
+			cur.WriteByte(code[i+1])
+			i++
 		case quote == '\'':
 			if c == '\'' {
 				quote = 0
 			}
 			cur.WriteByte(c)
+		case c == '$' && i+1 < len(code) && code[i+1] == '(' && quote != '\'':
+			stack = append(stack, quote)
+			quote = 0
+			i++
+			cut()
 		case quote == '"':
-			switch {
-			case c == '"':
+			switch c {
+			case '"':
 				quote = 0
 				cur.WriteByte(c)
-			case c == '`', c == '$' && i+1 < len(code) && code[i+1] == '(':
+			case '`':
 				cut()
-				if c == '$' {
-					i++
-				}
 			default:
 				cur.WriteByte(c)
 			}
-		case c == '\'' || c == '"':
+		case quotes && (c == '\'' || c == '"'):
 			quote = c
 			cur.WriteByte(c)
-		case c == '(' && i > 0 && code[i-1] == '=':
+		case c == '#' && (cur.Len() == 0 || strings.ContainsRune(" \t", rune(code[i-1]))):
+			for i+1 < len(code) && code[i+1] != '\n' {
+				i++ // a comment
+			}
+		case c == '(' && i > 1 && code[i-1] == '=' && isNameByte(code[i-2]):
 			array++
 			cur.WriteByte(c)
 		case c == ')' && array > 0:
 			array--
 			cur.WriteByte(c)
-		case strings.IndexByte(";&|\n`()", c) >= 0:
+		case c == ')' && len(stack) > 0:
+			quote, stack = stack[len(stack)-1], stack[:len(stack)-1]
+			cut()
+			// Output glued to more of the word stays part of it:
+			// "$(pwd)"/x.sh is still a path that may be inside.
+			if i+1 < len(code) && !strings.ContainsRune(" \t\r\n;&|)", rune(code[i+1])) {
+				cur.WriteString("$_")
+			}
+		case strings.IndexByte(";&|`()", c) >= 0:
 			cut()
 		default:
 			cur.WriteByte(c)
@@ -229,6 +258,10 @@ func splitCommands(code string) []string {
 	}
 	cut()
 	return cmds
+}
+
+func isNameByte(c byte) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 // skipCode returns the index of the last word of the inline code that starts
@@ -285,7 +318,13 @@ func scriptArg(word string) bool {
 // a path inside the workspace, or "". strict is true for a shell fence. See
 // the comment at the top of this file for what counts.
 func workspaceProgram(code string, strict bool) string {
-	for _, cmd := range splitCommands(code) {
+	return workspaceProgramIn(code, strict, true)
+}
+
+// workspaceProgramIn is workspaceProgram with quote handling switched by
+// quotes (off for cmd and bat, where ' is not a quote).
+func workspaceProgramIn(code string, strict, quotes bool) string {
+	for _, cmd := range splitCommands(code, quotes) {
 		cmd = psPrompt.ReplaceAllString(cmd, "")
 		if programIn(strings.Fields(cmd), strict) {
 			return strings.TrimSpace(cmd)
@@ -477,7 +516,8 @@ func findWorkspacePrograms(doc string) []string {
 	var found []string
 	fences, rest := splitFences(doc)
 	for _, f := range fences {
-		if hit := workspaceProgram(f.body, shellFences[f.lang]); hit != "" {
+		quotes := f.lang != "cmd" && f.lang != "bat"
+		if hit := workspaceProgramIn(f.body, shellFences[f.lang], quotes); hit != "" {
 			found = append(found, hit)
 		}
 	}
@@ -643,6 +683,21 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nVAR=$(cmd) ./x\n```",
 		"```bash\nperl -Mautodie tools/x.pl\nruby -rdate tools/x.rb\n```",
 		"```bash\nbash -c \"cg sync && ./x\"\n```",
+		"```bash\n# Don't forget\n./scripts/setup.sh\n```",
+		"```bash\ncat <<EOF\nit's\nEOF\n./x run\n```",
+		"```bash\necho it\\'s; ./x\n```",
+		"```cmd\necho it's & .\\x.bat\n```",
+		"```bash\necho \"$(a; ./x)\"\n```",
+		"```zsh\ndiff =(./x) y\n```",
+		"```bash\nperl -ie tools/x.pl\nperl -pie tools/x.pl\nruby -ie tools/x.rb\n```",
+		"```bash\n$(pwd)/scripts/x.sh\n```",
+		"```bash\n$(dirname \"$0\")/x.sh\n```",
+		"```bash\necho \"$(cd tools; ./x)\"\n```",
+		"```bash\necho \"a \\\"b\"; ./x\n```",
+		"```bash\n# Don't run this as root\n./.cg/bin/cg sync\n```",
+		"```bash\n# Build the workspace's helper\ncg sync\n.cg/bin/cg sync\n```",
+		"```text\nIt's an example\n./x run\n```",
+		"```bash\necho \\\"hi\n./x\n```",
 		"```bash\n\"$(pwd)\"/scripts/x.sh\nbash \"$(pwd)/scripts/x.sh\"\n```",
 		"```powershell\n& \"$env:CLAUDE_PROJECT_DIR\\.claude\\hooks\\x.ps1\"\n```",
 	}
