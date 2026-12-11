@@ -66,8 +66,9 @@ before writing files if your workflow uses them.`
 func externalWorktreeWarning(repo string) string {
 	create := "Create a session worktree for it (cg worktree create --repo " + ShellWord(repo) + " <slug>)\n"
 	if !Printable(repo) {
-		create = "Create a session worktree for it with cg worktree create --repo (its path holds\n" +
-			"characters cg doesn't print, shown as ?, so no command is given)\n"
+		create = "Create a session worktree for it with cg worktree create --repo and this\n" +
+			"repository's path (it holds characters cg doesn't print, shown as ?,\n" +
+			"so no command is given) "
 	}
 	return "⚠️ You are in the MAIN worktree of " + Neutralise(repo) + ", a repository outside this\n" +
 		"session's workspace — its git index is shared with every other session working\n" +
