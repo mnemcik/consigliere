@@ -9,6 +9,7 @@ package pushpolicy
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/shellx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
@@ -36,17 +38,9 @@ func Lookup(areasDir, slug string) string {
 	if slug == "" {
 		return Unknown
 	}
-	files, err := filepath.Glob(filepath.Join(areasDir, "*.md"))
-	if err != nil {
-		return Unknown
-	}
 	found := map[string]bool{}
-	for _, f := range files {
-		data, rerr := os.ReadFile(f) //nolint:gosec // area files under the workspace
-		if rerr != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n") {
+	for _, data := range areaContents(areasDir) {
+		for _, line := range strings.Split(data, "\n") {
 			if !strings.Contains(line, slug) {
 				continue
 			}
@@ -258,13 +252,8 @@ func namesDirect(command string) bool {
 // anyPRDeclared reports whether any area file in areasDir declares a
 // repository's policy `pr`.
 func anyPRDeclared(areasDir string) bool {
-	files, _ := filepath.Glob(filepath.Join(areasDir, "*.md"))
-	for _, f := range files {
-		data, err := os.ReadFile(f) //nolint:gosec // area files under the workspace
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n") {
+	for _, data := range areaContents(areasDir) {
+		for _, line := range strings.Split(data, "\n") {
 			for _, cell := range strings.Split(line, "|") {
 				if strings.TrimSpace(cell) == PR {
 					return true
@@ -273,6 +262,43 @@ func anyPRDeclared(areasDir string) bool {
 		}
 	}
 	return false
+}
+
+// areaContents returns the text of each *.md file in areasDir, in name
+// order, as areas/*.md would list them, but only in an areas folder that is
+// a real directory, never a link (nofollow.IsDir), and only from regular
+// files opened without following a link or blocking on a FIFO
+// (nofollow.OpenUnder). Any other entry, or one that can't be read, is
+// skipped, as an unreadable file always was.
+func areaContents(areasDir string) []string {
+	if !nofollow.IsDir(areasDir) {
+		return nil
+	}
+	entries, err := os.ReadDir(areasDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".md" {
+			continue
+		}
+		if data, err := readArea(areasDir, e.Name()); err == nil {
+			out = append(out, data)
+		}
+	}
+	return out
+}
+
+// readArea reads the area file name in areasDir through nofollow.OpenUnder.
+func readArea(areasDir, name string) (string, error) {
+	f, err := nofollow.OpenUnder(areasDir, name)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	return string(data), err
 }
 
 // createdWorktreeRepos maps a target inside a `<repo>--<slug>` worktree that
