@@ -24,7 +24,7 @@ func TestRunMatchAmbiguousFIFOReadme(t *testing.T) {
 		t.Skipf("can't create a FIFO here: %v", err)
 	}
 	done := make(chan []string, 1)
-	go func() { done <- readmeHead(dir, "oauth-strategy", readmeHeadLines) }()
+	go func() { done <- readmeHead(dir, "oauth-strategy") }()
 	select {
 	case got := <-done:
 		if len(got) != 0 {

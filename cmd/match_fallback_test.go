@@ -66,9 +66,22 @@ func TestRunMatchAmbiguousPrintsReadmeHead(t *testing.T) {
 func TestReadmeHeadCutsLongLines(t *testing.T) {
 	dir := t.TempDir()
 	writeStatusFile(t, dir, "projects/p/README.md", strings.Repeat("é", 500)+"\nshort\x9b\n")
-	got := readmeHead(dir, "p", readmeHeadLines)
+	got := readmeHead(dir, "p")
 	if len(got) != 2 || got[0] != strings.Repeat("é", readmeLineRunes) || got[1] != "short?" {
 		t.Errorf("readmeHead = %q, want the long line cut and the invalid byte as ?", got)
+	}
+}
+
+// TestReadmeHeadKeepsLinesAfterOversizedLine: a line longer than bufio's
+// default 64 KB token limit is cut like any other, and the lines after it are
+// still read; a last line without a newline and an empty line are kept.
+func TestReadmeHeadKeepsLinesAfterOversizedLine(t *testing.T) {
+	dir := t.TempDir()
+	writeStatusFile(t, dir, "projects/p/README.md", strings.Repeat("x", 70000)+"\r\n\nsecond\nlast")
+	got := readmeHead(dir, "p")
+	want := []string{strings.Repeat("x", readmeLineRunes), "", "second", "last"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("readmeHead = %q, want %q", got, want)
 	}
 }
 
