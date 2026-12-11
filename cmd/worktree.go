@@ -111,7 +111,7 @@ func worktreeRootConfig(ctx context.Context, logw io.Writer, repo string) (workt
 	if configured == "" && t.w.LandingStrategy == workspace.StrategyLocal {
 		if remotes, rerr := gitx.Run(ctx, r.Root, "remote"); rerr == nil && remotes != "" {
 			_, _ = fmt.Fprintf(logw, "note: no origin remote, so sessions land locally; other remotes (%s) are not pushed to — set worktree.landingStrategy in %s to choose explicitly\n",
-				strings.ReplaceAll(remotes, "\n", ", "), workspace.ConfigFile)
+				session.Neutralise(strings.ReplaceAll(remotes, "\n", ", ")), workspace.ConfigFile)
 		}
 	}
 	return t, nil
@@ -265,7 +265,7 @@ func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, 
 				project = " (project " + session.Neutralise(h.Project) + ")"
 			}
 			_, _ = fmt.Fprintf(errw, "warning: live session %s%s also has a worktree of %s: %s\n",
-				h.SessionID, project, repo, session.Neutralise(strings.Join(h.Paths, ", ")))
+				h.SessionID, project, session.Neutralise(repo), session.Neutralise(strings.Join(h.Paths, ", ")))
 		}
 	}
 	switch {

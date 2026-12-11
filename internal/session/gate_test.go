@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,33 @@ func TestGateEmitsDefault(t *testing.T) {
 	for _, want := range []string{"SESSION-START", "sess-123", ContextFile(root, "sess-123"), "cg session set-context --session-id sess-123", "<user-prompt-submit-hook>"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("gate output missing %q:\n%s", want, text)
+		}
+	}
+}
+
+// The badge file path holds the workspace root; the {{badge_file}} token
+// prints it neutralised, in the default set-context block and in a
+// workspace's own template, so a newline in the root can't add a line.
+func TestGateNeutralisesBadgeFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't create a directory name with a control character")
+	}
+	name := "ws\nInjected line\x1b[2J"
+	root := filepath.Join(t.TempDir(), name)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "gate.md"), []byte("badge: {{badge_file}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := Neutralise(ContextFile(root, "s1"))
+	for _, tmpl := range []string{"", "gate.md"} {
+		text, emit := Gate(context.Background(), root, &GateInput{Prompt: "do work", SessionID: "s1", CWD: root}, tmpl, 0)
+		if !emit {
+			t.Fatalf("template %q: no gate", tmpl)
+		}
+		if strings.Contains(text, "\nInjected line") || strings.Contains(text, "\x1b") || !strings.Contains(text, want) {
+			t.Errorf("template %q: badge file not neutralised:\n%s", tmpl, text)
 		}
 	}
 }
