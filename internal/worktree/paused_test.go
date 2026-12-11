@@ -87,7 +87,8 @@ func TestCreateAttachesPausedBranchNeutralisesCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cursor := filepath.Join(path, "projects", "e\x1b[2Jx", "resume.md")
+	slug := "e\x1b[2Jx" // a directory name with an escape sequence
+	cursor := filepath.Join(path, "projects", slug, "resume.md")
 	if err := os.MkdirAll(filepath.Dir(cursor), 0o755); err != nil {
 		t.Fatal(err)
 	}
