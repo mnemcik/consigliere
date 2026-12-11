@@ -16,43 +16,50 @@ import (
 //
 // The check is a heuristic over shell-like text, not a shell parser. It
 // reads fenced code blocks and inline code spans, splits them into commands
-// (on ;, &, |, &&, ||, newlines, parentheses and backticks), and reports a
-// command
+// (on ;, &, |, &&, ||, newlines, $( and backticks), and reports a command
 // when:
 //   - its command word is a relative path: always in a shell fence; in an
 //     inline span or another fence only when the path starts with ./ or ../,
 //     has arguments, ends in a script or program suffix, or is under a bin
 //     folder (a lone file name in prose is not a command);
 //   - it starts with a wrapper (the wrappers map below) or an interpreter
-//     (the interpreters map, any python* name, and go … run), named bare or
-//     by an absolute path, and any later word looks like a workspace path: a
-//     relative path or a word with a script suffix; for a shell, source,
-//     python, node, ruby or perl also a bare first argument (bash setup,
-//     source .env); for go run any argument; . or .. anywhere (for npx only
-//     first); python -m <module>. An interpreter or wrapper further on (sudo
-//     python3 -m x, sh -c 'go run .') is checked as a command of its own.
-//     Only a few options are interpreted (inline code such as -c and -e,
-//     and options that take a value), so a quoted command line (sh -c,
-//     env -S) is covered too.
+//     (the interpreters map, any python* name, and go … run), named bare,
+//     by an absolute path or with .exe, and a later word names a workspace
+//     file: a relative path or a word with a script suffix; for a shell,
+//     source, python, node, ruby or perl also a bare first argument (bash
+//     setup, source .env; for the . command only in a shell fence or with a
+//     dot name, since ". Word" starts sentences); for go run its first
+//     argument unless it is a module@version; . or .. anywhere (for npx
+//     only first); python -m <module>, which Python looks up in the current
+//     folder first. An interpreter or wrapper further on (sudo python3 -m x,
+//     sh -c 'go run .') is checked as a command of its own.
+// Only a few options are interpreted: inline code (-c, -e, -Command), after
+// which a shell's command line is checked and other interpreters' code is
+// not, and some options that take a value, whose value is skipped after
+// being checked for a path. Variables count as possibly inside the
+// workspace, except the home and system folder ones.
+//
 // It errs towards reporting: a false report fails the test loudly and the
-// text can be reworded, while a miss would ship. A module named with
-// python -m counts too, since Python looks it up in the current folder first.
-// Not covered: a bare name after bun or deno (it may be a subcommand), test
-// and task runners (go test, bun test, deno test, make, npm run, deno task,
-// go generate), which run the project's own code by design, inline code
-// spans that wrap across lines, indented code blocks and HTML code tags, npx package names (npm can resolve them to the
-// workspace's node_modules/.bin, but every npx use would then fail) and code
-// inside an interpreter's -c or -e string that loads a file.
+// text can be reworded, while a miss would ship. Not covered: a bare name
+// after bun or deno (it may be a subcommand); test and task runners (go
+// test, bun test, deno test, make, npm run, deno task, go generate), which
+// run the project's own code by design; npx package names (npm can resolve
+// them to the workspace's node_modules/.bin, but every npx use would then
+// fail); code inside an interpreter's -c or -e string; inline code spans
+// that wrap across lines, indented code blocks and HTML code tags.
 
 var (
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
-	commandSeparator  = regexp.MustCompile("&&|\\|\\||[;|&\n`()]")
+	commandSeparator  = regexp.MustCompile("&&|\\|\\||[;|&\n`]|\\$\\(")
 	runnableSuffix    = regexp.MustCompile(`(?i)\.(sh|bash|zsh|py|rb|pl|js|mjs|cjs|ts|mts|cts|tsx|jsx|ps1|exe|bat|cmd)$`)
 	binSegment        = regexp.MustCompile(`(^|[/\\])bin[/\\]`)
 	envAssignment     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	// remoteName is an npm scope (@scope/pkg) or an scp-style remote
+	// (git@host:owner/repo), neither of which names a workspace file.
+	remoteName = regexp.MustCompile(`^(@|[\w.-]+@[\w.-]+:)`)
 	// outsidePath is an absolute or home path, Windows forms included:
 	// /x, ~/x, $HOME/x, C:\x, \\server\x, $env:VAR\x, %VAR%\x.
-	outsidePath = regexp.MustCompile(`(?i)^(/|~|\$home\b|[a-z]:[\\/]|\\\\|\$env:|%[a-z_]+%)`)
+	outsidePath = regexp.MustCompile(`(?i)^(/|~|\$home\b|[a-z]:[\\/]|\\\\|\$env:(userprofile|localappdata|appdata|programfiles|programfiles\(x86\)|programdata|systemroot|windir|home)\b|%(userprofile|localappdata|appdata|programfiles|programfiles\(x86\)|programdata|systemroot|windir|home)%)`)
 )
 
 // shellFences are the info strings of fences that hold commands to run. In
@@ -72,7 +79,7 @@ var interpreters = map[string]bool{
 
 // wrappers run the command that follows them, after their own options.
 var wrappers = map[string]bool{
-	"exec": true, "command": true, "env": true, "sudo": true, "doas": true, "setsid": true, "nohup": true,
+	"exec": true, "command": true, "builtin": true, "eval": true, "env": true, "sudo": true, "doas": true, "setsid": true, "nohup": true,
 	"time": true, "nice": true, "ionice": true, "chrt": true, "stdbuf": true, "unbuffer": true,
 	"xargs": true, "timeout": true, "watch": true,
 }
@@ -110,9 +117,12 @@ func pathLike(word string) bool {
 	case strings.HasPrefix(word, "./"), strings.HasPrefix(word, "../"), strings.HasPrefix(word, `.\`), strings.HasPrefix(word, `..\`):
 		return true
 	}
-	// A version after the last path element (module@v1, pkg@latest) names
-	// a remote module or package; an @ that starts an element (@scope) is
-	// part of a path.
+	// A version after the last path element (module@v1, pkg@latest), an npm
+	// scope or an scp-style remote names something remote; an @ that starts
+	// a later element (node_modules/@scope) is part of a path.
+	if remoteName.MatchString(word) {
+		return false
+	}
 	last := word[strings.LastIndexAny(word, `/\`)+1:]
 	if strings.Index(last, "@") > 0 {
 		return false
@@ -124,10 +134,19 @@ func pathLike(word string) bool {
 var valuedOptions = map[string]map[string]bool{
 	"bash": {"-o": true, "-O": true, "+o": true, "+O": true, "--rcfile": true, "--init-file": true},
 	"sh":   {"-o": true, "+o": true},
-	"zsh":  {"-o": true, "+o": true},
+	"pwsh": {"-ExecutionPolicy": true, "-WorkingDirectory": true, "-ConfigurationName": true, "-OutputFormat": true,
+		"-InputFormat": true, "-WindowStyle": true},
+	"powershell": {"-ExecutionPolicy": true, "-WorkingDirectory": true, "-OutputFormat": true, "-InputFormat": true,
+		"-WindowStyle": true},
+	"zsh": {"-o": true, "+o": true},
 	"go run": {"-C": true, "-tags": true, "-ldflags": true, "-gcflags": true, "-asmflags": true, "-o": true,
-		"-exec": true, "-toolexec": true, "-modfile": true, "-mod": true, "-pkgdir": true, "-p": true},
+		"-exec": true, "-toolexec": true, "-modfile": true, "-mod": true, "-pkgdir": true, "-p": true,
+		"-pgo": true, "-covermode": true, "-coverpkg": true, "-overlay": true, "-gccgoflags": true,
+		"-installsuffix": true, "-compiler": true},
 	"python": {"-W": true, "-X": true},
+	"node":   {"-r": true, "--require": true, "--import": true, "--loader": true, "-C": true, "--conditions": true},
+	"ruby":   {"-I": true, "-r": true, "-C": true},
+	"perl":   {"-I": true},
 }
 
 // inlineCodeOption reports whether opt makes the interpreter run the next
@@ -140,9 +159,10 @@ func inlineCodeOption(name string, python bool, opt string) bool {
 	case python:
 		return !strings.HasPrefix(opt, "--") && strings.HasSuffix(opt, "c")
 	case name == "node":
-		return opt == "-e" || opt == "-p" || opt == "--eval" || opt == "--print"
+		return opt == "--eval" || opt == "--print" || !strings.HasPrefix(opt, "--") &&
+			(strings.HasSuffix(opt, "e") || strings.HasSuffix(opt, "p"))
 	case name == "ruby", name == "perl":
-		return opt == "-e" || opt == "-E"
+		return !strings.HasPrefix(opt, "--") && (strings.HasSuffix(opt, "e") || strings.HasSuffix(opt, "E"))
 	}
 	return false
 }
@@ -156,6 +176,9 @@ func commandName(word string) string {
 	if outsidePath.MatchString(name) {
 		name = name[strings.LastIndexAny(name, `/\`)+1:]
 	}
+	if len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".exe") {
+		name = name[:len(name)-4] // go.exe, node.exe
+	}
 	return name
 }
 
@@ -164,7 +187,7 @@ func commandName(word string) string {
 // module or package with a version (module@v1).
 func scriptArg(word string) bool {
 	word = strings.Trim(word, "\"'()`;")
-	if word == "" || outsidePath.MatchString(word) || strings.Contains(word, "://") {
+	if word == "" || outsidePath.MatchString(word) || strings.Contains(word, "://") || remoteName.MatchString(word) {
 		return false
 	}
 	last := word[strings.LastIndexAny(word, `/\`)+1:]
@@ -202,7 +225,7 @@ func programIn(words []string, strict bool) bool {
 			}
 		}
 	}
-	python := strings.HasPrefix(name, "python")
+	python := strings.HasPrefix(name, "python") && !strings.ContainsAny(name, `/\`)
 	interp := interpreters[name] || python
 	if !wrappers[name] && !interp && goRun < 0 {
 		goto plain
@@ -210,7 +233,7 @@ func programIn(words []string, strict bool) bool {
 	// An interpreter or wrapper further on (after a wrapper, or inside an
 	// sh -c line) is checked as a command of its own.
 	for i := 1; i < len(words); i++ {
-		if n := commandName(words[i]); interpreters[n] || strings.HasPrefix(n, "python") || n == "go" || wrappers[n] {
+		if n := commandName(words[i]); interpreters[n] || strings.HasPrefix(n, "python") && !strings.ContainsAny(n, `/\`) || n == "go" || wrappers[n] {
 			if programIn(words[i:], strict) {
 				return true
 			}
@@ -237,7 +260,10 @@ func programIn(words []string, strict bool) bool {
 				case python && !strings.HasPrefix(bare, "--") && strings.IndexByte(bare, 'm') > 0:
 					return true // python -m <module>, -Bm, -mpkg
 				case inlineCodeOption(name, python, bare):
-					firstArg = false // the code that follows is not a file
+					if !shells[name] {
+						goto plain // inline code, not a file (not covered)
+					}
+					firstArg = false // the command line is checked above
 				case valued[bare]:
 					i++ // the option's value, which may name a program (go run -exec)
 					if i < len(args) && pathLike(args[i]) {
@@ -246,7 +272,10 @@ func programIn(words []string, strict bool) bool {
 				}
 				continue
 			}
-			if goRun > 0 && scriptArg(bare) {
+			if goRun > 0 {
+				if !scriptArg(bare) {
+					goto plain // module@version: the rest are its arguments
+				}
 				return true // go run <file or package>
 			}
 			if interp && name != "npx" && (bare == "." || bare == "..") {
@@ -266,9 +295,10 @@ func programIn(words []string, strict bool) bool {
 					return true
 				}
 			case ".":
-				// `. file` sources it; a sentence that starts with ". Word"
-				// in prose is not a command.
-				if scriptArg(bare) && strings.HasPrefix(bare, ".") {
+				// `. file` sources it. Outside a shell fence a sentence that
+				// starts with ". Word" is prose, so there only a dot name
+				// (. .envrc) counts.
+				if scriptArg(bare) && (strict || strings.HasPrefix(bare, ".")) {
 					return true
 				}
 			default:
@@ -277,13 +307,12 @@ func programIn(words []string, strict bool) bool {
 				}
 			}
 		}
-		return false
 	}
 plain:
-	if !workspacePath(first) {
+	bare := strings.Trim(first, "\"'()") // a subshell: (./x)
+	if !workspacePath(bare) {
 		return false
 	}
-	bare := strings.Trim(first, `"'`)
 	return strict || len(words) > 1 || strings.HasPrefix(bare, "./") || strings.HasPrefix(bare, "../") ||
 		strings.HasPrefix(bare, `.\`) || strings.HasPrefix(bare, `..\`) || runnableSuffix.MatchString(bare) ||
 		(binSegment.MatchString(bare) && !strings.HasSuffix(bare, "/") && !strings.HasSuffix(bare, `\`))
@@ -474,7 +503,6 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\ndeno --config deno.json ./x.ts\n```",
 		"```bash\nbash -c -- ./x\n```",
 		"```powershell\nPS C:\\Program Files> ./x\n```",
-		"```bash\nnode -e 'require(\"./tools/x\")'\n```",
 		"```bash\ngo -C tools run .\n```",
 		"```bash\ngo run -tags foo .\n```",
 		"```bash\nnode ./node_modules/@s/p/x.js\nbash tools/@x.sh\n```",
@@ -483,6 +511,9 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```sh\nsetsid ./x\ndoas ./x\n```",
 		"```sh\npython3.12 tools/x.py\npython3 -Bm tools.x\n```",
 		"Run `(./x)` here.",
+		"```bash\npython/setup.sh\n```",
+		"Run `python_tools/run.py`.",
+		"```bash\n. envfile\n```",
 		"```bash\nbash ./scripts/deploy@v2.sh\nnpx ./tool@1\n```",
 		"```bash\ngo run main.go\n```",
 		"```bash\nsudo python3 -m tools.x\n```",
@@ -495,6 +526,16 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"Run `source .env` first.",
 		"```bash\n. .envrc\nbash setup\n```",
 		"Run `node tool`.",
+		"```powershell\n& $env:CLAUDE_PROJECT_DIR\\.claude\\hooks\\x.ps1\n```",
+		"```cmd\n%CLAUDE_PROJECT_DIR%\\hooks\\x.bat\n```",
+		"```cmd\n%CD%\\tools\\x.bat\n```",
+		"```powershell\npowershell.exe -File .\\tools\\x.ps1\n```",
+		"```cmd\nC:\\Go\\bin\\go.exe run .\nnode.exe tools/x.js\n```",
+		"Run `bash.exe setup`.",
+		"```bash\nnode --require /abs/x.js tool\nruby -I /usr/lib tool\n```",
+		"```bash\neval ./x\nbuiltin source .env\n```",
+		"```bash\n\"$(pwd)\"/scripts/x.sh\nbash \"$(pwd)/scripts/x.sh\"\n```",
+		"```powershell\n& \"$env:CLAUDE_PROJECT_DIR\\.claude\\hooks\\x.ps1\"\n```",
 	}
 	for _, doc := range bad {
 		if len(findWorkspacePrograms(doc)) == 0 {
@@ -524,6 +565,13 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nbash -lc 'cg sync'\nperl -e 'print 1'\nruby -e 'p 1'\n```",
 		"```bash\nperl -mstrict -e 1\npython3 -Bc 1\nbun test integration/auth.test.ts\n```",
 		"```bash\ngo run -modfile x.mod github.com/a/b@latest\n```",
+		"```bash\ngo run github.com/mnemcik/consigliere@latest sync\n```",
+		"```bash\nnpx -y @modelcontextprotocol/server-filesystem /tmp\nnpx @biomejs/biome check\n```",
+		"```bash\nsudo git clone git@github.com:o/r.git\n```",
+		"```bash\ngo run -pgo off github.com/a/b@latest\n```",
+		"```powershell\npwsh -NoProfile -ExecutionPolicy Bypass -Command \"cg sync\"\n```",
+		"```bash\nperl -ne 'print' file\nnode -pe 1+1\nperl -pi -e 's/a/b/' README.md\n```",
+		"```bash\nnode -p \"require('./package.json').version\"\nfiles=(projects/*/README.md)\n```",
 		"```powershell\npwsh -File C:\\tools\\x.ps1\n& \"$env:LOCALAPPDATA\\cg\\cg.exe\" sync\n```",
 		"```bash\nbash $HOME/bin/x.sh\n```",
 		"```bash\nsudo -u root cg sync\ntimeout -s KILL 5 cg sync\n```",
