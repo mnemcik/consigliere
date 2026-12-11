@@ -38,8 +38,9 @@ func TestModeIsRegularWindows(t *testing.T) {
 	}
 }
 
-// TestIsRegularReadsAttributes: isRegular takes the attributes from the
-// FileInfo Lstat returns, so a real file counts and a real folder doesn't.
+// TestIsRegularReadsAttributes: the attributes come from the FileInfo Lstat
+// returns (a folder's carry the directory attribute, a file's don't), so a
+// real file counts and a real folder doesn't.
 func TestIsRegularReadsAttributes(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "f.md")
@@ -59,5 +60,11 @@ func TestIsRegularReadsAttributes(t *testing.T) {
 	}
 	if isRegular(di) {
 		t.Error("a folder counts as regular")
+	}
+	if attributes(di)&syscall.FILE_ATTRIBUTE_DIRECTORY == 0 {
+		t.Errorf("a folder's attributes %#x lack the directory attribute", attributes(di))
+	}
+	if attributes(fi)&syscall.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		t.Errorf("a file's attributes %#x carry the directory attribute", attributes(fi))
 	}
 }
