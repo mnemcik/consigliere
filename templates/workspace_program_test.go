@@ -38,7 +38,8 @@ var shells = map[string]bool{
 }
 
 // interpreters run the script or module named by their first argument that
-// isn't an option. runners do so after a run subcommand: `go run .`.
+// isn't an option. runners do so after a run subcommand (`go run .`); bun
+// and deno also run a script path given without one (`bun ./x.ts`).
 var (
 	interpreters = map[string]bool{"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "npx": true}
 	runners      = map[string]bool{"go": true, "deno": true, "bun": true}
@@ -47,7 +48,7 @@ var (
 // prefixes run the command that follows them, after their own options.
 // Shell keywords and console prompts count as prefixes too.
 var prefixes = map[string]bool{
-	"exec": true, "command": true, "env": true, "sudo": true, "nohup": true, "time": true,
+	"exec": true, "command": true, "env": true, "sudo": true, "nohup": true, "time": true, "nice": true,
 	"xargs": true, "timeout": true, "watch": true,
 	"if": true, "elif": true, "while": true, "until": true, "then": true, "do": true, "else": true,
 	"!": true, "{": true, "(": true, "$": true, "%": true, ">": true, "PS>": true,
@@ -55,11 +56,17 @@ var prefixes = map[string]bool{
 
 // valuedOptions are the prefix options that take the next word as a value.
 var valuedOptions = map[string]map[string]bool{
-	"sudo":    {"-u": true, "-g": true, "-C": true, "-D": true, "-h": true, "-p": true, "-r": true, "-t": true, "-U": true},
-	"env":     {"-u": true, "-C": true, "-S": true},
-	"timeout": {"-s": true, "-k": true},
-	"watch":   {"-n": true},
-	"xargs":   {"-n": true, "-I": true, "-L": true, "-P": true, "-d": true, "-E": true, "-s": true, "-a": true},
+	"sudo": {"-u": true, "-g": true, "-C": true, "-D": true, "-h": true, "-p": true, "-r": true, "-t": true, "-U": true,
+		"--user": true, "--group": true, "--close-from": true, "--chdir": true, "--host": true, "--prompt": true,
+		"--role": true, "--type": true, "--other-user": true},
+	"env":     {"-u": true, "-C": true, "-S": true, "--unset": true, "--chdir": true, "--split-string": true},
+	"timeout": {"-s": true, "-k": true, "--signal": true, "--kill-after": true},
+	"watch":   {"-n": true, "--interval": true},
+	"xargs": {"-n": true, "-I": true, "-L": true, "-P": true, "-d": true, "-E": true, "-s": true, "-a": true,
+		"--max-args": true, "--max-lines": true, "--max-procs": true, "--delimiter": true, "--arg-file": true,
+		"--max-chars": true, "--eof": true},
+	"exec": {"-a": true},
+	"nice": {"-n": true, "--adjustment": true},
 }
 
 // skipOptions drops leading option words, such as -x or --flag, and the
@@ -117,8 +124,14 @@ func workspaceProgram(code string, strict bool) string {
 }
 
 func programIn(words []string, strict bool) bool {
+	if len(words) > 1 && words[0] == "PS" && strings.HasSuffix(words[1], ">") {
+		words = words[2:] // a PowerShell prompt such as PS C:\>
+	}
 	for len(words) > 0 && (envAssignment.MatchString(words[0]) || prefixes[words[0]]) {
 		prefix := words[0]
+		if prefix == "env" && len(words) > 2 && (words[1] == "-S" || words[1] == "--split-string") {
+			return workspaceProgram(strings.Trim(strings.Join(words[2:], " "), `"'`), true) != ""
+		}
 		words = skipOptions(words[1:], valuedOptions[prefix])
 		if prefix == "timeout" && len(words) > 0 && duration.MatchString(words[0]) {
 			words = words[1:]
@@ -132,9 +145,13 @@ func programIn(words []string, strict bool) bool {
 	case shells[first]:
 		args := words[1:]
 		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-			if opt := strings.ToLower(args[0]); opt == "-c" || opt == "-command" {
+			opt := strings.ToLower(args[0])
+			if strings.HasSuffix(opt, "c") && !strings.HasPrefix(opt, "--") || opt == "-command" {
 				line := strings.Trim(strings.Join(args[1:], " "), `"'`)
 				return workspaceProgram(line, true) != ""
+			}
+			if (opt == "-o" || opt == "+o" || opt == "-O") && len(args) > 1 {
+				args = args[1:]
 			}
 			args = args[1:]
 		}
@@ -142,19 +159,36 @@ func programIn(words []string, strict bool) bool {
 	case interpreters[first]:
 		args := words[1:]
 		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			if args[0] == "-c" || args[0] == "-e" || args[0] == "--eval" || args[0] == "-p" {
+				return false // inline code, not a file
+			}
 			if args[0] == "-m" && len(args) > 1 {
 				return workspaceArg(args[1])
 			}
+			if strings.HasPrefix(args[0], "-m") && len(args[0]) > 2 {
+				return workspaceArg(args[0][2:])
+			}
 			args = args[1:]
+		}
+		if first == "npx" {
+			// npx takes a package name; only a path names a file.
+			return len(args) > 0 && workspacePath(args[0])
 		}
 		return len(args) > 0 && workspaceArg(args[0])
 	case runners[first]:
 		args := skipOptions(words[1:], nil)
-		if len(args) == 0 || args[0] != "run" {
+		if len(args) == 0 {
 			return false
 		}
-		args = skipOptions(args[1:], nil)
-		return len(args) > 0 && workspaceArg(args[0])
+		if args[0] == "run" {
+			args = skipOptions(args[1:], map[string]bool{"-exec": true, "-C": true, "-o": true, "-tags": true, "-ldflags": true})
+			return len(args) > 0 && workspaceArg(args[0])
+		}
+		// Without run, only a script path counts: `bun install` and
+		// `deno fmt` are subcommands, `bun ./x.ts` runs a file.
+		bare := strings.Trim(args[0], `"'`)
+		return first != "go" && workspaceArg(bare) &&
+			(strings.ContainsAny(bare, `/\`) || runnableSuffix.MatchString(bare) || strings.HasSuffix(bare, ".ts"))
 	}
 	if !workspacePath(first) {
 		return false
@@ -191,6 +225,9 @@ func splitFences(doc string) (fences []fence, rest string) {
 	var lang string
 	for _, line := range strings.Split(doc, "\n") {
 		trimmed := strings.TrimRight(strings.TrimLeft(line, " \t"), "\r")
+		for strings.HasPrefix(trimmed, ">") { // a blockquote
+			trimmed = strings.TrimLeft(trimmed[1:], " \t")
+		}
 		if open {
 			if n := fenceRun(trimmed, char); n >= width && strings.TrimSpace(trimmed[n:]) == "" {
 				fences = append(fences, fence{lang, body.String()})
@@ -316,6 +353,24 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```sh\nenv -u VAR ./x\n```",
 		"```sh\nxargs -n 1 ./x\n```",
 		"```powershell\npwsh -Command \"./x.ps1\"\n```",
+		"```bash\nbun ./x.ts\n```",
+		"Run `bun scripts/x.ts`.",
+		"```bash\ndeno ./x.ts\n```",
+		"```bash\nbun x.js\n```",
+		"```sh\nsudo --user root ./x\n```",
+		"```sh\ntimeout --signal KILL 5 ./x\n```",
+		"```sh\nxargs --max-args 1 ./x\n```",
+		"```sh\nenv --chdir d ./x\n```",
+		"```sh\nexec -a n ./x\n```",
+		"```sh\nnice -n 5 ./x\n```",
+		"```sh\npython3 -mtools.x\n```",
+		"```sh\nenv -S \"./x arg\"\n```",
+		"> ```bash\n> ./x\n> ```",
+		"```powershell\nPS C:\\> ./x\n```",
+		"```x``` text\n```bash\ntools/cg-check\n```",
+		"```bash\nbash -lc ./x\n```",
+		"```sh\nenv -S './.cg/bin/cg sync'\n```",
+		"```bash\nbun ./tools/setup.ts\n```",
 	}
 	for _, doc := range bad {
 		if len(findWorkspacePrograms(doc)) == 0 {
@@ -337,6 +392,12 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\ngo run github.com/mnemcik/consigliere@latest\n```",
 		"```bash\nsource ~/.zshrc\n```",
 		"Use ```` ``` ```` fences, then run `cg sync`.",
+		"```bash\nbun install\ndeno fmt\ngo build ./...\n```",
+		"```bash\npython3 -c \"import json\"\nnode -e \"console.log(1)\"\n```",
+		"```bash\nnpx prettier --write .\nnpx cg-tool\n```",
+		"```bash\nbash -o pipefail -c \"cg sync\"\n```",
+		"```bash\ngo run -exec foo github.com/a/b@latest\n```",
+		"```bash\nbash -lc 'cg sync'\nperl -e 'print 1'\nruby -e 'p 1'\n```",
 	}
 	for _, doc := range good {
 		if hits := findWorkspacePrograms(doc); len(hits) != 0 {
