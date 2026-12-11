@@ -65,10 +65,10 @@ func TestRunMatchAmbiguousPrintsReadmeHead(t *testing.T) {
 // cut at that many characters, counted in runes.
 func TestReadmeHeadCutsLongLines(t *testing.T) {
 	dir := t.TempDir()
-	writeStatusFile(t, dir, "projects/p/README.md", strings.Repeat("é", 500)+"\nshort\n")
+	writeStatusFile(t, dir, "projects/p/README.md", strings.Repeat("é", 500)+"\nshort\x9b\n")
 	got := readmeHead(dir, "p", readmeHeadLines)
-	if len(got) != 2 || got[0] != strings.Repeat("é", readmeLineRunes) || got[1] != "short" {
-		t.Errorf("readmeHead = %q", got)
+	if len(got) != 2 || got[0] != strings.Repeat("é", readmeLineRunes) || got[1] != "short?" {
+		t.Errorf("readmeHead = %q, want the long line cut and the invalid byte as ?", got)
 	}
 }
 

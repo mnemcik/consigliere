@@ -196,8 +196,8 @@ const (
 )
 
 // readmeHead returns the first n lines of the README of the project folder
-// in the workspace at root, each cut at readmeLineRunes characters and passed
-// through session.Neutralise, or none
+// in the workspace at root, each passed through session.Neutralise and cut at
+// readmeLineRunes characters, or none
 // when the README can't be read. folder is a single path segment
 // (folderSegment). The README and the folders it sits in can come from a
 // shared or cloned workspace, so it is read only when it is a regular file
@@ -211,11 +211,14 @@ func readmeHead(root, folder string, n int) []string {
 	var lines []string
 	scanner := bufio.NewScanner(f)
 	for len(lines) < n && scanner.Scan() {
-		line := []rune(strings.TrimRight(scanner.Text(), "\r"))
+		// Neutralised first: Neutralise writes one "?" per invalid byte, and
+		// its output is valid UTF-8, so the cut below can't turn a byte into
+		// U+FFFD or split a character.
+		line := []rune(session.Neutralise(strings.TrimRight(scanner.Text(), "\r")))
 		if len(line) > readmeLineRunes {
 			line = line[:readmeLineRunes]
 		}
-		lines = append(lines, session.Neutralise(string(line)))
+		lines = append(lines, string(line))
 	}
 	return lines
 }
