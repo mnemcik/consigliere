@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -135,6 +136,16 @@ func runMatch(cmd *cobra.Command, args []string) error {
 			truncated = truncated[:50] + "..."
 		}
 		fmt.Printf("NO_MATCH: No project matches the prompt \"%s\"\n", truncated)
+		// Every project row, so the /match-project fallback can match by
+		// meaning without reading the index itself.
+		for i := range projects {
+			if projects[i].Folder == "" {
+				continue
+			}
+			p := printable(&projects[i])
+			fmt.Printf("PROJECT: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
+				p.Name, p.Folder, p.Folder, p.Status)
+		}
 		return nil
 	}
 
@@ -167,9 +178,37 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		p := printable(&candidates[i].project)
 		fmt.Printf("CANDIDATE: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
 			p.Name, p.Folder, p.Folder, p.Status)
+		// The README's first lines, so the /match-project fallback can tell
+		// the candidates apart without reading the file itself.
+		for _, line := range readmeHead(dir, candidates[i].project.Folder, readmeHeadLines) {
+			fmt.Printf("README: %s\n", line)
+		}
 	}
 
 	return nil
+}
+
+// readmeHeadLines is how many lines of a candidate's README cg match prints.
+const readmeHeadLines = 10
+
+// readmeHead returns the first n lines of the README of the project folder
+// in the workspace at root, each passed through session.Neutralise, or none
+// when the README can't be read. folder is a single path segment
+// (folderSegment). The README and the folders it sits in can come from a
+// shared or cloned workspace, so it is read only when it is a regular file
+// reached through real directories (nofollow.OpenUnder).
+func readmeHead(root, folder string, n int) []string {
+	f, err := nofollow.OpenUnder(root, filepath.Join(dirProjects, folder, "README.md"))
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	var lines []string
+	scanner := bufio.NewScanner(f)
+	for len(lines) < n && scanner.Scan() {
+		lines = append(lines, session.Neutralise(strings.TrimRight(scanner.Text(), "\r")))
+	}
+	return lines
 }
 
 // printable returns p with every index cell passed through session.Neutralise,
