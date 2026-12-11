@@ -614,7 +614,7 @@ use the session's workspace.
 
 | Step | Command | Effect |
 |------|---------|--------|
-| Claim | `cg session set-context` | Creates or updates the badge and clears its pause marker. If the project is paused (`projects/<slug>/resume.md` exists in any worktree of the workspace), the pausing session's badge is deleted: this session is resuming it, and the `cg worktree create <session-slug>` command for the worktree that holds the paused work is printed with the path of each `resume.md`. |
+| Claim | `cg session set-context` | Creates or updates the badge and clears its pause marker. If the project is paused (`projects/<slug>/resume.md` exists in any worktree of the workspace), the pausing session's badge is deleted: this session is resuming it, and the `cg worktree create <session-slug>` command for the worktree that holds the paused work is printed with the path of each `resume.md` (the command only when the slug taken from that worktree's branch, under the session branch prefix, is one `cg worktree create` accepts; for a branch under the prefix whose slug it doesn't accept, the notice says no command is given; the worktree's directory is always named). |
 | Work | `cg session mark-dirty` (PostToolUse hook) | Sets `dirty` on the first file edit. |
 | End | `cg session release` (end-mode wrap) | Deletes the badge. |
 | Session closes | `cg session end` (Claude Code `SessionEnd` hook: exit, `/clear`, `/resume`, logout) | Deletes the badge if it is clean and the session did not pause its project. A dirty badge stays, because the worktree may hold unlanded work. |

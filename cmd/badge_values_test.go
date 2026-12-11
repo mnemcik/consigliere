@@ -195,7 +195,7 @@ func TestResumeNoticeNewlineInCheckoutDir(t *testing.T) {
 	}, "session/")
 	got := out.String()
 	for _, want := range []string{
-		"  - re-enter its worktree: cg worktree create p?fix\n",
+		"  - its branch name gives no valid session slug, so no re-enter command is given\n",
 		"  - move into '/a?b' and do all further work there",
 		"  - another pause cursor for it is in '/c?d'\n",
 		"  - read its pickup context: '/a?b/projects/p/resume.md'\n",
@@ -205,7 +205,7 @@ func TestResumeNoticeNewlineInCheckoutDir(t *testing.T) {
 			t.Errorf("notice lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.ContainsAny(got, "\x1b") || strings.Contains(got, " rm -f -- ") {
+	if strings.ContainsAny(got, "\x1b") || strings.Contains(got, " rm -f -- ") || strings.Contains(got, "cg worktree create") {
 		t.Errorf("notice holds a raw value or a command for a changed path:\n%s", got)
 	}
 	for _, l := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
