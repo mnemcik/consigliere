@@ -14,8 +14,8 @@ var claudeFileHistory = map[string][]string{
 	},
 	"commands/match-project.md": {
 		"0a90b399c4bad36a910dd7db62430711a1a956ad7b33dee06b21ad597b86b435",
-		"4a1dbece1b6de16b640f4df162d2a43abfc126db11268e657fe8c77104441e0c",
 		"7329de92f278aa0faafee9b4469f63fef64ad45b05bb21986a6bbdc5ac7417ea",
+		"957c8203ad00999c5e9f7d928f898afefac7555db8111962f93277cdcc87f9d2",
 	},
 	"skills/wrap/SKILL.md": {
 		"168c6e2d2ccc7d9dc711b74f08febcdbbd6ee53a278a480cc9523b647bc3ea05",

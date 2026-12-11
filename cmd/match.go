@@ -188,11 +188,16 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// readmeHeadLines is how many lines of a candidate's README cg match prints.
-const readmeHeadLines = 10
+// readmeHeadLines is how many lines of a candidate's README cg match prints,
+// and readmeLineRunes how many characters of each.
+const (
+	readmeHeadLines = 10
+	readmeLineRunes = 200
+)
 
 // readmeHead returns the first n lines of the README of the project folder
-// in the workspace at root, each passed through session.Neutralise, or none
+// in the workspace at root, each cut at readmeLineRunes characters and passed
+// through session.Neutralise, or none
 // when the README can't be read. folder is a single path segment
 // (folderSegment). The README and the folders it sits in can come from a
 // shared or cloned workspace, so it is read only when it is a regular file
@@ -206,7 +211,11 @@ func readmeHead(root, folder string, n int) []string {
 	var lines []string
 	scanner := bufio.NewScanner(f)
 	for len(lines) < n && scanner.Scan() {
-		lines = append(lines, session.Neutralise(strings.TrimRight(scanner.Text(), "\r")))
+		line := []rune(strings.TrimRight(scanner.Text(), "\r"))
+		if len(line) > readmeLineRunes {
+			line = line[:readmeLineRunes]
+		}
+		lines = append(lines, session.Neutralise(string(line)))
 	}
 	return lines
 }

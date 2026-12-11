@@ -61,6 +61,17 @@ func TestRunMatchAmbiguousPrintsReadmeHead(t *testing.T) {
 	}
 }
 
+// TestReadmeHeadCutsLongLines: a README line longer than readmeLineRunes is
+// cut at that many characters, counted in runes.
+func TestReadmeHeadCutsLongLines(t *testing.T) {
+	dir := t.TempDir()
+	writeStatusFile(t, dir, "projects/p/README.md", strings.Repeat("é", 500)+"\nshort\n")
+	got := readmeHead(dir, "p", readmeHeadLines)
+	if len(got) != 2 || got[0] != strings.Repeat("é", readmeLineRunes) || got[1] != "short" {
+		t.Errorf("readmeHead = %q", got)
+	}
+}
+
 // TestRunMatchAmbiguousFollowsNoReadmeLink: a README that is a link prints
 // no README lines.
 func TestRunMatchAmbiguousFollowsNoReadmeLink(t *testing.T) {

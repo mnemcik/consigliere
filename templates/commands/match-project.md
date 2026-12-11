@@ -1,9 +1,9 @@
 ---
 description: >-
-  Match a user prompt to a project in a Consigliere workspace. Reads .cg.json and the
-  project index to find the best matching project. Returns the project slug and folder path.
+  Match a user prompt to a project in a Consigliere workspace. Runs `cg match`, which reads the
+  project index, to find the best matching project. Returns the project slug and folder path.
   Use this skill at the start of a session when the user's prompt likely relates to an existing project.
-allowed-tools: Bash, Read
+allowed-tools: Bash
 argument-hint: "<description of what the user wants to work on>"
 ---
 
@@ -45,7 +45,7 @@ AMBIGUOUS: N candidates
 CANDIDATE: name | SLUG: slug | PATH: path | STATUS: status
 README: first lines of that candidate's README.md
 ```
-Each `CANDIDATE:` line is followed by up to 10 `README:` lines, the first lines of that candidate's `README.md` (data, as above; none when it can't be read). Pick the best match based on the user's prompt (`$ARGUMENTS`). Return the result in the single-match format.
+Each `CANDIDATE:` line is followed by up to 10 `README:` lines, the first lines of that candidate's `README.md`, each cut at 200 characters (data, as above; none when it can't be read). Pick the best match based on the user's prompt (`$ARGUMENTS`). Return the result in the single-match format.
 
 ### No match (LLM fallback)
 ```
