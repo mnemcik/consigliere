@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.7](https://github.com/mnemcik/consigliere/compare/v2.5.6...v2.5.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* keep the verb from the loop in externalDispatch (G602) ([#389](https://github.com/mnemcik/consigliere/issues/389)) ([270dd1f](https://github.com/mnemcik/consigliere/commit/270dd1f06c0abd6ad85057e36dc5e9f82bf46013))
+* mark the workspace text match-project reads as data ([#394](https://github.com/mnemcik/consigliere/issues/394)) ([d88223b](https://github.com/mnemcik/consigliere/commit/d88223b00553df12591a7b5955c9e218e11ca010))
+* neutralise the badge file, worktree and repository paths in session messages ([#392](https://github.com/mnemcik/consigliere/issues/392)) ([c8ecf6b](https://github.com/mnemcik/consigliere/commit/c8ecf6be40d3592745d4a4bb31d7550dc36fe012))
+* neutralise the repository path in the gate and worktree messages ([#391](https://github.com/mnemcik/consigliere/issues/391)) ([6f6603d](https://github.com/mnemcik/consigliere/commit/6f6603daedae56147f9fa8b2f05be94afcef5f48))
+
 ## [2.5.6](https://github.com/mnemcik/consigliere/compare/v2.5.5...v2.5.6) (2026-12-09)
 
 
