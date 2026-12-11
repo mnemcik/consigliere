@@ -8,8 +8,6 @@ package nofollow
 
 import (
 	"errors"
-	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,10 +25,12 @@ var ErrNotRegular = errors.New("not a regular file")
 // directory: a link (even one to a directory) or anything else.
 var ErrNotDir = errors.New("not a directory")
 
-// IsDir reports whether path is a real directory, not a link to one.
+// IsDir reports whether path is a real directory, not a link to one. Lstat
+// reports no directory for a link, and on Windows for a junction or another
+// name-surrogate reparse point either.
 func IsDir(path string) bool {
 	info, err := os.Lstat(path)
-	return err == nil && info.Mode().Type() == fs.ModeDir
+	return err == nil && info.IsDir()
 }
 
 // Open opens path for reading only when it is a regular file. The entry is
@@ -45,7 +45,7 @@ func Open(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !pre.Mode().IsRegular() {
+	if !isRegular(pre.Mode()) {
 		return nil, &os.PathError{Op: opOpen, Path: path, Err: ErrNotRegular}
 	}
 	f, err := openNoBlock(path)
@@ -53,7 +53,7 @@ func Open(path string) (*os.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !os.SameFile(pre, info) {
+	if err != nil || !isRegular(info.Mode()) || !os.SameFile(pre, info) {
 		_ = f.Close()
 		if err != nil {
 			return nil, err
@@ -69,9 +69,14 @@ func Open(path string) (*os.File, error) {
 // link after its check is not caught; that needs a writer racing cg, not
 // content planted in advance.
 //
-// rel is not kept inside root: a ".." part is looked up like any other.
+// rel is not kept inside root: a ".." part is looked up like any other. A rel
+// that ends in a separator names a folder, so it is refused.
 func OpenUnder(root, rel string) (*os.File, error) {
-	rel = filepath.Clean(filepath.FromSlash(rel))
+	rel = filepath.FromSlash(rel)
+	if strings.HasSuffix(rel, string(filepath.Separator)) {
+		return nil, &os.PathError{Op: opOpen, Path: filepath.Join(root, rel), Err: ErrNotRegular}
+	}
+	rel = filepath.Clean(rel)
 	parts := strings.Split(rel, string(filepath.Separator))
 	dir := root
 	for _, part := range parts[:len(parts)-1] {
@@ -86,10 +91,5 @@ func OpenUnder(root, rel string) (*os.File, error) {
 			return nil, &os.PathError{Op: opOpen, Path: dir, Err: ErrNotDir}
 		}
 	}
-	path := filepath.Join(root, rel)
-	f, err := Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rel, err)
-	}
-	return f, nil
+	return Open(filepath.Join(root, rel))
 }

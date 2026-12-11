@@ -128,6 +128,21 @@ func TestOpenUnderRefusesLinkedFile(t *testing.T) {
 	}
 }
 
+// TestOpenUnderTrailingSeparator: a path that ends in a separator names a
+// folder and is refused, even when a file of that name exists.
+func TestOpenUnderTrailingSeparator(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "projects", "TODO.md"), "index")
+	for _, rel := range []string{"projects/TODO.md/", "projects" + string(filepath.Separator) + "TODO.md" + string(filepath.Separator)} {
+		if f, err := OpenUnder(root, rel); !errors.Is(err, ErrNotRegular) {
+			if f != nil {
+				_ = f.Close()
+			}
+			t.Errorf("OpenUnder(%q): err = %v, want ErrNotRegular", rel, err)
+		}
+	}
+}
+
 func TestOpenUnderMissing(t *testing.T) {
 	root := t.TempDir()
 	if _, err := OpenUnder(root, "projects/TODO.md"); !errors.Is(err, fs.ErrNotExist) {
