@@ -239,8 +239,8 @@ func readmeHead(root, folder string) []string {
 	return lines
 }
 
-// readLinePrefix reads the next line from r and returns at most its first max
-// bytes (limit), without the line ending; the rest of a longer line is read and
+// readLinePrefix reads the next line from r and returns at most its first limit
+// bytes, without the line ending; the rest of a longer line is read and
 // dropped, so the next call starts at the next line. err is io.EOF (or the
 // read error) once nothing is left after the returned line.
 func readLinePrefix(r *bufio.Reader, limit int) (string, error) {
