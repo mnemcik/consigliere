@@ -148,25 +148,34 @@ func Create(ctx context.Context, slug string, opt Options, logw io.Writer) (stri
 func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) (string, error) {
 	path, err := createOn(ctx, slug, branch, opt, logw)
 	if err != nil {
-		return "", neutralError{err: err, path: opt.worktreePath(slug)}
+		// The prefix, not the whole path: git's errors can also quote a
+		// sibling worktree's path built from it ("already used by worktree at …").
+		// The branch name carries worktree.branchPrefix from .cg.json too.
+		if branch == "" {
+			branch = opt.branch(slug)
+		}
+		return "", neutralError{err: err, raw: []string{strings.TrimSuffix(opt.worktreePath(slug), "--"+slug), branch}}
 	}
 	return path, nil
 }
 
 // neutralError is err with its text neutralised; errors.As and errors.Is
-// still reach err (an exit code, for one). The worktree path is replaced with
-// its neutralised form first, so a line break inside it can't start a line,
-// and every other line is neutralised on its own, so a multi-line error (git's
+// still reach err (an exit code, for one). The values in raw (the worktree
+// prefix and the branch, both from .cg.json) are replaced with their
+// neutralised form first, so a line break inside one can't start a line, and
+// every line is then neutralised on its own, so a multi-line error (git's
 // hints, a remote failure's hint) keeps its line breaks.
 type neutralError struct {
-	err  error
-	path string
+	err error
+	raw []string
 }
 
 func (e neutralError) Error() string {
 	msg := e.err.Error()
-	if e.path != "" {
-		msg = strings.ReplaceAll(msg, e.path, session.Neutralise(e.path))
+	for _, r := range e.raw {
+		if r != "" {
+			msg = strings.ReplaceAll(msg, r, session.Neutralise(r))
+		}
 	}
 	return neutraliseLines(msg)
 }
