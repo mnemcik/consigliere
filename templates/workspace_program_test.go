@@ -13,12 +13,34 @@ import (
 // must therefore never tell it to run a program from a path inside the
 // workspace: the agent would run whatever was committed there, with the
 // user's rights.
+//
+// The check is a heuristic over shell-like text, not a shell parser. It
+// reads fenced code blocks and inline code spans, splits them into commands
+// (on ;, &, |, &&, ||, newlines, $( and backticks), and reports a command
+// when:
+//   - its command word is a relative path: always in a shell fence; in an
+//     inline span or another fence only when the path starts with ./ or ../,
+//     has arguments, ends in a script or program suffix, or is under a bin
+//     folder (a lone file name in prose is not a command);
+//   - it starts with a wrapper (sudo, env, timeout, xargs, nice, …) or an
+//     interpreter (sh, bash, pwsh, python, node, ruby, perl, npx, bun, deno,
+//     go run) and any later word looks like a workspace path: a relative
+//     path, a word with a script suffix, or . / .. as the first argument
+//     that isn't an option. Options and their values are not interpreted, so
+//     a quoted command line (sh -c, env -S) is covered too.
+// It errs towards reporting: a false report fails the test loudly and the
+// text can be reworded, while a miss would ship. A module named with
+// python -m counts too, since Python looks it up in the current folder first.
+// Not covered: a script named without a path or suffix (bash setup), test
+// and task runners (go test, bun test, deno test, make, npm run, deno task,
+// go generate), which run the project's own code by design, npx package names (npm can resolve them to the
+// workspace's node_modules/.bin, but every npx use would then fail) and code
+// inside an interpreter's -c or -e string that loads a file.
 
 var (
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
 	commandSeparator  = regexp.MustCompile("&&|\\|\\||[;|&\n`]|\\$\\(")
-	duration          = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
-	runnableSuffix    = regexp.MustCompile(`(?i)\.(sh|bash|zsh|py|rb|pl|js|ps1|exe|bat|cmd)$`)
+	runnableSuffix    = regexp.MustCompile(`(?i)\.(sh|bash|zsh|py|rb|pl|js|mjs|cjs|ts|mts|cts|tsx|jsx|ps1|exe|bat|cmd)$`)
 	binSegment        = regexp.MustCompile(`(^|[/\\])bin[/\\]`)
 	envAssignment     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 )
@@ -31,55 +53,27 @@ var shellFences = map[string]bool{
 	"powershell": true, "pwsh": true, "ps1": true, "cmd": true, "bat": true,
 }
 
-// shells run their first argument as a script, or with -c (-Command) their
-// argument as a command line.
-var shells = map[string]bool{
+// interpreters run a script or module named on their command line.
+var interpreters = map[string]bool{
 	"bash": true, "sh": true, "zsh": true, "source": true, ".": true, "pwsh": true, "powershell": true,
+	"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "npx": true,
+	"bun": true, "deno": true,
 }
 
-// interpreters run the script or module named by their first argument that
-// isn't an option. runners do so after a run subcommand (`go run .`); bun
-// and deno also run a script path given without one (`bun ./x.ts`).
-var (
-	interpreters = map[string]bool{"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "npx": true}
-	runners      = map[string]bool{"go": true, "deno": true, "bun": true}
-)
-
-// prefixes run the command that follows them, after their own options.
-// Shell keywords and console prompts count as prefixes too.
-var prefixes = map[string]bool{
+// wrappers run the command that follows them, after their own options.
+var wrappers = map[string]bool{
 	"exec": true, "command": true, "env": true, "sudo": true, "nohup": true, "time": true, "nice": true,
 	"xargs": true, "timeout": true, "watch": true,
+}
+
+// keywords and console prompts come before a command word.
+var keywords = map[string]bool{
 	"if": true, "elif": true, "while": true, "until": true, "then": true, "do": true, "else": true,
 	"!": true, "{": true, "(": true, "$": true, "%": true, ">": true, "PS>": true,
 }
 
-// valuedOptions are the prefix options that take the next word as a value.
-var valuedOptions = map[string]map[string]bool{
-	"sudo": {"-u": true, "-g": true, "-C": true, "-D": true, "-h": true, "-p": true, "-r": true, "-t": true, "-U": true,
-		"--user": true, "--group": true, "--close-from": true, "--chdir": true, "--host": true, "--prompt": true,
-		"--role": true, "--type": true, "--other-user": true},
-	"env":     {"-u": true, "-C": true, "-S": true, "--unset": true, "--chdir": true, "--split-string": true},
-	"timeout": {"-s": true, "-k": true, "--signal": true, "--kill-after": true},
-	"watch":   {"-n": true, "--interval": true},
-	"xargs": {"-n": true, "-I": true, "-L": true, "-P": true, "-d": true, "-E": true, "-s": true, "-a": true,
-		"--max-args": true, "--max-lines": true, "--max-procs": true, "--delimiter": true, "--arg-file": true,
-		"--max-chars": true, "--eof": true},
-	"exec": {"-a": true},
-	"nice": {"-n": true, "--adjustment": true},
-}
-
-// skipOptions drops leading option words, such as -x or --flag, and the
-// value of each one listed in valued.
-func skipOptions(words []string, valued map[string]bool) []string {
-	for len(words) > 0 && strings.HasPrefix(words[0], "-") {
-		if valued[words[0]] && len(words) > 1 {
-			words = words[1:]
-		}
-		words = words[1:]
-	}
-	return words
-}
+// psPrompt is a PowerShell prompt such as `PS C:\Program Files> `.
+var psPrompt = regexp.MustCompile(`^\s*PS [^>]*>\s*`)
 
 // workspacePath reports whether word names a path that may lie inside the
 // workspace: any relative path, including one under a variable such as
@@ -93,29 +87,29 @@ func workspacePath(word string) bool {
 	return !strings.HasPrefix(word, "/") && !strings.HasPrefix(word, "~")
 }
 
-// workspaceArg reports whether an interpreter's script argument may lie in
-// the workspace. The interpreter resolves it against the current folder, so
-// a bare name (`setup.sh`, `.`) counts; an absolute or home path, a URL, a
-// versioned module or package (`…@latest`) and an option don't.
-func workspaceArg(word string) bool {
-	word = strings.Trim(word, `"'`)
+// pathLike reports whether an argument of a wrapper or interpreter looks
+// like a file in the workspace: a relative path or a name with a script
+// suffix. URLs, versioned modules or packages (…@latest), absolute and home
+// paths and options don't count.
+func pathLike(word string) bool {
+	word = strings.Trim(word, "\"'()`;")
+	if i := strings.IndexByte(word, '='); i >= 0 { // --opt=value, VAR=value
+		return pathLike(word[i+1:])
+	}
 	switch {
 	case word == "", strings.HasPrefix(word, "-"), strings.HasPrefix(word, "/"), strings.HasPrefix(word, "~"),
 		strings.HasPrefix(word, "$HOME"), strings.Contains(word, "://"), strings.Contains(word, "@"):
 		return false
 	}
-	return true
+	return strings.ContainsAny(word, `/\`) || runnableSuffix.MatchString(word)
 }
 
 // workspaceProgram returns the first command in code that runs a program from
-// a path inside the workspace, or "". strict is true for a shell fence,
-// where every command word counts. In an inline code span or another fence a
-// lone relative path is usually a file name mentioned in prose, so it counts
-// only when it is written to be run: starting with ./ or ../, followed by
-// arguments, ending in a script or program suffix, or under a bin folder
-// (a folder path ending in / doesn't count).
+// a path inside the workspace, or "". strict is true for a shell fence. See
+// the comment at the top of this file for what counts.
 func workspaceProgram(code string, strict bool) string {
 	for _, cmd := range commandSeparator.Split(code, -1) {
+		cmd = psPrompt.ReplaceAllString(cmd, "")
 		if programIn(strings.Fields(cmd), strict) {
 			return strings.TrimSpace(cmd)
 		}
@@ -124,71 +118,40 @@ func workspaceProgram(code string, strict bool) string {
 }
 
 func programIn(words []string, strict bool) bool {
-	if len(words) > 1 && words[0] == "PS" && strings.HasSuffix(words[1], ">") {
-		words = words[2:] // a PowerShell prompt such as PS C:\>
-	}
-	for len(words) > 0 && (envAssignment.MatchString(words[0]) || prefixes[words[0]]) {
-		prefix := words[0]
-		if prefix == "env" && len(words) > 2 && (words[1] == "-S" || words[1] == "--split-string") {
-			return workspaceProgram(strings.Trim(strings.Join(words[2:], " "), `"'`), true) != ""
-		}
-		words = skipOptions(words[1:], valuedOptions[prefix])
-		if prefix == "timeout" && len(words) > 0 && duration.MatchString(words[0]) {
-			words = words[1:]
-		}
+	for len(words) > 0 && (keywords[words[0]] || envAssignment.MatchString(words[0])) {
+		words = words[1:]
 	}
 	if len(words) == 0 {
 		return false
 	}
 	first := words[0]
-	switch {
-	case shells[first]:
+	if wrappers[first] || interpreters[first] || first == "go" && len(words) > 1 && words[1] == "run" {
 		args := words[1:]
-		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-			opt := strings.ToLower(args[0])
-			if strings.HasSuffix(opt, "c") && !strings.HasPrefix(opt, "--") || opt == "-command" {
-				line := strings.Trim(strings.Join(args[1:], " "), `"'`)
-				return workspaceProgram(line, true) != ""
-			}
-			if (opt == "-o" || opt == "+o" || opt == "-O") && len(args) > 1 {
-				args = args[1:]
-			}
-			args = args[1:]
+		if first == "go" {
+			args = words[2:]
 		}
-		return len(args) > 0 && workspaceArg(args[0])
-	case interpreters[first]:
-		args := words[1:]
-		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-			if args[0] == "-c" || args[0] == "-e" || args[0] == "--eval" || args[0] == "-p" {
-				return false // inline code, not a file
+		firstArg := true
+		for i, w := range args {
+			bare := strings.Trim(w, `"'`)
+			if strings.HasPrefix(first, "python") && strings.HasPrefix(bare, "-m") {
+				if len(bare) > 2 || i+1 < len(args) {
+					return true // python -m <module>
+				}
 			}
-			if args[0] == "-m" && len(args) > 1 {
-				return workspaceArg(args[1])
+			if pathLike(w) {
+				return true
 			}
-			if strings.HasPrefix(args[0], "-m") && len(args[0]) > 2 {
-				return workspaceArg(args[0][2:])
+			if firstArg && !strings.HasPrefix(bare, "-") {
+				if (first == "bun" || first == "deno") && bare == "test" {
+					return false // a test runner
+				}
+				if (interpreters[first] || first == "go") && (bare == "." || bare == "..") {
+					return true
+				}
+				firstArg = false
 			}
-			args = args[1:]
 		}
-		if first == "npx" {
-			// npx takes a package name; only a path names a file.
-			return len(args) > 0 && workspacePath(args[0])
-		}
-		return len(args) > 0 && workspaceArg(args[0])
-	case runners[first]:
-		args := skipOptions(words[1:], nil)
-		if len(args) == 0 {
-			return false
-		}
-		if args[0] == "run" {
-			args = skipOptions(args[1:], map[string]bool{"-exec": true, "-C": true, "-o": true, "-tags": true, "-ldflags": true})
-			return len(args) > 0 && workspaceArg(args[0])
-		}
-		// Without run, only a script path counts: `bun install` and
-		// `deno fmt` are subcommands, `bun ./x.ts` runs a file.
-		bare := strings.Trim(args[0], `"'`)
-		return first != "go" && workspaceArg(bare) &&
-			(strings.ContainsAny(bare, `/\`) || runnableSuffix.MatchString(bare) || strings.HasSuffix(bare, ".ts"))
+		return false
 	}
 	if !workspacePath(first) {
 		return false
@@ -371,6 +334,20 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nbash -lc ./x\n```",
 		"```sh\nenv -S './.cg/bin/cg sync'\n```",
 		"```bash\nbun ./tools/setup.ts\n```",
+		"```bash\nnpx .\nnpx --yes .\n```",
+		"```bash\nnpx -c ./x\n```",
+		"```bash\nnpx -p ./tool cmd\n```",
+		"```bash\nperl -p ./x.pl\n```",
+		"```bash\nruby -p x.rb\n```",
+		"```sh\nenv -i -S ./x\n```",
+		"```sh\nenv --split-string=./x\n```",
+		"```bash\ngo run -exec ./tools/wrap github.com/a/b@latest\n```",
+		"```bash\nbun x ./tool\nbun x.mjs\n```",
+		"```bash\nbun --cwd d ./x.ts\n```",
+		"```bash\ndeno --config deno.json ./x.ts\n```",
+		"```bash\nbash -c -- ./x\n```",
+		"```powershell\nPS C:\\Program Files> ./x\n```",
+		"```bash\nnode -e 'require(\"./tools/x\")'\n```",
 	}
 	for _, doc := range bad {
 		if len(findWorkspacePrograms(doc)) == 0 {
@@ -398,6 +375,9 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nbash -o pipefail -c \"cg sync\"\n```",
 		"```bash\ngo run -exec foo github.com/a/b@latest\n```",
 		"```bash\nbash -lc 'cg sync'\nperl -e 'print 1'\nruby -e 'p 1'\n```",
+		"```bash\nperl -mstrict -e 1\npython3 -Bc 1\nbun test integration/auth.test.ts\n```",
+		"```bash\ngo run -modfile x.mod github.com/a/b@latest\n```",
+		"```bash\nsudo -u root cg sync\ntimeout -s KILL 5 cg sync\n```",
 	}
 	for _, doc := range good {
 		if hits := findWorkspacePrograms(doc); len(hits) != 0 {
