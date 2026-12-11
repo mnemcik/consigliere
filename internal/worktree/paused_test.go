@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -71,6 +73,40 @@ func TestCreateAttachesPausedBranch(t *testing.T) {
 	}
 	if out := log.String(); !strings.Contains(out, "paused branch") || strings.Contains(out, "branch -D") {
 		t.Errorf("log = %q, want the paused attach and no branch-delete hint", out)
+	}
+}
+
+// The pickup paths of a paused branch come from its tree, which can name
+// any directory: they are printed neutralised.
+func TestCreateAttachesPausedBranchNeutralisesCursor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses control characters in names")
+	}
+	ctx, root := setupWorkspace(t)
+	var log bytes.Buffer
+	path, err := Create(ctx, "p", defaultOpts(root), &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slug := "e\x1b[2Jx" // a directory name with an escape sequence
+	cursor := filepath.Join(path, "projects", slug, "resume.md")
+	if err := os.MkdirAll(filepath.Dir(cursor), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cursor, []byte("cursor\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, path, "add", "-A")
+	mustGit(t, ctx, path, "commit", "--quiet", "-m", "WIP pause: half done")
+	mustGit(t, ctx, root, "worktree", "remove", path)
+
+	log.Reset()
+	if _, err := Create(ctx, "p", defaultOpts(root), &log); err != nil {
+		t.Fatalf("Create on a paused branch: %v", err)
+	}
+	out := log.String()
+	if !strings.Contains(out, "pickup context: projects/e?[2Jx/resume.md") || strings.Contains(out, "\x1b") {
+		t.Errorf("pickup context not neutralised:\n%q", out)
 	}
 }
 
@@ -244,7 +280,7 @@ func TestLandRefusalCommandWorksFromSubdir(t *testing.T) {
 	_, err = Land(ctx, localLandOpts(sub), &log)
 	wantExit(t, err, cgerr.ExitDirty, &log)
 	spec := `:/projects/p/resume.md`
-	if !strings.Contains(err.Error(), `"`+spec+`"`) {
+	if !strings.Contains(err.Error(), "-- "+session.ShellWord(spec)+" ") {
 		t.Fatalf("refusal lacks the top-level pathspec: %v", err)
 	}
 	mustGit(t, ctx, sub, "rm", "-q", "-f", "--", spec)
@@ -252,5 +288,47 @@ func TestLandRefusalCommandWorksFromSubdir(t *testing.T) {
 	staged, err := gitx.Run(ctx, wt, "diff", "--cached", "--name-only")
 	if err != nil || strings.TrimSpace(staged) != "other.txt" {
 		t.Errorf("staged after the commit = %q (%v), want other.txt still staged", staged, err)
+	}
+}
+
+// The cursor names in the landing refusal come from the branch's tree: they
+// are printed neutralised, each pathspec in the command is shell-quoted, and a
+// name that neutralising changed gets no command.
+func TestLandRefusalCursorNames(t *testing.T) {
+	cases := map[string]bool{"a$(b)": true} // project directory → command expected
+	if runtime.GOOS != "windows" {
+		cases["e\x1b[2Jx"] = false
+	}
+	for proj, printable := range cases {
+		ctx, root := setupLocalWorkspace(t)
+		var log bytes.Buffer
+		wt, err := Create(ctx, "p", localOpts(root), &log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cursor := filepath.Join(wt, "projects", proj, "resume.md")
+		if err := os.MkdirAll(filepath.Dir(cursor), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cursor, []byte("cursor\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, ctx, wt, "add", "-A")
+		mustGit(t, ctx, wt, "commit", "--quiet", "-m", "WIP pause: half done")
+
+		_, err = Land(ctx, localLandOpts(wt), &log)
+		wantExit(t, err, cgerr.ExitDirty, &log)
+		name := "projects/" + proj + "/resume.md"
+		msg := err.Error()
+		if strings.Contains(msg, name) != printable || !strings.Contains(msg, session.Neutralise(name)) {
+			t.Errorf("%q: cursor name not neutralised:\n%q", proj, msg)
+		}
+		cmd := "git rm -f -- " + session.ShellWord(":/"+name) + " "
+		if strings.Contains(msg, cmd) != printable {
+			t.Errorf("%q: command %q present=%v, want %v:\n%s", proj, cmd, !printable, printable, msg)
+		}
+		if !printable && (strings.Contains(msg, "git rm") || !strings.Contains(msg, "no command is given")) {
+			t.Errorf("%q: a command is still given:\n%s", proj, msg)
+		}
 	}
 }

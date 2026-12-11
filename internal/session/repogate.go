@@ -97,11 +97,17 @@ func RepoGate(ctx context.Context, badgeRoot string, in *RepoGateInput) (string,
 	return repoGateDeny(deny), true
 }
 
-// repoGateDeny is the PreToolUse deny for repo, in the push gate's shape.
+// repoGateDeny is the PreToolUse deny for repo, in the push gate's shape. The
+// path is neutralised, and a path that neutralising changed gets no command,
+// as in externalWorktreeWarning.
 func repoGateDeny(repo string) string {
-	reason := repo + " is the primary clone (main worktree) of a repository outside this session's workspace, " +
-		"and another session may share this checkout's git index. To work in a worktree of your own, run " +
-		"`cg worktree create --repo " + ShellWord(repo) + " <slug>` and work in the path it prints. " +
+	create := "run `cg worktree create --repo " + ShellWord(repo) + " <slug>` and work in the path it prints. "
+	if !Printable(repo) {
+		create = "run cg worktree create --repo with this repository's path and work in the path it prints " +
+			"(its path holds characters cg doesn't print, shown as ?, so no command is given). "
+	}
+	reason := Neutralise(repo) + " is the primary clone (main worktree) of a repository outside this session's workspace, " +
+		"and another session may share this checkout's git index. To work in a worktree of your own, " + create +
 		"If working in the primary clone is intended, retry the same call: this session is not asked again for this repository."
 	b, _ := json.Marshal(map[string]any{
 		"hookSpecificOutput": map[string]any{

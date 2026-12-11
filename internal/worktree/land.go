@@ -14,6 +14,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/pause"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -140,20 +141,32 @@ func Land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, er
 		landingRef = "refs/heads/" + landingBranch
 	}
 	if cursors := pause.OnRev(ctx, dir, "HEAD", landingRef); len(cursors) > 0 {
-		// ":/" makes each path top-level relative, so the suggested command
-		// works from any directory of the worktree; the commit pathspec keeps
-		// anything else that is staged out of it.
+		// The cursor paths are tree entries on the branch, which can name any
+		// directory: the message prints them neutralised. ":/" makes each
+		// path top-level relative, so the suggested command works from any
+		// directory of the worktree; the commit pathspec keeps anything else
+		// that is staged out of it. Each pathspec is shell-quoted, and a name
+		// that neutralising changed gets no command: the "?" in it would be a
+		// pathspec wildcard.
+		names := session.Neutralise(strings.Join(cursors, ", "))
+		printable := true
 		specs := make([]string, len(cursors))
 		for i, c := range cursors {
-			specs[i] = `":/` + c + `"`
+			printable = printable && session.Printable(c)
+			specs[i] = session.ShellWord(":/" + c)
 		}
-		paths := strings.Join(specs, " ")
+		fix := "delete it and commit only the deletion (its path holds characters cg doesn't print, " +
+			"shown as ?, so no command is given)"
+		if printable {
+			paths := strings.Join(specs, " ")
+			fix = fmt.Sprintf("delete it and commit only the deletion "+
+				"(git rm -f -- %s && git commit -m \"Drop pause cursor\" -- %s)", paths, paths)
+		}
 		return LandResult{}, cgerr.New(cgerr.ExitDirty,
 			"HEAD carries the /wrap pause cursor %s, so the project is still paused. "+
-				"If the work has resumed, delete it and commit only the deletion "+
-				"(git rm -f -- %s && git commit -m \"Drop pause cursor\" -- %s), then land; "+
+				"If the work has resumed, %s, then land; "+
 				"to stop mid-work again, pause instead of landing",
-			strings.Join(cursors, ", "), paths, paths)
+			names, fix)
 	}
 
 	retries := opt.MaxRetries

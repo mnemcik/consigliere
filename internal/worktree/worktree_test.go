@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 func TestValidSlug(t *testing.T) {
@@ -159,5 +161,117 @@ func TestCreateUnlandedBlocksWithoutForce(t *testing.T) {
 	opts.Force = true
 	if _, err := Create(ctx, "wip", opts, &log); err != nil {
 		t.Fatalf("Create --force: %v", err)
+	}
+}
+
+// The unlanded-commits hint quotes the worktree path in its command, and the
+// commit subjects it lists are neutralised.
+func TestCreateUnlandedHintPath(t *testing.T) {
+	ctx, root := setupWorkspace(t)
+	opts := defaultOpts(root)
+	opts.Prefix = filepath.Join(filepath.Dir(root), "my ws")
+	var log bytes.Buffer
+	path, err := Create(ctx, "wip", opts, &log)
+	if err != nil {
+		t.Fatalf("Create: %v\n%s", err, log.String())
+	}
+	// A commit subject can hold any character.
+	mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip \x1b[2J work")
+	log.Reset()
+	_, err = Create(ctx, "wip", opts, &log)
+	var coded *cgerr.CodedError
+	if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitDirty {
+		t.Fatalf("expected ExitDirty, got %v", err)
+	}
+	if cmd := "(cd " + session.ShellWord(path) + " && cg worktree land)"; !strings.Contains(log.String(), cmd) {
+		t.Errorf("hint lacks %q:\n%s", cmd, log.String())
+	}
+	if out := log.String() + err.Error(); strings.Contains(out, "\x1b") || !strings.Contains(log.String(), "wip ?[2J work") {
+		t.Errorf("commit subject not neutralised:\n%q", out)
+	}
+}
+
+// A worktree path that neutralising would change is refused before any git
+// call, with the path neutralised in the error.
+func TestCreateRefusesUnprintablePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses control characters in names")
+	}
+	for _, base := range []string{"ws\tx", "ws\x1b[2J", "ws\nfake line"} {
+		ctx, root := setupWorkspace(t)
+		opts := defaultOpts(root)
+		opts.Prefix = filepath.Join(filepath.Dir(root), base)
+		path := opts.Path("wip")
+		var log bytes.Buffer
+		_, err := Create(ctx, "wip", opts, &log)
+		var coded *cgerr.CodedError
+		if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitUsage {
+			t.Fatalf("%q: expected ExitUsage, got %v", base, err)
+		}
+		out := log.String() + err.Error()
+		if strings.Contains(out, path) || !strings.Contains(err.Error(), session.Neutralise(path)) {
+			t.Errorf("%q: path not neutralised:\n%q", base, out)
+		}
+		if _, serr := os.Stat(path); !errors.Is(serr, os.ErrNotExist) {
+			t.Errorf("%q: worktree was created (%v)", base, serr)
+		}
+		if br, _ := gitx.Run(ctx, root, "branch", "--list", "session/wip"); br != "" {
+			t.Errorf("%q: branch was created: %q", base, br)
+		}
+	}
+}
+
+// The branch carries worktree.branchPrefix from .cg.json: messages print it
+// neutralised, and the branch-delete hint quotes it, or gives no command for
+// a name that neutralising changed.
+func TestCreateOrphanBranchHint(t *testing.T) {
+	for prefix, printable := range map[string]bool{"a$(b)/": true, "x\u202e/": false} {
+		ctx, root := setupWorkspace(t)
+		opts := defaultOpts(root)
+		opts.BranchPrefix = prefix
+		var log bytes.Buffer
+		path, err := Create(ctx, "s", opts, &log)
+		if err != nil {
+			t.Fatalf("%q: Create: %v\n%s", prefix, err, log.String())
+		}
+		mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip")
+		mustGit(t, ctx, root, "worktree", "remove", path)
+		branch := prefix + "s"
+		log.Reset()
+		_, err = Create(ctx, "s", opts, &log)
+		var coded *cgerr.CodedError
+		if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitDirty {
+			t.Fatalf("%q: expected ExitDirty, got %v", prefix, err)
+		}
+		out := log.String() + err.Error()
+		if strings.Contains(out, branch) != printable || !strings.Contains(out, session.Neutralise(branch)) {
+			t.Errorf("%q: branch not neutralised:\n%q", prefix, out)
+		}
+		cmd := "git branch -D " + session.ShellWord(branch) + ")"
+		if strings.Contains(log.String(), cmd) != printable {
+			t.Errorf("%q: command %q present=%v, want %v:\n%s", prefix, cmd, !printable, printable, log.String())
+		}
+		if !printable && (strings.Contains(log.String(), "(git branch -D ") || !strings.Contains(log.String(), "no command is given")) {
+			t.Errorf("%q: a command is still given:\n%s", prefix, log.String())
+		}
+	}
+}
+
+// An error CreateOn returns reads neutralised and still carries its exit code.
+func TestCreateOnErrorNeutralised(t *testing.T) {
+	err := neutralError{err: cgerr.New(cgerr.ExitDirty, "at %s", "/x/a\x1b[2Jb")}
+	if got := err.Error(); got != "at /x/a?[2Jb" {
+		t.Errorf("Error() = %q", got)
+	}
+	// A multi-line error stays on one line, its line breaks shown as " | ",
+	// so a line break inside a value it quotes (the prefix, the branch, a
+	// sibling's path) can't start a line either.
+	ml := neutralError{err: errors.New("fatal: '/w\nx\ny/s' is not valid\nhint: \x1b[2J")}
+	if got, want := ml.Error(), "fatal: '/w | x | y/s' is not valid | hint: ?[2J"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
+	}
+	var coded *cgerr.CodedError
+	if !errors.As(error(err), &coded) || coded.ExitCode() != cgerr.ExitDirty {
+		t.Errorf("exit code lost: %v", err)
 	}
 }

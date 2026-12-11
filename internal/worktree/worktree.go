@@ -16,6 +16,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/pause"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -141,7 +142,33 @@ func Create(ctx context.Context, slug string, opt Options, logw io.Writer) (stri
 // CreateOn is Create with branch, when not empty, as the session branch
 // instead of BranchPrefix+slug: `cg worktree create --branch` outside a
 // workspace (the caller checks the name with ValidBranchName).
+//
+// An error it returns reads neutralised, on one line: git's errors quote the
+// worktree path and the branch, which a cloned workspace's .cg.json can set
+// (the prefix of both), and git may print the path in another spelling (a
+// sibling worktree's, a resolved symlink). No line break in it survives, so
+// none of these values can start a line; the error's own line breaks show as
+// " | ".
 func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) (string, error) {
+	path, err := createOn(ctx, slug, branch, opt, logw)
+	if err != nil {
+		return "", neutralError{err}
+	}
+	return path, nil
+}
+
+// neutralError is err with each line of its text neutralised and the lines
+// joined with " | "; errors.As and errors.Is still reach err (an exit code,
+// for one).
+type neutralError struct{ err error }
+
+func (e neutralError) Error() string {
+	return strings.Join(strings.Split(neutraliseLines(e.err.Error()), "\n"), " | ")
+}
+
+func (e neutralError) Unwrap() error { return e.err }
+
+func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) (string, error) {
 	if !ValidSlug(slug) {
 		return "", cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
@@ -151,11 +178,25 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(logw, format, a...) }
 
 	worktreePath := opt.worktreePath(slug)
+	// The path comes from the worktree prefix in .cg.json, which a cloned
+	// workspace can set. A path neutralising would change is refused before
+	// any git call, so the path cg worktree create prints on stdout is always
+	// one that can be used as it is; messages print it through shown all the
+	// same.
+	shown := session.Neutralise(worktreePath)
+	if !session.Printable(worktreePath) {
+		return "", cgerr.New(cgerr.ExitUsage,
+			"the worktree path %s holds characters cg doesn't print (shown as ?); "+
+				"set worktree.prefix in .cg.json to a path without them", shown)
+	}
 	named := branch != ""
 	if !named {
 		branch = opt.branch(slug)
 	}
 	landing := opt.landingRef()
+	// The branch carries worktree.branchPrefix from .cg.json, and the landing
+	// branch comes from there too: messages print both neutralised.
+	shownBranch, shownLanding := session.Neutralise(branch), session.Neutralise(landing)
 
 	if err := opt.fetchLanding(ctx); err != nil {
 		return "", err
@@ -173,7 +214,7 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 			cur, cerr := gitx.SymbolicRefShort(ctx, worktreePath)
 			switch _, serr := os.Stat(worktreePath); {
 			case serr != nil:
-				return "", fmt.Errorf("worktree %s is registered but can't be read (run `git worktree prune` if it was deleted): %w", worktreePath, serr)
+				return "", fmt.Errorf("worktree %s is registered but can't be read (run `git worktree prune` if it was deleted): %w", shown, serr)
 			case gitx.IsDetached(ctx, worktreePath):
 				cur = "a detached HEAD"
 			case cerr != nil:
@@ -183,7 +224,7 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 			}
 			if cur != "branch "+branch {
 				return "", cgerr.New(cgerr.ExitUsage,
-					"a worktree already exists at %s on %s, not %s — remove it first, or create it without --branch", worktreePath, cur, branch)
+					"a worktree already exists at %s on %s, not %s — remove it first, or create it without --branch", shown, session.Neutralise(cur), shownBranch)
 			}
 		}
 		// A failed rev-walk must not be misread as "clean" — that would bypass
@@ -194,15 +235,17 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 		}
 		if unlanded != "" && !opt.Force {
 			if cursors := pause.InWorktree(ctx, worktreePath, landing); len(cursors) > 0 {
-				logf("resuming paused worktree at %s; its WIP commits stay unlanded until the work is finished:\n%s\n", worktreePath, unlanded)
-				logf("pickup context: %s\n", strings.Join(cursors, ", "))
+				logf("resuming paused worktree at %s; its WIP commits stay unlanded until the work is finished:\n%s\n", shown, neutraliseLines(unlanded))
+				logf("pickup context: %s\n", session.Neutralise(strings.Join(cursors, ", ")))
 				return worktreePath, nil
 			}
-			logf("worktree exists at %s with unlanded commits:\n%s\n", worktreePath, unlanded)
-			logf("land them (cd %s && cg worktree land) or re-run with --force to reuse as-is\n", worktreePath)
-			return "", cgerr.New(cgerr.ExitDirty, "unlanded commits in existing worktree %s", worktreePath)
+			// The path is printable (refused above otherwise) and shell-quoted
+			// in the command.
+			logf("worktree exists at %s with unlanded commits:\n%s\n", shown, neutraliseLines(unlanded))
+			logf("land them (cd %s && cg worktree land) or re-run with --force to reuse as-is\n", session.ShellWord(worktreePath))
+			return "", cgerr.New(cgerr.ExitDirty, "unlanded commits in existing worktree %s", shown)
 		}
-		logf("reusing existing worktree at %s\n", worktreePath)
+		logf("reusing existing worktree at %s\n", shown)
 		return worktreePath, nil
 	}
 
@@ -212,21 +255,31 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 		if !gitx.IsAncestor(ctx, opt.Root, branchRef, landing) {
 			switch cursors := pause.OnRev(ctx, opt.Root, branchRef, landing); {
 			case opt.Force:
-				logf("attaching worktree to branch %s, which is ahead of %s (--force)\n", branch, landing)
+				logf("attaching worktree to branch %s, which is ahead of %s (--force)\n", shownBranch, shownLanding)
 			case len(cursors) > 0:
-				logf("attaching worktree to paused branch %s; its WIP commits stay unlanded until the work is finished\n", branch)
-				logf("pickup context: %s\n", strings.Join(cursors, ", "))
+				logf("attaching worktree to paused branch %s; its WIP commits stay unlanded until the work is finished\n", shownBranch)
+				// The cursor paths come from tree entries on the branch, which
+				// can name any directory.
+				logf("pickup context: %s\n", session.Neutralise(strings.Join(cursors, ", ")))
 			default:
 				unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+branchRef)
 				if err != nil {
 					return "", err
 				}
-				logf("orphan branch %s has unlanded commits:\n%s\n", branch, unlanded)
-				logf("delete the branch (git branch -D %s) or re-run with --force to attach anyway\n", branch)
-				return "", cgerr.New(cgerr.ExitDirty, "unlanded commits on orphan branch %s", branch)
+				logf("orphan branch %s has unlanded commits:\n%s\n", shownBranch, neutraliseLines(unlanded))
+				// git accepts branch names with shell metacharacters: the name
+				// is shell-quoted, and one that neutralising changed gets no
+				// command.
+				if session.Printable(branch) {
+					logf("delete the branch (git branch -D %s) or re-run with --force to attach anyway\n", session.ShellWord(branch))
+				} else {
+					logf("delete the branch with git branch -D (its name holds characters cg doesn't print, shown as ?,\n" +
+						"so no command is given) or re-run with --force to attach anyway\n")
+				}
+				return "", cgerr.New(cgerr.ExitDirty, "unlanded commits on orphan branch %s", shownBranch)
 			}
 		} else {
-			logf("attaching worktree to existing branch %s (at/behind %s)\n", branch, landing)
+			logf("attaching worktree to existing branch %s (at/behind %s)\n", shownBranch, shownLanding)
 		}
 		if err := gitx.WorktreeAdd(ctx, opt.Root, worktreePath, branch); err != nil {
 			return "", err
@@ -235,11 +288,22 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	}
 
 	// Scenario 4: fresh.
-	logf("creating fresh worktree + branch %s at %s\n", branch, worktreePath)
+	logf("creating fresh worktree + branch %s at %s\n", shownBranch, shown)
 	if err := gitx.WorktreeAddNew(ctx, opt.Root, worktreePath, branch, landing); err != nil {
 		return "", err
 	}
 	return worktreePath, nil
+}
+
+// neutraliseLines neutralises each line of s (git log --oneline output,
+// whose commit subjects can hold any character) and keeps the line breaks
+// between them.
+func neutraliseLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = session.Neutralise(l)
+	}
+	return strings.Join(lines, "\n")
 }
 
 func containsPath(paths []string, target string) bool {

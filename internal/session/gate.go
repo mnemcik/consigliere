@@ -58,10 +58,21 @@ before writing files if your workflow uses them.`
 // session whose cwd is the main worktree of a repository other than its
 // workspace's: it names that repository and the command that makes a session
 // worktree there from anywhere.
+//
+// The path is neutralised before it is formatted, so a control character in a
+// directory name, a newline included, can't break or add a line. A path that
+// neutralising changed gets no command: the "?" in it would name another
+// directory, or none.
 func externalWorktreeWarning(repo string) string {
-	return "⚠️ You are in the MAIN worktree of " + repo + ", a repository outside this\n" +
+	create := "Create a session worktree for it (cg worktree create --repo " + ShellWord(repo) + " <slug>)\n"
+	if !Printable(repo) {
+		create = "Create a session worktree for it with cg worktree create --repo and this\n" +
+			"repository's path (it holds characters cg doesn't print, shown as ?,\n" +
+			"so no command is given) "
+	}
+	return "⚠️ You are in the MAIN worktree of " + Neutralise(repo) + ", a repository outside this\n" +
 		"session's workspace — its git index is shared with every other session working\n" +
-		"there. Create a session worktree for it (cg worktree create --repo " + ShellWord(repo) + " <slug>)\n" +
+		"there. " + create +
 		"and work in the printed path before writing files there."
 }
 

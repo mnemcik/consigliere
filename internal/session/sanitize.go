@@ -72,6 +72,11 @@ func Neutralise(s string) string {
 	return b.String()
 }
 
+// Printable reports whether Neutralise leaves s unchanged, so s can go into a
+// printed command as it is. A value it changed must not: the "?" in it would
+// name something else, or nothing.
+func Printable(s string) bool { return Neutralise(s) == s }
+
 // deviceNames are the Windows reserved names, lower case
 // (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
 var deviceNames = map[string]bool{
