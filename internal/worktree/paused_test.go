@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -71,6 +72,39 @@ func TestCreateAttachesPausedBranch(t *testing.T) {
 	}
 	if out := log.String(); !strings.Contains(out, "paused branch") || strings.Contains(out, "branch -D") {
 		t.Errorf("log = %q, want the paused attach and no branch-delete hint", out)
+	}
+}
+
+// The pickup paths of a paused branch come from its tree, which can name
+// any directory: they are printed neutralised.
+func TestCreateAttachesPausedBranchNeutralisesCursor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses control characters in names")
+	}
+	ctx, root := setupWorkspace(t)
+	var log bytes.Buffer
+	path, err := Create(ctx, "p", defaultOpts(root), &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := filepath.Join(path, "projects", "e\x1b[2Jx", "resume.md")
+	if err := os.MkdirAll(filepath.Dir(cursor), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cursor, []byte("cursor\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, path, "add", "-A")
+	mustGit(t, ctx, path, "commit", "--quiet", "-m", "WIP pause: half done")
+	mustGit(t, ctx, root, "worktree", "remove", path)
+
+	log.Reset()
+	if _, err := Create(ctx, "p", defaultOpts(root), &log); err != nil {
+		t.Fatalf("Create on a paused branch: %v", err)
+	}
+	out := log.String()
+	if !strings.Contains(out, "pickup context: projects/e?[2Jx/resume.md") || strings.Contains(out, "\x1b") {
+		t.Errorf("pickup context not neutralised:\n%q", out)
 	}
 }
 

@@ -253,7 +253,9 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				logf("attaching worktree to branch %s, which is ahead of %s (--force)\n", branch, landing)
 			case len(cursors) > 0:
 				logf("attaching worktree to paused branch %s; its WIP commits stay unlanded until the work is finished\n", branch)
-				logf("pickup context: %s\n", strings.Join(cursors, ", "))
+				// The cursor paths come from tree entries on the branch, which
+				// can name any directory.
+				logf("pickup context: %s\n", session.Neutralise(strings.Join(cursors, ", ")))
 			default:
 				unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+branchRef)
 				if err != nil {
