@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,5 +82,41 @@ func TestIndexReadersReadRealIndex(t *testing.T) {
 	}
 	if p, err := indexedProject(dir, indexProjectsPath, "oauth-strategy"); err != nil || p.Status != "In Progress" {
 		t.Errorf("indexedProject = %+v, %v", p, err)
+	}
+}
+
+// TestIndexReadersStayInsideWorkspace: an indexes.projects path in .cg.json
+// that leaves the workspace is not read by cg status, cg match or cg share,
+// even when the file it names exists.
+func TestIndexReadersStayInsideWorkspace(t *testing.T) {
+	parent := t.TempDir()
+	writeStatusFile(t, parent, "outside/TODO.md", linkTestIndex)
+	dir := filepath.Join(parent, "ws")
+	for _, rel := range []string{"../outside/TODO.md", filepath.Join(parent, "outside", "TODO.md")} {
+		t.Run(rel, func(t *testing.T) {
+			cfg, err := json.Marshal(map[string]any{"type": "consigliere", "indexes": map[string]string{"projects": rel}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeStatusFile(t, dir, ".cg.json", string(cfg))
+			if _, err := parseProjectIndex(dir, rel); err == nil {
+				t.Error("parseProjectIndex read an index outside the workspace")
+			}
+			if got := projectsSummary(dir, rel); got != "Projects: 0" {
+				t.Errorf("projectsSummary = %q, want %q", got, "Projects: 0")
+			}
+			if _, err := indexedSlugs(dir, filepath.ToSlash(rel)); err == nil {
+				t.Error("indexedSlugs read an index outside the workspace")
+			}
+			t.Chdir(dir)
+			var runErr error
+			out := captureStdout(t, func() { runErr = runMatch(matchCmd, []string{"oauth", "strategy"}) })
+			if runErr != nil {
+				t.Fatal(runErr)
+			}
+			if !strings.HasPrefix(out, "NO_MATCH: Project index not found or empty.") {
+				t.Errorf("cg match output = %q, want NO_MATCH", out)
+			}
+		})
 	}
 }

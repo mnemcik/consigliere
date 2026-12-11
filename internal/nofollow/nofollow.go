@@ -21,6 +21,11 @@ const opOpen = "open"
 // check and the open.
 var ErrNotRegular = errors.New("not a regular file")
 
+// ErrOutside is returned for a path that doesn't stay inside the folder it is
+// read under: an absolute path, one that climbs out with "..", or an empty
+// one.
+var ErrOutside = errors.New("not a path inside the workspace")
+
 // ErrNotDir is returned for a folder on the way to a file that isn't a real
 // directory: a link (even one to a directory) or anything else.
 var ErrNotDir = errors.New("not a directory")
@@ -64,15 +69,21 @@ func Open(path string) (*os.File, error) {
 }
 
 // OpenUnder opens the file at rel, a path relative to the folder root, as
-// Open does, and only when every folder between root and the file is a real
-// directory (IsDir). root itself is trusted as given. A folder swapped for a
-// link after its check is not caught; that needs a writer racing cg, not
-// content planted in advance.
+// Open does, and only when rel stays inside root and every folder between
+// root and the file is a real directory (IsDir). root itself is trusted as
+// given. A folder swapped for a link after its check is not caught; that
+// needs a writer racing cg, not content planted in advance.
 //
-// rel is not kept inside root: a ".." part is looked up like any other. A rel
-// that ends in a separator names a folder, so it is refused.
+// rel can come from configuration a cloned workspace carries (the project
+// index path in .cg.json), so an absolute path, a path that climbs out of
+// root with "..", an empty path and, on Windows, a reserved device name are
+// refused (ErrOutside; filepath.IsLocal). A rel that ends in a separator
+// names a folder, so it is refused too.
 func OpenUnder(root, rel string) (*os.File, error) {
 	rel = filepath.FromSlash(rel)
+	if !filepath.IsLocal(rel) {
+		return nil, &os.PathError{Op: opOpen, Path: rel, Err: ErrOutside}
+	}
 	if strings.HasSuffix(rel, string(filepath.Separator)) {
 		return nil, &os.PathError{Op: opOpen, Path: filepath.Join(root, rel), Err: ErrNotRegular}
 	}

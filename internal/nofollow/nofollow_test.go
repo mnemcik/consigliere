@@ -143,6 +143,36 @@ func TestOpenUnderTrailingSeparator(t *testing.T) {
 	}
 }
 
+// TestOpenUnderRefusesOutside: a path that leaves root (absolute, climbing
+// out with "..", or empty) is refused, even when the file it names exists;
+// a ".." that stays inside root is read.
+func TestOpenUnderRefusesOutside(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "ws")
+	write(t, filepath.Join(parent, "outside.md"), "outside")
+	write(t, filepath.Join(root, "projects", "TODO.md"), "index")
+	for _, rel := range []string{
+		"../outside.md",
+		"projects/../../outside.md",
+		filepath.Join(parent, "outside.md"),
+		"",
+	} {
+		if f, err := OpenUnder(root, rel); !errors.Is(err, ErrOutside) {
+			if f != nil {
+				_ = f.Close()
+			}
+			t.Errorf("OpenUnder(%q): err = %v, want ErrOutside", rel, err)
+		}
+	}
+	f, err := OpenUnder(root, "projects/../projects/TODO.md")
+	if err != nil {
+		t.Fatalf("a .. that stays inside: %v", err)
+	}
+	if got := readAll(t, f); got != "index" {
+		t.Errorf("read %q, want %q", got, "index")
+	}
+}
+
 func TestOpenUnderMissing(t *testing.T) {
 	root := t.TempDir()
 	if _, err := OpenUnder(root, "projects/TODO.md"); !errors.Is(err, fs.ErrNotExist) {
