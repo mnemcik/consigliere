@@ -183,7 +183,11 @@ func TestCreateUnlandedHintPath(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: Create: %v\n%s", base, err, log.String())
 		}
-		mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip work")
+		if strings.Contains(log.String(), path) != printable || !strings.Contains(log.String(), session.Neutralise(path)) {
+			t.Errorf("%q: creating log not neutralised:\n%s", base, log.String())
+		}
+		// A commit subject can hold any character too.
+		mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip \x1b[2J work")
 		log.Reset()
 		_, err = Create(ctx, "wip", opts, &log)
 		var coded *cgerr.CodedError
@@ -199,8 +203,23 @@ func TestCreateUnlandedHintPath(t *testing.T) {
 		if strings.Contains(log.String(), cmd) != printable {
 			t.Errorf("%q: command %q present=%v, want %v:\n%s", base, cmd, !printable, printable, log.String())
 		}
+		if strings.Contains(out, "\x1b") || !strings.Contains(log.String(), "wip ?[2J work") {
+			t.Errorf("%q: commit subject not neutralised:\n%q", base, log.String())
+		}
 		if !printable && (strings.Contains(log.String(), "(cd ") || !strings.Contains(log.String(), "no command is given")) {
 			t.Errorf("%q: a command is still given:\n%s", base, log.String())
 		}
+	}
+}
+
+// An error CreateOn returns reads neutralised and still carries its exit code.
+func TestCreateOnErrorNeutralised(t *testing.T) {
+	err := neutralError{cgerr.New(cgerr.ExitDirty, "at %s", "/x/a\x1b[2Jb")}
+	if got := err.Error(); got != "at /x/a?[2Jb" {
+		t.Errorf("Error() = %q", got)
+	}
+	var coded *cgerr.CodedError
+	if !errors.As(error(err), &coded) || coded.ExitCode() != cgerr.ExitDirty {
+		t.Errorf("exit code lost: %v", err)
 	}
 }
