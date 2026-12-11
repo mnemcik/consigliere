@@ -549,7 +549,8 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 		if err := session.SetWorktree(wtBadge, id, wtPath); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "Session worktree set: %s (%s)\n", wtPath, session.ContextFile(wtBadge, id))
+		_, _ = fmt.Fprintf(out, "Session worktree set: %s (%s)\n",
+			session.Neutralise(wtPath), session.Neutralise(session.ContextFile(wtBadge, id)))
 		return nil
 	}
 	if !claim {
@@ -564,7 +565,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "Session badge set: [%s/%s] (%s)\n",
-		session.Neutralise(setContextArea), session.Neutralise(setContextProject), session.ContextFile(root, id))
+		session.Neutralise(setContextArea), session.Neutralise(setContextProject), session.Neutralise(session.ContextFile(root, id)))
 	retired, err := session.HandOver(root, wsRoot, id, setContextProject)
 	if err != nil {
 		return err

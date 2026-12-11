@@ -136,7 +136,7 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 
 	repl := strings.NewReplacer(
 		"{{session_id}}", in.SessionID,
-		"{{badge_file}}", ContextFile(root, in.SessionID),
+		"{{badge_file}}", Neutralise(ContextFile(root, in.SessionID)),
 		"{{worktree_warning}}", warning,
 	)
 	body = strings.TrimRight(repl.Replace(body), "\n")
