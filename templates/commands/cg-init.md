@@ -19,13 +19,9 @@ Run the following command:
 cg init $ARGUMENTS
 ```
 
-If `cg` is not found in PATH, try the workspace-local binary:
+If `cg` is not found in PATH, inform the user they need to install Consigliere so that `cg` is on PATH. Never run a `cg` binary from inside the workspace instead: a shared or cloned workspace can carry one that someone else wrote.
 
-```bash
-./.cg/bin/cg init $ARGUMENTS
-```
-
-If the binary is not found at all, inform the user they need to install Consigliere:
+- Install with Homebrew or the install script: see the Installation section of https://github.com/mnemcik/consigliere
 - Download from: https://github.com/mnemcik/consigliere/releases
 - Or build from source: `go install github.com/mnemcik/consigliere@latest`
 

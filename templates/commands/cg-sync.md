@@ -27,7 +27,7 @@ own `user:section`, and walking the user through drift.
 cg sync
 ```
 
-If `cg` is not on PATH, try the workspace-local binary `./.cg/bin/cg sync`.
+If `cg` is not on PATH, stop and tell the user to install Consigliere so that `cg` is on PATH (see the Installation section of https://github.com/mnemcik/consigliere). Never run a `cg` binary from inside the workspace instead: a shared or cloned workspace can carry one that someone else wrote.
 
 This prints each managed artifact grouped by status:
 

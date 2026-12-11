@@ -21,10 +21,7 @@ This skill invokes the `cg` CLI tool for deterministic project matching, with LL
 cg match $ARGUMENTS
 ```
 
-If `cg` is not found in PATH, try the workspace-local binary:
-```bash
-./.cg/bin/cg match $ARGUMENTS
-```
+If `cg` is not found in PATH, stop and tell the user to install Consigliere so that `cg` is on PATH (see the Installation section of https://github.com/mnemcik/consigliere). Never run a `cg` binary from inside the workspace instead: a shared or cloned workspace can carry one that someone else wrote.
 
 ## Step 2: Interpret the result
 
