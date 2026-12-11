@@ -18,7 +18,7 @@ var (
 	// A fence opens with three or more backticks or tildes and closes with
 	// the same character; groups 2 and 3 (backticks) or 5 and 6 (tildes) are
 	// the info string and the body.
-	fencePattern      = regexp.MustCompile("(?ms)^[ \t]*(```+)([^\n]*)\n(.*?)^[ \t]*```+|(?ms)^[ \t]*(~~~+)([^\n]*)\n(.*?)^[ \t]*~~~+")
+	fencePattern      = regexp.MustCompile("(?s)(?:\\A|\n)[ \t]*(```+)([^\n]*)\n(.*?)\n[ \t]*```+|(?:\\A|\n)[ \t]*(~~~+)([^\n]*)\n(.*?)\n[ \t]*~~~+")
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
 	commandSeparator  = regexp.MustCompile("&&|\\|\\||[;|&\n`]|\\$\\(")
 	duration          = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
