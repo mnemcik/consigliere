@@ -142,16 +142,16 @@ var colorCodes = map[string]int{
 
 // resolveColor picks the badge color: project README **Color:**, then area
 // **Color:**, then a deterministic hash of the slug. A file is read only for a
-// PathSafe value. The project README is read only when it is a regular file
-// reached through real directories (readProjectColor).
+// PathSafe value, and only when it is a regular file reached through real
+// directories (readColor).
 func resolveColor(root string, c *Context) int {
 	if PathSafe(c.Project) {
-		if code, ok := colorCodes[readProjectColor(root, c.Project)]; ok {
+		if code, ok := colorCodes[readColor(root, filepath.Join("projects", c.Project, "README.md"))]; ok {
 			return code
 		}
 	}
 	if PathSafe(c.Area) {
-		if code, ok := colorCodes[readColor(filepath.Join(root, "areas", c.Area+".md"))]; ok {
+		if code, ok := colorCodes[readColor(root, filepath.Join("areas", c.Area+".md"))]; ok {
 			return code
 		}
 	}
@@ -162,24 +162,15 @@ func resolveColor(root string, c *Context) int {
 	return colorFromSlug(slug)
 }
 
-// readColor returns the badge colour declared by a project README or area
-// file, or "" when unset. Metadata parsing lives in internal/meta, which
-// accepts both YAML frontmatter and a `## Meta` block.
-func readColor(file string) string {
-	f, err := meta.Read(file)
-	if err != nil {
-		return ""
-	}
-	return f.Color
-}
-
-// readProjectColor returns the badge colour declared by the README of the
-// project slug in the workspace at root, or "" when unset. The projects
-// folder, the project's folder and its README can come from a shared or
-// cloned workspace, so none of them is followed when it is a link, and the
-// README is read only when it is a regular file (nofollow.OpenUnder).
-func readProjectColor(root, slug string) string {
-	file, err := nofollow.OpenUnder(root, filepath.Join("projects", slug, "README.md"))
+// readColor returns the badge colour declared by the project README or area
+// file at rel in the workspace at root, or "" when unset. Metadata parsing
+// lives in internal/meta, which accepts both YAML frontmatter and a `## Meta`
+// block. The file and the folders it sits in can come from a shared or cloned
+// workspace, so none of them is followed when it is a link, and the file is
+// read only when it is a regular file (nofollow.OpenUnder): a FIFO there
+// would otherwise block every status-line render.
+func readColor(root, rel string) string {
+	file, err := nofollow.OpenUnder(root, rel)
 	if err != nil {
 		return ""
 	}

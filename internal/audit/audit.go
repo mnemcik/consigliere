@@ -23,18 +23,14 @@ type TagCount struct {
 // Tags scans areas/*.md (excluding INDEX.md) for the `- **Tags:** a, b` Meta
 // line, normalizes each tag to lowercase, and returns counts sorted by
 // descending frequency then tag name. Ports area-tags.sh.
+//
+// An area file is read only when it is a regular file in a real areas
+// folder, never through a link (areaFiles).
 func Tags(root string) ([]TagCount, error) {
-	files, err := filepath.Glob(filepath.Join(root, "areas", "*.md"))
-	if err != nil {
-		return nil, err
-	}
 	byTag := map[string][]string{}
-	for _, f := range files {
-		slug := strings.TrimSuffix(filepath.Base(f), ".md")
-		if slug == "INDEX" {
-			continue
-		}
-		fields, err := meta.Read(f)
+	for _, f := range areaFiles(root) {
+		slug := strings.TrimSuffix(filepath.Base(f.rel), ".md")
+		fields, err := f.read(root)
 		if err != nil {
 			continue
 		}
@@ -81,25 +77,12 @@ type ColorReport struct {
 // for the `**Color:** <name>` Meta field, reporting assignments, items without
 // a color, and any color used by 2+ items. Ports colors-check.sh.
 //
-// A project README is read only when it is a regular file in a real project
-// folder of a real projects folder: the projects folder, its folders and the
-// READMEs can come from a shared or cloned workspace, so a link at any of
-// them is not followed (projectReadmes).
+// A file is read only when it is a regular file reached through real
+// directories: the projects and areas folders, the project folders and the
+// files can come from a shared or cloned workspace, so a link at any of them
+// is not followed (projectReadmes, areaFiles).
 func ColorsCheck(root string) (ColorReport, error) {
-	files := projectReadmes(root)
-	areas, err := filepath.Glob(filepath.Join(root, "areas", "*.md"))
-	if err != nil {
-		return ColorReport{}, err
-	}
-	for _, a := range areas {
-		if filepath.Base(a) != "INDEX.md" {
-			rel, _ := filepath.Rel(root, a)
-			if rel == "" {
-				rel = a
-			}
-			files = append(files, item{path: a, rel: rel})
-		}
-	}
+	files := append(projectReadmes(root), areaFiles(root)...)
 	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
 
 	var rep ColorReport
@@ -137,22 +120,17 @@ func ColorsCheck(root string) (ColorReport, error) {
 	return rep, nil
 }
 
-// item is a file ColorsCheck reads: its path, its workspace-relative path,
-// and whether it is a project README, which is opened without following a
-// link (read).
+// item is a file the scanners read: its path and its workspace-relative
+// path.
 type item struct {
-	path    string
-	rel     string
-	project bool
+	path string
+	rel  string
 }
 
-// read returns the item's metadata. A project README is opened under root
-// with nofollow.OpenUnder, so a link at the projects folder, the project's
-// folder or the README is refused rather than followed.
+// read returns the item's metadata. The file is opened under root with
+// nofollow.OpenUnder, so a link at a folder on the way or at the file is
+// refused rather than followed, and a FIFO doesn't block.
 func (it item) read(root string) (meta.Fields, error) {
-	if !it.project {
-		return meta.Read(it.path)
-	}
 	f, err := nofollow.OpenUnder(root, it.rel)
 	if err != nil {
 		return meta.Fields{}, err
@@ -185,9 +163,35 @@ func projectReadmes(root string) []item {
 			continue
 		}
 		out = append(out, item{
-			path:    path,
-			rel:     filepath.Join("projects", e.Name(), "README.md"),
-			project: true,
+			path: path,
+			rel:  filepath.Join("projects", e.Name(), "README.md"),
+		})
+	}
+	return out
+}
+
+// areaFiles lists the *.md entries of root's areas folder other than
+// INDEX.md, as areas/*.md would, but only in an areas folder that is a real
+// directory, never a link. An entry that is a link or another non-regular
+// entry is listed and then refused when read (item.read), as an unreadable
+// file always was.
+func areaFiles(root string) []item {
+	dir := filepath.Join(root, "areas")
+	if !nofollow.IsDir(dir) {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []item
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".md" || e.Name() == "INDEX.md" {
+			continue
+		}
+		out = append(out, item{
+			path: filepath.Join(dir, e.Name()),
+			rel:  filepath.Join("areas", e.Name()),
 		})
 	}
 	return out
