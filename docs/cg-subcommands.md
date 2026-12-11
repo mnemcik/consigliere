@@ -397,6 +397,13 @@ unchanged.
 other value with a usage error, and `cg session pull-latest` skips the pull and
 says why.
 
+The worktree path (`<root>--<slug>`) must not hold a control character, an
+invisible or formatting character, or a byte that isn't valid UTF-8:
+`cg worktree create` refuses such a path with a usage error before it runs git.
+In the messages of `cg worktree create` and `cg worktree land`, branch names,
+pause-cursor paths and commit subjects show such characters as `?`, and a
+suggested command is left out when a value in it had any.
+
 ### Settings the hooks read
 
 The hooks (`cg push-policy gate`, `cg session repo-gate`, `start-gate` and

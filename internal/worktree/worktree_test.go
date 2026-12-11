@@ -164,50 +164,95 @@ func TestCreateUnlandedBlocksWithoutForce(t *testing.T) {
 	}
 }
 
-// The unlanded-commits hint neutralises the worktree path, quotes
-// it in the command, and gives no command for a path that neutralising changed.
+// The unlanded-commits hint quotes the worktree path in its command, and the
+// commit subjects it lists are neutralised.
 func TestCreateUnlandedHintPath(t *testing.T) {
-	cases := map[string]bool{"my ws": true} // prefix base name → command expected
-	if runtime.GOOS != "windows" {          // Windows refuses control characters in names
-		// A newline isn't tried: git worktree list can't name such a
-		// worktree, so Create never reaches this hint for it.
-		cases["ws\tx"] = false
-		cases["ws\x1b[2J"] = false
+	ctx, root := setupWorkspace(t)
+	opts := defaultOpts(root)
+	opts.Prefix = filepath.Join(filepath.Dir(root), "my ws")
+	var log bytes.Buffer
+	path, err := Create(ctx, "wip", opts, &log)
+	if err != nil {
+		t.Fatalf("Create: %v\n%s", err, log.String())
 	}
-	for base, printable := range cases {
+	// A commit subject can hold any character.
+	mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip \x1b[2J work")
+	log.Reset()
+	_, err = Create(ctx, "wip", opts, &log)
+	var coded *cgerr.CodedError
+	if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitDirty {
+		t.Fatalf("expected ExitDirty, got %v", err)
+	}
+	if cmd := "(cd " + session.ShellWord(path) + " && cg worktree land)"; !strings.Contains(log.String(), cmd) {
+		t.Errorf("hint lacks %q:\n%s", cmd, log.String())
+	}
+	if out := log.String() + err.Error(); strings.Contains(out, "\x1b") || !strings.Contains(log.String(), "wip ?[2J work") {
+		t.Errorf("commit subject not neutralised:\n%q", out)
+	}
+}
+
+// A worktree path that neutralising would change is refused before any git
+// call, with the path neutralised in the error.
+func TestCreateRefusesUnprintablePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses control characters in names")
+	}
+	for _, base := range []string{"ws\tx", "ws\x1b[2J", "ws\nfake line"} {
 		ctx, root := setupWorkspace(t)
 		opts := defaultOpts(root)
 		opts.Prefix = filepath.Join(filepath.Dir(root), base)
+		path := opts.Path("wip")
 		var log bytes.Buffer
-		path, err := Create(ctx, "wip", opts, &log)
-		if err != nil {
-			t.Fatalf("%q: Create: %v\n%s", base, err, log.String())
-		}
-		if strings.Contains(log.String(), path) != printable || !strings.Contains(log.String(), session.Neutralise(path)) {
-			t.Errorf("%q: creating log not neutralised:\n%s", base, log.String())
-		}
-		// A commit subject can hold any character too.
-		mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip \x1b[2J work")
-		log.Reset()
-		_, err = Create(ctx, "wip", opts, &log)
+		_, err := Create(ctx, "wip", opts, &log)
 		var coded *cgerr.CodedError
-		if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitDirty {
-			t.Fatalf("%q: expected ExitDirty, got %v", base, err)
+		if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitUsage {
+			t.Fatalf("%q: expected ExitUsage, got %v", base, err)
 		}
 		out := log.String() + err.Error()
-		shown := session.Neutralise(path)
-		if strings.Contains(out, path) != printable || !strings.Contains(out, shown) {
-			t.Errorf("%q: path not neutralised (want %q):\n%s", base, shown, out)
+		if strings.Contains(out, path) || !strings.Contains(err.Error(), session.Neutralise(path)) {
+			t.Errorf("%q: path not neutralised:\n%q", base, out)
 		}
-		cmd := "(cd " + session.ShellWord(path) + " && cg worktree land)"
+		if _, serr := os.Stat(path); !errors.Is(serr, os.ErrNotExist) {
+			t.Errorf("%q: worktree was created (%v)", base, serr)
+		}
+		if br, _ := gitx.Run(ctx, root, "branch", "--list", "session/wip"); br != "" {
+			t.Errorf("%q: branch was created: %q", base, br)
+		}
+	}
+}
+
+// The branch carries worktree.branchPrefix from .cg.json: messages print it
+// neutralised, and the branch-delete hint quotes it, or gives no command for
+// a name that neutralising changed.
+func TestCreateOrphanBranchHint(t *testing.T) {
+	for prefix, printable := range map[string]bool{"a$(b)/": true, "x\u202e/": false} {
+		ctx, root := setupWorkspace(t)
+		opts := defaultOpts(root)
+		opts.BranchPrefix = prefix
+		var log bytes.Buffer
+		path, err := Create(ctx, "s", opts, &log)
+		if err != nil {
+			t.Fatalf("%q: Create: %v\n%s", prefix, err, log.String())
+		}
+		mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip")
+		mustGit(t, ctx, root, "worktree", "remove", path)
+		branch := prefix + "s"
+		log.Reset()
+		_, err = Create(ctx, "s", opts, &log)
+		var coded *cgerr.CodedError
+		if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitDirty {
+			t.Fatalf("%q: expected ExitDirty, got %v", prefix, err)
+		}
+		out := log.String() + err.Error()
+		if strings.Contains(out, branch) != printable || !strings.Contains(out, session.Neutralise(branch)) {
+			t.Errorf("%q: branch not neutralised:\n%q", prefix, out)
+		}
+		cmd := "git branch -D " + session.ShellWord(branch) + ")"
 		if strings.Contains(log.String(), cmd) != printable {
-			t.Errorf("%q: command %q present=%v, want %v:\n%s", base, cmd, !printable, printable, log.String())
+			t.Errorf("%q: command %q present=%v, want %v:\n%s", prefix, cmd, !printable, printable, log.String())
 		}
-		if strings.Contains(out, "\x1b") || !strings.Contains(log.String(), "wip ?[2J work") {
-			t.Errorf("%q: commit subject not neutralised:\n%q", base, log.String())
-		}
-		if !printable && (strings.Contains(log.String(), "(cd ") || !strings.Contains(log.String(), "no command is given")) {
-			t.Errorf("%q: a command is still given:\n%s", base, log.String())
+		if !printable && (strings.Contains(log.String(), "(git branch -D ") || !strings.Contains(log.String(), "no command is given")) {
+			t.Errorf("%q: a command is still given:\n%s", prefix, log.String())
 		}
 	}
 }
