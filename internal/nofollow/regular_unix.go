@@ -4,7 +4,7 @@ package nofollow
 
 import "io/fs"
 
-// isRegular reports whether m is a regular file's mode.
-func isRegular(m fs.FileMode) bool {
-	return m.IsRegular()
+// isRegular reports whether fi describes a regular file.
+func isRegular(fi fs.FileInfo) bool {
+	return fi.Mode().IsRegular()
 }

@@ -45,7 +45,7 @@ func Open(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !isRegular(pre.Mode()) {
+	if !isRegular(pre) {
 		return nil, &os.PathError{Op: opOpen, Path: path, Err: ErrNotRegular}
 	}
 	f, err := openNoBlock(path)
@@ -53,7 +53,7 @@ func Open(path string) (*os.File, error) {
 		return nil, err
 	}
 	info, err := f.Stat()
-	if err != nil || !isRegular(info.Mode()) || !os.SameFile(pre, info) {
+	if err != nil || !isRegular(info) || !os.SameFile(pre, info) {
 		_ = f.Close()
 		if err != nil {
 			return nil, err
