@@ -6,7 +6,7 @@ package cmd
 // that file a cg release has shipped. Regenerate with `go generate ./cmd`.
 var claudeFileHistory = map[string][]string{
 	"commands/cg-init.md": {
-		"4182f6cc43b4978737f0979920960a5b05bb4329ed93cace9e9540e801cd1bde",
+		"cd2f4620d5f9f651264823d5e6df53a9a6f9a07eb8bc6bddb64cc3fc99e4b431",
 		"e16866fe70743e0ac0dfb7735689d3e2a80c8c91ba39527695ccbc8e172b69f2",
 	},
 	"commands/cg-sync.md": {

@@ -23,6 +23,6 @@ If `cg` is not found in PATH, inform the user they need to install Consigliere s
 
 - Install with Homebrew or the install script: see the Installation section of https://github.com/mnemcik/consigliere
 - Download from: https://github.com/mnemcik/consigliere/releases
-- Or build from source: `go install github.com/mnemcik/consigliere@latest`
+- Or build from source: `go install github.com/mnemcik/consigliere@latest`, which names the binary `consigliere`; rename it to `cg`
 
 Report the output of the command to the user.
