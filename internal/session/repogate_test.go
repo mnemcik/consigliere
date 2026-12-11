@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -506,4 +507,56 @@ func TestShellWord(t *testing.T) {
 	if d := repoGateDeny("/x/my repo"); !strings.Contains(d, "--repo '/x/my repo' ") {
 		t.Errorf("deny reason doesn't quote the path: %s", d)
 	}
+}
+
+// The external-repository warning and the repository gate's deny
+// reason neutralise the repository path, and give no command for a path that
+// neutralising changed; a printable path keeps its quoted command.
+func TestRepoPathNeutralisedInGateText(t *testing.T) {
+	for _, repo := range []string{"/x/evil\nrepo", "/x/a\x1b[2Jb", "/x/a\u202eb"} {
+		shown := Neutralise(repo)
+		for name, text := range map[string]string{
+			"warning": externalWorktreeWarning(repo),
+			"deny":    denyReason(t, repoGateDeny(repo)),
+		} {
+			if strings.Contains(text, repo) {
+				t.Errorf("%s for %q carries the raw path:\n%s", name, repo, text)
+			}
+			if !strings.Contains(text, shown) {
+				t.Errorf("%s for %q doesn't name the neutralised path %q:\n%s", name, repo, shown, text)
+			}
+			if strings.Contains(text, "<slug>") || strings.Contains(text, ShellWord(shown)+" ") {
+				t.Errorf("%s for %q still gives a command:\n%s", name, repo, text)
+			}
+			if !strings.Contains(text, "no command is given") {
+				t.Errorf("%s for %q doesn't say why no command is given:\n%s", name, repo, text)
+			}
+		}
+		if got, want := strings.Count(externalWorktreeWarning(repo), "\n"), strings.Count(externalWorktreeWarning("/x/\x01"), "\n"); got != want {
+			t.Errorf("warning for %q has %d line breaks, want %d", repo, got, want)
+		}
+	}
+	for _, repo := range []string{"/x/my repo", "/x/plain"} {
+		want := "cg worktree create --repo " + ShellWord(repo) + " <slug>"
+		if w := externalWorktreeWarning(repo); !strings.Contains(w, want) {
+			t.Errorf("warning for %q lacks %q:\n%s", repo, want, w)
+		}
+		if d := denyReason(t, repoGateDeny(repo)); !strings.Contains(d, want) {
+			t.Errorf("deny for %q lacks %q:\n%s", repo, want, d)
+		}
+	}
+}
+
+// denyReason returns the permissionDecisionReason of a PreToolUse deny.
+func denyReason(t *testing.T, deny string) string {
+	t.Helper()
+	var out struct {
+		HookSpecificOutput struct {
+			PermissionDecisionReason string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(deny), &out); err != nil {
+		t.Fatalf("deny isn't JSON: %v\n%s", err, deny)
+	}
+	return out.HookSpecificOutput.PermissionDecisionReason
 }

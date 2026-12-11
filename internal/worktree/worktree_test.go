@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 func TestValidSlug(t *testing.T) {
@@ -159,5 +161,46 @@ func TestCreateUnlandedBlocksWithoutForce(t *testing.T) {
 	opts.Force = true
 	if _, err := Create(ctx, "wip", opts, &log); err != nil {
 		t.Fatalf("Create --force: %v", err)
+	}
+}
+
+// The unlanded-commits hint neutralises the worktree path, quotes
+// it in the command, and gives no command for a path that neutralising changed.
+func TestCreateUnlandedHintPath(t *testing.T) {
+	cases := map[string]bool{"my ws": true} // prefix base name → command expected
+	if runtime.GOOS != "windows" {          // Windows refuses control characters in names
+		// A newline isn't tried: git worktree list can't name such a
+		// worktree, so Create never reaches this hint for it.
+		cases["ws\tx"] = false
+		cases["ws\x1b[2J"] = false
+	}
+	for base, printable := range cases {
+		ctx, root := setupWorkspace(t)
+		opts := defaultOpts(root)
+		opts.Prefix = filepath.Join(filepath.Dir(root), base)
+		var log bytes.Buffer
+		path, err := Create(ctx, "wip", opts, &log)
+		if err != nil {
+			t.Fatalf("%q: Create: %v\n%s", base, err, log.String())
+		}
+		mustGit(t, ctx, path, "commit", "--allow-empty", "-m", "wip work")
+		log.Reset()
+		_, err = Create(ctx, "wip", opts, &log)
+		var coded *cgerr.CodedError
+		if !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitDirty {
+			t.Fatalf("%q: expected ExitDirty, got %v", base, err)
+		}
+		out := log.String() + err.Error()
+		shown := session.Neutralise(path)
+		if strings.Contains(out, path) != printable || !strings.Contains(out, shown) {
+			t.Errorf("%q: path not neutralised (want %q):\n%s", base, shown, out)
+		}
+		cmd := "(cd " + session.ShellWord(path) + " && cg worktree land)"
+		if strings.Contains(log.String(), cmd) != printable {
+			t.Errorf("%q: command %q present=%v, want %v:\n%s", base, cmd, !printable, printable, log.String())
+		}
+		if !printable && (strings.Contains(log.String(), "(cd ") || !strings.Contains(log.String(), "no command is given")) {
+			t.Errorf("%q: a command is still given:\n%s", base, log.String())
+		}
 	}
 }

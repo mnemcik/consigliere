@@ -16,6 +16,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/pause"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -198,9 +199,18 @@ func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				logf("pickup context: %s\n", strings.Join(cursors, ", "))
 				return worktreePath, nil
 			}
-			logf("worktree exists at %s with unlanded commits:\n%s\n", worktreePath, unlanded)
-			logf("land them (cd %s && cg worktree land) or re-run with --force to reuse as-is\n", worktreePath)
-			return "", cgerr.New(cgerr.ExitDirty, "unlanded commits in existing worktree %s", worktreePath)
+			// The path comes from the worktree prefix in .cg.json, which a
+			// cloned workspace can set: it is neutralised, shell-quoted in the
+			// command, and a path that neutralising changed gets no command.
+			shown := session.Neutralise(worktreePath)
+			logf("worktree exists at %s with unlanded commits:\n%s\n", shown, unlanded)
+			if session.Printable(worktreePath) {
+				logf("land them (cd %s && cg worktree land) or re-run with --force to reuse as-is\n", session.ShellWord(worktreePath))
+			} else {
+				logf("land them by running cg worktree land in that worktree (its path holds characters cg doesn't print,\n" +
+					"shown as ?, so no command is given) or re-run with --force to reuse as-is\n")
+			}
+			return "", cgerr.New(cgerr.ExitDirty, "unlanded commits in existing worktree %s", shown)
 		}
 		logf("reusing existing worktree at %s\n", worktreePath)
 		return worktreePath, nil
