@@ -15,10 +15,6 @@ import (
 // user's rights.
 
 var (
-	// A fence opens with three or more backticks or tildes and closes with
-	// the same character; groups 2 and 3 (backticks) or 5 and 6 (tildes) are
-	// the info string and the body.
-	fencePattern      = regexp.MustCompile("(?s)(?:\\A|\n)[ \t]*(```+)([^\n]*)\n(.*?)\n[ \t]*```+|(?:\\A|\n)[ \t]*(~~~+)([^\n]*)\n(.*?)\n[ \t]*~~~+")
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
 	commandSeparator  = regexp.MustCompile("&&|\\|\\||[;|&\n`]|\\$\\(")
 	duration          = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
@@ -35,28 +31,44 @@ var shellFences = map[string]bool{
 	"powershell": true, "pwsh": true, "ps1": true, "cmd": true, "bat": true,
 }
 
-// interpreters run the program or script named by their first argument
-// that isn't an option (for `go run`, `deno run` and the like, after the
-// subcommand).
-var interpreters = map[string]bool{
-	"bash": true, "sh": true, "zsh": true, "source": true, ".": true,
-	"python": true, "python3": true, "node": true, "ruby": true, "perl": true,
-	"pwsh": true, "powershell": true, "npx": true, "go": true, "deno": true, "bun": true,
+// shells run their first argument as a script, or with -c (-Command) their
+// argument as a command line.
+var shells = map[string]bool{
+	"bash": true, "sh": true, "zsh": true, "source": true, ".": true, "pwsh": true, "powershell": true,
 }
 
-// subcommands are skipped after an interpreter: `go run ./tool`.
-var subcommands = map[string]bool{"run": true, "exec": true}
+// interpreters run the script or module named by their first argument that
+// isn't an option. runners do so after a run subcommand: `go run .`.
+var (
+	interpreters = map[string]bool{"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "npx": true}
+	runners      = map[string]bool{"go": true, "deno": true, "bun": true}
+)
 
 // prefixes run the command that follows them, after their own options.
+// Shell keywords and console prompts count as prefixes too.
 var prefixes = map[string]bool{
 	"exec": true, "command": true, "env": true, "sudo": true, "nohup": true, "time": true,
 	"xargs": true, "timeout": true, "watch": true,
-	"if": true, "while": true, "until": true, "then": true, "do": true, "else": true, "!": true, "{": true, "(": true,
+	"if": true, "elif": true, "while": true, "until": true, "then": true, "do": true, "else": true,
+	"!": true, "{": true, "(": true, "$": true, "%": true, ">": true, "PS>": true,
 }
 
-// skipOptions drops leading option words, such as -x or --flag.
-func skipOptions(words []string) []string {
+// valuedOptions are the prefix options that take the next word as a value.
+var valuedOptions = map[string]map[string]bool{
+	"sudo":    {"-u": true, "-g": true, "-C": true, "-D": true, "-h": true, "-p": true, "-r": true, "-t": true, "-U": true},
+	"env":     {"-u": true, "-C": true, "-S": true},
+	"timeout": {"-s": true, "-k": true},
+	"watch":   {"-n": true},
+	"xargs":   {"-n": true, "-I": true, "-L": true, "-P": true, "-d": true, "-E": true, "-s": true, "-a": true},
+}
+
+// skipOptions drops leading option words, such as -x or --flag, and the
+// value of each one listed in valued.
+func skipOptions(words []string, valued map[string]bool) []string {
 	for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+		if valued[words[0]] && len(words) > 1 {
+			words = words[1:]
+		}
 		words = words[1:]
 	}
 	return words
@@ -74,65 +86,151 @@ func workspacePath(word string) bool {
 	return !strings.HasPrefix(word, "/") && !strings.HasPrefix(word, "~")
 }
 
+// workspaceArg reports whether an interpreter's script argument may lie in
+// the workspace. The interpreter resolves it against the current folder, so
+// a bare name (`setup.sh`, `.`) counts; an absolute or home path, a URL, a
+// versioned module or package (`…@latest`) and an option don't.
+func workspaceArg(word string) bool {
+	word = strings.Trim(word, `"'`)
+	switch {
+	case word == "", strings.HasPrefix(word, "-"), strings.HasPrefix(word, "/"), strings.HasPrefix(word, "~"),
+		strings.HasPrefix(word, "$HOME"), strings.Contains(word, "://"), strings.Contains(word, "@"):
+		return false
+	}
+	return true
+}
+
 // workspaceProgram returns the first command in code that runs a program from
-// a path inside the workspace, or "". strict is true for a fenced block,
-// where every command word counts. In an inline code span a lone relative
-// path is usually a file name mentioned in prose, so it counts only when it
-// is written to be run: starting with ./ or ../, followed by arguments,
-// ending in a script or program suffix, or under a bin folder.
+// a path inside the workspace, or "". strict is true for a shell fence,
+// where every command word counts. In an inline code span or another fence a
+// lone relative path is usually a file name mentioned in prose, so it counts
+// only when it is written to be run: starting with ./ or ../, followed by
+// arguments, ending in a script or program suffix, or under a bin folder
+// (a folder path ending in / doesn't count).
 func workspaceProgram(code string, strict bool) string {
 	for _, cmd := range commandSeparator.Split(code, -1) {
-		words := strings.Fields(cmd)
-		for len(words) > 0 && (envAssignment.MatchString(words[0]) || prefixes[words[0]]) {
-			prefix := words[0]
-			words = skipOptions(words[1:])
-			if prefix == "timeout" && len(words) > 0 && duration.MatchString(words[0]) {
-				words = words[1:]
-			}
-		}
-		if len(words) == 0 {
-			continue
-		}
-		first := words[0]
-		if interpreters[first] {
-			args := skipOptions(words[1:])
-			if len(args) > 0 && subcommands[args[0]] {
-				args = skipOptions(args[1:])
-			}
-			if len(args) > 0 && workspacePath(args[0]) {
-				return strings.TrimSpace(cmd)
-			}
-			continue
-		}
-		if !workspacePath(first) {
-			continue
-		}
-		bare := strings.Trim(first, `"'`)
-		if strict || len(words) > 1 || strings.HasPrefix(bare, "./") || strings.HasPrefix(bare, "../") ||
-			strings.HasPrefix(bare, `.\`) || strings.HasPrefix(bare, `..\`) ||
-			runnableSuffix.MatchString(bare) || binSegment.MatchString(bare) {
+		if programIn(strings.Fields(cmd), strict) {
 			return strings.TrimSpace(cmd)
 		}
 	}
 	return ""
 }
 
+func programIn(words []string, strict bool) bool {
+	for len(words) > 0 && (envAssignment.MatchString(words[0]) || prefixes[words[0]]) {
+		prefix := words[0]
+		words = skipOptions(words[1:], valuedOptions[prefix])
+		if prefix == "timeout" && len(words) > 0 && duration.MatchString(words[0]) {
+			words = words[1:]
+		}
+	}
+	if len(words) == 0 {
+		return false
+	}
+	first := words[0]
+	switch {
+	case shells[first]:
+		args := words[1:]
+		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			if opt := strings.ToLower(args[0]); opt == "-c" || opt == "-command" {
+				line := strings.Trim(strings.Join(args[1:], " "), `"'`)
+				return workspaceProgram(line, true) != ""
+			}
+			args = args[1:]
+		}
+		return len(args) > 0 && workspaceArg(args[0])
+	case interpreters[first]:
+		args := words[1:]
+		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			if args[0] == "-m" && len(args) > 1 {
+				return workspaceArg(args[1])
+			}
+			args = args[1:]
+		}
+		return len(args) > 0 && workspaceArg(args[0])
+	case runners[first]:
+		args := skipOptions(words[1:], nil)
+		if len(args) == 0 || args[0] != "run" {
+			return false
+		}
+		args = skipOptions(args[1:], nil)
+		return len(args) > 0 && workspaceArg(args[0])
+	}
+	if !workspacePath(first) {
+		return false
+	}
+	bare := strings.Trim(first, `"'`)
+	return strict || len(words) > 1 || strings.HasPrefix(bare, "./") || strings.HasPrefix(bare, "../") ||
+		strings.HasPrefix(bare, `.\`) || strings.HasPrefix(bare, `..\`) || runnableSuffix.MatchString(bare) ||
+		(binSegment.MatchString(bare) && !strings.HasSuffix(bare, "/") && !strings.HasSuffix(bare, `\`))
+}
+
+// fence is one fenced code block: its info string's first word, lowercased,
+// and its body.
+type fence struct{ lang, body string }
+
+// fenceRun returns the length of the run of c that line starts with.
+func fenceRun(line string, c byte) int {
+	n := 0
+	for n < len(line) && line[n] == c {
+		n++
+	}
+	return n
+}
+
+// splitFences separates a Markdown document into its fenced code blocks and
+// the rest of the text. A fence opens with a line starting with three or
+// more backticks or tildes and closes with a line holding only a run of the
+// same character at least as long; one left open runs to the end.
+func splitFences(doc string) (fences []fence, rest string) {
+	var out strings.Builder
+	var body strings.Builder
+	var open bool
+	var char byte
+	var width int
+	var lang string
+	for _, line := range strings.Split(doc, "\n") {
+		trimmed := strings.TrimRight(strings.TrimLeft(line, " \t"), "\r")
+		if open {
+			if n := fenceRun(trimmed, char); n >= width && strings.TrimSpace(trimmed[n:]) == "" {
+				fences = append(fences, fence{lang, body.String()})
+				open = false
+				continue
+			}
+			body.WriteString(trimmed + "\n")
+			continue
+		}
+		for _, c := range []byte{'`', '~'} {
+			n := fenceRun(trimmed, c)
+			info := trimmed[n:]
+			if n < 3 || (c == '`' && strings.Contains(info, "`")) {
+				continue
+			}
+			open, char, width = true, c, n
+			lang = strings.ToLower(strings.Fields(info + " x")[0])
+			body.Reset()
+			break
+		}
+		if !open {
+			out.WriteString(line + "\n")
+		}
+	}
+	if open {
+		fences = append(fences, fence{lang, body.String()})
+	}
+	return fences, out.String()
+}
+
 // findWorkspacePrograms returns every command in a Markdown document that
 // runs a program from a path inside the workspace.
 func findWorkspacePrograms(doc string) []string {
 	var found []string
-	rest := fencePattern.ReplaceAllStringFunc(doc, func(block string) string {
-		m := fencePattern.FindStringSubmatch(block)
-		info, body := m[2], m[3]
-		if m[4] != "" {
-			info, body = m[5], m[6]
-		}
-		lang := strings.ToLower(strings.Fields(info + " x")[0])
-		if hit := workspaceProgram(body, shellFences[lang]); hit != "" {
+	fences, rest := splitFences(doc)
+	for _, f := range fences {
+		if hit := workspaceProgram(f.body, shellFences[f.lang]); hit != "" {
 			found = append(found, hit)
 		}
-		return ""
-	})
+	}
 	for _, m := range inlineCodePattern.FindAllStringSubmatch(rest, -1) {
 		if hit := workspaceProgram(m[1], false); hit != "" {
 			found = append(found, hit)
@@ -202,6 +300,22 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```sh\necho `./bin/helper`\n```",
 		"```sh\ntimeout 5 ./x\n```",
 		"```sh\nsh -c './x'\n```",
+		"```\n```\nSome text\n```bash\n./x\n```\n",
+		"```bash\n```\ntext\n```bash\n./x\n```",
+		"```bash\n./x run\n",
+		"````markdown\n```bash\nls\n```\n```bash\n./x\n```\n````",
+		"Run `bash setup.sh` first.",
+		"```bash\npython3 check.py\n```",
+		"```bash\npython3 -m tools.check\n```",
+		"```bash\ngo run .\n```",
+		"```console\n$ ./.cg/bin/cg sync\n```",
+		"```sh\nif cg a; then cg b; elif ./bin/check; then cg c; fi\n```",
+		"```sh\nsudo -u root ./x\n```",
+		"```sh\nwatch -n 5 ./x\n```",
+		"```sh\ntimeout -s KILL 5 ./x\n```",
+		"```sh\nenv -u VAR ./x\n```",
+		"```sh\nxargs -n 1 ./x\n```",
+		"```powershell\npwsh -Command \"./x.ps1\"\n```",
 	}
 	for _, doc := range bad {
 		if len(findWorkspacePrograms(doc)) == 0 {
@@ -218,6 +332,11 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```\nprojects/foo/README.md\nprojects/\n  foo/\n```",
 		"```text\nareas/home.md\n```",
 		"```bash\ngo test ./...\n```",
+		"```bash\nbash -c 'cg sync'\n```",
+		"The binaries live in `.cg/bin/` or `bin/`.",
+		"```bash\ngo run github.com/mnemcik/consigliere@latest\n```",
+		"```bash\nsource ~/.zshrc\n```",
+		"Use ```` ``` ```` fences, then run `cg sync`.",
 	}
 	for _, doc := range good {
 		if hits := findWorkspacePrograms(doc); len(hits) != 0 {
