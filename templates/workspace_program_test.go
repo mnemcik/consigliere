@@ -16,7 +16,9 @@ import (
 //
 // The check is a heuristic over shell-like text, not a shell parser. It
 // reads fenced code blocks and inline code spans, splits them into commands
-// (on ;, &, |, &&, ||, newlines, $( and backticks), and reports a command
+// (outside quotes on ;, &, |, newlines, backticks and parentheses, except a
+// shell array's =( … ); inside double quotes on $( and backticks), and
+// reports a command
 // when:
 //   - its command word is a relative path: always in a shell fence; in an
 //     inline span or another fence only when the path starts with ./ or ../,
@@ -37,7 +39,8 @@ import (
 // which a shell's command line is checked and other interpreters' code is
 // not, and some options that take a value, whose value is skipped after
 // being checked for a path. Variables count as possibly inside the
-// workspace, except the home and system folder ones.
+// workspace ($CLAUDE_PROJECT_DIR, $env:TEMP, $XDG_CONFIG_HOME), except the
+// home and system folder ones ($HOME, ${HOME}, $env:LOCALAPPDATA, %APPDATA%).
 //
 // It errs towards reporting: a false report fails the test loudly and the
 // text can be reworded, while a miss would ship. Not covered: a bare name
@@ -50,7 +53,6 @@ import (
 
 var (
 	inlineCodePattern = regexp.MustCompile("`([^`\n]+)`")
-	commandSeparator  = regexp.MustCompile("&&|\\|\\||[;|&\n`]|\\$\\(")
 	runnableSuffix    = regexp.MustCompile(`(?i)\.(sh|bash|zsh|py|rb|pl|js|mjs|cjs|ts|mts|cts|tsx|jsx|ps1|exe|bat|cmd)$`)
 	binSegment        = regexp.MustCompile(`(^|[/\\])bin[/\\]`)
 	envAssignment     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
@@ -59,7 +61,7 @@ var (
 	remoteName = regexp.MustCompile(`^(@|[\w.-]+@[\w.-]+:)`)
 	// outsidePath is an absolute or home path, Windows forms included:
 	// /x, ~/x, $HOME/x, C:\x, \\server\x, $env:VAR\x, %VAR%\x.
-	outsidePath = regexp.MustCompile(`(?i)^(/|~|\$home\b|[a-z]:[\\/]|\\\\|\$env:(userprofile|localappdata|appdata|programfiles|programfiles\(x86\)|programdata|systemroot|windir|home)\b|%(userprofile|localappdata|appdata|programfiles|programfiles\(x86\)|programdata|systemroot|windir|home)%)`)
+	outsidePath = regexp.MustCompile(`(?i)^(/|~($|/|[a-z_])|\$\{?home\b\}?|[a-z]:[\\/]|\\\\|\$\{?env:(userprofile|localappdata|appdata|programfiles|programfiles\(x86\)|programdata|systemroot|windir|home)\b\}?|%(userprofile|localappdata|appdata|programfiles|programfiles\(x86\)|programdata|systemroot|windir|home)%)`)
 )
 
 // shellFences are the info strings of fences that hold commands to run. In
@@ -120,8 +122,11 @@ func pathLike(word string) bool {
 	// A version after the last path element (module@v1, pkg@latest), an npm
 	// scope or an scp-style remote names something remote; an @ that starts
 	// a later element (node_modules/@scope) is part of a path.
+	if runnableSuffix.MatchString(word) {
+		return true // a script file, even with an @ in its name
+	}
 	if remoteName.MatchString(word) {
-		return false
+		return false // @scope/pkg, git@host:x
 	}
 	last := word[strings.LastIndexAny(word, `/\`)+1:]
 	if strings.Index(last, "@") > 0 {
@@ -145,7 +150,7 @@ var valuedOptions = map[string]map[string]bool{
 		"-installsuffix": true, "-compiler": true},
 	"python": {"-W": true, "-X": true},
 	"node":   {"-r": true, "--require": true, "--import": true, "--loader": true, "-C": true, "--conditions": true},
-	"ruby":   {"-I": true, "-r": true, "-C": true},
+	"ruby":   {"-I": true, "-r": true, "-C": true, "-E": true, "--encoding": true},
 	"perl":   {"-I": true},
 }
 
@@ -159,12 +164,91 @@ func inlineCodeOption(name string, python bool, opt string) bool {
 	case python:
 		return !strings.HasPrefix(opt, "--") && strings.HasSuffix(opt, "c")
 	case name == "node":
-		return opt == "--eval" || opt == "--print" || !strings.HasPrefix(opt, "--") &&
+		return opt == "--eval" || opt == "--print" || flagBundle.MatchString(opt) &&
 			(strings.HasSuffix(opt, "e") || strings.HasSuffix(opt, "p"))
-	case name == "ruby", name == "perl":
-		return !strings.HasPrefix(opt, "--") && (strings.HasSuffix(opt, "e") || strings.HasSuffix(opt, "E"))
+	case name == "ruby":
+		return flagBundle.MatchString(opt) && strings.HasSuffix(opt, "e")
+	case name == "perl":
+		return flagBundle.MatchString(opt) && (strings.HasSuffix(opt, "e") || strings.HasSuffix(opt, "E"))
 	}
 	return false
+}
+
+// flagBundle is a bundle of single-letter flags that take no value (-ne,
+// -pie, -lne), not an option with an attached value (-Mautodie, -rdate, -Ke).
+var flagBundle = regexp.MustCompile(`^-[ailnpswWE]{0,3}[eEp]$`)
+
+// splitCommands splits shell-like text into commands. Outside quotes it
+// splits on ; & | newlines backticks and parentheses, except inside a shell
+// array (name=( … )); inside double quotes on $( and backticks, which still
+// run there; inside single quotes not at all.
+func splitCommands(code string) []string {
+	var cmds []string
+	var cur strings.Builder
+	cut := func() {
+		cmds = append(cmds, cur.String())
+		cur.Reset()
+	}
+	var quote byte
+	array := 0
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+			cur.WriteByte(c)
+		case quote == '"':
+			switch {
+			case c == '"':
+				quote = 0
+				cur.WriteByte(c)
+			case c == '`', c == '$' && i+1 < len(code) && code[i+1] == '(':
+				cut()
+				if c == '$' {
+					i++
+				}
+			default:
+				cur.WriteByte(c)
+			}
+		case c == '\'' || c == '"':
+			quote = c
+			cur.WriteByte(c)
+		case c == '(' && i > 0 && code[i-1] == '=':
+			array++
+			cur.WriteByte(c)
+		case c == ')' && array > 0:
+			array--
+			cur.WriteByte(c)
+		case strings.IndexByte(";&|\n`()", c) >= 0:
+			cut()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	cut()
+	return cmds
+}
+
+// skipCode returns the index of the last word of the inline code that starts
+// at args[i]: one word, or up to the word that closes its quote.
+func skipCode(args []string, i int) int {
+	if i >= len(args) {
+		return i
+	}
+	w := args[i]
+	q := w[:1]
+	if q != "'" && q != `"` || len(w) > 1 && strings.HasSuffix(w, q) {
+		return i
+	}
+	for i+1 < len(args) {
+		i++
+		if strings.HasSuffix(args[i], q) {
+			break
+		}
+	}
+	return i
 }
 
 // shells run a script named as their first argument, or a command line.
@@ -190,6 +274,9 @@ func scriptArg(word string) bool {
 	if word == "" || outsidePath.MatchString(word) || strings.Contains(word, "://") || remoteName.MatchString(word) {
 		return false
 	}
+	if runnableSuffix.MatchString(word) {
+		return true
+	}
 	last := word[strings.LastIndexAny(word, `/\`)+1:]
 	return strings.Index(last, "@") <= 0
 }
@@ -198,7 +285,7 @@ func scriptArg(word string) bool {
 // a path inside the workspace, or "". strict is true for a shell fence. See
 // the comment at the top of this file for what counts.
 func workspaceProgram(code string, strict bool) string {
-	for _, cmd := range commandSeparator.Split(code, -1) {
+	for _, cmd := range splitCommands(code) {
 		cmd = psPrompt.ReplaceAllString(cmd, "")
 		if programIn(strings.Fields(cmd), strict) {
 			return strings.TrimSpace(cmd)
@@ -260,15 +347,22 @@ func programIn(words []string, strict bool) bool {
 				case python && !strings.HasPrefix(bare, "--") && strings.IndexByte(bare, 'm') > 0:
 					return true // python -m <module>, -Bm, -mpkg
 				case inlineCodeOption(name, python, bare):
+					firstArg = false
 					if !shells[name] {
-						goto plain // inline code, not a file (not covered)
+						// Skip the code (not covered); options after it are
+						// still checked.
+						i = skipCode(args, i+1)
 					}
-					firstArg = false // the command line is checked above
 				case valued[bare]:
-					i++ // the option's value, which may name a program (go run -exec)
-					if i < len(args) && pathLike(args[i]) {
-						return true
+					// The option's value, which may name a program (go run
+					// -exec) and may be quoted across words.
+					end := skipCode(args, i+1)
+					for _, v := range args[min(i+1, len(args)):min(end+1, len(args))] {
+						if pathLike(v) {
+							return true
+						}
 					}
+					i = end
 				}
 				continue
 			}
@@ -534,6 +628,21 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"Run `bash.exe setup`.",
 		"```bash\nnode --require /abs/x.js tool\nruby -I /usr/lib tool\n```",
 		"```bash\neval ./x\nbuiltin source .env\n```",
+		"```bash\nruby -E UTF-8 tools/x.rb\n```",
+		"```bash\nruby -E UTF-8 setup\n```",
+		"```bash\nruby -Ke tools/x.rb\n```",
+		"```bash\nruby -e x -r ./lib/x\n```",
+		"```bash\nnode -e 1 -r ./x.js\n```",
+		"```bash\nperl -e 'print 1' -I ./lib x\n```",
+		"```bash\nnode @scripts/x.js\nbash @setup.sh\n```",
+		"```bash\n~+/tools/x\n```",
+		"```bash\nbash scripts/deploy@v2.sh\npython3 tools/x@2.py\n```",
+		"```bash\ncase $1 in\nstart) ./scripts/start.sh ;;\nesac\n```",
+		"```bash\nf() { ./x; }\n```",
+		"```bash\ndiff <(./x) y\n```",
+		"```bash\nVAR=$(cmd) ./x\n```",
+		"```bash\nperl -Mautodie tools/x.pl\nruby -rdate tools/x.rb\n```",
+		"```bash\nbash -c \"cg sync && ./x\"\n```",
 		"```bash\n\"$(pwd)\"/scripts/x.sh\nbash \"$(pwd)/scripts/x.sh\"\n```",
 		"```powershell\n& \"$env:CLAUDE_PROJECT_DIR\\.claude\\hooks\\x.ps1\"\n```",
 	}
@@ -569,6 +678,9 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nnpx -y @modelcontextprotocol/server-filesystem /tmp\nnpx @biomejs/biome check\n```",
 		"```bash\nsudo git clone git@github.com:o/r.git\n```",
 		"```bash\ngo run -pgo off github.com/a/b@latest\n```",
+		"```bash\n${HOME}/.local/bin/cg sync\n```",
+		"```powershell\n& \"${env:LOCALAPPDATA}\\cg\\cg.exe\" sync\n```",
+		"```bash\ngo run -ldflags \"-X main.v=1\" github.com/a/b@latest\n```",
 		"```powershell\npwsh -NoProfile -ExecutionPolicy Bypass -Command \"cg sync\"\n```",
 		"```bash\nperl -ne 'print' file\nnode -pe 1+1\nperl -pi -e 's/a/b/' README.md\n```",
 		"```bash\nnode -p \"require('./package.json').version\"\nfiles=(projects/*/README.md)\n```",
