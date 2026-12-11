@@ -9,6 +9,9 @@ package pushpolicy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/shellx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
@@ -31,22 +35,18 @@ const (
 
 // Lookup returns the push policy declared for owner/repo across the area files
 // in areasDir: "direct", "pr", or "unknown" (when the repo isn't declared, or
-// areas disagree — fail closed). Ports lookup-push-policy.sh.
+// areas disagree — fail closed). An area file cg refuses to read (a link, or
+// another entry that isn't a regular file) may hold the other side of a
+// disagreement, so with one present Lookup never returns "direct". Ports
+// lookup-push-policy.sh.
 func Lookup(areasDir, slug string) string {
 	if slug == "" {
 		return Unknown
 	}
-	files, err := filepath.Glob(filepath.Join(areasDir, "*.md"))
-	if err != nil {
-		return Unknown
-	}
 	found := map[string]bool{}
-	for _, f := range files {
-		data, rerr := os.ReadFile(f) //nolint:gosec // area files under the workspace
-		if rerr != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n") {
+	contents, refused := areaContents(areasDir)
+	for _, data := range contents {
+		for _, line := range strings.Split(data, "\n") {
 			if !strings.Contains(line, slug) {
 				continue
 			}
@@ -61,6 +61,9 @@ func Lookup(areasDir, slug string) string {
 		}
 	}
 	if len(found) == 1 {
+		if found[Direct] && refused {
+			return Unknown // a refused area file may declare it pr
+		}
 		for k := range found {
 			return k
 		}
@@ -256,15 +259,16 @@ func namesDirect(command string) bool {
 }
 
 // anyPRDeclared reports whether any area file in areasDir declares a
-// repository's policy `pr`.
+// repository's policy `pr`. An area file cg refuses to read, or a refused
+// areas folder, may declare one, so it counts as a declaration (fail
+// closed).
 func anyPRDeclared(areasDir string) bool {
-	files, _ := filepath.Glob(filepath.Join(areasDir, "*.md"))
-	for _, f := range files {
-		data, err := os.ReadFile(f) //nolint:gosec // area files under the workspace
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(string(data), "\n") {
+	contents, refused := areaContents(areasDir)
+	if refused {
+		return true
+	}
+	for _, data := range contents {
+		for _, line := range strings.Split(data, "\n") {
 			for _, cell := range strings.Split(line, "|") {
 				if strings.TrimSpace(cell) == PR {
 					return true
@@ -273,6 +277,83 @@ func anyPRDeclared(areasDir string) bool {
 		}
 	}
 	return false
+}
+
+// areaContents returns the text of each *.md file in areasDir, in name
+// order, as areas/*.md would list them, but only in an areas folder that is
+// a real directory, never a link (nofollow.IsDir), and only from regular
+// files opened without following a link or blocking on a FIFO
+// (nofollow.OpenUnder). refused reports that something present was not
+// read: the areas folder (a link or another non-directory, or a folder that
+// can't be listed) or a *.md entry (a link, a FIFO, a directory, or a file
+// that can't be read). A missing areas folder, an entry gone by the time it
+// is read, or an editor's lock link (editorLock) is not refused. Any other
+// link, dot-named or not, is refused, even one whose target exists, since
+// what it points at may declare a repository pr. The callers fail closed on refused, since what
+// wasn't read may declare a policy.
+func areaContents(areasDir string) (contents []string, refused bool) {
+	if !nofollow.IsDir(areasDir) {
+		_, err := os.Lstat(areasDir)
+		return nil, !errors.Is(err, fs.ErrNotExist)
+	}
+	entries, err := os.ReadDir(areasDir)
+	if err != nil {
+		return nil, true
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".md" {
+			continue
+		}
+		data, err := readArea(areasDir, e.Name())
+		switch {
+		case err == nil:
+			contents = append(contents, data)
+		case errors.Is(err, fs.ErrNotExist):
+		case errors.Is(err, nofollow.ErrNotRegular) && editorLock(areasDir, e.Name()):
+		default:
+			refused = true
+		}
+	}
+	return contents, refused
+}
+
+// editorLock reports whether the entry name in areasDir is an editor's lock
+// link, such as the `.#x.md` link Emacs keeps beside a file it is editing: a
+// link named `.#…` whose target is a bare name (Emacs writes
+// `user@host.pid:time`), with no path separator of this platform and no
+// volume, that doesn't exist in areasDir. It is consulted only for an entry
+// the open refused as not a regular file. It holds no area text, so it doesn't make the callers fail
+// closed. The link is never followed: its target is read with Readlink and
+// looked up only inside areasDir, so a target elsewhere (another folder, a
+// network share or a mount) is never reached and makes it no lock.
+func editorLock(areasDir, name string) bool {
+	if !strings.HasPrefix(name, ".#") {
+		return false
+	}
+	path := filepath.Join(areasDir, name)
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	target, err := os.Readlink(path)
+	if err != nil || target == "" || target == "." || target == ".." ||
+		strings.ContainsRune(target, '/') || strings.ContainsRune(target, filepath.Separator) ||
+		filepath.VolumeName(target) != "" {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(areasDir, target))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// readArea reads the area file name in areasDir through nofollow.OpenUnder.
+func readArea(areasDir, name string) (string, error) {
+	f, err := nofollow.OpenUnder(areasDir, name)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(f)
+	return string(data), err
 }
 
 // createdWorktreeRepos maps a target inside a `<repo>--<slug>` worktree that

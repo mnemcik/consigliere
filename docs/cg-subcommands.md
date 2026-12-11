@@ -263,7 +263,18 @@ their `allow` for a repository declared `direct` and for a feature branch of
 one declared `pr`), where it used to get the normal permission flow, and a
 session whose `cwd` is inside another workspace keeps its own workspace's
 tables. ([Settings the hooks read](#settings-the-hooks-read) covers the other
-hooks.)
+hooks.) The gate and `cg push-policy lookup` read the area files only from an
+`areas` folder that is a real directory, never a link, and only an area file
+that is a regular file, opened without following a link or blocking on a
+FIFO. A linked `areas` folder or area file, or another entry there that
+isn't a regular file, is not read. Because it could declare a repository
+`pr`, it still limits what the gate allows (an editor's lock link, a `.#…`
+link to a bare name missing from the folder, is skipped instead, and never
+followed): no repository gets an `allow` for `direct` while one is present,
+and a land that can't be placed is denied unless it reads plainly as
+`--strategy pr` or `local`. A `pr` declared only in such an entry is not
+enforced: a push or land for that repository gets no deny and goes through
+the normal permission flow.
 
 **The repo-gate (`cg session repo-gate`).** The first watched call per
 external repository per session whose target is in that repository's primary
