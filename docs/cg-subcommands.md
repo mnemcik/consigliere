@@ -588,10 +588,12 @@ use the session's workspace.
   formatting character of the session-overview extension's list, and each
   byte that isn't valid UTF-8 with `?`. It does the same to the paths and names
   printed with them: the badge file path in the gate and in `set-context`'s
-  confirmation, the worktree path `set-context --worktree` confirms, and the
-  repository path and `git remote` names in `cg worktree create`'s messages.
-  `cg active --json` prints the stored values. A project or area is used to
-  build a path (`projects/<project>/`, `areas/<area>.md`) only when it is one path component: not empty, `.` or
+  confirmation, the worktree path `set-context --worktree` confirms, the
+  repository path in `cg worktree create`'s warning about another session, and
+  the `git remote` names in the note every `cg worktree` command prints when a
+  workspace without an `origin` lands locally. `cg active --json` prints the
+  stored values. A project or area is used to build a path (`projects/<project>/`,
+  `areas/<area>.md`) only when it is one path component: not empty, `.` or
   `..`, no `/` and no control character, and on Windows no `\` or `:`, not
   a device name such as `con` or `nul.txt`, and not only dots and spaces. A project that isn't counts as not
   paused; the status line skips that value's colour file (project, then
