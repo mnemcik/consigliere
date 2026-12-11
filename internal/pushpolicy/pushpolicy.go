@@ -308,7 +308,9 @@ func areaContents(areasDir string) (contents []string, refused bool) {
 		switch {
 		case err == nil:
 			contents = append(contents, data)
-		case !errors.Is(err, fs.ErrNotExist) && !editorLock(areasDir, e.Name()):
+		case errors.Is(err, fs.ErrNotExist):
+		case errors.Is(err, nofollow.ErrNotRegular) && editorLock(areasDir, e.Name()):
+		default:
 			refused = true
 		}
 	}
@@ -318,8 +320,9 @@ func areaContents(areasDir string) (contents []string, refused bool) {
 // editorLock reports whether the entry name in areasDir is an editor's lock
 // link, such as the `.#x.md` link Emacs keeps beside a file it is editing: a
 // link named `.#…` whose target is a bare name (Emacs writes
-// `user@host.pid:time`), with no separator or volume, that doesn't exist in
-// areasDir. It holds no area text, so it doesn't make the callers fail
+// `user@host.pid:time`), with no path separator of this platform and no
+// volume, that doesn't exist in areasDir. It is consulted only for an entry
+// the open refused as not a regular file. It holds no area text, so it doesn't make the callers fail
 // closed. The link is never followed: its target is read with Readlink and
 // looked up only inside areasDir, so a target elsewhere (another folder, a
 // network share or a mount) is never reached and makes it no lock.
@@ -334,7 +337,8 @@ func editorLock(areasDir, name string) bool {
 	}
 	target, err := os.Readlink(path)
 	if err != nil || target == "" || target == "." || target == ".." ||
-		strings.ContainsAny(target, `/\`) || filepath.VolumeName(target) != "" {
+		strings.ContainsRune(target, '/') || strings.ContainsRune(target, filepath.Separator) ||
+		filepath.VolumeName(target) != "" {
 		return false
 	}
 	_, err = os.Lstat(filepath.Join(areasDir, target))

@@ -143,6 +143,15 @@ func TestAreaReadsDotEntries(t *testing.T) {
 	if got := Lookup(areas, "org/a"); got != Direct {
 		t.Errorf("Lookup(org/a) with an editor lock link = %q, want %q", got, Direct)
 	}
+	if filepath.Separator != '\\' {
+		// A backslash is a plain character here (a winbind user name).
+		if err := os.Symlink(`DOMAIN\user@host.123:1700000000`, filepath.Join(areas, ".#b.md")); err != nil {
+			t.Fatal(err)
+		}
+		if got := Lookup(areas, "org/a"); got != Direct {
+			t.Errorf("Lookup(org/a) with a lock link naming DOMAIN\\user = %q, want %q", got, Direct)
+		}
+	}
 	if anyPRDeclared(filepath.Join(t.TempDir(), "missing")) {
 		t.Error("anyPRDeclared of a missing folder = true, want false")
 	}
