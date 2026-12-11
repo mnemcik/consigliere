@@ -3,6 +3,7 @@
 package pushpolicy
 
 import (
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -32,5 +33,25 @@ func TestAreaReadsFIFO(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("area reads blocked on a FIFO area file")
+	}
+}
+
+// TestAreaReadsUnreadableDotFile: a dot-named regular file that can't be
+// read is refused (fail closed), not skipped like an editor's lock link.
+func TestAreaReadsUnreadableDotFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with mode 000")
+	}
+	areas := filepath.Join(t.TempDir(), "areas")
+	writeArea(t, areas, "a.md", "| org/a | direct |\n")
+	writeArea(t, areas, ".b.md", "| org/a | pr |\n")
+	if err := os.Chmod(filepath.Join(areas, ".b.md"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := Lookup(areas, "org/a"); got != Unknown {
+		t.Errorf("Lookup(org/a) = %q, want %q", got, Unknown)
+	}
+	if !anyPRDeclared(areas) {
+		t.Error("anyPRDeclared = false, want true (fail closed)")
 	}
 }

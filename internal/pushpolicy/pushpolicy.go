@@ -287,9 +287,9 @@ func anyPRDeclared(areasDir string) bool {
 // read: the areas folder (a link or another non-directory, or a folder that
 // can't be listed) or a *.md entry (a link, a FIFO, a directory, or a file
 // that can't be read). A missing areas folder, an entry gone by the time it
-// is read, or a dot-named entry (an editor's lock or backup file, such as
-// Emacs's `.#x.md` link) is not refused; a dot-named regular file is still
-// read, as the glob read it. The callers fail closed on refused, since what
+// is read, or an editor's lock link (editorLock) is not refused. Any other
+// link, dot-named or not, is refused, even one whose target exists, since
+// what it points at may declare a repository pr. The callers fail closed on refused, since what
 // wasn't read may declare a policy.
 func areaContents(areasDir string) (contents []string, refused bool) {
 	if !nofollow.IsDir(areasDir) {
@@ -308,11 +308,29 @@ func areaContents(areasDir string) (contents []string, refused bool) {
 		switch {
 		case err == nil:
 			contents = append(contents, data)
-		case !errors.Is(err, fs.ErrNotExist) && !strings.HasPrefix(e.Name(), "."):
+		case !errors.Is(err, fs.ErrNotExist) && !editorLock(areasDir, e.Name()):
 			refused = true
 		}
 	}
 	return contents, refused
+}
+
+// editorLock reports whether the entry name in areasDir is an editor's lock
+// link, such as the `.#x.md` link Emacs keeps beside a file it is editing: a
+// link named `.#…` whose target doesn't exist. It holds no area text, so it
+// doesn't make the callers fail closed. The target is only looked up, never
+// read.
+func editorLock(areasDir, name string) bool {
+	if !strings.HasPrefix(name, ".#") {
+		return false
+	}
+	path := filepath.Join(areasDir, name)
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return false
+	}
+	_, err = os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // readArea reads the area file name in areasDir through nofollow.OpenUnder.

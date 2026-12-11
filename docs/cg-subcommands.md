@@ -268,9 +268,9 @@ hooks.) The gate and `cg push-policy lookup` read the area files only from an
 that is a regular file, opened without following a link or blocking on a
 FIFO. A linked `areas` folder or area file, or another entry there that
 isn't a regular file, is not read, and because it could declare a repository
-`pr`, the gate fails closed (except for a dot-named entry, such as an
-editor's `.#x.md` lock file, which is skipped): no repository gets an
-`allow` for `direct` while one is present, and a land that can't be placed
+`pr`, the gate fails closed (an editor's lock link, a `.#…` link whose
+target doesn't exist, is skipped instead): no repository gets an `allow`
+for `direct` while one is present, and a land that can't be placed
 is denied unless it reads plainly as `--strategy pr` or `local`.
 
 **The repo-gate (`cg session repo-gate`).** The first watched call per

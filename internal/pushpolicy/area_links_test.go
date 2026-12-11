@@ -112,27 +112,57 @@ func TestAreaReadsMissingFolder(t *testing.T) {
 	}
 }
 
-// TestAreaReadsDotEntries: a dot-named entry that isn't a regular file (an
-// editor's lock or backup file) is skipped without failing closed, and a
-// dot-named regular file is still read, as the glob read it.
+// TestAreaReadsDotEntries: a dot-named regular file is read, as the glob
+// read it, and an editor's lock link (`.#x.md` with a missing target) is
+// skipped without failing closed. Any other dot-named entry that isn't a
+// regular file is refused like any other: a dot-named directory, and a
+// dot-named link even when its target exists.
 func TestAreaReadsDotEntries(t *testing.T) {
 	areas := filepath.Join(t.TempDir(), "areas")
 	writeArea(t, areas, "a.md", "| org/a | direct |\n")
 	writeArea(t, areas, ".b.md", "| org/b | pr |\n")
-	if err := os.Mkdir(filepath.Join(areas, ".#c.md"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	if got := Lookup(areas, "org/a"); got != Direct {
 		t.Errorf("Lookup(org/a) = %q, want %q", got, Direct)
 	}
 	if got := Lookup(areas, "org/b"); got != PR {
 		t.Errorf("Lookup(org/b) = %q, want %q", got, PR)
 	}
-	if err := os.Symlink("nowhere", filepath.Join(areas, ".#a.md")); err != nil {
+
+	dir := filepath.Join(t.TempDir(), "areas")
+	writeArea(t, dir, "a.md", "| org/a | direct |\n")
+	if err := os.Mkdir(filepath.Join(dir, ".#c.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Lookup(dir, "org/a"); got != Unknown {
+		t.Errorf("Lookup(org/a) with a dot-named directory = %q, want %q", got, Unknown)
+	}
+
+	if err := os.Symlink("user@host.123:1700000000", filepath.Join(areas, ".#a.md")); err != nil {
 		t.Skipf("can't create a link here: %v", err)
 	}
 	if got := Lookup(areas, "org/a"); got != Direct {
-		t.Errorf("Lookup(org/a) with a lock link = %q, want %q", got, Direct)
+		t.Errorf("Lookup(org/a) with an editor lock link = %q, want %q", got, Direct)
+	}
+	if anyPRDeclared(filepath.Join(t.TempDir(), "missing")) {
+		t.Error("anyPRDeclared of a missing folder = true, want false")
+	}
+
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "p.md"), []byte("| org/a | pr |\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".x.md", ".#x.md"} {
+		linked := filepath.Join(t.TempDir(), "areas")
+		writeArea(t, linked, "a.md", "| org/a | direct |\n")
+		if err := os.Symlink(filepath.Join(outside, "p.md"), filepath.Join(linked, name)); err != nil {
+			t.Fatal(err)
+		}
+		if got := Lookup(linked, "org/a"); got != Unknown {
+			t.Errorf("Lookup(org/a) with %s linked to an existing file = %q, want %q", name, got, Unknown)
+		}
+		if !anyPRDeclared(linked) {
+			t.Errorf("anyPRDeclared with %s linked to an existing file = false, want true", name)
+		}
 	}
 }
 
