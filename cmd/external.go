@@ -119,27 +119,31 @@ func externalDispatch(args []string) (*externalRun, error) {
 	// Leading persistent flags (e.g. --no-auto-update) are cg's, not the
 	// command's. (All root persistent flags are booleans, so none takes a
 	// value.)
-	verbIdx := -1
+	// verb is the first word that isn't a flag; cmdArgs is args from it on,
+	// and rest what follows it.
+	var verb string
+	var cmdArgs, rest []string
+	found := false
 	for i, a := range args {
 		if a == "" || a[0] != '-' {
-			verbIdx = i
+			verb, cmdArgs, rest = a, args[i:], args[i+1:]
+			found = true
 			break
 		}
 	}
-	if verbIdx < 0 {
+	if !found {
 		return nil, nil // no verb (flags only)
 	}
-	if verb := args[verbIdx]; verb == cmdHelp || verb == "completion" ||
+	if verb == cmdHelp || verb == "completion" ||
 		verb == cobra.ShellCompRequestCmd || verb == cobra.ShellCompNoDescRequestCmd {
 		return nil, nil
 	}
 	// If cobra can resolve the verb onward to a real (non-root) command, it's a
 	// built-in and wins.
-	if target, _, err := rootCmd.Find(args[verbIdx:]); err == nil && target != rootCmd {
+	if target, _, err := rootCmd.Find(cmdArgs); err == nil && target != rootCmd {
 		return nil, nil
 	}
-	typed := typedWords(args[verbIdx:])
-	rest := args[verbIdx+1:]
+	typed := typedWords(cmdArgs)
 	roots, cwdErr := consultedRoots()
 	for _, root := range roots {
 		run, decided, err := dispatchIn(root, typed)
