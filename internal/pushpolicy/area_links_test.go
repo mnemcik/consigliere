@@ -9,12 +9,14 @@ import (
 const linkedPolicy = `## External Repos
 | Repo | Policy |
 |------|--------|
-| org/linked | pr |
+| org/linked-direct | direct |
+| org/linked-pr | pr |
 `
 
-// TestAreaReadsFollowNoLink: a policy is read only from a regular area file
-// in a real areas folder; a link at the folder or at the file is skipped by
-// Lookup and anyPRDeclared, so text outside the workspace never decides.
+// TestAreaReadsFollowNoLink: a link at the areas folder or at an area file
+// is not read, so what it declares never decides (neither "direct" nor
+// "pr"), and because it is present but refused, the gate fails closed:
+// anyPRDeclared counts it as a pr declaration.
 func TestAreaReadsFollowNoLink(t *testing.T) {
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "a.md"), []byte(linkedPolicy), 0o644); err != nil {
@@ -38,11 +40,13 @@ func TestAreaReadsFollowNoLink(t *testing.T) {
 				t.Skipf("can't create a link here: %v", err)
 			}
 			areas := filepath.Join(root, "areas")
-			if got := Lookup(areas, "org/linked"); got != Unknown {
-				t.Errorf("Lookup through a link = %q, want %q", got, Unknown)
+			for _, slug := range []string{"org/linked-direct", "org/linked-pr"} {
+				if got := Lookup(areas, slug); got != Unknown {
+					t.Errorf("Lookup(%q) through a link = %q, want %q", slug, got, Unknown)
+				}
 			}
-			if anyPRDeclared(areas) {
-				t.Error("anyPRDeclared through a link = true, want false")
+			if !anyPRDeclared(areas) {
+				t.Error("anyPRDeclared with a refused link = false, want true (fail closed)")
 			}
 		})
 	}
@@ -50,28 +54,60 @@ func TestAreaReadsFollowNoLink(t *testing.T) {
 	// The same area file as a regular file is read.
 	areas := filepath.Join(t.TempDir(), "areas")
 	writeArea(t, areas, "a.md", linkedPolicy)
-	if got := Lookup(areas, "org/linked"); got != PR {
-		t.Errorf("Lookup of a regular area file = %q, want %q", got, PR)
+	if got := Lookup(areas, "org/linked-direct"); got != Direct {
+		t.Errorf("Lookup of a regular area file = %q, want %q", got, Direct)
 	}
-	if !anyPRDeclared(areas) {
-		t.Error("anyPRDeclared of a regular area file = false, want true")
+	if got := Lookup(areas, "org/linked-pr"); got != PR {
+		t.Errorf("Lookup of a regular area file = %q, want %q", got, PR)
 	}
 }
 
-// TestAreaReadsSkipLinkKeepOthers: a link among regular area files is
-// skipped, and the regular files still count.
-func TestAreaReadsSkipLinkKeepOthers(t *testing.T) {
+// TestAreaReadsRefusedEntryFailsClosed: a refused area entry next to
+// regular files never lets Lookup return "direct", since it may hold the
+// "pr" side of a disagreement; a "pr" declared in a regular file still
+// counts.
+func TestAreaReadsRefusedEntryFailsClosed(t *testing.T) {
 	outside := t.TempDir()
-	if err := os.WriteFile(filepath.Join(outside, "b.md"), []byte("| org/repo | direct |\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(outside, "b.md"), []byte("| org/a | pr |\n| org/b | direct |\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	areas := filepath.Join(t.TempDir(), "areas")
-	writeArea(t, areas, "a.md", "| org/repo | pr |\n")
+	writeArea(t, areas, "a.md", "| org/a | direct |\n| org/b | pr |\n")
 	if err := os.Symlink(filepath.Join(outside, "b.md"), filepath.Join(areas, "b.md")); err != nil {
 		t.Skipf("can't create a link here: %v", err)
 	}
-	// Followed, the link would make the areas disagree (Unknown).
-	if got := Lookup(areas, "org/repo"); got != PR {
-		t.Errorf("Lookup = %q, want %q", got, PR)
+	if got := Lookup(areas, "org/a"); got != Unknown {
+		t.Errorf("Lookup(org/a) = %q, want %q: a refused entry must not let direct through", got, Unknown)
+	}
+	if got := Lookup(areas, "org/b"); got != PR {
+		t.Errorf("Lookup(org/b) = %q, want %q", got, PR)
+	}
+}
+
+// TestAreaReadsDirectoryEntryFailsClosed: a directory named like an area
+// file is refused too (not a link, so this runs everywhere).
+func TestAreaReadsDirectoryEntryFailsClosed(t *testing.T) {
+	areas := filepath.Join(t.TempDir(), "areas")
+	writeArea(t, areas, "a.md", "| org/a | direct |\n")
+	if err := os.Mkdir(filepath.Join(areas, "b.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Lookup(areas, "org/a"); got != Unknown {
+		t.Errorf("Lookup = %q, want %q", got, Unknown)
+	}
+	if !anyPRDeclared(areas) {
+		t.Error("anyPRDeclared = false, want true (fail closed)")
+	}
+}
+
+// TestAreaReadsMissingFolder: a missing areas folder is no declaration and
+// no refusal: the gate stays silent, as before.
+func TestAreaReadsMissingFolder(t *testing.T) {
+	areas := filepath.Join(t.TempDir(), "areas")
+	if got := Lookup(areas, "org/a"); got != Unknown {
+		t.Errorf("Lookup = %q, want %q", got, Unknown)
+	}
+	if anyPRDeclared(areas) {
+		t.Error("anyPRDeclared of a missing areas folder = true, want false")
 	}
 }

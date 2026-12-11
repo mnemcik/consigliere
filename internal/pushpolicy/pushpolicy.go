@@ -9,7 +9,9 @@ package pushpolicy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,13 +35,17 @@ const (
 
 // Lookup returns the push policy declared for owner/repo across the area files
 // in areasDir: "direct", "pr", or "unknown" (when the repo isn't declared, or
-// areas disagree — fail closed). Ports lookup-push-policy.sh.
+// areas disagree — fail closed). An area file cg refuses to read (a link, or
+// another entry that isn't a regular file) may hold the other side of a
+// disagreement, so with one present Lookup never returns "direct". Ports
+// lookup-push-policy.sh.
 func Lookup(areasDir, slug string) string {
 	if slug == "" {
 		return Unknown
 	}
 	found := map[string]bool{}
-	for _, data := range areaContents(areasDir) {
+	contents, refused := areaContents(areasDir)
+	for _, data := range contents {
 		for _, line := range strings.Split(data, "\n") {
 			if !strings.Contains(line, slug) {
 				continue
@@ -55,6 +61,9 @@ func Lookup(areasDir, slug string) string {
 		}
 	}
 	if len(found) == 1 {
+		if found[Direct] && refused {
+			return Unknown // a refused area file may declare it pr
+		}
 		for k := range found {
 			return k
 		}
@@ -250,9 +259,15 @@ func namesDirect(command string) bool {
 }
 
 // anyPRDeclared reports whether any area file in areasDir declares a
-// repository's policy `pr`.
+// repository's policy `pr`. An area file cg refuses to read, or a refused
+// areas folder, may declare one, so it counts as a declaration (fail
+// closed).
 func anyPRDeclared(areasDir string) bool {
-	for _, data := range areaContents(areasDir) {
+	contents, refused := areaContents(areasDir)
+	if refused {
+		return true
+	}
+	for _, data := range contents {
 		for _, line := range strings.Split(data, "\n") {
 			for _, cell := range strings.Split(line, "|") {
 				if strings.TrimSpace(cell) == PR {
@@ -268,26 +283,34 @@ func anyPRDeclared(areasDir string) bool {
 // order, as areas/*.md would list them, but only in an areas folder that is
 // a real directory, never a link (nofollow.IsDir), and only from regular
 // files opened without following a link or blocking on a FIFO
-// (nofollow.OpenUnder). Any other entry, or one that can't be read, is
-// skipped, as an unreadable file always was.
-func areaContents(areasDir string) []string {
+// (nofollow.OpenUnder). refused reports that something present was not
+// read: the areas folder (a link or another non-directory, or a folder that
+// can't be listed) or a *.md entry (a link, a FIFO, a directory, or a file
+// that can't be read). A missing areas folder, or an entry gone by the time
+// it is read, is not refused. The callers fail closed on refused, since what
+// wasn't read may declare a policy.
+func areaContents(areasDir string) (contents []string, refused bool) {
 	if !nofollow.IsDir(areasDir) {
-		return nil
+		_, err := os.Lstat(areasDir)
+		return nil, !errors.Is(err, fs.ErrNotExist)
 	}
 	entries, err := os.ReadDir(areasDir)
 	if err != nil {
-		return nil
+		return nil, true
 	}
-	var out []string
 	for _, e := range entries {
 		if filepath.Ext(e.Name()) != ".md" {
 			continue
 		}
-		if data, err := readArea(areasDir, e.Name()); err == nil {
-			out = append(out, data)
+		data, err := readArea(areasDir, e.Name())
+		switch {
+		case err == nil:
+			contents = append(contents, data)
+		case !errors.Is(err, fs.ErrNotExist):
+			refused = true
 		}
 	}
-	return out
+	return contents, refused
 }
 
 // readArea reads the area file name in areasDir through nofollow.OpenUnder.

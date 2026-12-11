@@ -266,8 +266,11 @@ tables. ([Settings the hooks read](#settings-the-hooks-read) covers the other
 hooks.) The gate and `cg push-policy lookup` read the area files only from an
 `areas` folder that is a real directory, never a link, and only an area file
 that is a regular file, opened without following a link or blocking on a
-FIFO: a linked `areas` folder or area file is not read, so the policies it
-declares don't apply.
+FIFO. A linked `areas` folder or area file, or another entry there that
+isn't a regular file, is not read, and because it could declare a repository
+`pr`, the gate fails closed: no repository gets an `allow` for `direct` while
+one is present, and a land that can't be placed is denied unless it reads
+plainly as `--strategy pr` or `local`.
 
 **The repo-gate (`cg session repo-gate`).** The first watched call per
 external repository per session whose target is in that repository's primary
