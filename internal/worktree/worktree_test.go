@@ -214,9 +214,14 @@ func TestCreateUnlandedHintPath(t *testing.T) {
 
 // An error CreateOn returns reads neutralised and still carries its exit code.
 func TestCreateOnErrorNeutralised(t *testing.T) {
-	err := neutralError{cgerr.New(cgerr.ExitDirty, "at %s", "/x/a\x1b[2Jb")}
+	err := neutralError{err: cgerr.New(cgerr.ExitDirty, "at %s", "/x/a\x1b[2Jb")}
 	if got := err.Error(); got != "at /x/a?[2Jb" {
 		t.Errorf("Error() = %q", got)
+	}
+	// A multi-line error keeps its line breaks; one inside the path doesn't.
+	ml := neutralError{err: errors.New("fatal: '/x/a\nb--s' exists\nhint: \x1b[2J"), path: "/x/a\nb--s"}
+	if got, want := ml.Error(), "fatal: '/x/a?b--s' exists\nhint: ?[2J"; got != want {
+		t.Errorf("Error() = %q, want %q", got, want)
 	}
 	var coded *cgerr.CodedError
 	if !errors.As(error(err), &coded) || coded.ExitCode() != cgerr.ExitDirty {

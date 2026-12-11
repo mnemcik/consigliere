@@ -148,16 +148,29 @@ func Create(ctx context.Context, slug string, opt Options, logw io.Writer) (stri
 func CreateOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) (string, error) {
 	path, err := createOn(ctx, slug, branch, opt, logw)
 	if err != nil {
-		return "", neutralError{err}
+		return "", neutralError{err: err, path: opt.worktreePath(slug)}
 	}
 	return path, nil
 }
 
 // neutralError is err with its text neutralised; errors.As and errors.Is
-// still reach err (an exit code, for one).
-type neutralError struct{ err error }
+// still reach err (an exit code, for one). The worktree path is replaced with
+// its neutralised form first, so a line break inside it can't start a line,
+// and every other line is neutralised on its own, so a multi-line error (git's
+// hints, a remote failure's hint) keeps its line breaks.
+type neutralError struct {
+	err  error
+	path string
+}
 
-func (e neutralError) Error() string { return session.Neutralise(e.err.Error()) }
+func (e neutralError) Error() string {
+	msg := e.err.Error()
+	if e.path != "" {
+		msg = strings.ReplaceAll(msg, e.path, session.Neutralise(e.path))
+	}
+	return neutraliseLines(msg)
+}
+
 func (e neutralError) Unwrap() error { return e.err }
 
 func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) (string, error) {
