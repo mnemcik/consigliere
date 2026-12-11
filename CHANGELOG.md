@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.9](https://github.com/mnemcik/consigliere/compare/v2.5.8...v2.5.9) (2026-12-11)
+
+
+### Bug Fixes
+
+* read push-policy area files without following links ([#400](https://github.com/mnemcik/consigliere/issues/400)) ([5bb97d2](https://github.com/mnemcik/consigliere/commit/5bb97d28aa9b15bb19cb246d7925a0c45d0524b6))
+
 ## [2.5.8](https://github.com/mnemcik/consigliere/compare/v2.5.7...v2.5.8) (2026-12-11)
 
 
