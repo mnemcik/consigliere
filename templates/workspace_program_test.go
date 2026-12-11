@@ -178,34 +178,66 @@ func inlineCodeOption(name string, python bool, opt string) bool {
 // or -i with a backup suffix: -ie, -pie).
 var flagBundle = regexp.MustCompile(`^-[alnpswWE]{0,3}[eEp]$`)
 
+// dialect is the shell a fence's language names, for the rules that differ.
+type dialect int
+
+const (
+	posixShell dialect = iota // sh, bash, zsh, inline spans and other fences
+	powerShell                // \ is a path separator, not an escape
+	cmdShell                  // ' is not a quote and # is not a comment
+)
+
+// dialectOf returns the dialect of a fence's language.
+func dialectOf(lang string) dialect {
+	switch lang {
+	case "cmd", "bat":
+		return cmdShell
+	case "powershell", "pwsh", "ps1":
+		return powerShell
+	}
+	return posixShell
+}
+
 // splitCommands splits shell-like text into commands. A newline always ends
 // a command and any quote, and a # that starts a word comments out the rest
-// of its line, so an apostrophe in a comment or in prose can't hide later
-// lines. Outside quotes it also splits on ; & | backticks and parentheses,
-// except inside a shell array (name=( … )); the body of a $( … ) is split as
-// outside quotes (its output counts as part of the word around it), and
-// inside double quotes so is text after a backtick;
-// inside single quotes nothing splits. A backslash escapes the next
-// character. With quotes false (cmd and bat), quotes are ignored.
-func splitCommands(code string, quotes bool) []string {
+// of its line (not in cmd), so an apostrophe in a comment or in prose can't
+// hide later lines. Outside quotes it also splits on ; & | backticks and
+// parentheses, except inside a shell array (name=( … ), name+=( … )); inside double
+// quotes so does a backtick; inside single quotes nothing splits. The body
+// of a $( … ) is a command of its own, and the substitution stands as one
+// word ($_) in the command around it, so "$(pwd)"/x.sh is still a path that
+// may be inside, and cat "$(pwd)/x" stays an argument of cat. A backslash
+// escapes the next character (POSIX shells only). In cmd, quotes are ignored.
+func splitCommands(code string, d dialect) []string {
 	var cmds []string
 	var cur strings.Builder
 	cut := func() {
 		cmds = append(cmds, cur.String())
 		cur.Reset()
 	}
-	// stack holds the quote state around each open $( … ): 0 outside quotes,
-	// '"' inside double quotes. quote is the current state.
-	var stack []byte
+	// Each open $( … ) saves the quote state, the text of the command around
+	// it and the array depth; quote is the current state (0 outside quotes)
+	// and array the depth of open name=( … ) arrays.
+	type frame struct {
+		quote byte
+		outer string
+		array int
+	}
+	var stack []frame
 	var quote byte
 	array := 0
 	for i := 0; i < len(code); i++ {
 		c := code[i]
 		switch {
 		case c == '\n':
-			quote, stack, array = 0, nil, 0
+			for len(stack) > 0 {
+				cut() // an unclosed $( … ) ends at the line's end
+				cur.WriteString(stack[len(stack)-1].outer)
+				stack = stack[:len(stack)-1]
+			}
+			quote, array = 0, 0
 			cut()
-		case c == '\\' && quote != '\'' && i+1 < len(code) && code[i+1] != '\n':
+		case c == '\\' && d == posixShell && quote != '\'' && i+1 < len(code) && code[i+1] != '\n':
 			cur.WriteByte(c)
 			cur.WriteByte(code[i+1])
 			i++
@@ -214,11 +246,11 @@ func splitCommands(code string, quotes bool) []string {
 				quote = 0
 			}
 			cur.WriteByte(c)
-		case c == '$' && i+1 < len(code) && code[i+1] == '(' && quote != '\'':
-			stack = append(stack, quote)
-			quote = 0
+		case c == '$' && i+1 < len(code) && code[i+1] == '(' && d != cmdShell:
+			stack = append(stack, frame{quote, cur.String(), array})
+			cur.Reset()
+			quote, array = 0, 0
 			i++
-			cut()
 		case quote == '"':
 			switch c {
 			case '"':
@@ -229,32 +261,36 @@ func splitCommands(code string, quotes bool) []string {
 			default:
 				cur.WriteByte(c)
 			}
-		case quotes && (c == '\'' || c == '"'):
+		case d != cmdShell && (c == '\'' || c == '"'):
 			quote = c
 			cur.WriteByte(c)
-		case c == '#' && (cur.Len() == 0 || strings.ContainsRune(" \t", rune(code[i-1]))):
+		case c == '#' && d != cmdShell && (cur.Len() == 0 || strings.ContainsRune(" \t", rune(code[i-1]))):
 			for i+1 < len(code) && code[i+1] != '\n' {
 				i++ // a comment
 			}
-		case c == '(' && i > 1 && code[i-1] == '=' && isNameByte(code[i-2]):
+		case c == '(' && i > 1 && code[i-1] == '=' && (isNameByte(code[i-2]) || code[i-2] == '+' && i > 2 && isNameByte(code[i-3])):
 			array++
 			cur.WriteByte(c)
 		case c == ')' && array > 0:
 			array--
 			cur.WriteByte(c)
 		case c == ')' && len(stack) > 0:
-			quote, stack = stack[len(stack)-1], stack[:len(stack)-1]
 			cut()
-			// Output glued to more of the word stays part of it:
-			// "$(pwd)"/x.sh is still a path that may be inside.
-			if i+1 < len(code) && !strings.ContainsRune(" \t\r\n;&|)", rune(code[i+1])) {
-				cur.WriteString("$_")
-			}
+			top := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			quote, array = top.quote, top.array
+			cur.WriteString(top.outer)
+			cur.WriteString("$_")
 		case strings.IndexByte(";&|`()", c) >= 0:
 			cut()
 		default:
 			cur.WriteByte(c)
 		}
+	}
+	for len(stack) > 0 {
+		cut()
+		cur.WriteString(stack[len(stack)-1].outer)
+		stack = stack[:len(stack)-1]
 	}
 	cut()
 	return cmds
@@ -318,13 +354,12 @@ func scriptArg(word string) bool {
 // a path inside the workspace, or "". strict is true for a shell fence. See
 // the comment at the top of this file for what counts.
 func workspaceProgram(code string, strict bool) string {
-	return workspaceProgramIn(code, strict, true)
+	return workspaceProgramIn(code, strict, posixShell)
 }
 
-// workspaceProgramIn is workspaceProgram with quote handling switched by
-// quotes (off for cmd and bat, where ' is not a quote).
-func workspaceProgramIn(code string, strict, quotes bool) string {
-	for _, cmd := range splitCommands(code, quotes) {
+// workspaceProgramIn is workspaceProgram for text in the shell dialect d.
+func workspaceProgramIn(code string, strict bool, d dialect) string {
+	for _, cmd := range splitCommands(code, d) {
 		cmd = psPrompt.ReplaceAllString(cmd, "")
 		if programIn(strings.Fields(cmd), strict) {
 			return strings.TrimSpace(cmd)
@@ -516,8 +551,7 @@ func findWorkspacePrograms(doc string) []string {
 	var found []string
 	fences, rest := splitFences(doc)
 	for _, f := range fences {
-		quotes := f.lang != "cmd" && f.lang != "bat"
-		if hit := workspaceProgramIn(f.body, shellFences[f.lang], quotes); hit != "" {
+		if hit := workspaceProgramIn(f.body, shellFences[f.lang], dialectOf(f.lang)); hit != "" {
 			found = append(found, hit)
 		}
 	}
@@ -692,6 +726,21 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nperl -ie tools/x.pl\nperl -pie tools/x.pl\nruby -ie tools/x.rb\n```",
 		"```bash\n$(pwd)/scripts/x.sh\n```",
 		"```bash\n$(dirname \"$0\")/x.sh\n```",
+		"```cmd\necho # & .\\x.bat\n```",
+		"```powershell\ncd ..\\; .\\x.ps1\n```",
+		"```powershell\nSet-Location \"..\\\"; .\\x.ps1\n```",
+		"```cmd\ncd tools\\& .\\x.bat\n```",
+		"```bash\npython3 $(x) -m tools.x\n```",
+		"```bash\nbash $(x) setup\n```",
+		"```bash\nsource $(x) .env\n```",
+		"```bash\nVAR=\"$(cmd)\" ./x\n```",
+		"```bash\nVAR=$(cmd)x ./x\n```",
+		"`X=\"$(pwd)\" ./x`",
+		"`bash $(pwd)/scripts/setup`",
+		"```bash\ntags=(\"$(git tag)\") && ./scripts/release.sh\n```",
+		"```powershell\nSet-Location \"$env:CLAUDE_PROJECT_DIR\\\"; .\\x.ps1\n```",
+		"```cmd\necho Step #2 & .\\setup.bat\n```",
+		"```powershell\nSet-Location \"$env:TEMP\\\"; .\\x.ps1\n```",
 		"```bash\necho \"$(cd tools; ./x)\"\n```",
 		"```bash\necho \"a \\\"b\"; ./x\n```",
 		"```bash\n# Don't run this as root\n./.cg/bin/cg sync\n```",
@@ -734,6 +783,11 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\nsudo git clone git@github.com:o/r.git\n```",
 		"```bash\ngo run -pgo off github.com/a/b@latest\n```",
 		"```bash\n${HOME}/.local/bin/cg sync\n```",
+		"```bash\ncat \"$(git rev-parse --show-toplevel)/README.md\"\nls \"$(pwd)/docs\"\nls \"$(pwd)\"/docs\n```",
+		"```bash\nmkdir -p \"$(dirname \"$f\")/sub\"\nexport PATH=\"$(pwd)/bin:$PATH\"\n```",
+		"```bash\necho $(date) done\ncp $(which cg) ./bin/\n```",
+		"```bash\nfiles+=( projects/a/README.md )\n```",
+		"```bash\ncp \"$(git rev-parse --show-toplevel)\"/x.md docs/\nls $(dirname x)/foo\necho \"$(pwd)/projects exists\"\n```",
 		"```powershell\n& \"${env:LOCALAPPDATA}\\cg\\cg.exe\" sync\n```",
 		"```bash\ngo run -ldflags \"-X main.v=1\" github.com/a/b@latest\n```",
 		"```powershell\npwsh -NoProfile -ExecutionPolicy Bypass -Command \"cg sync\"\n```",
