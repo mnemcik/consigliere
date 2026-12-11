@@ -103,7 +103,7 @@ Areas use **free-form tags** to describe what kind of domain they cover. Tags ar
 
 - `example-tag` — short description of what this tag means
 
-Add new tags freely. Run `scripts/area-tags.sh` (if present) to list all tags currently used across `areas/*.md` with counts.
+Add new tags freely. Run `cg tags` to list all tags currently used across `areas/*.md` with counts.
 <!-- user:section:end=area-tags -->
 
 <!-- cg:section:start=area-rules -->

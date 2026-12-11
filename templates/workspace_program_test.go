@@ -8,9 +8,11 @@ import (
 )
 
 // A shared or cloned workspace can carry files someone else wrote, an
-// executable included. A shipped command or skill must therefore never tell
-// the agent to run a program from a path inside the workspace: the agent
-// would run whatever was committed there, with the user's rights.
+// executable included. Shipped text the agent follows (commands, skills,
+// notes, the workspace CLAUDE.md and every other embedded Markdown file)
+// must therefore never tell it to run a program from a path inside the
+// workspace: the agent would run whatever was committed there, with the
+// user's rights.
 
 var (
 	// A fence opens with three or more backticks or tildes and closes with
@@ -139,31 +141,32 @@ func findWorkspacePrograms(doc string) []string {
 	return found
 }
 
-// TestShippedCommandsRunNoWorkspaceProgram fails if any shipped slash command
-// or skill tells the agent to run a program from a path inside the workspace.
-func TestShippedCommandsRunNoWorkspaceProgram(t *testing.T) {
-	checked := 0
-	for _, root := range []string{"commands", "skills"} {
-		err := fs.WalkDir(FS, root, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
-				return err
-			}
-			data, err := fs.ReadFile(FS, p)
-			if err != nil {
-				return err
-			}
-			checked++
-			for _, hit := range findWorkspacePrograms(string(data)) {
-				t.Errorf("%s runs a program from inside the workspace: %q", p, hit)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", root, err)
+// TestShippedTextRunsNoWorkspaceProgram fails if any embedded Markdown file
+// (slash commands, skills, notes, the workspace CLAUDE.md, item templates)
+// tells the agent to run a program from a path inside the workspace.
+func TestShippedTextRunsNoWorkspaceProgram(t *testing.T) {
+	checked := map[string]bool{}
+	err := fs.WalkDir(FS, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") {
+			return err
 		}
+		data, err := fs.ReadFile(FS, p)
+		if err != nil {
+			return err
+		}
+		checked[p] = true
+		for _, hit := range findWorkspacePrograms(string(data)) {
+			t.Errorf("%s runs a program from inside the workspace: %q", p, hit)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk embedded FS: %v", err)
 	}
-	if checked == 0 {
-		t.Fatal("no shipped command or skill was checked")
+	for _, p := range []string{"commands/match-project.md", "skills/wrap/SKILL.md", "workspace/CLAUDE.md"} {
+		if !checked[p] {
+			t.Errorf("%s was not checked", p)
+		}
 	}
 }
 
