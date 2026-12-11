@@ -69,7 +69,7 @@ jobs:
         if: steps.docs.outputs.decision != 'docs-only'
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.15.0
+          version: v2.16.0
 
       # The _windows.go files only compile for Windows, so lint them there too.
       - name: golangci-lint (Windows build)
@@ -78,7 +78,7 @@ jobs:
         env:
           GOOS: windows
         with:
-          version: v2.15.0
+          version: v2.16.0
 
   test:
     name: Test
