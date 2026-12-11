@@ -18,7 +18,11 @@ import (
 // reads fenced code blocks and inline code spans, splits them into commands
 // (see splitCommands: newlines always, comments skipped, and outside quotes
 // on ;, &, |, backticks and parentheses), and reports a command
-// when:
+// when the rules below match. As a backstop it also splits the text only on
+// ;, &, | and newlines, ignoring quotes and nesting, and reports any part
+// whose command word starts with ./, ../, .\ or ..\ (see explicitRun), so a
+// scanner mistake can't hide an explicit relative run. The rules: a command
+// is reported when:
 //   - its command word is a relative path: always in a shell fence; in an
 //     inline span or another fence only when the path starts with ./ or ../,
 //     has arguments, ends in a script or program suffix, or is under a bin
@@ -35,8 +39,9 @@ import (
 //     folder first. An interpreter or wrapper further on (sudo python3 -m x,
 //     sh -c 'go run .') is checked as a command of its own;
 //   - its program comes from a substitution ($(which python3) tools/x.py)
-//     and an argument is a relative path, has a script suffix or is -m (a
-//     bare name is not enough: $(which cg) sync is a subcommand).
+//     and an argument is a relative path or has a script suffix, or its
+//     first argument is -m (a bare name is not enough: $(which cg) sync is
+//     a subcommand).
 // Only a few options are interpreted: inline code (-c, -e, -Command), after
 // which a shell's command line is checked and other interpreters' code is
 // not, and some options that take a value, whose value is skipped after
@@ -58,7 +63,10 @@ var (
 	runnableSuffix    = regexp.MustCompile(`(?i)\.(sh|bash|zsh|py|rb|pl|js|mjs|cjs|ts|mts|cts|tsx|jsx|ps1|exe|bat|cmd)$`)
 	binSegment        = regexp.MustCompile(`(^|[/\\])bin[/\\]`)
 	envAssignment     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	arrayStart        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=\(([^"']*)$`)
+	explicitSplit     = regexp.MustCompile(`[;&|\n]`)
+	explicitPath      = regexp.MustCompile(`^\.\.?[/\\]`)
+	arrayStart        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=\((.*)$`)
+	windowsWord       = regexp.MustCompile(`^["']?[\w.-]*\\[\w.]`)
 	// remoteName is an npm scope (@scope/pkg) or an scp-style remote
 	// (git@host:owner/repo), neither of which names a workspace file.
 	remoteName = regexp.MustCompile(`^(@|[\w.-]+@[\w.-]+:)`)
@@ -232,11 +240,10 @@ func splitCommands(code string, d dialect) []string {
 	// it and the array depth; quote is the current state (0 outside quotes)
 	// and array the depth of open name=( … ) arrays.
 	type frame struct {
-		quote  byte
-		outer  string
-		array  int
-		parens int // ( opened in the body, unquoted
-		cases  int // case … esac open in the body
+		quote byte
+		outer string
+		array int
+		open  []byte // the body's open constructs, unquoted: ( or c for case
 	}
 	var stack []frame
 	var quote byte
@@ -289,20 +296,25 @@ func splitCommands(code string, d dialect) []string {
 		case c == ')' && array > 0:
 			array--
 			cur.WriteByte(c)
-		case len(stack) > 0 && strings.TrimSpace(cur.String()) == "" && shellWord(code[i:], "case"):
-			stack[len(stack)-1].cases++
+		case len(stack) > 0 && atCommandStart(cur.String()) && shellWord(code[i:], "case"):
+			top := &stack[len(stack)-1]
+			top.open = append(top.open, 'c')
 			cur.WriteByte(c)
-		case len(stack) > 0 && strings.TrimSpace(cur.String()) == "" && shellWord(code[i:], "esac"):
-			if stack[len(stack)-1].cases > 0 {
-				stack[len(stack)-1].cases--
+		case len(stack) > 0 && atCommandStart(cur.String()) && shellWord(code[i:], "esac"):
+			top := &stack[len(stack)-1]
+			if n := len(top.open); n > 0 && top.open[n-1] == 'c' {
+				top.open = top.open[:n-1]
 			}
 			cur.WriteByte(c)
 		case c == '(' && len(stack) > 0:
-			stack[len(stack)-1].parens++
+			top := &stack[len(stack)-1]
+			top.open = append(top.open, '(')
 			cut()
-		case c == ')' && len(stack) > 0 && (stack[len(stack)-1].parens > 0 || stack[len(stack)-1].cases > 0):
-			if stack[len(stack)-1].parens > 0 {
-				stack[len(stack)-1].parens-- // a subshell ends, else a case pattern
+		case c == ')' && len(stack) > 0 && len(stack[len(stack)-1].open) > 0:
+			// Ends a subshell (pop its () or a case pattern (case stays).
+			top := &stack[len(stack)-1]
+			if n := len(top.open); top.open[n-1] == '(' {
+				top.open = top.open[:n-1]
 			}
 			cut()
 		case c == ')' && len(stack) > 0:
@@ -327,9 +339,37 @@ func splitCommands(code string, d dialect) []string {
 	return cmds
 }
 
-// shellWord reports whether text starts with the word w.
+// shellWord reports whether text starts with the reserved word w (not a
+// longer name, and not an assignment such as case=1).
 func shellWord(text, w string) bool {
-	return strings.HasPrefix(text, w) && (len(text) == len(w) || !isNameByte(text[len(w)]))
+	return strings.HasPrefix(text, w) &&
+		(len(text) == len(w) || !isNameByte(text[len(w)]) && text[len(w)] != '=')
+}
+
+// atCommandStart reports whether the text of a command so far ends where a
+// reserved word such as case can start: nothing yet, or after then, do,
+// else, {, ! or another word that starts a command.
+func atCommandStart(cur string) bool {
+	f := strings.Fields(cur)
+	return len(f) == 0 || keywords[f[len(f)-1]]
+}
+
+// explicitRun finds a command that starts with ./, ../, .\ or ..\ in text
+// split only on ; & | and newlines, ignoring quotes and parentheses. It is a
+// backstop for the scanner above: a scanner that misreads quotes or nesting
+// cannot hide an explicit relative run this way.
+func explicitRun(code string) string {
+	for _, part := range explicitSplit.Split(code, -1) {
+		part = psPrompt.ReplaceAllString(part, "")
+		f := strings.Fields(part)
+		for len(f) > 0 && (keywords[f[0]] || envAssignment.MatchString(f[0])) {
+			f = f[1:]
+		}
+		if len(f) > 0 && explicitPath.MatchString(strings.TrimLeft(f[0], "\"'({")) {
+			return strings.TrimSpace(part)
+		}
+	}
+	return ""
 }
 
 func isNameByte(c byte) bool {
@@ -395,13 +435,25 @@ func workspaceProgram(code string, strict bool) string {
 
 // workspaceProgramIn is workspaceProgram for text in the shell dialect d.
 // Text of no known shell is read both as a POSIX shell and as PowerShell
-// would read it, and a hit in either counts.
+// would read it. A hit of the POSIX reading counts; a hit of the PowerShell
+// reading counts only when its command word is a Windows path (tools\x,
+// .\x.ps1), since that reading misreads POSIX escapes such as \".
 func workspaceProgramIn(code string, strict bool, d dialect) string {
 	if d == otherText {
 		if hit := workspaceProgramIn(code, strict, posixShell); hit != "" {
 			return hit
 		}
-		return workspaceProgramIn(code, strict, powerShell)
+		for _, cmd := range splitCommands(code, powerShell) {
+			cmd = psPrompt.ReplaceAllString(cmd, "")
+			f := strings.Fields(cmd)
+			for len(f) > 0 && (keywords[f[0]] || envAssignment.MatchString(f[0])) {
+				f = f[1:]
+			}
+			if len(f) > 0 && windowsWord.MatchString(f[0]) && programIn(f, strict) {
+				return strings.TrimSpace(cmd)
+			}
+		}
+		return ""
 	}
 	for _, cmd := range splitCommands(code, d) {
 		cmd = psPrompt.ReplaceAllString(cmd, "")
@@ -435,11 +487,11 @@ func programIn(words []string, strict bool) bool {
 		// it may be an interpreter, so any argument that looks like a
 		// workspace file counts, and so does -m (python's module search).
 		for _, w := range words[1:] {
-			if pathLike(w) || w == "-m" {
+			if pathLike(w) {
 				return true
 			}
 		}
-		return false
+		return len(words) > 1 && strings.HasPrefix(words[1], "-m")
 	}
 	name := commandName(first) // /usr/bin/env counts as env
 	goRun := -1
@@ -616,12 +668,20 @@ func findWorkspacePrograms(doc string) []string {
 	var found []string
 	fences, rest := splitFences(doc)
 	for _, f := range fences {
-		if hit := workspaceProgramIn(f.body, shellFences[f.lang], dialectOf(f.lang)); hit != "" {
+		hit := workspaceProgramIn(f.body, shellFences[f.lang], dialectOf(f.lang))
+		if hit == "" {
+			hit = explicitRun(f.body)
+		}
+		if hit != "" {
 			found = append(found, hit)
 		}
 	}
 	for _, m := range inlineCodePattern.FindAllStringSubmatch(rest, -1) {
-		if hit := workspaceProgram(m[1], false); hit != "" {
+		hit := workspaceProgram(m[1], false)
+		if hit == "" {
+			hit = explicitRun(m[1])
+		}
+		if hit != "" {
 			found = append(found, hit)
 		}
 	}
@@ -827,6 +887,14 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```posh\ntools/cg\n```",
 		"```bash\nX=\"=(\" ./x\n```",
 		"```bash\nOPTS=\"--x=(y\" ./tool\n```",
+		"```bash\necho \"$( (case x in a) y;; esac); ./x)\"\n```",
+		"`echo \"$( (case x in a) y;; esac); ./x)\"`",
+		"```bash\necho \"$(if t; then case x in a) y;; esac; fi; ./x)\"\n```",
+		"```bash\necho \"$(for a in b; do case x in a) y;; esac; done; ./x)\"\n```",
+		"```bash\necho \"$({ case x in a) y;; esac; }; ./x)\"\n```",
+		"```bash\n$(which python3) -mtools.check\n```",
+		"```bash\necho \"$(x; case=1)\" ./x\n```",
+		"```bash\necho \"$(if true; then case x in a) ./x;; esac; fi)\"\n```",
 		"```bash\n\"$(command -v python3)\" -m tools.check\n```",
 		"```bash\necho \"$(grep -c 'a case b' f)\"; ./x\necho \"$(printf '(')\"; ./x\n```",
 		"`echo \"a \\\"b\"; ./x`",
@@ -878,6 +946,11 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\necho $(date) done\ncp $(which cg) ./bin/\n```",
 		"```bash\nfiles+=( projects/a/README.md )\n```",
 		"```bash\n$(which cg) sync\n```",
+		"```bash\nfiles=(\"docs/a.md\" \"docs/b.md\")\nfiles=('docs/a.md' 'docs/b.md')\nfiles=(\"README.md\" docs/x.md)\n```",
+		"`grep -E \"\\\"(a|b)\\\"\" docs/x.md`",
+		"```json\n{\"cmd\": \"say \\\"hi; ok\\\" docs/x.md\"}\n```",
+		"```bash\n$(which git) commit -m \"msg\"\n```",
+		"```bash\nfiles=(\"projects/a/README.md\" docs/x.md)\n```",
 		"```bash\nfiles=( projects/a/README.md )\nfiles=(README.md docs/x.md)\n```",
 		"```bash\ncp \"$(git rev-parse --show-toplevel)\"/x.md docs/\nls $(dirname x)/foo\necho \"$(pwd)/projects exists\"\n```",
 		"```powershell\n& \"${env:LOCALAPPDATA}\\cg\\cg.exe\" sync\n```",
