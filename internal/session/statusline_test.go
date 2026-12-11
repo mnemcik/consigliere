@@ -132,12 +132,12 @@ func TestReadColor(t *testing.T) {
 	}
 	i := 0
 	for content, want := range cases {
-		f := filepath.Join(dir, "f"+string(rune('a'+i))+".md")
+		name := "f" + string(rune('a'+i)) + ".md"
 		i++
-		if err := os.WriteFile(f, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got := readColor(f); got != want {
+		if got := readColor(dir, name); got != want {
 			t.Errorf("readColor(%q) = %q, want %q", content, got, want)
 		}
 	}

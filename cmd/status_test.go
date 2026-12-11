@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/share"
 )
 
 // writeStatusFile writes content to dir/rel, creating parent directories.
@@ -43,7 +45,7 @@ func TestParseProjectIndexSkipsEveryTableHeader(t *testing.T) {
 	dir := t.TempDir()
 	writeStatusFile(t, dir, "TODO.md", twoTableIndex)
 
-	projects, err := parseProjectIndex(filepath.Join(dir, "TODO.md"))
+	projects, err := parseProjectIndex(atPath(filepath.Join(dir, "TODO.md")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func TestProjectsSummaryStandingTable(t *testing.T) {
 
 	// Done standing rows are not counted as standing; the rest of the
 	// standing table is, with or without a README.
-	got := projectsSummary(filepath.Join(dir, "TODO.md"))
+	got := projectsSummary(atPath(filepath.Join(dir, "TODO.md")))
 	want := "Projects: 5 total, 2 active, 1 standing"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
@@ -83,7 +85,7 @@ func TestProjectsSummaryIndexWithoutHashColumn(t *testing.T) {
 	}
 	writeStatusFile(t, dir, "TODO.md", four)
 
-	got := projectsSummary(filepath.Join(dir, "TODO.md"))
+	got := projectsSummary(atPath(filepath.Join(dir, "TODO.md")))
 	want := "Projects: 5 total, 2 active, 1 standing"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
@@ -112,7 +114,7 @@ func TestProjectsSummaryReadmeHeading(t *testing.T) {
 	// The heading quoted inside a code block is not the project's own.
 	writeStatusFile(t, dir, "fenced/README.md", "# Fenced\n\n## Goals\n\n```md\n## Standard to Maintain\n```\n")
 
-	got := projectsSummary(filepath.Join(dir, "TODO.md"))
+	got := projectsSummary(atPath(filepath.Join(dir, "TODO.md")))
 	want := "Projects: 5 total, 3 active, 2 standing"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
@@ -132,18 +134,18 @@ func TestProjectsSummaryNoStanding(t *testing.T) {
 `)
 	writeStatusFile(t, dir, "alpha/README.md", "# Alpha\n\nno headings at all\n")
 
-	if got, want := projectsSummary(filepath.Join(dir, "TODO.md")), "Projects: 2 total, 1 active"; got != want {
+	if got, want := projectsSummary(atPath(filepath.Join(dir, "TODO.md"))), "Projects: 2 total, 1 active"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
 
 func TestProjectsSummaryEmptyOrMissing(t *testing.T) {
 	dir := t.TempDir()
-	if got := projectsSummary(filepath.Join(dir, "missing.md")); got != "Projects: 0" {
+	if got := projectsSummary(atPath(filepath.Join(dir, "missing.md"))); got != "Projects: 0" {
 		t.Errorf("missing index: got %q", got)
 	}
 	writeStatusFile(t, dir, "TODO.md", indexProjectsTODO)
-	if got := projectsSummary(filepath.Join(dir, "TODO.md")); got != "Projects: 0" {
+	if got := projectsSummary(atPath(filepath.Join(dir, "TODO.md"))); got != "Projects: 0" {
 		t.Errorf("fresh index: got %q", got)
 	}
 }
@@ -175,4 +177,16 @@ func TestHasStandingHeading(t *testing.T) {
 	if hasStandingHeading(filepath.Join(dir, "missing.md")) {
 		t.Error("missing file: got true")
 	}
+}
+
+// atPath splits path into the workspace folder and the index's path relative
+// to it, as the index readers take them.
+func atPath(path string) (root, rel string) {
+	return filepath.Dir(path), filepath.Base(path)
+}
+
+// indexedProjectAt calls indexedProject on the index at path.
+func indexedProjectAt(path, slug string) (share.Project, error) {
+	root, rel := atPath(path)
+	return indexedProject(root, rel, slug)
 }

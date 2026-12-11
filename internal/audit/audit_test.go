@@ -60,3 +60,83 @@ func TestColorsCheck(t *testing.T) {
 		t.Errorf("expected one bright-yellow duplicate group of 2, got %+v", rep.Duplicates)
 	}
 }
+
+// TestColorsCheckFollowsNoProjectLink: a link at the projects folder, at a
+// project folder or at a README is not followed; real READMEs are read.
+func TestColorsCheckFollowsNoProjectLink(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "x", "README.md"), "- **Color:** red\n")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "projects", "real", "README.md"), "- **Color:** cyan\n")
+	if err := os.Symlink(filepath.Join(outside, "x"), filepath.Join(root, "projects", "lf")); err != nil {
+		t.Skipf("can't create a link here: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "projects", "lr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "x", "README.md"), filepath.Join(root, "projects", "lr", "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := ColorsCheck(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Assigned) != 1 || rep.Assigned[0].Color != "cyan" || rep.Assigned[0].File != filepath.Join("projects", "real", "README.md") {
+		t.Errorf("assigned = %+v, want only the real README's cyan", rep.Assigned)
+	}
+	if len(rep.Missing) != 0 {
+		t.Errorf("missing = %v, want none", rep.Missing)
+	}
+
+	linked := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, "projects"), filepath.Join(linked, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = ColorsCheck(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Assigned) != 0 || len(rep.Missing) != 0 {
+		t.Errorf("linked projects folder: %+v, want nothing read", rep)
+	}
+}
+
+// TestAreaScannersFollowNoLink: cg tags and cg colors check read no area file
+// through a link at the file or at the areas folder; real area files are
+// read.
+func TestAreaScannersFollowNoLink(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "x.md"), "- **Tags:** planted\n- **Color:** red\n")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "areas", "real.md"), "- **Tags:** kept\n- **Color:** cyan\n")
+	if err := os.Symlink(filepath.Join(outside, "x.md"), filepath.Join(root, "areas", "linked.md")); err != nil {
+		t.Skipf("can't create a link here: %v", err)
+	}
+	counts, err := Tags(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 1 || counts[0].Tag != "kept" {
+		t.Errorf("Tags = %+v, want only kept", counts)
+	}
+	rep, err := ColorsCheck(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Assigned) != 1 || rep.Assigned[0].Color != "cyan" || rep.Assigned[0].File != filepath.Join("areas", "real.md") {
+		t.Errorf("assigned = %+v, want only the real area's cyan", rep.Assigned)
+	}
+
+	linked := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, "areas"), filepath.Join(linked, "areas")); err != nil {
+		t.Fatal(err)
+	}
+	if counts, err := Tags(linked); err != nil || len(counts) != 0 {
+		t.Errorf("linked areas folder: Tags = %+v, %v; want nothing read", counts, err)
+	}
+	if rep, err := ColorsCheck(linked); err != nil || len(rep.Assigned) != 0 || len(rep.Missing) != 0 {
+		t.Errorf("linked areas folder: ColorsCheck = %+v, %v; want nothing read", rep, err)
+	}
+}

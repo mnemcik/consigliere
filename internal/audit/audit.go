@@ -5,11 +5,13 @@
 package audit
 
 import (
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/meta"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 )
 
 // TagCount is a tag and the area slugs carrying it.
@@ -21,18 +23,14 @@ type TagCount struct {
 // Tags scans areas/*.md (excluding INDEX.md) for the `- **Tags:** a, b` Meta
 // line, normalizes each tag to lowercase, and returns counts sorted by
 // descending frequency then tag name. Ports area-tags.sh.
+//
+// An area file is read only when it is a regular file in a real areas
+// folder, never through a link (areaFiles).
 func Tags(root string) ([]TagCount, error) {
-	files, err := filepath.Glob(filepath.Join(root, "areas", "*.md"))
-	if err != nil {
-		return nil, err
-	}
 	byTag := map[string][]string{}
-	for _, f := range files {
-		slug := strings.TrimSuffix(filepath.Base(f), ".md")
-		if slug == "INDEX" {
-			continue
-		}
-		fields, err := meta.Read(f)
+	for _, f := range areaFiles(root) {
+		slug := strings.TrimSuffix(filepath.Base(f.rel), ".md")
+		fields, err := f.read(root)
 		if err != nil {
 			continue
 		}
@@ -78,42 +76,29 @@ type ColorReport struct {
 // ColorsCheck scans projects/*/README.md and areas/*.md (excluding INDEX.md)
 // for the `**Color:** <name>` Meta field, reporting assignments, items without
 // a color, and any color used by 2+ items. Ports colors-check.sh.
+//
+// A file is read only when it is a regular file reached through real
+// directories: the projects and areas folders, the project folders and the
+// files can come from a shared or cloned workspace, so a link at any of them
+// is not followed (projectReadmes, areaFiles).
 func ColorsCheck(root string) (ColorReport, error) {
-	var files []string
-	projects, err := filepath.Glob(filepath.Join(root, "projects", "*", "README.md"))
-	if err != nil {
-		return ColorReport{}, err
-	}
-	files = append(files, projects...)
-	areas, err := filepath.Glob(filepath.Join(root, "areas", "*.md"))
-	if err != nil {
-		return ColorReport{}, err
-	}
-	for _, a := range areas {
-		if filepath.Base(a) != "INDEX.md" {
-			files = append(files, a)
-		}
-	}
-	sort.Strings(files)
+	files := append(projectReadmes(root), areaFiles(root)...)
+	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
 
 	var rep ColorReport
 	byColor := map[string][]string{}
 	for _, f := range files {
-		rel, _ := filepath.Rel(root, f)
-		if rel == "" {
-			rel = f
-		}
-		fields, err := meta.Read(f)
+		fields, err := f.read(root)
 		if err != nil {
 			continue
 		}
 		color := fields.Color
 		if color == "" {
-			rep.Missing = append(rep.Missing, rel)
+			rep.Missing = append(rep.Missing, f.rel)
 			continue
 		}
-		rep.Assigned = append(rep.Assigned, ColorEntry{Color: color, File: rel})
-		byColor[color] = append(byColor[color], rel)
+		rep.Assigned = append(rep.Assigned, ColorEntry{Color: color, File: f.rel})
+		byColor[color] = append(byColor[color], f.rel)
 	}
 	sort.Slice(rep.Assigned, func(i, j int) bool {
 		if rep.Assigned[i].Color != rep.Assigned[j].Color {
@@ -133,4 +118,81 @@ func ColorsCheck(root string) (ColorReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// item is a file the scanners read: its path and its workspace-relative
+// path.
+type item struct {
+	path string
+	rel  string
+}
+
+// read returns the item's metadata. The file is opened under root with
+// nofollow.OpenUnder, so a link at a folder on the way or at the file is
+// refused rather than followed, and a FIFO doesn't block.
+func (it item) read(root string) (meta.Fields, error) {
+	f, err := nofollow.OpenUnder(root, it.rel)
+	if err != nil {
+		return meta.Fields{}, err
+	}
+	defer func() { _ = f.Close() }()
+	return meta.Parse(f)
+}
+
+// projectReadmes lists the README.md entries of the folders in root's
+// projects folder, as projects/*/README.md would, but only in a projects
+// folder and project folders that are real directories, never links. A
+// README that is a link or another non-regular entry is listed and then
+// refused when read (item.read), as an unreadable file always was.
+func projectReadmes(root string) []item {
+	dir := filepath.Join(root, "projects")
+	if !nofollow.IsDir(dir) {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []item
+	for _, e := range entries {
+		if !nofollow.IsDir(filepath.Join(dir, e.Name())) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name(), "README.md")
+		if _, err := os.Lstat(path); err != nil {
+			continue
+		}
+		out = append(out, item{
+			path: path,
+			rel:  filepath.Join("projects", e.Name(), "README.md"),
+		})
+	}
+	return out
+}
+
+// areaFiles lists the *.md entries of root's areas folder other than
+// INDEX.md, as areas/*.md would, but only in an areas folder that is a real
+// directory, never a link. An entry that is a link or another non-regular
+// entry is listed and then refused when read (item.read), as an unreadable
+// file always was.
+func areaFiles(root string) []item {
+	dir := filepath.Join(root, "areas")
+	if !nofollow.IsDir(dir) {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []item
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) != ".md" || e.Name() == "INDEX.md" {
+			continue
+		}
+		out = append(out, item{
+			path: filepath.Join(dir, e.Name()),
+			rel:  filepath.Join("areas", e.Name()),
+		})
+	}
+	return out
 }

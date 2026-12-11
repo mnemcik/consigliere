@@ -25,7 +25,7 @@ func TestParseProjectIndex(t *testing.T) {
 		t.Fatalf("cannot write index: %v", err)
 	}
 
-	projects, err := parseProjectIndex(indexPath)
+	projects, err := parseProjectIndex(atPath(indexPath))
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestParseProjectIndexColumns(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tt.content), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			projects, err := parseProjectIndex(path)
+			projects, err := parseProjectIndex(atPath(path))
 			if err != nil {
 				t.Fatalf("parse failed: %v", err)
 			}

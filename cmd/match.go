@@ -2,12 +2,15 @@ package cmd
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
@@ -61,7 +64,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		indexPath = p
 	}
 
-	projects, err := parseProjectIndex(filepath.Join(dir, indexPath))
+	projects, err := parseProjectIndex(dir, indexPath)
 	if err != nil || len(projects) == 0 {
 		fmt.Println("NO_MATCH: Project index not found or empty.")
 		return nil
@@ -135,6 +138,16 @@ func runMatch(cmd *cobra.Command, args []string) error {
 			truncated = truncated[:50] + "..."
 		}
 		fmt.Printf("NO_MATCH: No project matches the prompt \"%s\"\n", truncated)
+		// Every project row, so the /match-project fallback can match by
+		// meaning without reading the index itself.
+		for i := range projects {
+			if projects[i].Folder == "" {
+				continue
+			}
+			p := printable(&projects[i])
+			fmt.Printf("PROJECT: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
+				p.Name, p.Folder, p.Folder, p.Status)
+		}
 		return nil
 	}
 
@@ -167,9 +180,81 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		p := printable(&candidates[i].project)
 		fmt.Printf("CANDIDATE: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
 			p.Name, p.Folder, p.Folder, p.Status)
+		// The README's first lines, so the /match-project fallback can tell
+		// the candidates apart without reading the file itself.
+		for _, line := range readmeHead(dir, candidates[i].project.Folder) {
+			fmt.Printf("README: %s\n", line)
+		}
 	}
 
 	return nil
+}
+
+// readmeHeadLines is how many lines of a candidate's README cg match prints,
+// and readmeLineRunes how many characters of each.
+const (
+	readmeHeadLines = 10
+	readmeLineRunes = 200
+	// readmeLinePrefix is how many bytes of a line are kept before the cut:
+	// enough for readmeLineRunes characters of up to four bytes each, so a
+	// character split at the end of the prefix falls after the cut.
+	readmeLinePrefix = 4*readmeLineRunes + 3
+	// readmeReadLimit bounds how much of a README is read in all, so a huge
+	// first line can't make cg match read the whole file.
+	readmeReadLimit = 1 << 20
+)
+
+// readmeHead returns the first readmeHeadLines lines of the README of the project folder
+// in the workspace at root, each passed through session.Neutralise and cut at
+// readmeLineRunes characters, or none
+// when the README can't be read. folder is a single path segment
+// (folderSegment). The README and the folders it sits in can come from a
+// shared or cloned workspace, so it is read only when it is a regular file
+// reached through real directories (nofollow.OpenUnder).
+func readmeHead(root, folder string) []string {
+	f, err := nofollow.OpenUnder(root, filepath.Join(dirProjects, folder, "README.md"))
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	var lines []string
+	r := bufio.NewReader(io.LimitReader(f, readmeReadLimit))
+	for len(lines) < readmeHeadLines {
+		raw, err := readLinePrefix(r, readmeLinePrefix)
+		if err != nil && raw == "" {
+			break
+		}
+		// Neutralised first: Neutralise writes one "?" per invalid byte, and
+		// its output is valid UTF-8, so the cut below can't turn a byte into
+		// U+FFFD or split a character.
+		line := []rune(session.Neutralise(strings.TrimRight(raw, "\r")))
+		if len(line) > readmeLineRunes {
+			line = line[:readmeLineRunes]
+		}
+		lines = append(lines, string(line))
+		if err != nil {
+			break
+		}
+	}
+	return lines
+}
+
+// readLinePrefix reads the next line from r and returns at most its first limit
+// bytes, without the line ending; the rest of a longer line is read and
+// dropped, so the next call starts at the next line. err is io.EOF (or the
+// read error) once nothing is left after the returned line.
+func readLinePrefix(r *bufio.Reader, limit int) (string, error) {
+	var b []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if room := limit - len(b); room > 0 {
+			b = append(b, chunk[:min(room, len(chunk))]...)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return strings.TrimSuffix(string(b), "\n"), err
+	}
 }
 
 // printable returns p with every index cell passed through session.Neutralise,
@@ -190,8 +275,13 @@ func printable(p *project) project {
 // so an index with several tables (e.g. `## Active Projects` followed by
 // `## Standing Commitments`) yields only real project rows, each tagged with
 // the `## ` section it sits under.
-func parseProjectIndex(path string) ([]project, error) {
-	f, err := os.Open(path) //nolint:gosec // read-only; the index path comes from the workspace's own .cg.json
+//
+// rel is the index's path relative to the workspace folder root. The index
+// and the folders it sits in can come from a shared or cloned workspace, so
+// it is read only when it is a regular file reached through real
+// directories, never through a link (nofollow.OpenUnder).
+func parseProjectIndex(root, rel string) ([]project, error) {
+	f, err := nofollow.OpenUnder(root, rel)
 	if err != nil {
 		return nil, err
 	}

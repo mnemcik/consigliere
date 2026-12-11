@@ -90,7 +90,7 @@ func TestProjectsSummaryIgnoresEscapingFolder(t *testing.T) {
 	writeStatusFile(t, dir, "README.md", "# Root\n\n## Standard to Maintain\n")
 	writeStatusFile(t, projectsDir, "alpha/README.md", "# Alpha\n\n## Standard to Maintain\n")
 
-	got := projectsSummary(filepath.Join(projectsDir, "TODO.md"))
+	got := projectsSummary(atPath(filepath.Join(projectsDir, "TODO.md")))
 	want := "Projects: 3 total, 2 active, 1 standing"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
@@ -148,14 +148,14 @@ func TestIndexedSlugsSkipsFolderlessRows(t *testing.T) {
 | 2 | Alpha | In Progress | a | [alpha](alpha/) |
 `)
 	index := filepath.Join(dir, "TODO.md")
-	slugs, err := indexedSlugs(index)
+	slugs, err := indexedSlugs(atPath(index))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if slugs[""] || !slugs["alpha"] || len(slugs) != 1 {
 		t.Errorf("indexedSlugs = %v, want only alpha", slugs)
 	}
-	if _, err := indexedProject(index, ""); err == nil {
+	if _, err := indexedProjectAt(index, ""); err == nil {
 		t.Error("indexedProject(\"\") found a row, want none")
 	}
 }
@@ -216,7 +216,7 @@ func TestProjectsSummaryIgnoresLinkedFolderAndReadme(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := projectsSummary(filepath.Join(projectsDir, "TODO.md"))
+	got := projectsSummary(atPath(filepath.Join(projectsDir, "TODO.md")))
 	want := "Projects: 3 total, 2 active, 1 standing"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
