@@ -18,11 +18,11 @@ import (
 // reads fenced code blocks and inline code spans, splits them into commands
 // (see splitCommands: newlines always, comments skipped, and outside quotes
 // on ;, &, |, backticks and parentheses), and reports a command
-// when the rules below match. As a backstop it also splits the text only on
-// ;, &, | and newlines, ignoring quotes and nesting, and reports any part
-// whose command word starts with ./, ../, .\ or ..\ (see explicitRun), so a
-// scanner mistake can't hide an explicit relative run. The rules: a command
-// is reported when:
+// when the rules below match. As a backstop it also splits the text, minus
+// # comments, only on newlines and on ;, &, | followed by a space, ignoring
+// quotes and nesting, and reports any part whose command word starts with
+// ./, ../, .\ or ..\ (see explicitRun), so a scanner mistake can't hide an
+// explicit relative run. The rules: a command is reported when:
 //   - its command word is a relative path: always in a shell fence; in an
 //     inline span or another fence only when the path starts with ./ or ../,
 //     has arguments, ends in a script or program suffix, or is under a bin
@@ -39,9 +39,10 @@ import (
 //     folder first. An interpreter or wrapper further on (sudo python3 -m x,
 //     sh -c 'go run .') is checked as a command of its own;
 //   - its program comes from a substitution ($(which python3) tools/x.py)
-//     and an argument is a relative path or has a script suffix, or its
-//     first argument is -m (a bare name is not enough: $(which cg) sync is
-//     a subcommand).
+//     and an argument is a relative path or has a script suffix, or -m (or
+//     a python flag bundle ending in m) comes before its first plain
+//     argument (a bare name is not enough: $(which cg) sync is a
+//     subcommand; git commit -m is not python).
 // Only a few options are interpreted: inline code (-c, -e, -Command), after
 // which a shell's command line is checked and other interpreters' code is
 // not, and some options that take a value, whose value is skipped after
@@ -63,9 +64,11 @@ var (
 	runnableSuffix    = regexp.MustCompile(`(?i)\.(sh|bash|zsh|py|rb|pl|js|mjs|cjs|ts|mts|cts|tsx|jsx|ps1|exe|bat|cmd)$`)
 	binSegment        = regexp.MustCompile(`(^|[/\\])bin[/\\]`)
 	envAssignment     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
-	explicitSplit     = regexp.MustCompile(`[;&|\n]`)
+	explicitSplit     = regexp.MustCompile(`[;&|][ \t]+|\n`)
+	lineComment       = regexp.MustCompile(`(?m)(^|[ \t])#.*$`)
 	explicitPath      = regexp.MustCompile(`^\.\.?[/\\]`)
 	arrayStart        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=\((.*)$`)
+	pyModule          = regexp.MustCompile(`^-[bBdEiIOPqsSuvx]*m`)
 	windowsWord       = regexp.MustCompile(`^["']?[\w.-]*\\[\w.]`)
 	// remoteName is an npm scope (@scope/pkg) or an scp-style remote
 	// (git@host:owner/repo), neither of which names a workspace file.
@@ -350,15 +353,54 @@ func shellWord(text, w string) bool {
 // reserved word such as case can start: nothing yet, or after then, do,
 // else, {, ! or another word that starts a command.
 func atCommandStart(cur string) bool {
-	f := strings.Fields(cur)
-	return len(f) == 0 || keywords[f[len(f)-1]]
+	for _, w := range strings.Fields(cur) {
+		if !reservedStart[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// reservedStart holds the words after which a reserved word such as case
+// can still start a command.
+var reservedStart = map[string]bool{
+	"then": true, "do": true, "else": true, "elif": true, "if": true, "while": true,
+	"until": true, "!": true, "{": true, "time": true,
+}
+
+// unclosedQuote reports whether a line of code, read as a POSIX shell with
+// \ as an escape, ends inside a quote: a sign of Windows paths such as
+// "..\" that the POSIX reading gets wrong.
+func unclosedQuote(code string) bool {
+	for _, line := range strings.Split(code, "\n") {
+		var quote byte
+		for i := 0; i < len(line); i++ {
+			switch c := line[i]; {
+			case c == '\\' && quote != '\'':
+				i++
+			case quote != 0:
+				if c == quote {
+					quote = 0
+				}
+			case c == '\'' || c == '"':
+				quote = c
+			}
+		}
+		if quote != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // explicitRun finds a command that starts with ./, ../, .\ or ..\ in text
-// split only on ; & | and newlines, ignoring quotes and parentheses. It is a
-// backstop for the scanner above: a scanner that misreads quotes or nesting
-// cannot hide an explicit relative run this way.
+// with # comments removed, split only on newlines and on ; & | followed by a
+// space, ignoring quotes and parentheses. It is a backstop for the scanner
+// above: a scanner that misreads quotes or nesting cannot hide an explicit
+// relative run written the usual way (a; ./x, a | ./x). It can report a
+// quoted "; ./x" that is not a command; such text can be reworded.
 func explicitRun(code string) string {
+	code = lineComment.ReplaceAllString(code, "")
 	for _, part := range explicitSplit.Split(code, -1) {
 		part = psPrompt.ReplaceAllString(part, "")
 		f := strings.Fields(part)
@@ -370,6 +412,12 @@ func explicitRun(code string) string {
 		}
 	}
 	return ""
+}
+
+// runner reports whether word names an interpreter or a wrapper.
+func runner(word string) bool {
+	name := commandName(word)
+	return interpreters[name] || wrappers[name] || strings.HasPrefix(name, "python")
 }
 
 func isNameByte(c byte) bool {
@@ -435,21 +483,24 @@ func workspaceProgram(code string, strict bool) string {
 
 // workspaceProgramIn is workspaceProgram for text in the shell dialect d.
 // Text of no known shell is read both as a POSIX shell and as PowerShell
-// would read it. A hit of the POSIX reading counts; a hit of the PowerShell
-// reading counts only when its command word is a Windows path (tools\x,
-// .\x.ps1), since that reading misreads POSIX escapes such as \".
+// would read it. A hit of the POSIX reading counts. A hit of the PowerShell
+// reading counts when the POSIX reading leaves a quote open on a line (as
+// "..\" does), or when its command word is a Windows path (tools\x,
+// .\x.ps1) or an interpreter or wrapper; otherwise not, since that reading
+// misreads POSIX escapes such as \".
 func workspaceProgramIn(code string, strict bool, d dialect) string {
 	if d == otherText {
 		if hit := workspaceProgramIn(code, strict, posixShell); hit != "" {
 			return hit
 		}
+		loose := unclosedQuote(code)
 		for _, cmd := range splitCommands(code, powerShell) {
 			cmd = psPrompt.ReplaceAllString(cmd, "")
 			f := strings.Fields(cmd)
 			for len(f) > 0 && (keywords[f[0]] || envAssignment.MatchString(f[0])) {
 				f = f[1:]
 			}
-			if len(f) > 0 && windowsWord.MatchString(f[0]) && programIn(f, strict) {
+			if len(f) > 0 && (loose || windowsWord.MatchString(f[0]) || runner(f[0])) && programIn(f, strict) {
 				return strings.TrimSpace(cmd)
 			}
 		}
@@ -491,7 +542,15 @@ func programIn(words []string, strict bool) bool {
 				return true
 			}
 		}
-		return len(words) > 1 && strings.HasPrefix(words[1], "-m")
+		for _, w := range words[1:] {
+			if !strings.HasPrefix(w, "-") {
+				break // -m counts only before the first plain argument
+			}
+			if pyModule.MatchString(w) {
+				return true
+			}
+		}
+		return false
 	}
 	name := commandName(first) // /usr/bin/env counts as env
 	goRun := -1
@@ -895,6 +954,18 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```bash\n$(which python3) -mtools.check\n```",
 		"```bash\necho \"$(x; case=1)\" ./x\n```",
 		"```bash\necho \"$(if true; then case x in a) ./x;; esac; fi)\"\n```",
+		"`cd \"C:\\\"; python tools/x.py`",
+		"`cd \"C:\\work\\\"; python -m tools.check`",
+		"```text\ncd \"C:\\\"; node tools/x.js\n```",
+		"`Get-Content \"$HOME\\\" | python tools/x.py`",
+		"`Set-Location \"..\\\"; tools/x.ps1`",
+		"`cd \"..\\\"; python tools/x.py`",
+		"`cd \"..\\\"; bin/cg sync`",
+		"```bash\n$(which python3) -u -m tools.check\n\"$(command -v python3)\" -B -m tools.check\n$(which python3) -Bm tools.check\n```",
+		"```text\nWrite-Host \"C:\\x\\\"; node tools/x.js\n```",
+		"```bash\necho \"$(sort > case)\"; python3 tools/x.py\n```",
+		"```bash\necho \"$(x > case)\";./x\n```",
+		"```bash\necho \"$(echo { case)\";tools/x.sh\n```",
 		"```bash\n\"$(command -v python3)\" -m tools.check\n```",
 		"```bash\necho \"$(grep -c 'a case b' f)\"; ./x\necho \"$(printf '(')\"; ./x\n```",
 		"`echo \"a \\\"b\"; ./x`",
@@ -951,6 +1022,9 @@ func TestFindWorkspacePrograms(t *testing.T) {
 		"```json\n{\"cmd\": \"say \\\"hi; ok\\\" docs/x.md\"}\n```",
 		"```bash\n$(which git) commit -m \"msg\"\n```",
 		"```bash\nfiles=(\"projects/a/README.md\" docs/x.md)\n```",
+		"```bash\nsed -i \"s|../templates|./templates|g\" x.md\n```",
+		"`grep -E \"a|./b\" f`",
+		"```bash\n# Do not run the binary directly; ./bin/cg may be stale\n```",
 		"```bash\nfiles=( projects/a/README.md )\nfiles=(README.md docs/x.md)\n```",
 		"```bash\ncp \"$(git rev-parse --show-toplevel)\"/x.md docs/\nls $(dirname x)/foo\necho \"$(pwd)/projects exists\"\n```",
 		"```powershell\n& \"${env:LOCALAPPDATA}\\cg\\cg.exe\" sync\n```",
