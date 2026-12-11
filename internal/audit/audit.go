@@ -5,11 +5,13 @@
 package audit
 
 import (
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/meta"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 )
 
 // TagCount is a tag and the area slugs carrying it.
@@ -78,42 +80,42 @@ type ColorReport struct {
 // ColorsCheck scans projects/*/README.md and areas/*.md (excluding INDEX.md)
 // for the `**Color:** <name>` Meta field, reporting assignments, items without
 // a color, and any color used by 2+ items. Ports colors-check.sh.
+//
+// A project README is read only when it is a regular file in a real project
+// folder of a real projects folder: the projects folder, its folders and the
+// READMEs can come from a shared or cloned workspace, so a link at any of
+// them is not followed (projectReadmes).
 func ColorsCheck(root string) (ColorReport, error) {
-	var files []string
-	projects, err := filepath.Glob(filepath.Join(root, "projects", "*", "README.md"))
-	if err != nil {
-		return ColorReport{}, err
-	}
-	files = append(files, projects...)
+	files := projectReadmes(root)
 	areas, err := filepath.Glob(filepath.Join(root, "areas", "*.md"))
 	if err != nil {
 		return ColorReport{}, err
 	}
 	for _, a := range areas {
 		if filepath.Base(a) != "INDEX.md" {
-			files = append(files, a)
+			rel, _ := filepath.Rel(root, a)
+			if rel == "" {
+				rel = a
+			}
+			files = append(files, item{path: a, rel: rel})
 		}
 	}
-	sort.Strings(files)
+	sort.Slice(files, func(i, j int) bool { return files[i].path < files[j].path })
 
 	var rep ColorReport
 	byColor := map[string][]string{}
 	for _, f := range files {
-		rel, _ := filepath.Rel(root, f)
-		if rel == "" {
-			rel = f
-		}
-		fields, err := meta.Read(f)
+		fields, err := f.read(root)
 		if err != nil {
 			continue
 		}
 		color := fields.Color
 		if color == "" {
-			rep.Missing = append(rep.Missing, rel)
+			rep.Missing = append(rep.Missing, f.rel)
 			continue
 		}
-		rep.Assigned = append(rep.Assigned, ColorEntry{Color: color, File: rel})
-		byColor[color] = append(byColor[color], rel)
+		rep.Assigned = append(rep.Assigned, ColorEntry{Color: color, File: f.rel})
+		byColor[color] = append(byColor[color], f.rel)
 	}
 	sort.Slice(rep.Assigned, func(i, j int) bool {
 		if rep.Assigned[i].Color != rep.Assigned[j].Color {
@@ -133,4 +135,60 @@ func ColorsCheck(root string) (ColorReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// item is a file ColorsCheck reads: its path, its workspace-relative path,
+// and whether it is a project README, which is opened without following a
+// link (read).
+type item struct {
+	path    string
+	rel     string
+	project bool
+}
+
+// read returns the item's metadata. A project README is opened under root
+// with nofollow.OpenUnder, so a link at the projects folder, the project's
+// folder or the README is refused rather than followed.
+func (it item) read(root string) (meta.Fields, error) {
+	if !it.project {
+		return meta.Read(it.path)
+	}
+	f, err := nofollow.OpenUnder(root, it.rel)
+	if err != nil {
+		return meta.Fields{}, err
+	}
+	defer func() { _ = f.Close() }()
+	return meta.Parse(f)
+}
+
+// projectReadmes lists the README.md entries of the folders in root's
+// projects folder, as projects/*/README.md would, but only in a projects
+// folder and project folders that are real directories, never links. A
+// README that is a link or another non-regular entry is listed and then
+// refused when read (item.read), as an unreadable file always was.
+func projectReadmes(root string) []item {
+	dir := filepath.Join(root, "projects")
+	if !nofollow.IsDir(dir) {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []item
+	for _, e := range entries {
+		if !nofollow.IsDir(filepath.Join(dir, e.Name())) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name(), "README.md")
+		if _, err := os.Lstat(path); err != nil {
+			continue
+		}
+		out = append(out, item{
+			path:    path,
+			rel:     filepath.Join("projects", e.Name(), "README.md"),
+			project: true,
+		})
+	}
+	return out
 }

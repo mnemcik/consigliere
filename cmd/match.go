@@ -4,10 +4,10 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
@@ -61,7 +61,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		indexPath = p
 	}
 
-	projects, err := parseProjectIndex(filepath.Join(dir, indexPath))
+	projects, err := parseProjectIndex(dir, indexPath)
 	if err != nil || len(projects) == 0 {
 		fmt.Println("NO_MATCH: Project index not found or empty.")
 		return nil
@@ -190,8 +190,13 @@ func printable(p *project) project {
 // so an index with several tables (e.g. `## Active Projects` followed by
 // `## Standing Commitments`) yields only real project rows, each tagged with
 // the `## ` section it sits under.
-func parseProjectIndex(path string) ([]project, error) {
-	f, err := os.Open(path) //nolint:gosec // read-only; the index path comes from the workspace's own .cg.json
+//
+// rel is the index's path relative to the workspace folder root. The index
+// and the folders it sits in can come from a shared or cloned workspace, so
+// it is read only when it is a regular file reached through real
+// directories, never through a link (nofollow.OpenUnder).
+func parseProjectIndex(root, rel string) ([]project, error) {
+	f, err := nofollow.OpenUnder(root, rel)
 	if err != nil {
 		return nil, err
 	}

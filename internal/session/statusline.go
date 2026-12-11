@@ -12,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitbash"
 	"github.com/mnemcik/consigliere/internal/meta"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 )
 
 // StatuslineInput is the statusLine hook payload the renderer consumes.
@@ -141,10 +142,11 @@ var colorCodes = map[string]int{
 
 // resolveColor picks the badge color: project README **Color:**, then area
 // **Color:**, then a deterministic hash of the slug. A file is read only for a
-// PathSafe value.
+// PathSafe value. The project README is read only when it is a regular file
+// reached through real directories (readProjectColor).
 func resolveColor(root string, c *Context) int {
 	if PathSafe(c.Project) {
-		if code, ok := colorCodes[readColor(filepath.Join(root, "projects", c.Project, "README.md"))]; ok {
+		if code, ok := colorCodes[readProjectColor(root, c.Project)]; ok {
 			return code
 		}
 	}
@@ -165,6 +167,24 @@ func resolveColor(root string, c *Context) int {
 // accepts both YAML frontmatter and a `## Meta` block.
 func readColor(file string) string {
 	f, err := meta.Read(file)
+	if err != nil {
+		return ""
+	}
+	return f.Color
+}
+
+// readProjectColor returns the badge colour declared by the README of the
+// project slug in the workspace at root, or "" when unset. The projects
+// folder, the project's folder and its README can come from a shared or
+// cloned workspace, so none of them is followed when it is a link, and the
+// README is read only when it is a regular file (nofollow.OpenUnder).
+func readProjectColor(root, slug string) string {
+	file, err := nofollow.OpenUnder(root, filepath.Join("projects", slug, "README.md"))
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = file.Close() }()
+	f, err := meta.Parse(file)
 	if err != nil {
 		return ""
 	}

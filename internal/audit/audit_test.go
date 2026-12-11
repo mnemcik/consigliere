@@ -60,3 +60,44 @@ func TestColorsCheck(t *testing.T) {
 		t.Errorf("expected one bright-yellow duplicate group of 2, got %+v", rep.Duplicates)
 	}
 }
+
+// TestColorsCheckFollowsNoProjectLink: a link at the projects folder, at a
+// project folder or at a README is not followed; real READMEs are read.
+func TestColorsCheckFollowsNoProjectLink(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "x", "README.md"), "- **Color:** red\n")
+
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "projects", "real", "README.md"), "- **Color:** cyan\n")
+	if err := os.Symlink(filepath.Join(outside, "x"), filepath.Join(root, "projects", "lf")); err != nil {
+		t.Skipf("can't create a link here: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "projects", "lr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "x", "README.md"), filepath.Join(root, "projects", "lr", "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := ColorsCheck(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Assigned) != 1 || rep.Assigned[0].Color != "cyan" || rep.Assigned[0].File != filepath.Join("projects", "real", "README.md") {
+		t.Errorf("assigned = %+v, want only the real README's cyan", rep.Assigned)
+	}
+	if len(rep.Missing) != 0 {
+		t.Errorf("missing = %v, want none", rep.Missing)
+	}
+
+	linked := t.TempDir()
+	if err := os.Symlink(filepath.Join(root, "projects"), filepath.Join(linked, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = ColorsCheck(linked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Assigned) != 0 || len(rep.Missing) != 0 {
+		t.Errorf("linked projects folder: %+v, want nothing read", rep)
+	}
+}

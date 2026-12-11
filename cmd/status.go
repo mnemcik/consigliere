@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -41,7 +42,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 
 	// Count projects
 	if indexPath, ok := cfg.Indexes["projects"]; ok {
-		fmt.Println(projectsSummary(filepath.Join(dir, indexPath)))
+		fmt.Println(projectsSummary(dir, indexPath))
 	}
 
 	// Count areas
@@ -81,10 +82,11 @@ const (
 )
 
 // projectsSummary renders the `Projects:` line of `cg status` from the project
-// index at indexPath. A standing project (a recurring duty with no finish
-// line) is counted apart from the active ones, so it does not inflate them.
-func projectsSummary(indexPath string) string {
-	projects, _ := parseProjectIndex(indexPath)
+// index at rel, relative to the workspace folder root. A standing project (a
+// recurring duty with no finish line) is counted apart from the active ones,
+// so it does not inflate them.
+func projectsSummary(root, rel string) string {
+	projects, _ := parseProjectIndex(root, rel)
 	if len(projects) == 0 {
 		return "Projects: 0"
 	}
@@ -94,7 +96,7 @@ func projectsSummary(indexPath string) string {
 		if strings.EqualFold(p.Status, "done") {
 			continue
 		}
-		if isStandingProject(p, filepath.Dir(indexPath)) {
+		if isStandingProject(p, filepath.Join(root, filepath.Dir(filepath.FromSlash(rel)))) {
 			standing++
 		} else {
 			active++
@@ -120,9 +122,11 @@ func isStandingProject(p *project, projectsDir string) bool {
 	}
 	// Folder is a single path segment (folderSegment). The project index and
 	// the projects folder can come from a cloned or shared workspace, so the
-	// folder must be a real directory, not a link that leads elsewhere.
+	// folder must be a real directory, not a link that leads elsewhere. The
+	// projects folder itself was checked when the index was read
+	// (parseProjectIndex).
 	dir := filepath.Join(projectsDir, p.Folder)
-	if info, err := os.Lstat(dir); err != nil || !info.IsDir() { //nolint:gosec // Folder is one path segment (folderSegment); a link is refused here
+	if !nofollow.IsDir(dir) {
 		return false
 	}
 	return hasStandingHeading(filepath.Join(dir, "README.md"))
@@ -133,27 +137,16 @@ func isStandingProject(p *project, projectsDir string) bool {
 // unreadable file has none. Line endings do not matter: a CRLF file matches.
 //
 // Only a regular file is read, never a link (it could lead outside the
-// workspace), a FIFO or a device (one would block or never end). The open
-// looks the path up again, so an entry swapped in between is opened, without
-// following a link or blocking on a FIFO (openNoFollowNoBlock), but never
-// read: the opened file must be regular and the same file the check saw (on
-// Windows os.SameFile looks the path up once more, so that check is weaker
-// there). A folder swapped for a link after isStandingProject's check is not
-// caught; that needs a writer racing cg, not content planted in advance.
+// workspace), a FIFO or a device (one would block or never end); see
+// nofollow.Open. A folder swapped for a link after isStandingProject's check
+// is not caught; that needs a writer racing cg, not content planted in
+// advance.
 func hasStandingHeading(path string) bool {
-	pre, err := os.Lstat(path) //nolint:gosec // read-only; a link or special file is refused below
-	if err != nil || !pre.Mode().IsRegular() {
-		return false
-	}
-	f, err := openNoFollowNoBlock(path)
+	f, err := nofollow.Open(path)
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !os.SameFile(pre, info) {
-		return false
-	}
 
 	fence := "" // the opening fence run while inside a fenced block
 	scanner := bufio.NewScanner(f)

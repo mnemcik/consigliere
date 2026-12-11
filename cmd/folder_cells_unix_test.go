@@ -23,7 +23,7 @@ func TestProjectsSummaryFIFOReadme(t *testing.T) {
 	}
 
 	done := make(chan string, 1)
-	go func() { done <- projectsSummary(filepath.Join(dir, "TODO.md")) }()
+	go func() { done <- projectsSummary(atPath(filepath.Join(dir, "TODO.md"))) }()
 	select {
 	case got := <-done:
 		if want := "Projects: 1 total, 1 active"; got != want {

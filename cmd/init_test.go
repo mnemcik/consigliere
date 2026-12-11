@@ -643,7 +643,7 @@ func TestInitIndexesWithoutHashColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	projects, err := parseProjectIndex(todoPath)
+	projects, err := parseProjectIndex(atPath(todoPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,10 +654,10 @@ func TestInitIndexesWithoutHashColumn(t *testing.T) {
 	if !reflect.DeepEqual(projects, want) {
 		t.Errorf("parseProjectIndex = %+v, want %+v", projects, want)
 	}
-	if got, want := projectsSummary(todoPath), "Projects: 2 total, 1 active, 1 standing"; got != want {
+	if got, want := projectsSummary(atPath(todoPath)), "Projects: 2 total, 1 active, 1 standing"; got != want {
 		t.Errorf("projectsSummary = %q, want %q", got, want)
 	}
-	if p, err := indexedProject(todoPath, "oauth-strategy"); err != nil || p.Status != "In Progress" {
+	if p, err := indexedProjectAt(todoPath, "oauth-strategy"); err != nil || p.Status != "In Progress" {
 		t.Errorf("indexedProject = %+v, %v; want the OAuth Strategy row", p, err)
 	}
 

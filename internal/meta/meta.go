@@ -38,6 +38,7 @@ package meta
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -119,8 +120,14 @@ func Read(path string) (Fields, error) {
 		return Fields{}, err
 	}
 	defer func() { _ = f.Close() }()
+	return Parse(f)
+}
 
-	sc := bufio.NewScanner(f)
+// Parse returns the structured metadata of the markdown read from r, as Read
+// does for a file. A caller that must not follow a link at the file opens it
+// itself (internal/nofollow) and passes the opened file here.
+func Parse(r io.Reader) (Fields, error) {
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), maxLineBytes)
 
 	var out Fields

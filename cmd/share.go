@@ -193,7 +193,7 @@ func (e *shareEnv) publishableFiles(ctx context.Context, audience, owner string)
 		return m, nil
 	}
 	a, _ := e.audience(audience)
-	indexed, err := indexedSlugs(filepath.Join(e.root, filepath.FromSlash(e.indexPath)))
+	indexed, err := indexedSlugs(e.root, e.indexPath)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +259,7 @@ func (e *shareEnv) publishableFiles(ctx context.Context, audience, owner string)
 // baseOptions merges the share block with the command-line overrides, without
 // sibling links.
 func (e *shareEnv) baseOptions(slug, audience string, include []string, acks []share.Ack, owner string) (*share.Options, error) {
-	project, err := indexedProject(filepath.Join(e.root, filepath.FromSlash(e.indexPath)), slug)
+	project, err := indexedProject(e.root, e.indexPath, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -297,9 +297,10 @@ func (e *shareEnv) baseOptions(slug, audience string, include []string, acks []s
 	return opts, nil
 }
 
-// indexedSlugs returns the project slugs that have a row in the index.
-func indexedSlugs(indexPath string) (map[string]bool, error) {
-	projects, err := parseProjectIndex(indexPath)
+// indexedSlugs returns the project slugs that have a row in the index at rel,
+// relative to the workspace folder root.
+func indexedSlugs(root, rel string) (map[string]bool, error) {
+	projects, err := parseProjectIndex(root, rel)
 	if err != nil {
 		return nil, fmt.Errorf("reading project index: %w", err)
 	}
@@ -508,9 +509,10 @@ func firstLine(s string) string {
 }
 
 // indexedProject looks the slug up in the project index, which is the
-// authoritative source of a project's status and areas.
-func indexedProject(indexPath, slug string) (share.Project, error) {
-	projects, err := parseProjectIndex(indexPath)
+// authoritative source of a project's status and areas. rel is the index's
+// path relative to the workspace folder root.
+func indexedProject(root, rel, slug string) (share.Project, error) {
+	projects, err := parseProjectIndex(root, rel)
 	if err != nil {
 		return share.Project{}, fmt.Errorf("reading project index: %w", err)
 	}

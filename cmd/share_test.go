@@ -28,7 +28,7 @@ func TestIndexedProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, err := indexedProject(index, "pilot")
+	p, err := indexedProjectAt(index, "pilot")
 	if err != nil {
 		t.Fatalf("indexedProject: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestIndexedProject(t *testing.T) {
 		t.Errorf("got %+v", p)
 	}
 
-	if _, err := indexedProject(index, "missing"); err == nil || !strings.Contains(err.Error(), "no row") {
+	if _, err := indexedProjectAt(index, "missing"); err == nil || !strings.Contains(err.Error(), "no row") {
 		t.Errorf("want no-row error, got %v", err)
 	}
 }
@@ -51,14 +51,14 @@ func TestIndexedProjectWithoutHashColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, err := indexedProject(index, "pilot")
+	p, err := indexedProjectAt(index, "pilot")
 	if err != nil {
 		t.Fatalf("indexedProject: %v", err)
 	}
 	if p.Slug != "pilot" || p.Status != "In Progress" || strings.Join(p.Areas, ",") != "a,b" {
 		t.Errorf("got %+v", p)
 	}
-	slugs, err := indexedSlugs(index)
+	slugs, err := indexedSlugs(atPath(index))
 	if err != nil {
 		t.Fatalf("indexedSlugs: %v", err)
 	}
