@@ -147,6 +147,20 @@ func TestAreaReadsDotEntries(t *testing.T) {
 		t.Error("anyPRDeclared of a missing folder = true, want false")
 	}
 
+	// A .#… link is a lock only when its target is a bare name missing from
+	// the areas folder: a missing target elsewhere, or a bare name that
+	// exists there, is refused like any other link.
+	for _, target := range []string{filepath.Join(t.TempDir(), "missing"), "a.md"} {
+		other := filepath.Join(t.TempDir(), "areas")
+		writeArea(t, other, "a.md", "| org/a | direct |\n")
+		if err := os.Symlink(target, filepath.Join(other, ".#x.md")); err != nil {
+			t.Fatal(err)
+		}
+		if got := Lookup(other, "org/a"); got != Unknown {
+			t.Errorf("Lookup(org/a) with .#x.md -> %s = %q, want %q", target, got, Unknown)
+		}
+	}
+
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "p.md"), []byte("| org/a | pr |\n"), 0o644); err != nil {
 		t.Fatal(err)
