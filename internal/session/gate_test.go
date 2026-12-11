@@ -42,7 +42,8 @@ func TestGateNeutralisesBadgeFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows can't create a directory name with a control character")
 	}
-	root := filepath.Join(t.TempDir(), "ws\nInjected line\x1b[2J")
+	name := "ws\nInjected line\x1b[2J"
+	root := filepath.Join(t.TempDir(), name)
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}

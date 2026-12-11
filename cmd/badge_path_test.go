@@ -26,7 +26,8 @@ func skipControlDirs(t *testing.T) {
 func TestSetContextNeutralisesBadgePath(t *testing.T) {
 	skipControlDirs(t)
 	clearSessionEnv(t)
-	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws\nx\x1b[2J"), ".", `{"type":"consigliere"}`)
+	name := "ws\nx\x1b[2J"
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), name), ".", `{"type":"consigliere"}`)
 	out, err := runSession(t, repo, "", "set-context", "--session-id", "s1", "--area", "a", "--project", "p")
 	if err != nil {
 		t.Fatalf("set-context: %v\n%s", err, out)
@@ -43,8 +44,9 @@ func TestSetContextNeutralisesWorktreePaths(t *testing.T) {
 	skipControlDirs(t)
 	requireGit(t)
 	clearSessionEnv(t)
-	ws := newGitRepo(t, filepath.Join(t.TempDir(), "ws\x1b[2J"), ".", `{"type":"consigliere"}`)
-	wt := filepath.Join(t.TempDir(), "wt\x07y")
+	wsName, wtName := "ws\x1b[2J", "wt\x07y"
+	ws := newGitRepo(t, filepath.Join(t.TempDir(), wsName), ".", `{"type":"consigliere"}`)
+	wt := filepath.Join(t.TempDir(), wtName)
 	mustGit(t, context.Background(), ws, "worktree", "add", "--quiet", "-b", "own", wt)
 	out, err := runCg(t, ws, "session", "set-context", "--session-id", "s1", "--area", "a", "--project", "p", "--worktree", wt)
 	if err != nil {
@@ -81,7 +83,8 @@ func TestWorktreeWarningNeutralisesRepoPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _ := json.Marshal(map[string]any{"type": "consigliere", "worktree": map[string]any{"root": filepath.Join(prefix, "e")}})
-	ext := newGitRepo(t, filepath.Join(t.TempDir(), "e\x1b[2Jx"), ".", string(cfg))
+	extName := "e\x1b[2Jx"
+	ext := newGitRepo(t, filepath.Join(t.TempDir(), extName), ".", string(cfg))
 	mustGit(t, context.Background(), ext, "branch", "-M", "main") // the landing branch, whatever git's default
 	t.Setenv(envWorkspace, ws)
 	t.Setenv("CG_SESSION_ID", "s1")
@@ -111,12 +114,12 @@ func TestWorktreeRemoteNoteNeutralisesNames(t *testing.T) {
 	clearSessionEnv(t)
 	unsetEnv(t, envWorkspace)
 	ws := gitWorkspace(t)
-	mustGit(t, context.Background(), ws, "remote", "add", "up‮stream", "https://example.invalid/r.git")
+	mustGit(t, context.Background(), ws, "remote", "add", "up\u202estream", "https://example.invalid/r.git")
 	_, stderr, err := runCgSplit(t, ws, "worktree", "create", "x")
 	if err != nil {
 		t.Fatalf("create: %v\n%s", err, stderr)
 	}
-	if !strings.Contains(stderr, "other remotes (up?stream) are not pushed to") || strings.Contains(stderr, "‮") {
+	if !strings.Contains(stderr, "other remotes (up?stream) are not pushed to") || strings.Contains(stderr, "\u202e") {
 		t.Errorf("note = %q", stderr)
 	}
 }
