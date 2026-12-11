@@ -111,3 +111,48 @@ func TestAreaReadsMissingFolder(t *testing.T) {
 		t.Error("anyPRDeclared of a missing areas folder = true, want false")
 	}
 }
+
+// TestAreaReadsDotEntries: a dot-named entry that isn't a regular file (an
+// editor's lock or backup file) is skipped without failing closed, and a
+// dot-named regular file is still read, as the glob read it.
+func TestAreaReadsDotEntries(t *testing.T) {
+	areas := filepath.Join(t.TempDir(), "areas")
+	writeArea(t, areas, "a.md", "| org/a | direct |\n")
+	writeArea(t, areas, ".b.md", "| org/b | pr |\n")
+	if err := os.Mkdir(filepath.Join(areas, ".#c.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Lookup(areas, "org/a"); got != Direct {
+		t.Errorf("Lookup(org/a) = %q, want %q", got, Direct)
+	}
+	if got := Lookup(areas, "org/b"); got != PR {
+		t.Errorf("Lookup(org/b) = %q, want %q", got, PR)
+	}
+	if err := os.Symlink("nowhere", filepath.Join(areas, ".#a.md")); err != nil {
+		t.Skipf("can't create a link here: %v", err)
+	}
+	if got := Lookup(areas, "org/a"); got != Direct {
+		t.Errorf("Lookup(org/a) with a lock link = %q, want %q", got, Direct)
+	}
+}
+
+// TestAreaReadsNoPRDeclared: a real areas folder of regular files with no
+// pr declares none, and an areas path that is a regular file is refused.
+func TestAreaReadsNoPRDeclared(t *testing.T) {
+	root := t.TempDir()
+	areas := filepath.Join(root, "areas")
+	writeArea(t, areas, "a.md", "| org/a | direct |\n")
+	if anyPRDeclared(areas) {
+		t.Error("anyPRDeclared without a pr = true, want false")
+	}
+	file := filepath.Join(root, "areas-file")
+	if err := os.WriteFile(file, []byte("| org/a | direct |\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !anyPRDeclared(file) {
+		t.Error("anyPRDeclared of a file at the areas path = false, want true (fail closed)")
+	}
+	if got := Lookup(file, "org/a"); got != Unknown {
+		t.Errorf("Lookup of a file at the areas path = %q, want %q", got, Unknown)
+	}
+}

@@ -286,8 +286,10 @@ func anyPRDeclared(areasDir string) bool {
 // (nofollow.OpenUnder). refused reports that something present was not
 // read: the areas folder (a link or another non-directory, or a folder that
 // can't be listed) or a *.md entry (a link, a FIFO, a directory, or a file
-// that can't be read). A missing areas folder, or an entry gone by the time
-// it is read, is not refused. The callers fail closed on refused, since what
+// that can't be read). A missing areas folder, an entry gone by the time it
+// is read, or a dot-named entry (an editor's lock or backup file, such as
+// Emacs's `.#x.md` link) is not refused; a dot-named regular file is still
+// read, as the glob read it. The callers fail closed on refused, since what
 // wasn't read may declare a policy.
 func areaContents(areasDir string) (contents []string, refused bool) {
 	if !nofollow.IsDir(areasDir) {
@@ -306,7 +308,7 @@ func areaContents(areasDir string) (contents []string, refused bool) {
 		switch {
 		case err == nil:
 			contents = append(contents, data)
-		case !errors.Is(err, fs.ErrNotExist):
+		case !errors.Is(err, fs.ErrNotExist) && !strings.HasPrefix(e.Name(), "."):
 			refused = true
 		}
 	}
