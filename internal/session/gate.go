@@ -172,7 +172,11 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	)
 	body = strings.TrimRight(repl.Replace(body), "\n")
 	if !valid {
-		body += "\n\n" + invalidSessionNote + Neutralise(in.SessionID)
+		shown := Neutralise(in.SessionID)
+		if shown == "" {
+			shown = "(empty)"
+		}
+		body += "\n\n" + invalidSessionNote + shown
 	}
 	// Appended to any template, so a workspace's own gate wording (a file cg
 	// never rewrites) still tells the agent about paused projects.

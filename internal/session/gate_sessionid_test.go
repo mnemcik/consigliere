@@ -68,6 +68,15 @@ func TestGateInvalidSessionIDPlaceholderShownAsIs(t *testing.T) {
 	}
 }
 
+// A payload with no session ID says so on cg's line.
+func TestGateEmptySessionID(t *testing.T) {
+	root := t.TempDir()
+	text, _ := Gate(context.Background(), root, &GateInput{Prompt: "do work", CWD: root}, "", 0)
+	if !strings.Contains(text, invalidSessionNote+"(empty)") {
+		t.Errorf("empty ID not named:\n%s", text)
+	}
+}
+
 // A valid ID is printed as it is, with the command and the badge file.
 func TestGateValidSessionIDUnchanged(t *testing.T) {
 	root := t.TempDir()
