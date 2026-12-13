@@ -291,15 +291,15 @@ func printFileOutcomes(w io.Writer, name string, res *reapplyResult) {
 		if p.Base == "" || p.UncertainBase {
 			why = "it differs from the extension's version, and cg can't tell exactly what it installed"
 		}
-		// The path comes from the extension's manifest or the ledger.
-		if !session.Printable(p.Dest) {
+		// The name and path come from the extension's manifest or the ledger.
+		if !session.CommandArg(name) || !session.CommandArg(p.Dest) {
 			_, _ = fmt.Fprintf(w, "  kept your %s: %s; see cg extension diff, then cg extension resolve --merge|--keep|--take "+
-				"(its path holds characters cg doesn't print, shown as ?, so no command is given)\n", session.Neutralise(p.Dest), why)
+				"(the extension name or path holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)\n", session.Neutralise(p.Dest), why)
 			continue
 		}
-		dest := session.ShellWord(p.Dest)
+		ext, dest := session.ShellWord(name), session.ShellWord(p.Dest)
 		_, _ = fmt.Fprintf(w, "  kept your %s: %s; see `cg extension diff %s %s`, then `cg extension resolve %s %s --merge|--keep|--take`\n",
-			p.Dest, why, name, dest, name, dest)
+			p.Dest, why, ext, dest, ext, dest)
 	}
 	why := "you changed it"
 	if res.KeptUnknown {

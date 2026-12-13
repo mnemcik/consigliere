@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -94,5 +95,24 @@ func TestUpdateAdviceOptionLikeName(t *testing.T) {
 	}
 	if got := updateAdvice("ext"); got != "run `cg extension update ext`" {
 		t.Errorf("updateAdvice(ext) = %q", got)
+	}
+}
+
+// A pending file whose extension name or path starts with "-" gets no
+// suggested command; an ordinary one gets it quoted.
+func TestPrintFileOutcomesOptionLike(t *testing.T) {
+	for _, tc := range []struct {
+		name, dest string
+		command    bool
+	}{
+		{"ext", "docs/a.md", true},
+		{"-x", "docs/a.md", false},
+		{"ext", "-x/a.md", false},
+	} {
+		var b bytes.Buffer
+		printFileOutcomes(&b, tc.name, &reapplyResult{Pending: []extension.PendingFile{{Dest: tc.dest}}})
+		if got := strings.Contains(b.String(), "`cg extension diff"); got != tc.command {
+			t.Errorf("%s %s: command given = %v:\n%s", tc.name, tc.dest, got, b.String())
+		}
 	}
 }

@@ -348,11 +348,12 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 	if err := fetchToVerify(ctx, dir, landingBranch, logf); err != nil {
 		// The fetch is part of the check: the push already moved the local
 		// tracking ref, so merge-base alone would pass without the remote.
-		// The landing branch is shell-quoted in the command, and one that
-		// neutralising changed gets no command.
+		// The landing branch (from .cg.json) is shell-quoted in the command,
+		// and one that neutralising changed or that starts with "-" gets no
+		// command.
 		confirm := "once the remote is reachable, confirm with git fetch origin and git merge-base --is-ancestor " +
-			"(the landing branch holds characters cg doesn't print, shown as ?, so no command is given)"
-		if session.Printable(landingBranch) {
+			"(the landing branch holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)"
+		if session.CommandArg(landingBranch) {
 			confirm = fmt.Sprintf("once the remote is reachable, confirm with `git fetch origin %s && git merge-base --is-ancestor %s %s`",
 				session.ShellWord(landingBranch), landed, session.ShellWord(landingRef))
 		}

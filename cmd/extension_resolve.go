@@ -312,10 +312,10 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if !clean {
-			if !session.Printable(args[0]) || !session.Printable(t.file.Dest) {
+			if !session.CommandArg(args[0]) || !session.CommandArg(t.file.Dest) {
 				return cgerr.New(cgerr.ExitUsage,
 					"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see cg extension diff; "+
-						"the extension name or path holds characters cg doesn't print, shown as ?, so no command is given), then run --keep", dest)
+						"the extension name or path holds characters cg doesn't print, shown as ?, or starts with -, so no command is given), then run --keep", dest)
 			}
 			return cgerr.New(cgerr.ExitUsage,
 				"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see `cg extension diff %s %s`), then run --keep",
