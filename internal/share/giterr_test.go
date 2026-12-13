@@ -16,3 +16,14 @@ func TestGitErrTextNeutralisesValues(t *testing.T) {
 		t.Errorf("gitErrText = %q", got)
 	}
 }
+
+// A control or invisible character inside the userinfo doesn't stop the
+// credential from being redacted.
+func TestGitErrTextRedactsBeforeNeutralising(t *testing.T) {
+	for _, repo := range []string{"https://user:to\x01ken@host/r", "https://user:to\u200bken@host/r"} {
+		err := errors.New("git ls-remote " + repo + ": exit status 128")
+		if got := gitErrText(err, repo); strings.Contains(got, "ken@") || !strings.Contains(got, "***@host/r") {
+			t.Errorf("gitErrText(%q) = %q", repo, got)
+		}
+	}
+}

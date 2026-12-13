@@ -93,17 +93,19 @@ func RedactURL(s string) string {
 	return userinfoRe.ReplaceAllString(s, "${1}***@")
 }
 
-// gitErrText is a git error's text for cg's own error: each value cg passed
-// to git (a repo URL, a branch) that git repeats in it is neutralised, and
-// credentials are redacted. git's own line breaks are kept.
+// gitErrText is a git error's text for cg's own error: credentials are
+// redacted first, then each value cg passed to git (a repo URL, a branch)
+// that git repeats in it is neutralised in its redacted form. git's own line
+// breaks are kept. Redacting first matters: a "?" from neutralising would
+// stop the redaction from matching the userinfo.
 func gitErrText(err error, values ...string) string {
-	s := err.Error()
+	s := RedactURL(err.Error())
 	for _, v := range values {
-		if v != "" {
-			s = strings.ReplaceAll(s, v, session.Neutralise(v))
+		if r := RedactURL(v); r != "" {
+			s = strings.ReplaceAll(s, r, session.Neutralise(r))
 		}
 	}
-	return RedactURL(s)
+	return s
 }
 
 // readEnv makes remote reads fail instead of waiting on a prompt: no
