@@ -128,13 +128,13 @@ command writes its output directly.
 A line break inside a value would still start a line, so the values cg
 formats into its messages and errors are neutralised before they are
 formatted, line breaks included; a suggested command quotes its values for a
-POSIX shell, and is left out when a value had such a character or, for an
-extension name, starts with `-`. Errors are
-printed through the same filter. A line break inside a path that
-only reaches the output inside an operating system's or git's own error can
-still start a line there. `cg worktree land` and `cg worktree remove` print
-their errors on one line, their lines joined with ` | `, as `cg worktree
-create` does. A session ID that `cg session set-context` would refuse never
+POSIX shell (so a path with a space or a backslash is printed in single
+quotes, which cmd.exe doesn't read), and is left out when a value had such a
+character or starts with `-`. Errors are printed through the same filter. A
+line break inside a path or URL that only reaches the output inside an
+operating system's or git's own error can still start a line there.
+`cg worktree land` and `cg worktree remove` print their errors on one line,
+their lines joined with ` | `, as `cg worktree create` does. A session ID that `cg session set-context` would refuse never
 goes into the session-start gate's template: every `{{session_id}}` in it,
 a workspace template's own commands included, becomes `INVALID.SESSION.ID`
 (which `cg session set-context` refuses too), the default `set-context`
