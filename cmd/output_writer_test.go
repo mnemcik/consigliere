@@ -85,3 +85,14 @@ func TestEmitHookOutputCRLF(t *testing.T) {
 		t.Errorf("got %q, want %q", got.HookSpecificOutput.AdditionalContext, want)
 	}
 }
+
+// An extension name that starts with "-" gets no command: it would read as
+// an option.
+func TestUpdateAdviceOptionLikeName(t *testing.T) {
+	if got := updateAdvice("-rf"); strings.Contains(got, "`cg extension update") {
+		t.Errorf("updateAdvice gave a command: %q", got)
+	}
+	if got := updateAdvice("ext"); got != "run `cg extension update ext`" {
+		t.Errorf("updateAdvice(ext) = %q", got)
+	}
+}

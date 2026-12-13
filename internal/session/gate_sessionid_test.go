@@ -21,7 +21,7 @@ func TestGateInvalidSessionID(t *testing.T) {
 	if strings.Contains(text, "\nInjected line") || strings.Contains(text, "\x1b") {
 		t.Errorf("session ID not neutralised:\n%s", text)
 	}
-	for _, want := range []string{"Session ID: " + invalidSessionToken, invalidSessionNote + "s1?Injected line?[2J", invalidSessionBadge, invalidSessionCommandLine} {
+	for _, want := range []string{"Session ID: " + invalidSessionToken, invalidSessionNote + `"s1?Injected line?[2J"`, invalidSessionBadge, invalidSessionCommandLine} {
 		if !strings.Contains(text, want) {
 			t.Errorf("gate missing %q:\n%s", want, text)
 		}
@@ -52,7 +52,7 @@ func TestGateInvalidSessionIDInTemplate(t *testing.T) {
 		if strings.Contains(body, "a;$(x)") || !strings.Contains(body, invalidSessionToken) {
 			t.Errorf("template %q: ID in the template:\n%s", tmpl, text)
 		}
-		if !strings.Contains(text, invalidSessionNote+"a;$(x)?b") {
+		if !strings.Contains(text, invalidSessionNote+`"a;$(x)?b"`) {
 			t.Errorf("template %q: cg's ID line missing:\n%s", tmpl, text)
 		}
 	}
@@ -63,8 +63,25 @@ func TestGateInvalidSessionIDInTemplate(t *testing.T) {
 func TestGateInvalidSessionIDPlaceholderShownAsIs(t *testing.T) {
 	root := t.TempDir()
 	text, _ := Gate(context.Background(), root, &GateInput{Prompt: "do work", SessionID: "{{badge_file}}{{session_id}}\x1b", CWD: root}, "", 0)
-	if !strings.Contains(text, invalidSessionNote+"{{badge_file}}{{session_id}}?") {
+	if !strings.Contains(text, invalidSessionNote+`"{{badge_file}}{{session_id}}?"`) {
 		t.Errorf("placeholder in the ID was expanded:\n%s", text)
+	}
+}
+
+// The inert word is itself an ID cg refuses, so a command that names it
+// fails instead of writing a badge.
+func TestInvalidSessionTokenIsRefused(t *testing.T) {
+	if ValidSessionID(invalidSessionToken) {
+		t.Errorf("%q is a valid session ID", invalidSessionToken)
+	}
+}
+
+// A long invalid ID is cut on cg's line.
+func TestGateLongInvalidSessionIDCut(t *testing.T) {
+	root := t.TempDir()
+	text, _ := Gate(context.Background(), root, &GateInput{Prompt: "do work", SessionID: strings.Repeat("x", 100) + ";", CWD: root}, "", 0)
+	if !strings.Contains(text, invalidSessionNote+`"`+strings.Repeat("x", 64)+`"…`) || strings.Contains(text, strings.Repeat("x", 65)) {
+		t.Errorf("long ID not cut:\n%s", text)
 	}
 }
 

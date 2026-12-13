@@ -416,9 +416,9 @@ func checkSkillMoves(c *skillCheck, old map[string]extSkills) error {
 	var cmds []string
 	for _, n := range order {
 		// An installed name comes from .cg.json, which anyone can edit.
-		if !session.Printable(n) {
+		if !session.CommandArg(n) {
 			cmds = append(cmds, "  cg extension update for "+session.Neutralise(n)+
-				" (its name holds characters cg doesn't print, shown as ?, so no command is given)")
+				" (its name holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)")
 			continue
 		}
 		cmds = append(cmds, "  cg extension update "+session.ShellWord(n))

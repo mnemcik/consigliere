@@ -66,3 +66,24 @@ func TestRawWriter(t *testing.T) {
 		t.Error("RawWriter didn't return the underlying writer")
 	}
 }
+
+func TestNeutraliseLines(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\tb\x1b\r\nc\r\n": "a\tb?\nc\n",
+		"git:\n\tfile.go\n": "git:\n\tfile.go\n",
+		"end\r":             "end?",
+		"a\rb\r\r\nc\u202e": "a?b?\nc?",
+	} {
+		if got := NeutraliseLines(in); got != want {
+			t.Errorf("NeutraliseLines(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCommandArg(t *testing.T) {
+	for in, want := range map[string]bool{"ext": true, "-x": false, "a\x1bb": false, "a-b": true} {
+		if got := CommandArg(in); got != want {
+			t.Errorf("CommandArg(%q) = %v, want %v", in, got, want)
+		}
+	}
+}

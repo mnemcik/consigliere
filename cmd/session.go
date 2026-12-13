@@ -322,18 +322,8 @@ func emitHookOutput(w io.Writer, systemMessage, additionalContext string) {
 		return
 	}
 	// Both texts carry git output, error text and names from files: each line
-	// is neutralised, keeping the line breaks (a CRLF counts as one).
-	neutraliseLines := func(s string) string {
-		lines := strings.Split(s, "\n")
-		for i, l := range lines {
-			if i < len(lines)-1 {
-				l = strings.TrimSuffix(l, "\r")
-			}
-			lines[i] = session.Neutralise(l)
-		}
-		return strings.Join(lines, "\n")
-	}
-	systemMessage, additionalContext = neutraliseLines(systemMessage), neutraliseLines(additionalContext)
+	// is neutralised, keeping the line breaks and tabs.
+	systemMessage, additionalContext = session.NeutraliseLines(systemMessage), session.NeutraliseLines(additionalContext)
 	type specific struct {
 		HookEventName     string `json:"hookEventName"`
 		AdditionalContext string `json:"additionalContext"`

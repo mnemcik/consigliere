@@ -170,8 +170,8 @@ func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([
 	}
 	// The name comes from .cg.json, which anyone can edit.
 	update := "`cg extension update " + session.ShellWord(ref.Name) + "`"
-	if !session.Printable(ref.Name) {
-		update = "cg extension update (the extension's name holds characters cg doesn't print, shown as ?, so no command is given)"
+	if !session.CommandArg(ref.Name) {
+		update = "cg extension update (the extension's name holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)"
 	}
 	return nil, errors.New("cg can't read version " + id[:12] + " from the extension's repo on this machine. " +
 		"If " + update + " doesn't help, the repo may store the file with CRLF line endings, which cg can't match; " +

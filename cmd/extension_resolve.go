@@ -407,14 +407,6 @@ func writeDiff(ctx context.Context, w io.Writer, a, b []byte, aName, bName strin
 	// The diff shows file contents: each line is neutralised, keeping its
 	// line break and its tabs (indentation in Makefiles and Go code), which
 	// can't start a line or hide text.
-	lines := strings.Split(string(out), "\n")
-	for i, l := range lines {
-		cells := strings.Split(l, "\t")
-		for j, c := range cells {
-			cells[j] = session.Neutralise(c)
-		}
-		lines[i] = strings.Join(cells, "\t")
-	}
-	_, err = io.WriteString(w, strings.Join(lines, "\n"))
+	_, err = io.WriteString(w, session.NeutraliseLines(string(out)))
 	return err
 }

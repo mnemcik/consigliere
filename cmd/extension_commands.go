@@ -182,8 +182,8 @@ func unverifiableExtension(root string, installed []workspace.ExtensionRef, inco
 			// (a newer schema) comes back the same, so upgrade cg instead.
 			// The name comes from .cg.json, which anyone can edit.
 			remove := "run `cg extension remove " + session.ShellWord(e.Name) + "` there"
-			if !session.Printable(e.Name) {
-				remove = "remove the extension there with cg extension remove; its name holds characters cg doesn't print, shown as ?, so no command is given"
+			if !session.CommandArg(e.Name) {
+				remove = "remove the extension there with cg extension remove; its name holds characters cg doesn't print, shown as ?, or starts with -, so no command is given"
 			}
 			fix = fmt.Sprintf("remove %s and run `cg init --force` in %s to restore it, or, if its manifest needs a newer cg, upgrade cg (or %s)",
 				session.Neutralise(tree), session.Neutralise(root), remove)

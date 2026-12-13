@@ -77,6 +77,29 @@ func Neutralise(s string) string {
 // name something else, or nothing.
 func Printable(s string) bool { return Neutralise(s) == s }
 
+// CommandArg reports whether s can go into a printed command as one argument:
+// Printable, and not starting with "-", which the command would read as an
+// option.
+func CommandArg(s string) bool { return Printable(s) && !strings.HasPrefix(s, "-") }
+
+// NeutraliseLines neutralises each line of s and keeps the line breaks and
+// tabs between them, which can't start a line or hide text. A CR before a
+// line break counts as part of it; any other CR shows as "?".
+func NeutraliseLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		if i < len(lines)-1 {
+			l = strings.TrimSuffix(l, "\r")
+		}
+		cells := strings.Split(l, "\t")
+		for j, c := range cells {
+			cells[j] = Neutralise(c)
+		}
+		lines[i] = strings.Join(cells, "\t")
+	}
+	return strings.Join(lines, "\n")
+}
+
 // deviceNames are the Windows reserved names, lower case
 // (https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file).
 var deviceNames = map[string]bool{

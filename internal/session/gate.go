@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,13 +49,17 @@ const invalidSessionCommandLine = "  (none: the session ID isn't one cg accepts,
 const invalidSessionBadge = "none (the session ID isn't one cg accepts)"
 
 // invalidSessionToken stands for an invalid session ID in the gate's
-// template: one shell word that names no session, so no command in the
-// template, the workspace's own included, can carry the ID.
-const invalidSessionToken = "INVALID-SESSION-ID"
+// template: one shell word that ValidSessionID refuses, so no command in the
+// template, the workspace's own included, can carry the ID, and one that
+// names it fails rather than writing a badge.
+const invalidSessionToken = "INVALID.SESSION.ID"
 
 // invalidSessionNote is the line cg adds after the template for an invalid
-// session ID, followed by the ID neutralised.
+// session ID, followed by the ID neutralised, quoted and cut to
+// invalidSessionShown characters.
 const invalidSessionNote = "The hook's session ID isn't one cg accepts: "
+
+const invalidSessionShown = 64
 
 // setContextPlaceholder places the set-context block in a gate template.
 const setContextPlaceholder = "{{set_context}}"
@@ -172,11 +177,7 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	)
 	body = strings.TrimRight(repl.Replace(body), "\n")
 	if !valid {
-		shown := Neutralise(in.SessionID)
-		if shown == "" {
-			shown = "(empty)"
-		}
-		body += "\n\n" + invalidSessionNote + shown
+		body += "\n\n" + invalidSessionNote + shownInvalidID(in.SessionID)
 	}
 	// Appended to any template, so a workspace's own gate wording (a file cg
 	// never rewrites) still tells the agent about paused projects.
@@ -349,4 +350,17 @@ func pruneStaleContexts(root string, pruneDays int) {
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// shownInvalidID is an invalid session ID as the gate shows it: neutralised,
+// quoted so it reads as data, and cut to invalidSessionShown characters.
+func shownInvalidID(id string) string {
+	if id == "" {
+		return "(empty)"
+	}
+	r := []rune(Neutralise(id))
+	if len(r) > invalidSessionShown {
+		return strconv.Quote(string(r[:invalidSessionShown])) + "…"
+	}
+	return strconv.Quote(string(r))
 }

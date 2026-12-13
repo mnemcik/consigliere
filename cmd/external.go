@@ -928,9 +928,9 @@ func dispatchIn(root string, typed []string) (run *externalRun, decided bool, er
 // .cg.json, which anyone can edit) that Neutralise changes, the same advice
 // without the command.
 func updateAdvice(name string) string {
-	if !session.Printable(name) {
+	if !session.CommandArg(name) {
 		return "run cg extension update for " + session.Neutralise(name) +
-			" (its name holds characters cg doesn't print, shown as ?, so no command is given)"
+			" (its name holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)"
 	}
 	return "run `cg extension update " + session.ShellWord(name) + "`"
 }
