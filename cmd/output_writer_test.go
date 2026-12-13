@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,15 +9,41 @@ import (
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
-// printError prints a command's error as cobra does, each line neutralised
-// with the line breaks kept.
-func TestPrintErrorNeutralises(t *testing.T) {
+// cobra prints a command's error through the output filter Execute
+// installs: an escape in a value shows as "?", and cobra's own layout (the
+// suggestion's tab, the help line) is kept.
+func TestErrorsPrintedThroughOutputWriter(t *testing.T) {
+	clearSessionEnv(t)
+	unsetEnv(t, envWorkspace)
+	ws := gitWorkspace(t)
+	if _, err := runCg(t, ws, "--version"); err != nil { // resets the worktree flags
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if f := rootCmd.Flags().Lookup("version"); f != nil {
+			_ = f.Value.Set(f.DefValue)
+			f.Changed = false
+		}
+		rootCmd.SetErr(nil)
+	})
 	var b bytes.Buffer
-	rootCmd.SetErr(&b)
-	t.Cleanup(func() { rootCmd.SetErr(nil) })
-	printError(errors.New("open /w/x\x1b[2J: no such file\nsecond \u202eline"))
-	if want := "Error: open /w/x?[2J: no such file\nsecond ?line\n"; b.String() != want {
-		t.Errorf("printed %q, want %q", b.String(), want)
+	rootCmd.SetErr(session.NewOutputWriter(&b))
+	name := "r\x1b[2Jp"
+	rootCmd.SetArgs([]string{"worktree", "list", "--repo", filepath.Join(t.TempDir(), name)})
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatal("list --repo outside a repository succeeded")
+	}
+	if out := b.String(); !strings.Contains(out, "Error: --repo ") || !strings.Contains(out, "r?[2Jp") || strings.Contains(out, "\x1b") {
+		t.Errorf("error printed as %q", out)
+	}
+
+	b.Reset()
+	rootCmd.SetArgs([]string{"worktre"})
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatal("an unknown command succeeded")
+	}
+	if out := b.String(); !strings.Contains(out, "\tworktree") || !strings.Contains(out, "Run 'cg --help' for usage.") {
+		t.Errorf("cobra's error output changed: %q", out)
 	}
 }
 

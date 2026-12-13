@@ -33,7 +33,7 @@ const defaultGate = `⚠️ SESSION-START — before making changes, confirm:
 // leaving it to the template: the template is user-owned and never updated, so
 // a workspace whose copy predates the instruction would otherwise never write a
 // badge (#195).
-const setContextBlock = `Session ID: {{session_id}}
+const setContextBlock = sessionIDLine + `
 Badge state file for this session: {{badge_file}}
 Once the area and project are confirmed, record them for the status line:
 ` + setContextCommandLine
@@ -46,6 +46,15 @@ const setContextCommandLine = "  cg session set-context --session-id {{session_i
 const invalidSessionCommandLine = "  (none: the session ID isn't one cg accepts, so no set-context command is given)"
 
 const invalidSessionBadge = "none (the session ID isn't one cg accepts)"
+
+// sessionIDLine is the set-context block's session ID line; for an invalid ID
+// it shows the ID neutralised.
+const sessionIDLine = "Session ID: {{session_id}}"
+
+// invalidSessionToken stands for an invalid session ID everywhere else in the
+// gate: one shell word that names no session, so a template's own command
+// can't carry the ID.
+const invalidSessionToken = "INVALID-SESSION-ID"
 
 // setContextPlaceholder places the set-context block in a gate template.
 const setContextPlaceholder = "{{set_context}}"
@@ -144,15 +153,21 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	body = withSetContext(body)
 
 	// The session ID comes from the hook payload. One that set-context would
-	// refuse (ValidSessionID) is printed neutralised, and the gate gives no
-	// command and no badge file for it: neither would work.
+	// refuse (ValidSessionID) never goes into a command: the default command
+	// line is replaced, and every other {{session_id}} (a workspace's own
+	// template can carry its own command) becomes an inert placeholder. The
+	// ID itself is printed neutralised on the Session ID line only, and there
+	// is no badge file for it.
 	badgeFile := Neutralise(ContextFile(root, in.SessionID))
+	sessionID := in.SessionID
 	if !ValidSessionID(in.SessionID) {
 		badgeFile = invalidSessionBadge
+		sessionID = invalidSessionToken
 		body = strings.ReplaceAll(body, setContextCommandLine, invalidSessionCommandLine)
+		body = strings.ReplaceAll(body, sessionIDLine, "Session ID: "+Neutralise(in.SessionID)+" (not one cg accepts)")
 	}
 	repl := strings.NewReplacer(
-		"{{session_id}}", Neutralise(in.SessionID),
+		"{{session_id}}", sessionID,
 		"{{badge_file}}", badgeFile,
 		"{{worktree_warning}}", warning,
 	)

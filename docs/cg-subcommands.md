@@ -128,14 +128,16 @@ command writes its output directly.
 A line break inside a value would still start a line, so the values cg
 formats into its messages and errors are neutralised before they are
 formatted, line breaks included; a suggested command quotes its values for a
-POSIX shell, and is left out when a value had such a character. An error is
-printed with each of its lines neutralised. A line break inside a path that
+POSIX shell, and is left out when a value had such a character. Errors are
+printed through the same filter. A line break inside a path that
 only reaches the output inside an operating system's or git's own error can
 still start a line there. `cg worktree land` and `cg worktree remove` print
 their errors on one line, their lines joined with ` | `, as `cg worktree
 create` does. The session-start gate prints a session ID that `cg session
-set-context` would refuse with `?` for such characters, and gives no
-`set-context` command or badge file for it.
+set-context` would refuse with `?` for such characters, on its Session ID
+line only: it gives no badge file for it, replaces the default `set-context`
+command with a note, and a workspace template's own command gets the
+placeholder `INVALID-SESSION-ID` instead of the ID.
 
 ## Remote-free workspaces (`local` strategy)
 

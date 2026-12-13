@@ -30,16 +30,25 @@ func TestGateInvalidSessionID(t *testing.T) {
 	}
 }
 
-// A workspace's own template with its own set-context command gets the
-// neutralised ID: the line can't be split.
+// A workspace's own template that carries its own set-context command, in
+// any layout, never gets an invalid ID in it: the command names an inert
+// placeholder, and the ID shows only on the Session ID line.
 func TestGateInvalidSessionIDInTemplate(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "gate.md"), []byte("run cg session set-context --session-id {{session_id}} now"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	text, _ := Gate(context.Background(), root, &GateInput{Prompt: "do work", SessionID: "a\nb", CWD: root}, "gate.md", 0)
-	if !strings.Contains(text, "--session-id a?b now") {
-		t.Errorf("template ID not neutralised:\n%s", text)
+	for _, tmpl := range []string{
+		"run cg session set-context --session-id {{session_id}} now",
+		"Session ID: {{session_id}}\ncg session set-context --session-id {{session_id}} --area <a> --project <p>",
+	} {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "gate.md"), []byte(tmpl), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		text, _ := Gate(context.Background(), root, &GateInput{Prompt: "do work", SessionID: "a;$(x)\nb", CWD: root}, "gate.md", 0)
+		if !strings.Contains(text, "--session-id "+invalidSessionToken) || strings.Contains(text, "--session-id a") {
+			t.Errorf("template %q: command carries the ID:\n%s", tmpl, text)
+		}
+		if strings.Contains(tmpl, "Session ID:") && !strings.Contains(text, "Session ID: a;$(x)?b (not one cg accepts)") {
+			t.Errorf("template %q: ID line missing:\n%s", tmpl, text)
+		}
 	}
 }
 
