@@ -326,7 +326,10 @@ func emitHookOutput(w io.Writer, systemMessage, additionalContext string) {
 	neutraliseLines := func(s string) string {
 		lines := strings.Split(s, "\n")
 		for i, l := range lines {
-			lines[i] = session.Neutralise(strings.TrimSuffix(l, "\r"))
+			if i < len(lines)-1 {
+				l = strings.TrimSuffix(l, "\r")
+			}
+			lines[i] = session.Neutralise(l)
 		}
 		return strings.Join(lines, "\n")
 	}

@@ -33,7 +33,7 @@ const defaultGate = `⚠️ SESSION-START — before making changes, confirm:
 // leaving it to the template: the template is user-owned and never updated, so
 // a workspace whose copy predates the instruction would otherwise never write a
 // badge (#195).
-const setContextBlock = sessionIDLine + `
+const setContextBlock = `Session ID: {{session_id}}
 Badge state file for this session: {{badge_file}}
 Once the area and project are confirmed, record them for the status line:
 ` + setContextCommandLine
@@ -47,19 +47,14 @@ const invalidSessionCommandLine = "  (none: the session ID isn't one cg accepts,
 
 const invalidSessionBadge = "none (the session ID isn't one cg accepts)"
 
-// sessionIDLine is the set-context block's session ID line; for an invalid ID
-// it shows the ID neutralised.
-const sessionIDLine = "Session ID: {{session_id}}"
-
-// invalidSessionToken stands for an invalid session ID everywhere else in the
-// gate: one shell word that names no session, so a template's own command
-// can't carry the ID.
+// invalidSessionToken stands for an invalid session ID in the gate's
+// template: one shell word that names no session, so no command in the
+// template, the workspace's own included, can carry the ID.
 const invalidSessionToken = "INVALID-SESSION-ID"
 
-// invalidSessionMark holds the Session ID line's place for an invalid ID
-// until the placeholders are filled. NUL never survives Neutralise, so the
-// ID can't produce it, and the gate drops NUL from the template first.
-const invalidSessionMark = "\x00invalid-session-id\x00"
+// invalidSessionNote is the line cg adds after the template for an invalid
+// session ID, followed by the ID neutralised.
+const invalidSessionNote = "The hook's session ID isn't one cg accepts: "
 
 // setContextPlaceholder places the set-context block in a gate template.
 const setContextPlaceholder = "{{set_context}}"
@@ -158,20 +153,17 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	body = withSetContext(body)
 
 	// The session ID comes from the hook payload. One that set-context would
-	// refuse (ValidSessionID) never goes into a command: the default command
-	// line is replaced, and every other {{session_id}} (a workspace's own
-	// template can carry its own command) becomes an inert placeholder. The
-	// ID itself is printed neutralised on the Session ID line only, and there
-	// is no badge file for it.
+	// refuse (ValidSessionID) never goes into the template: every
+	// {{session_id}} becomes an inert word, the default command line is
+	// replaced, there is no badge file, and cg adds its own line after the
+	// template that shows the ID neutralised.
 	badgeFile := Neutralise(ContextFile(root, in.SessionID))
 	sessionID := in.SessionID
-	if !ValidSessionID(in.SessionID) {
+	valid := ValidSessionID(in.SessionID)
+	if !valid {
 		badgeFile = invalidSessionBadge
 		sessionID = invalidSessionToken
 		body = strings.ReplaceAll(body, setContextCommandLine, invalidSessionCommandLine)
-		// The template can't carry the marker: drop any NUL it has first.
-		body = strings.ReplaceAll(body, "\x00", "")
-		body = strings.ReplaceAll(body, sessionIDLine, "Session ID: "+invalidSessionMark)
 	}
 	repl := strings.NewReplacer(
 		"{{session_id}}", sessionID,
@@ -179,10 +171,8 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 		"{{worktree_warning}}", warning,
 	)
 	body = strings.TrimRight(repl.Replace(body), "\n")
-	// The invalid ID goes in after the placeholders are filled, so text in it
-	// that looks like a placeholder is shown as it is.
-	if sessionID == invalidSessionToken {
-		body = strings.ReplaceAll(body, invalidSessionMark, Neutralise(in.SessionID)+" (not one cg accepts)")
+	if !valid {
+		body += "\n\n" + invalidSessionNote + Neutralise(in.SessionID)
 	}
 	// Appended to any template, so a workspace's own gate wording (a file cg
 	// never rewrites) still tells the agent about paused projects.

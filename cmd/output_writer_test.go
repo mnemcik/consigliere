@@ -72,7 +72,7 @@ func TestStatuslineBypassesOutputWriter(t *testing.T) {
 // Hook output neutralises each line and treats a CRLF as one line break.
 func TestEmitHookOutputCRLF(t *testing.T) {
 	var b bytes.Buffer
-	emitHookOutput(&b, "", "one\r\ntwo\x1b\r\n")
+	emitHookOutput(&b, "", "one\r\ntwo\x1b\r\nend\r")
 	var got struct {
 		HookSpecificOutput struct {
 			AdditionalContext string `json:"additionalContext"`
@@ -81,7 +81,7 @@ func TestEmitHookOutputCRLF(t *testing.T) {
 	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if want := "one\ntwo?\n"; got.HookSpecificOutput.AdditionalContext != want {
+	if want := "one\ntwo?\nend?"; got.HookSpecificOutput.AdditionalContext != want {
 		t.Errorf("got %q, want %q", got.HookSpecificOutput.AdditionalContext, want)
 	}
 }

@@ -133,11 +133,12 @@ printed through the same filter. A line break inside a path that
 only reaches the output inside an operating system's or git's own error can
 still start a line there. `cg worktree land` and `cg worktree remove` print
 their errors on one line, their lines joined with ` | `, as `cg worktree
-create` does. The session-start gate prints a session ID that `cg session
-set-context` would refuse with `?` for such characters, on its Session ID
-line only: it gives no badge file for it, replaces the default `set-context`
-command with a note, and a workspace template's own command gets the
-placeholder `INVALID-SESSION-ID` instead of the ID.
+create` does. A session ID that `cg session set-context` would refuse never
+goes into the session-start gate's template: every `{{session_id}}` in it,
+a workspace template's own commands included, becomes `INVALID-SESSION-ID`,
+the default `set-context` command is replaced with a note, and there is no
+badge file. cg adds a line of its own after the template that shows the ID,
+with `?` for such characters.
 
 ## Remote-free workspaces (`local` strategy)
 
