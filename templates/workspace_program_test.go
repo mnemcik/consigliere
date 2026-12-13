@@ -107,6 +107,9 @@ var (
 	// path glued to one (scripts/x.sh&&cg) is a word of its own; < and >
 	// stay inside words, so a placeholder path (scripts/<name>.sh) is one.
 	pathSplit = regexp.MustCompile("[\\s;&|()`,]+")
+	// url is a URL with everything up to the next space, so a query that
+	// names a script (?a=1&next=scripts/x.sh) stays part of the URL.
+	url = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'` + "`" + `]*`)
 )
 
 // checkPaths returns the path-rule problems in code.
@@ -118,7 +121,7 @@ func checkPaths(code string) []string {
 	if cgBin.MatchString(quotes.Replace(code)) {
 		found = append(found, ".cg/bin in "+strings.TrimSpace(code))
 	}
-	for _, w := range pathSplit.Split(code, -1) {
+	for _, w := range pathSplit.Split(url.ReplaceAllString(code, " "), -1) {
 		bare := quotes.Replace(w)
 		if strings.ContainsAny(bare, `/\`) && !outsidePath.MatchString(bare) && runnableSuffix.MatchString(bare) {
 			found = append(found, "relative script path "+bare+" in "+strings.TrimSpace(code))
@@ -399,6 +402,7 @@ func TestCheckDoc(t *testing.T) {
 		"Files `README.md`, `projects/<slug>/`, `.cg/`.",
 		"Install `github.com/mnemcik/consigliere@latest` or run `~/bin/x.sh arg`.",
 		"Open `https://example.com/install.sh` or `C:\\tools\\x.ps1`.",
+		"Open `https://example.com/get?a=1&next=scripts/run.sh`.",
 	}
 	for _, doc := range good {
 		if found := checkDoc(doc); len(found) != 0 {
