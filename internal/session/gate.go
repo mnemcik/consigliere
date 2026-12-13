@@ -58,7 +58,7 @@ const invalidSessionToken = "INVALID-SESSION-ID"
 
 // invalidSessionMark holds the Session ID line's place for an invalid ID
 // until the placeholders are filled. NUL never survives Neutralise, so the
-// ID can't produce it.
+// ID can't produce it, and the gate drops NUL from the template first.
 const invalidSessionMark = "\x00invalid-session-id\x00"
 
 // setContextPlaceholder places the set-context block in a gate template.
@@ -169,6 +169,8 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 		badgeFile = invalidSessionBadge
 		sessionID = invalidSessionToken
 		body = strings.ReplaceAll(body, setContextCommandLine, invalidSessionCommandLine)
+		// The template can't carry the marker: drop any NUL it has first.
+		body = strings.ReplaceAll(body, "\x00", "")
 		body = strings.ReplaceAll(body, sessionIDLine, "Session ID: "+invalidSessionMark)
 	}
 	repl := strings.NewReplacer(
@@ -179,7 +181,9 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	body = strings.TrimRight(repl.Replace(body), "\n")
 	// The invalid ID goes in after the placeholders are filled, so text in it
 	// that looks like a placeholder is shown as it is.
-	body = strings.ReplaceAll(body, invalidSessionMark, Neutralise(in.SessionID)+" (not one cg accepts)")
+	if sessionID == invalidSessionToken {
+		body = strings.ReplaceAll(body, invalidSessionMark, Neutralise(in.SessionID)+" (not one cg accepts)")
+	}
 	// Appended to any template, so a workspace's own gate wording (a file cg
 	// never rewrites) still tells the agent about paused projects.
 	if notice := pausedNotice(PausedProjects(in.WorkspaceRoot)); notice != "" {

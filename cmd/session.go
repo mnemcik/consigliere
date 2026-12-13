@@ -322,11 +322,11 @@ func emitHookOutput(w io.Writer, systemMessage, additionalContext string) {
 		return
 	}
 	// Both texts carry git output, error text and names from files: each line
-	// is neutralised, keeping the line breaks.
+	// is neutralised, keeping the line breaks (a CRLF counts as one).
 	neutraliseLines := func(s string) string {
 		lines := strings.Split(s, "\n")
 		for i, l := range lines {
-			lines[i] = session.Neutralise(l)
+			lines[i] = session.Neutralise(strings.TrimSuffix(l, "\r"))
 		}
 		return strings.Join(lines, "\n")
 	}

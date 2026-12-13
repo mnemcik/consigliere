@@ -62,6 +62,20 @@ func TestGateInvalidSessionIDPlaceholderShownAsIs(t *testing.T) {
 	}
 }
 
+// A template that carries the marker's text can't pull the invalid ID into
+// its own command.
+func TestGateTemplateCannotCarryMarker(t *testing.T) {
+	root := t.TempDir()
+	tmpl := "Session ID: {{session_id}}\nrun cg session set-context --session-id " + invalidSessionMark + " now"
+	if err := os.WriteFile(filepath.Join(root, "gate.md"), []byte(tmpl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := Gate(context.Background(), root, &GateInput{Prompt: "do work", SessionID: "a;b", CWD: root}, "gate.md", 0)
+	if strings.Contains(text, "--session-id a;b") || strings.Contains(text, "\x00") {
+		t.Errorf("template's marker carried the ID:\n%s", text)
+	}
+}
+
 // A valid ID is printed as it is, with the command and the badge file.
 func TestGateValidSessionIDUnchanged(t *testing.T) {
 	root := t.TempDir()
