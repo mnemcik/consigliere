@@ -33,7 +33,7 @@ import (
 //   - A fence nested in a fence with the same marker, at least as wide and
 //     with an info string, or a fence left open at the end of a file: either
 //     can hide the rest of the file from the check. A markdown fence's body
-//     is checked as a document of its own.
+//     is checked as a document of its own, and its lines as code too.
 //
 // A failure is fixed by rewording the text, or, for a program the agent
 // should run, by adding it to allowedPrograms in review.
@@ -103,6 +103,10 @@ var (
 	outsidePath = regexp.MustCompile(`^(/|~|[A-Za-z]:[/\\]|\\\\|[A-Za-z][A-Za-z0-9+.-]*://)`)
 	cgBin       = regexp.MustCompile(`(?i)\.cg[/\\]bin`)
 	quotes      = strings.NewReplacer(`"`, "", `'`, "")
+	// pathSplit cuts code into words at spaces and shell separators, so a
+	// path glued to one (scripts/x.sh&&cg) is a word of its own; < and >
+	// stay inside words, so a placeholder path (scripts/<name>.sh) is one.
+	pathSplit = regexp.MustCompile("[\\s;&|()`,]+")
 )
 
 // checkPaths returns the path-rule problems in code.
@@ -114,8 +118,8 @@ func checkPaths(code string) []string {
 	if cgBin.MatchString(quotes.Replace(code)) {
 		found = append(found, ".cg/bin in "+strings.TrimSpace(code))
 	}
-	for _, w := range strings.Fields(code) {
-		bare := strings.Trim(quotes.Replace(w), "`(),;")
+	for _, w := range pathSplit.Split(code, -1) {
+		bare := quotes.Replace(w)
 		if strings.ContainsAny(bare, `/\`) && !outsidePath.MatchString(bare) && runnableSuffix.MatchString(bare) {
 			found = append(found, "relative script path "+bare+" in "+strings.TrimSpace(code))
 		}
@@ -254,7 +258,6 @@ func checkDoc(doc string) []string {
 	for _, f := range fences {
 		if f.lang == "markdown" || f.lang == "md" {
 			found = append(found, checkDoc(f.body)...)
-			continue
 		}
 		if shellFences[f.lang] {
 			found = append(found, checkShell(f.body)...)
@@ -356,6 +359,10 @@ func TestCheckDoc(t *testing.T) {
 		"Run `git -C./x status`.",
 		"```\ncg a;./x\n```",
 		"```text\nrun `./x`\n```",
+		"Run `scripts/run.sh&&cg sync`.",
+		"Run `cg a;tools/x.py`.",
+		"```markdown\n./.cg/bin/cg sync\n```",
+		"```md\nrun scripts/x.sh first\n```",
 		"Run `\"$PWD/.cg\"/bin/cg sync`.",
 		// Fences that hide the rest of the file.
 		"```text\nls\n",
