@@ -52,15 +52,21 @@ func TestCheckMatchProject(t *testing.T) {
 	if found := checkMatchProject(good); len(found) != 0 {
 		t.Errorf("reported the fixed form: %v", found)
 	}
-	bad := map[string]string{
-		"unquoted (the old Step 1)": "```bash\ncg match $ARGUMENTS\n```\n\nWrite every `'` as `'\\''`.\n",
-		"double quotes":             "```bash\ncg match \"$ARGUMENTS\"\n```\n\nWrite every `'` as `'\\''`.\n",
-		"no escape rule":            "```bash\ncg match '<prompt>'\n```\n",
-		"fence not a shell fence":   "```text\ncg match '<prompt>'\n```\n\nWrite every `'` as `'\\''`.\n",
+	const rule = "\n\nWrite every `'` as `'\\''`.\n"
+	const quotedFence = "```bash\ncg match '<prompt>'\n```\n"
+	// Each case names the problem it must be reported for.
+	bad := []struct{ name, doc, want string }{
+		{"unquoted (the old Step 1)", "```bash\ncg match $ARGUMENTS\n```" + rule, "holds $ARGUMENTS"},
+		{"double quotes", "```bash\ncg match \"$ARGUMENTS\"\n```" + rule, "holds $ARGUMENTS"},
+		{"quoted fence plus an unquoted one", quotedFence + "```bash\ncg match $ARGUMENTS\n```" + rule, "holds $ARGUMENTS"},
+		{"no quoted fence", "Run cg match." + rule, "no shell fence runs"},
+		{"no escape rule", quotedFence, "rule to write"},
+		{"fence not a shell fence", "```text\ncg match '<prompt>'\n```" + rule, "no shell fence runs"},
 	}
-	for name, doc := range bad {
-		if len(checkMatchProject(doc)) == 0 {
-			t.Errorf("%s: not reported", name)
+	for _, c := range bad {
+		found := checkMatchProject(c.doc)
+		if !strings.Contains(strings.Join(found, "\n"), c.want) {
+			t.Errorf("%s: want a problem containing %q, got %v", c.name, c.want, found)
 		}
 	}
 }
