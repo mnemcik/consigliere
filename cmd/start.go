@@ -253,12 +253,16 @@ func findLauncher(root string, cfg *workspace.Config) (*launcher, error) {
 	var found []launcher
 	for i := range cfg.Extensions {
 		e := &cfg.Extensions[i]
+		warn := func(format string, a ...any) {
+			_, _ = fmt.Fprintf(stderr(), "cg start: extension %s: "+format+"; starting the agent without it\n", append([]any{session.Neutralise(e.Name)}, a...)...)
+		}
+		if !extension.ValidName(e.Name) {
+			warn("%v", errRefusedName)
+			continue
+		}
 		led, err := extension.LoadLedger(root, e.Name)
 		if err != nil || led == nil || len(led.Launcher) == 0 {
 			continue
-		}
-		warn := func(format string, a ...any) {
-			_, _ = fmt.Fprintf(stderr(), "cg start: extension %s: "+format+"; starting the agent without it\n", append([]any{session.Neutralise(e.Name)}, a...)...)
 		}
 		dir, m, err := verifiedManifest(e)
 		if err != nil {

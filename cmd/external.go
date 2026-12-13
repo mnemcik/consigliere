@@ -836,6 +836,9 @@ func namespaceEntries(root, ns string) ([]commandEntry, error) {
 // so they can't fix it: restoring a damaged file can, or deleting it and
 // reinstalling the extension.
 func unreadableLedgerError(root, name string, err error) error {
+	if !extension.ValidName(name) {
+		return refusedEntryError(name)
+	}
 	return cgerr.New(cgerr.ExitUsage, "can't read %s (%v), so cg can't tell which commands extension %q declares; if it is damaged, restore it (for example from git), or delete it and reinstall the extension with `cg extension install --force`",
 		session.Neutralise(extension.LedgerPath(root, name)), err, name)
 }

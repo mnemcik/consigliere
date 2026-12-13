@@ -275,13 +275,14 @@ func notesIndexRel(root string) string {
 }
 
 // previousSource is the manifest dir of the version a workspace entry records,
-// or "" when its path is invalid.
+// or "" when its path or name is invalid.
 func previousSource(ref *workspace.ExtensionRef) string {
 	path, err := extension.CleanSubdir(ref.Path)
-	if err != nil {
+	src := extension.SourceRoot(ref)
+	if err != nil || src == "" {
 		return ""
 	}
-	return filepath.Join(extension.SourceRoot(ref), path)
+	return filepath.Join(src, path)
 }
 
 // printFileOutcomes tells the user which copied files reapply left alone.
@@ -410,6 +411,13 @@ func printGitHookWarnings(w io.Writer, msgs []string) {
 // descriptions for the init summary.
 func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspace.ExtensionRef) (_ []workspace.ExtensionRef, _ []string, retErr error) {
 	out := append([]workspace.ExtensionRef(nil), exts...)
+	// An entry whose name isn't valid has no source cg will read: stop
+	// before anything is fetched or applied.
+	for i := range out {
+		if !extension.ValidName(out[i].Name) {
+			return out, nil, refusedEntryError(out[i].Name)
+		}
+	}
 	// The trees this run fetches for pinned entries were missing, which is
 	// how cg init tells "not restored yet". If it stops with an error, every
 	// one of them that some entry didn't get applied from is removed again,
@@ -716,6 +724,10 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 				listed[i].requirementReason = extension.RequirementReason(need, have)
 			}
 		}
+		if !extension.ValidName(exts[i].Name) {
+			listed[i].LedgerError = errRefusedName.Error()
+			continue
+		}
 		led, lerr := extension.LoadLedger(root, exts[i].Name)
 		if lerr != nil {
 			listed[i].LedgerError = lerr.Error()
@@ -775,7 +787,10 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 		if len(l.Skills) > 0 {
 			_, _ = fmt.Fprintf(out, "  skills: %s\n", session.Neutralise(formatSkills(l.Skills)))
 		}
-		if l.LedgerError != "" {
+		switch {
+		case l.LedgerError != "" && !extension.ValidName(l.Name):
+			_, _ = fmt.Fprintf(out, "  %s\n", l.LedgerError)
+		case l.LedgerError != "":
 			_, _ = fmt.Fprintf(out, "  commands: (can't read %s: %s)\n", session.Neutralise(extension.LedgerPath(root, l.Name)), session.Neutralise(l.LedgerError))
 		}
 		if l.requirementReason != "" {
@@ -914,6 +929,16 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	}
 	if _, ok := findExtension(cfg, name); !ok {
 		return cgerr.New(cgerr.ExitUsage, "extension %q is not installed in this workspace", name)
+	}
+	if !extension.ValidName(name) {
+		// No path is built from such a name: only the entry goes.
+		cfg.RemoveExtension(name)
+		if err := cfg.Save(root); err != nil {
+			return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Removed %s from %s; its name isn't a valid extension name, so cg read and deleted nothing else\n",
+			session.Neutralise(name), workspace.ConfigFile)
+		return nil
 	}
 
 	// Reverse what the install applied to this workspace, recorded in the ledger,

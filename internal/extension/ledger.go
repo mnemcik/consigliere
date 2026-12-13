@@ -3,8 +3,13 @@ package extension
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // ledgerSubdir is the per-workspace directory holding one ledger file per
@@ -92,7 +97,15 @@ func LedgerPath(root, name string) string {
 
 // LoadLedger reads the ledger for name. A missing ledger is not an error:
 // it returns (nil, nil), meaning "nothing recorded for this extension".
+//
+// The ledger is committed in the workspace, so it is checked against the
+// rules an install meets when it writes one (see validate): an invalid name
+// is refused before anything is read, and a ledger that fails a rule is
+// refused whole, so no caller acts on any part of it.
 func LoadLedger(root, name string) (*Ledger, error) {
+	if !ValidName(name) {
+		return nil, fmt.Errorf("extension name %q isn't a valid extension name (%s)", session.Neutralise(name), nameRe.String())
+	}
 	data, err := os.ReadFile(LedgerPath(root, name))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -104,7 +117,89 @@ func LoadLedger(root, name string) (*Ledger, error) {
 	if err := json.Unmarshal(data, &l); err != nil {
 		return nil, err
 	}
+	if err := l.validate(name); err != nil {
+		return nil, err
+	}
 	return &l, nil
+}
+
+// validate checks a loaded ledger against the rules a ledger cg writes meets:
+// its name is the name it was loaded for, its ids and binaries are valid
+// names, every path it records is a workspace path, and its skill entries pass
+// validLedgerSkills.
+func (l *Ledger) validate(name string) error {
+	file := ledgerSubdir + "/" + name + ".json"
+	fix := "restore " + file + " from git, or correct or delete that entry in it, then run the command again"
+	if l.Name != name {
+		return fmt.Errorf("%s records the name %q, not %q; %s", file, session.Neutralise(l.Name), name, fix)
+	}
+	bad := func(field, v, rule string) error {
+		return fmt.Errorf("%s records %s %q, which isn't %s; %s", file, field, session.Neutralise(v), rule, fix)
+	}
+	const nameRule = "a valid name ([a-z0-9-])"
+	const pathRule = "a relative path inside the workspace"
+	for _, id := range l.ClaudeMDSections {
+		if !ValidName(id) {
+			return bad("the section id", id, nameRule)
+		}
+	}
+	for _, id := range l.Gitignore {
+		if !ValidName(id) {
+			return bad("the gitignore id", id, nameRule)
+		}
+	}
+	for _, c := range l.Commands {
+		if !ValidName(c.Binary) {
+			return bad("the command binary", c.Binary, nameRule)
+		}
+	}
+	for _, c := range l.Launcher {
+		if !ValidName(c.Binary) {
+			return bad("the launcher binary", c.Binary, nameRule)
+		}
+	}
+	paths := [][2]string{}
+	add := func(field string, vs ...string) {
+		for _, v := range vs {
+			paths = append(paths, [2]string{field, v})
+		}
+	}
+	add("the note", l.Notes...)
+	add("the template", l.Templates...)
+	for _, h := range l.Hooks {
+		add("the hook wrapper", h.Wrapper)
+	}
+	add("the git hook", l.GitHooks...)
+	keys := make([]string, 0, len(l.Files))
+	for k := range l.Files {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	add("the file", keys...)
+	for _, p := range l.Pending {
+		add("the pending file", p.Dest)
+	}
+	for _, r := range l.IndexRows {
+		add("the index file", r.File)
+	}
+	for _, p := range paths {
+		if !validWorkspacePath(p[1]) {
+			return bad(p[0], p[1], pathRule)
+		}
+	}
+	return validLedgerSkills(l)
+}
+
+// validWorkspacePath reports whether p, a path a ledger records, is a
+// relative path inside the workspace: non-empty, without surrounding
+// whitespace, and accepted by CleanSubdir with a non-empty result. A spelling
+// such as "./notes/x.md" is valid; the ledger keeps a manifest's spelling.
+func validWorkspacePath(p string) bool {
+	if p == "" || p != strings.TrimSpace(p) {
+		return false
+	}
+	clean, err := CleanSubdir(p)
+	return err == nil && clean != ""
 }
 
 // Save writes the ledger, creating .cg/ext/ as needed.

@@ -303,7 +303,8 @@ prompts (credential prompts are disabled, and ssh runs in batch mode unless
 you have set your own `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), and
 each read times out after 60 seconds: an unreachable or unauthorised repo
 reads as `unknown` with the error shown. Credentials embedded in a repo URL
-are redacted from all output. A manifest written for a different audience is
+are redacted from all output; a repo URL that holds whitespace or a control
+character is refused when the share block is read. A manifest written for a different audience is
 not compared against.
 
 ## When a publish is refused

@@ -22,10 +22,11 @@ func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.Ext
 	for i := range refs {
 		ref := &refs[i]
 		path, err := CleanSubdir(ref.Path)
-		if err != nil {
+		src := SourceRoot(ref)
+		if err != nil || src == "" {
 			continue
 		}
-		manifestDir := filepath.Join(SourceRoot(ref), path)
+		manifestDir := filepath.Join(src, path)
 		m, err := LoadManifest(manifestDir)
 		if err != nil || m.Validate() != nil || m.Name != ref.Name {
 			continue

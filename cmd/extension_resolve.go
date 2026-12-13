@@ -164,6 +164,9 @@ func loadPending(cmd *cobra.Command, name, file string) (*pendingTarget, error) 
 	if !ok {
 		return nil, cgerr.New(cgerr.ExitUsage, "extension %q is not installed in this workspace", name)
 	}
+	if !extension.ValidName(name) {
+		return nil, refusedEntryError(name)
+	}
 	ledger, err := extension.LoadLedger(root, name)
 	if err != nil {
 		return nil, fmt.Errorf("reading ledger for %q: %w", name, err)
@@ -312,14 +315,7 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		if !clean {
-			if !session.CommandArg(args[0]) || !session.CommandArg(t.file.Dest) {
-				return cgerr.New(cgerr.ExitUsage,
-					"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see cg extension diff; "+
-						"the extension name or path holds characters cg doesn't print, shown as ?, or starts with -, so no command is given), then run --keep", dest)
-			}
-			return cgerr.New(cgerr.ExitUsage,
-				"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see `cg extension diff %s %s`), then run --keep",
-				dest, session.ShellWord(args[0]), session.ShellWord(t.file.Dest))
+			return mergeOverlapError(dest, args[0], t.file.Dest)
 		}
 		if err := writeWorkspaceFile(t.path, t.styled(merged)); err != nil {
 			return err
@@ -409,4 +405,19 @@ func writeDiff(ctx context.Context, w io.Writer, a, b []byte, aName, bName strin
 	// can't start a line or hide text.
 	_, err = io.WriteString(w, session.NeutraliseLines(string(out)))
 	return err
+}
+
+// mergeOverlapError is resolve --merge's error for a merge that isn't clean.
+// dest is the file as printed; name and file are the extension name and the
+// pending destination, which go into the suggested command only when both
+// print unchanged and neither starts with "-".
+func mergeOverlapError(dest, name, file string) error {
+	if !session.CommandArg(name) || !session.CommandArg(file) {
+		return cgerr.New(cgerr.ExitUsage,
+			"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see cg extension diff; "+
+				"the extension name or path holds characters cg doesn't print, shown as ?, or starts with -, so no command is given), then run --keep", dest)
+	}
+	return cgerr.New(cgerr.ExitUsage,
+		"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see `cg extension diff %s %s`), then run --keep",
+		dest, session.ShellWord(name), session.ShellWord(file))
 }

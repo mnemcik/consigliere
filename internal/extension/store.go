@@ -72,7 +72,13 @@ func TreeDir(repo, commit string) string {
 // SourceRoot is the root of the extension source a workspace entry reads: the
 // tree at its recorded commit, or the legacy clone for an entry that predates
 // the store. The manifest is at <SourceRoot>/<ref.Path>.
+//
+// It is "" for an entry whose name isn't a valid name (ValidName): no path is
+// built from it, and callers treat "" as no source.
 func SourceRoot(ref *workspace.ExtensionRef) string {
+	if !ValidName(ref.Name) {
+		return ""
+	}
 	if ValidCommit(ref.Commit) {
 		return TreeDir(ref.Repo, ref.Commit)
 	}

@@ -44,6 +44,12 @@ var wordRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 // [a-z0-9-]+ keeps every one of those uses safe.
 var nameRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
+// ValidName reports whether name is a valid extension name: the rule a
+// manifest's name, section ids, gitignore ids and binaries meet. Values read
+// back from .cg.json and the ledgers are checked with it before cg builds a
+// path from them.
+func ValidName(name string) bool { return nameRe.MatchString(name) }
+
 // Manifest is a parsed cg-extension.json (schema v1 or v2).
 type Manifest struct {
 	Manifest    int    `json:"manifest"`

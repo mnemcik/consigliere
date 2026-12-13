@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // ShareConfig is the `share` block of .cg.json: which projects are shared
@@ -130,6 +131,11 @@ func (s *ShareConfig) Validate() error {
 		}
 		if strings.HasPrefix(strings.TrimSpace(a.Repo), "-") {
 			return fmt.Errorf("share: audience %q: a repo URL cannot start with '-'", name)
+		}
+		// Credential redaction (share.RedactURL) stops at whitespace, so a URL
+		// holding it could show its userinfo in an error; git URLs don't.
+		if strings.IndexFunc(a.Repo, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return fmt.Errorf("share: audience %q: a repo URL cannot contain whitespace or control characters", name)
 		}
 		if a.Branch != "" && !usableBranch(a.Branch) {
 			return fmt.Errorf("share: audience %q: %q is not a usable branch name", name, a.Branch)
