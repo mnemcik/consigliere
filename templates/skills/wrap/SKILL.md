@@ -206,7 +206,7 @@ Sections (the template enforces them):
 1. **Cursor** — Active todo item (copy the in-flight `todo.md` line if there is one), current file(s) being edited, and the *step inside the step* — what was happening **inside** the todo item ("wrote the regex but haven't tested IPv6", "stub of `applyMigration` written, no tests yet").
 2. **Mental context** — The thoughts/assumptions/half-formed hypothesis that won't survive in the codebase. *Why* the current approach was chosen, *what* alternative was rejected, *which* edge case was on your mind.
 3. **Dirty state** — Branch (`session/<slug>`), WIP commit SHA (filled after Phase 7 commits — leave a `<TBD>` placeholder for now and overwrite after the commit), pushed-to-origin (yes / no / no remote), uncommitted files at pause time.
-4. **Next concrete action** — A *single specific step*. Not a goal ("make tests pass"); an action ("run `bun test integration/auth.test.ts` and read the failure for `accepts expired refresh tokens`").
+4. **Next concrete action** — A *single specific step*. Not a goal ("make tests pass"); an action ("run `bun test auth` and read the failure for `accepts expired refresh tokens`").
 5. **Open blockers / questions** — Anything stopping progress, or anything the user needs to think about away from the keyboard.
 6. **Pause notes** — Anything else that doesn't fit. Keep brief.
 

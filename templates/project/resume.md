@@ -23,7 +23,7 @@ Assumptions, half-formed hypotheses, and reasoning that will not survive in the 
 
 ## Next concrete action
 
-A single specific step — not a goal. "Run `bun test integration/auth.test.ts` and read the failure for `accepts expired refresh tokens`", not "make the tests pass".
+A single specific step — not a goal. "Run `bun test auth` and read the failure for `accepts expired refresh tokens`", not "make the tests pass".
 
 ## Open blockers / questions
 

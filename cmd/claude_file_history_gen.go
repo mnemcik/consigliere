@@ -6,20 +6,24 @@ package cmd
 // that file a cg release has shipped. Regenerate with `go generate ./cmd`.
 var claudeFileHistory = map[string][]string{
 	"commands/cg-init.md": {
+		"cd2f4620d5f9f651264823d5e6df53a9a6f9a07eb8bc6bddb64cc3fc99e4b431",
 		"e16866fe70743e0ac0dfb7735689d3e2a80c8c91ba39527695ccbc8e172b69f2",
 	},
 	"commands/cg-sync.md": {
+		"5e49194cb37f6f18acba4d07171c39c6bab2d41bd84a628bc987e7409cfa3172",
 		"9b14303cc9c6221939cb42f824b91d6e2795e0a6735b554659c0b389275816e0",
 		"cde19d55ab23ec20385fb2932dabb85ff1787be49ab4e37aef250bddc58f6d82",
 	},
 	"commands/match-project.md": {
 		"0a90b399c4bad36a910dd7db62430711a1a956ad7b33dee06b21ad597b86b435",
+		"240ad4216bff8d37e580481fba5007be398ae27a16d0723eecbb7e38c2a12158",
 		"7329de92f278aa0faafee9b4469f63fef64ad45b05bb21986a6bbdc5ac7417ea",
 		"b4e3145deea5cf270c403113a92efd267a0677b4d641e55d41a91574060fe873",
 	},
 	"skills/wrap/SKILL.md": {
 		"168c6e2d2ccc7d9dc711b74f08febcdbbd6ee53a278a480cc9523b647bc3ea05",
 		"168d1dca521f1c34cabd54fa2ef974778de5682d3f7da979bf3815f95b6f069a",
+		"2daa3a84a45d99ada1e7a3b5d328be8fed3ee79294c40f51f9ac69985e610dce",
 		"3db3643ca0ff9c8ef90d857c7171a575e96f437d6be7174fe6f146a43f08c0cc",
 		"4505b713caae68e897eb2575944cc536217f2b8466a16dc3506b5ca759a2f4ee",
 		"4cdd6f2a7f008ca88c8b79b02bf022b975b3586c7273c018c00a410890bd063d",
