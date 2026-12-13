@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.10](https://github.com/mnemcik/consigliere/compare/v2.5.9...v2.5.10) (2026-12-13)
+
+
+### Bug Fixes
+
+* drop the workspace-local cg fallback from shipped commands ([#402](https://github.com/mnemcik/consigliere/issues/402)) ([a4b5a59](https://github.com/mnemcik/consigliere/commit/a4b5a59dfd76abcea3450fad4c3504e0dca59f7e))
+
 ## [2.5.9](https://github.com/mnemcik/consigliere/compare/v2.5.8...v2.5.9) (2026-12-11)
 
 
