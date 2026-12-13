@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.12](https://github.com/mnemcik/consigliere/compare/v2.5.11...v2.5.12) (2026-12-13)
+
+
+### Bug Fixes
+
+* pass the /match-project prompt to cg match as one single-quoted argument ([#409](https://github.com/mnemcik/consigliere/issues/409)) ([4759bf8](https://github.com/mnemcik/consigliere/commit/4759bf82ce94a23ece119d37654a6d9835b52ce5))
+
 ## [2.5.11](https://github.com/mnemcik/consigliere/compare/v2.5.10...v2.5.11) (2026-12-13)
 
 
