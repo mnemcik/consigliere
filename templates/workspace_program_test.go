@@ -55,6 +55,10 @@ import (
 //     allowed name can resolve to a workspace file.
 //   - A nested fence with the same marker and no info string; indented
 //     code blocks, HTML code tags and inline spans that wrap across lines.
+//   - A URL runs to the next space, so a script glued after one by a
+//     separator (https://x.com&&scripts/x.sh) passes: & is both a shell
+//     separator and part of a URL's query, and only a shell parser could
+//     tell them apart.
 //   - Heredoc bodies are checked as commands, so they fail.
 
 // allowedPrograms are the programs a shell fence in shipped text may run:
