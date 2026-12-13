@@ -36,7 +36,16 @@ const defaultGate = `⚠️ SESSION-START — before making changes, confirm:
 const setContextBlock = `Session ID: {{session_id}}
 Badge state file for this session: {{badge_file}}
 Once the area and project are confirmed, record them for the status line:
-  cg session set-context --session-id {{session_id}} --area <area-slug> --project <project-slug>`
+` + setContextCommandLine
+
+// setContextCommandLine is the set-context block's command line. For a session
+// ID that ValidSessionID refuses, the gate replaces it with
+// invalidSessionCommandLine and the badge file with invalidSessionBadge.
+const setContextCommandLine = "  cg session set-context --session-id {{session_id}} --area <area-slug> --project <project-slug>"
+
+const invalidSessionCommandLine = "  (none: the session ID isn't one cg accepts, so no set-context command is given)"
+
+const invalidSessionBadge = "none (the session ID isn't one cg accepts)"
 
 // setContextPlaceholder places the set-context block in a gate template.
 const setContextPlaceholder = "{{set_context}}"
@@ -134,9 +143,17 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 
 	body = withSetContext(body)
 
+	// The session ID comes from the hook payload. One that set-context would
+	// refuse (ValidSessionID) is printed neutralised, and the gate gives no
+	// command and no badge file for it: neither would work.
+	badgeFile := Neutralise(ContextFile(root, in.SessionID))
+	if !ValidSessionID(in.SessionID) {
+		badgeFile = invalidSessionBadge
+		body = strings.ReplaceAll(body, setContextCommandLine, invalidSessionCommandLine)
+	}
 	repl := strings.NewReplacer(
-		"{{session_id}}", in.SessionID,
-		"{{badge_file}}", Neutralise(ContextFile(root, in.SessionID)),
+		"{{session_id}}", Neutralise(in.SessionID),
+		"{{badge_file}}", badgeFile,
 		"{{worktree_warning}}", warning,
 	)
 	body = strings.TrimRight(repl.Replace(body), "\n")

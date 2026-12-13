@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -92,7 +93,7 @@ type ConflictError struct {
 func (e *ConflictError) Error() string {
 	return fmt.Sprintf("these files exist, differ from the extension's version, and cg has no record of writing them: %s. "+
 		"Move them aside and run the command again (an install can instead overwrite them with --force)",
-		strings.Join(e.Paths, ", "))
+		session.Neutralise(strings.Join(e.Paths, ", ")))
 }
 
 // copyDecision is what Apply does with one copied file.
@@ -167,8 +168,13 @@ func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([
 			return out, nil
 		}
 	}
+	// The name comes from .cg.json, which anyone can edit.
+	update := "`cg extension update " + session.ShellWord(ref.Name) + "`"
+	if !session.Printable(ref.Name) {
+		update = "cg extension update (the extension's name holds characters cg doesn't print, shown as ?, so no command is given)"
+	}
 	return nil, errors.New("cg can't read version " + id[:12] + " from the extension's repo on this machine. " +
-		"If `cg extension update " + ref.Name + "` doesn't help, the repo may store the file with CRLF line endings, which cg can't match; " +
+		"If " + update + " doesn't help, the repo may store the file with CRLF line endings, which cg can't match; " +
 		"--keep still works")
 }
 

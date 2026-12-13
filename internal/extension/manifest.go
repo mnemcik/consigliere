@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/githooks"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 const (
@@ -313,7 +314,7 @@ func (m *Manifest) Validate() error {
 		}
 		dest := gitHookDestRel(m.Name, g)
 		if j, dup := gitHookDests[dest]; dup {
-			return fmt.Errorf("git-hooks[%d]: script %q installs to %s, as git-hooks[%d] does; give it a different file name", i, g.Script, dest, j)
+			return fmt.Errorf("git-hooks[%d]: script %q installs to %s, as git-hooks[%d] does; give it a different file name", i, g.Script, session.Neutralise(dest), j)
 		}
 		gitHookDests[dest] = i
 	}
@@ -350,7 +351,7 @@ func (m *Manifest) validateHooks() error {
 		dest := hookDestRel(m.Name, wrapper)
 		if _, seen := wrappers[wrapper]; !seen {
 			if j, clash := dests[dest]; clash {
-				return fmt.Errorf("hooks[%d]: wrapper %q installs to %s, as hooks[%d] does; give it a different file name", i, h.Wrapper, dest, j)
+				return fmt.Errorf("hooks[%d]: wrapper %q installs to %s, as hooks[%d] does; give it a different file name", i, h.Wrapper, session.Neutralise(dest), j)
 			}
 			wrappers[wrapper] = dest
 			dests[dest] = i

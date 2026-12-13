@@ -78,14 +78,14 @@ func worktreeRootConfig(ctx context.Context, logw io.Writer, repo string) (workt
 	start := cwd
 	if repo != "" {
 		if start, err = filepath.Abs(repo); err != nil {
-			return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s: %v", repo, err)
+			return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s: %v", session.Neutralise(repo), err)
 		}
 	}
 	r, err := worktree.ResolveRepo(ctx, start)
 	if err != nil {
 		if _, gerr := gitx.CommonRoot(ctx, start); gerr != nil {
 			if repo != "" {
-				return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s is not inside a git repository: %v", repo, gerr)
+				return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s is not inside a git repository: %v", session.Neutralise(repo), gerr)
 			}
 			return worktreeTarget{}, fmt.Errorf("not inside a git repository: %w", gerr)
 		}
@@ -178,7 +178,7 @@ func runWorktreeCreate(cmd *cobra.Command, args []string) error {
 		if !t.outside {
 			return cgerr.New(cgerr.ExitUsage,
 				"--branch is only for repositories outside a workspace; a workspace's session branches are %s<slug> (worktree.branchPrefix in %s)",
-				t.w.BranchPrefix, workspace.ConfigFile)
+				session.Neutralise(t.w.BranchPrefix), workspace.ConfigFile)
 		}
 		if err := worktree.ValidBranchName(ctx, t.root, worktreeCreateBranch, t.w.LandingBranch); err != nil {
 			return err
@@ -298,7 +298,7 @@ func landStrategy(flag, resolved string) (string, error) {
 	if (flag == workspace.StrategyLocal) != (resolved == workspace.StrategyLocal) {
 		return "", cgerr.New(cgerr.ExitUsage,
 			"--strategy %s does not match this workspace, which lands with %q; set worktree.landingStrategy in %s to change how it lands",
-			flag, resolved, workspace.ConfigFile)
+			session.Neutralise(flag), resolved, workspace.ConfigFile)
 	}
 	return flag, nil
 }
@@ -388,7 +388,8 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 func writeLandResult(w io.Writer, res worktree.LandResult) {
 	out := res.SHA
 	if res.Strategy == workspace.StrategyPR {
-		out = res.PRURL
+		// gh's output: neutralised like every other value cg prints.
+		out = session.Neutralise(res.PRURL)
 	}
 	_, _ = fmt.Fprintln(w, out)
 	if res.Unverified {
@@ -465,10 +466,10 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	// of the latter's records.
 	for _, badge := range uniqueRoots(root, sessionBadgeRoot(ctx)) {
 		if err := session.ClearWorktreeAll(badge, path); err != nil {
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear worktree records of %s: %v\n", path, err)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear worktree records of %s: %v\n", session.Neutralise(path), err)
 		}
 		if err := session.ClearRepoWorktreeAll(badge, path); err != nil {
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear external worktree records of %s: %v\n", path, err)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear external worktree records of %s: %v\n", session.Neutralise(path), err)
 		}
 	}
 	return nil
@@ -586,7 +587,7 @@ func runWorktreeList(cmd *cobra.Command, args []string) error {
 				ahead = fmt.Sprintf("%d", e.Ahead)
 			}
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", slug, ahead, branch, e.Path)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", session.Neutralise(slug), ahead, session.Neutralise(branch), session.Neutralise(e.Path))
 	}
 	return tw.Flush()
 }

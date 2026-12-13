@@ -17,6 +17,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -101,7 +102,7 @@ func runExtPending(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	for _, r := range rows {
-		_, _ = fmt.Fprintf(out, "%s\t%s\n", r.Extension, r.File)
+		_, _ = fmt.Fprintf(out, "%s\t%s\n", session.Neutralise(r.Extension), session.Neutralise(r.File))
 	}
 	return nil
 }
@@ -180,7 +181,7 @@ func loadPending(cmd *cobra.Command, name, file string) (*pendingTarget, error) 
 		}
 	}
 	if t.index < 0 {
-		return nil, cgerr.New(cgerr.ExitUsage, "%s is not pending for %q; `cg extension pending` lists what is", dest, name)
+		return nil, cgerr.New(cgerr.ExitUsage, "%s is not pending for %q; `cg extension pending` lists what is", session.Neutralise(dest), name)
 	}
 	t.path = filepath.Join(root, filepath.FromSlash(dest))
 	// The versions are needed by diff, --merge and --take, not by --keep, so
@@ -230,7 +231,7 @@ func workspaceRel(root, file string) (string, error) {
 	}
 	rel, err := filepath.Rel(rootAbs, abs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", cgerr.New(cgerr.ExitUsage, "%s is outside the workspace", file)
+		return "", cgerr.New(cgerr.ExitUsage, "%s is outside the workspace", session.Neutralise(file))
 	}
 	return filepath.ToSlash(rel), nil
 }
@@ -245,8 +246,9 @@ func runExtDiff(cmd *cobra.Command, args []string) error {
 		return t.blobErr
 	}
 	out := cmd.OutOrStdout()
+	dest := session.Neutralise(t.file.Dest)
 	if t.file.Base == "" {
-		_, _ = fmt.Fprintf(out, "cg has no record of the version it installed for %s (it was installed before cg recorded one), so it can't separate the two changes. This is your file against the extension's version:\n\n", t.file.Dest)
+		_, _ = fmt.Fprintf(out, "cg has no record of the version it installed for %s (it was installed before cg recorded one), so it can't separate the two changes. This is your file against the extension's version:\n\n", dest)
 		if err := writeDiff(cmd.Context(), out, t.current, t.theirs, "yours", "extension"); err != nil {
 			return err
 		}
@@ -258,13 +260,13 @@ func runExtDiff(cmd *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintln(out)
 	}
 	if !t.exists {
-		_, _ = fmt.Fprintf(out, "You deleted %s. --take restores the extension's version; --keep leaves it deleted.\n\n", t.file.Dest)
+		_, _ = fmt.Fprintf(out, "You deleted %s. --take restores the extension's version; --keep leaves it deleted.\n\n", dest)
 	}
-	_, _ = fmt.Fprintf(out, "## The extension's change to %s (what cg installed → its new version)\n\n", t.file.Dest)
+	_, _ = fmt.Fprintf(out, "## The extension's change to %s (what cg installed → its new version)\n\n", dest)
 	if err := writeDiff(cmd.Context(), out, t.base, t.theirs, "installed", "extension"); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "\n## Your change to %s (what cg installed → your file)\n\n", t.file.Dest)
+	_, _ = fmt.Fprintf(out, "\n## Your change to %s (what cg installed → your file)\n\n", dest)
 	if err := writeDiff(cmd.Context(), out, t.base, t.current, "installed", "yours"); err != nil {
 		return err
 	}
@@ -288,6 +290,7 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	out := cmd.OutOrStdout()
+	dest := session.Neutralise(t.file.Dest)
 	if t.blobErr != nil && !extResolveKeep {
 		return t.blobErr
 	}
@@ -296,32 +299,37 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 		if err := writeWorkspaceFile(t.path, t.styled(t.theirs)); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "%s: took the extension's version\n", t.file.Dest)
+		_, _ = fmt.Fprintf(out, "%s: took the extension's version\n", dest)
 	case extResolveMerge:
 		switch {
 		case t.file.Base == "":
-			return cgerr.New(cgerr.ExitUsage, "%s: cg doesn't know the version it installed, so there is nothing to merge against; choose --keep or --take", t.file.Dest)
+			return cgerr.New(cgerr.ExitUsage, "%s: cg doesn't know the version it installed, so there is nothing to merge against; choose --keep or --take", dest)
 		case !t.exists:
-			return cgerr.New(cgerr.ExitUsage, "%s: you deleted the file, so there is nothing to merge into; --take restores it, --keep leaves it deleted", t.file.Dest)
+			return cgerr.New(cgerr.ExitUsage, "%s: you deleted the file, so there is nothing to merge into; --take restores it, --keep leaves it deleted", dest)
 		}
 		merged, clean, err := mergeFile(cmd.Context(), t.current, t.base, t.theirs)
 		if err != nil {
 			return err
 		}
 		if !clean {
+			if !session.Printable(args[0]) || !session.Printable(t.file.Dest) {
+				return cgerr.New(cgerr.ExitUsage,
+					"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see cg extension diff; "+
+						"the extension name or path holds characters cg doesn't print, shown as ?, so no command is given), then run --keep", dest)
+			}
 			return cgerr.New(cgerr.ExitUsage,
 				"%s: your change and the extension's overlap, so the merge isn't clean; edit the file by hand (see `cg extension diff %s %s`), then run --keep",
-				t.file.Dest, args[0], t.file.Dest)
+				dest, session.ShellWord(args[0]), session.ShellWord(t.file.Dest))
 		}
 		if err := writeWorkspaceFile(t.path, t.styled(merged)); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintf(out, "%s: merged the extension's change into your file\n", t.file.Dest)
+		_, _ = fmt.Fprintf(out, "%s: merged the extension's change into your file\n", dest)
 	default: // --keep
 		if t.exists {
-			_, _ = fmt.Fprintf(out, "%s: kept your file\n", t.file.Dest)
+			_, _ = fmt.Fprintf(out, "%s: kept your file\n", dest)
 		} else {
-			_, _ = fmt.Fprintf(out, "%s: left deleted\n", t.file.Dest)
+			_, _ = fmt.Fprintf(out, "%s: left deleted\n", dest)
 		}
 	}
 	// The extension's current version is the new baseline: the file is raised
@@ -396,6 +404,17 @@ func writeDiff(ctx context.Context, w io.Writer, a, b []byte, aName, bName strin
 		_, _ = fmt.Fprintln(w, "(no change)")
 		return nil
 	}
-	_, err = w.Write(out)
+	// The diff shows file contents: each line is neutralised, keeping its
+	// line break and its tabs (indentation in Makefiles and Go code), which
+	// can't start a line or hide text.
+	lines := strings.Split(string(out), "\n")
+	for i, l := range lines {
+		cells := strings.Split(l, "\t")
+		for j, c := range cells {
+			cells[j] = session.Neutralise(c)
+		}
+		lines[i] = strings.Join(cells, "\t")
+	}
+	_, err = io.WriteString(w, strings.Join(lines, "\n"))
 	return err
 }

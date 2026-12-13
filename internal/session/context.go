@@ -492,7 +492,7 @@ func forEachRecording(root string, match func(map[string]any) bool, fn func(id s
 		m, rerr := readContextMap(ContextFile(root, id))
 		if rerr != nil {
 			if !errors.Is(rerr, fs.ErrNotExist) {
-				errs = append(errs, fmt.Errorf("%s: %w", ContextFile(root, id), rerr))
+				errs = append(errs, fmt.Errorf("%s: %w", Neutralise(ContextFile(root, id)), rerr))
 			}
 			continue
 		}

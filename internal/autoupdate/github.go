@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/session"
 	"golang.org/x/mod/semver"
 )
 
@@ -78,7 +79,7 @@ func LatestVersion(ctx context.Context, repo string) (string, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("github api %s: %s: %s", url, resp.Status, strings.TrimSpace(string(body)))
+		return "", fmt.Errorf("github api %s: %s: %s", session.Neutralise(url), session.Neutralise(resp.Status), session.Neutralise(strings.TrimSpace(string(body))))
 	}
 
 	var rel releaseResponse
@@ -87,7 +88,7 @@ func LatestVersion(ctx context.Context, repo string) (string, error) {
 	}
 	tag := strings.TrimSpace(rel.TagName)
 	if tag == "" {
-		return "", fmt.Errorf("github api %s: empty tag_name in latest release", url)
+		return "", fmt.Errorf("github api %s: empty tag_name in latest release", session.Neutralise(url))
 	}
 	return Normalize(tag), nil
 }

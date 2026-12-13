@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // DefaultRegistryURL is the raw URL of the central public catalogue, served
@@ -114,16 +115,16 @@ func fetchRawIndex(ctx context.Context, url string) (*Index, error) {
 	}
 	resp, err := registryClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching registry %s: %w", url, err)
+		return nil, fmt.Errorf("fetching registry %s: %w", session.Neutralise(url), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("fetching registry %s: status %d: %s", url, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("fetching registry %s: status %d: %s", session.Neutralise(url), resp.StatusCode, session.Neutralise(strings.TrimSpace(string(body))))
 	}
 	var idx Index
 	if err := json.NewDecoder(resp.Body).Decode(&idx); err != nil {
-		return nil, fmt.Errorf("decoding registry %s: %w", url, err)
+		return nil, fmt.Errorf("decoding registry %s: %w", session.Neutralise(url), err)
 	}
 	return &idx, nil
 }
@@ -135,20 +136,20 @@ func fetchRawIndex(ctx context.Context, url string) (*Index, error) {
 func cloneAndReadIndex(ctx context.Context, repo string) (*Index, error) {
 	tmp, err := os.MkdirTemp("", "cg-registry-*")
 	if err != nil {
-		return nil, fmt.Errorf("creating temp dir for registry %s: %w", repo, err)
+		return nil, fmt.Errorf("creating temp dir for registry %s: %w", session.Neutralise(repo), err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
 	if err := gitx.Clone(ctx, repo, tmp, ""); err != nil {
-		return nil, fmt.Errorf("cloning registry %s: %w", repo, err)
+		return nil, fmt.Errorf("cloning registry %s: %w", session.Neutralise(repo), err)
 	}
 	data, err := os.ReadFile(filepath.Join(tmp, "index.json"))
 	if err != nil {
-		return nil, fmt.Errorf("reading index.json from registry %s: %w", repo, err)
+		return nil, fmt.Errorf("reading index.json from registry %s: %w", session.Neutralise(repo), err)
 	}
 	var idx Index
 	if err := json.Unmarshal(data, &idx); err != nil {
-		return nil, fmt.Errorf("decoding index.json from registry %s: %w", repo, err)
+		return nil, fmt.Errorf("decoding index.json from registry %s: %w", session.Neutralise(repo), err)
 	}
 	return &idx, nil
 }

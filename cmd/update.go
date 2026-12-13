@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/autoupdate"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -62,7 +63,7 @@ var updateCheckCmd = &cobra.Command{
 		}
 
 		fmt.Fprintf(&b, "Current version: %s\n", res.Current)
-		fmt.Fprintf(&b, "Latest version:  %s\n", res.Latest)
+		fmt.Fprintf(&b, "Latest version:  %s\n", session.Neutralise(res.Latest))
 		if res.Available {
 			fmt.Fprintf(&b, "\n🎉 A newer version is available — upgrade with:\n    cg update upgrade\n")
 		} else {
@@ -153,7 +154,7 @@ var updateSnoozeCmd = &cobra.Command{
 			_, werr := fmt.Fprintln(out, "No pending major release to snooze.")
 			return werr
 		}
-		_, werr := fmt.Fprintf(out, "Snoozed the %s major-release notice for 7 days.\n", to)
+		_, werr := fmt.Fprintf(out, "Snoozed the %s major-release notice for 7 days.\n", session.Neutralise(to))
 		return werr
 	},
 }
@@ -175,7 +176,7 @@ var updateIgnoreCmd = &cobra.Command{
 			_, werr := fmt.Fprintln(out, "No pending major release to ignore.")
 			return werr
 		}
-		_, werr := fmt.Fprintf(out, "Ignored %s permanently — the notice will re-arm on a later major.\n", to)
+		_, werr := fmt.Fprintf(out, "Ignored %s permanently — the notice will re-arm on a later major.\n", session.Neutralise(to))
 		return werr
 	},
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -112,7 +113,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 		if !ok {
 			return cgerr.New(cgerr.ExitUsage,
 				"install needs a fully-qualified name <registry>/<extension> (e.g. %s/%s) or a repo URL; got %q. Configured registries: %s",
-				extension.BuiltinRegistryAlias, arg, arg, registryAliasList(cfg))
+				extension.BuiltinRegistryAlias, arg, arg, session.Neutralise(registryAliasList(cfg)))
 		}
 		entry, rerr := resolveQualified(cmd.Context(), cfg, alias, name)
 		if rerr != nil {
@@ -290,15 +291,22 @@ func printFileOutcomes(w io.Writer, name string, res *reapplyResult) {
 		if p.Base == "" || p.UncertainBase {
 			why = "it differs from the extension's version, and cg can't tell exactly what it installed"
 		}
+		// The path comes from the extension's manifest or the ledger.
+		if !session.Printable(p.Dest) {
+			_, _ = fmt.Fprintf(w, "  kept your %s: %s; see cg extension diff, then cg extension resolve --merge|--keep|--take "+
+				"(its path holds characters cg doesn't print, shown as ?, so no command is given)\n", session.Neutralise(p.Dest), why)
+			continue
+		}
+		dest := session.ShellWord(p.Dest)
 		_, _ = fmt.Fprintf(w, "  kept your %s: %s; see `cg extension diff %s %s`, then `cg extension resolve %s %s --merge|--keep|--take`\n",
-			p.Dest, why, name, p.Dest, name, p.Dest)
+			p.Dest, why, name, dest, name, dest)
 	}
 	why := "you changed it"
 	if res.KeptUnknown {
 		why = "cg can't tell whether you changed it"
 	}
 	for _, k := range res.Kept {
-		_, _ = fmt.Fprintf(w, "  kept %s: the extension no longer ships it, but %s; delete it yourself if it's not needed\n", k, why)
+		_, _ = fmt.Fprintf(w, "  kept %s: the extension no longer ships it, but %s; delete it yourself if it's not needed\n", session.Neutralise(k), why)
 	}
 }
 
@@ -329,9 +337,9 @@ func ensureGitHooks(ctx context.Context, dir string) []string {
 		if inLinkedWorktree(ctx, dir, root) {
 			// install and update copy the new scripts into this worktree, but
 			// the dispatcher runs the main worktree's copies, which still differ.
-			msgs = append(msgs, fmt.Sprintf("git-hook scripts in the main worktree (%s) that will not run, because they do not match an extension installed on this machine: %s; you ran this in a linked worktree, so the scripts it installed or updated are approved once its changes land in the main worktree and a cg command runs there (every session start does)", root, strings.Join(res.Unapproved, ", ")))
+			msgs = append(msgs, fmt.Sprintf("git-hook scripts in the main worktree (%s) that will not run, because they do not match an extension installed on this machine: %s; you ran this in a linked worktree, so the scripts it installed or updated are approved once its changes land in the main worktree and a cg command runs there (every session start does)", session.Neutralise(root), session.Neutralise(strings.Join(res.Unapproved, ", "))))
 		} else {
-			msgs = append(msgs, fmt.Sprintf("git-hook scripts that will not run, because they do not match an extension installed on this machine: %s; cg extension install or update for the extension that ships them approves them", strings.Join(res.Unapproved, ", ")))
+			msgs = append(msgs, fmt.Sprintf("git-hook scripts that will not run, because they do not match an extension installed on this machine: %s; cg extension install or update for the extension that ships them approves them", session.Neutralise(strings.Join(res.Unapproved, ", "))))
 		}
 	}
 	return msgs
@@ -434,7 +442,7 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 			if rerr := os.RemoveAll(t); rerr != nil {
 				// Left in place, the tree would look restored to the next
 				// cg init.
-				retErr = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init", retErr, t, rerr)
+				retErr = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init", retErr, session.Neutralise(t), rerr)
 			}
 		}
 	}()
@@ -557,7 +565,7 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 		printSkillReport(commandOut(cmd), commandErr(cmd), &res.Skills)
 		applied[r.tree]++
 		r.e.Commit = r.commit
-		done = append(done, fmt.Sprintf("extension %q v%s (re-installed at %s)", r.m.Name, r.m.Version, r.commit[:12]))
+		done = append(done, fmt.Sprintf("extension %q v%s (re-installed at %s)", r.m.Name, session.Neutralise(r.m.Version), r.commit[:12]))
 	}
 	return out, done, nil
 }
@@ -570,15 +578,15 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 func installFrom(ctx context.Context, repo, ref, path string) (m *extension.Manifest, tree, commit string, err error) {
 	mirror, err := extension.EnsureMirror(ctx, repo, true)
 	if err != nil {
-		return nil, "", "", cgerr.New(cgerr.ExitUsage, "fetching %s: %v", repo, err)
+		return nil, "", "", cgerr.New(cgerr.ExitUsage, "fetching %s: %v", session.Neutralise(repo), err)
 	}
 	commit, err = extension.ResolveCommit(ctx, mirror, ref)
 	if err != nil {
-		return nil, "", "", cgerr.New(cgerr.ExitUsage, "resolving %s: %v", repo, err)
+		return nil, "", "", cgerr.New(cgerr.ExitUsage, "resolving %s: %v", session.Neutralise(repo), err)
 	}
 	tree, err = extension.EnsureTree(ctx, repo, mirror, commit)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("exporting %s at %s: %w", repo, commit[:12], err)
+		return nil, "", "", fmt.Errorf("exporting %s at %s: %w", session.Neutralise(repo), commit[:12], err)
 	}
 	m, err = loadValidManifest(filepath.Join(tree, path), "")
 	if err != nil {
@@ -599,7 +607,7 @@ func loadValidManifest(dir, want string) (*extension.Manifest, error) {
 		return nil, cgerr.New(cgerr.ExitUsage, "invalid %s: %v", extension.ManifestFile, err)
 	}
 	if want != "" && m.Name != want {
-		return nil, cgerr.New(cgerr.ExitUsage, "%s in %s names %q, but .cg.json records %q", extension.ManifestFile, dir, m.Name, want)
+		return nil, cgerr.New(cgerr.ExitUsage, "%s in %s names %q, but .cg.json records %q", extension.ManifestFile, session.Neutralise(dir), m.Name, want)
 	}
 	return m, nil
 }
@@ -628,7 +636,7 @@ func resolveQualified(ctx context.Context, cfg *workspace.Config, alias, name st
 	src, ok := registrySource(cfg, alias)
 	if !ok {
 		return nil, cgerr.New(cgerr.ExitUsage,
-			"unknown registry %q. Configured registries: %s", alias, registryAliasList(cfg))
+			"unknown registry %q. Configured registries: %s", alias, session.Neutralise(registryAliasList(cfg)))
 	}
 	idx, err := extension.FetchIndexFrom(ctx, src)
 	if err != nil {
@@ -748,7 +756,9 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 		if l.Registry != "" {
 			src = "registry:" + l.Registry
 		}
-		_, _ = fmt.Fprintf(out, "%-20s %-10s %-12s %s\n", l.Name, l.Version, src, l.Repo)
+		// Every field comes from .cg.json, which anyone can edit.
+		_, _ = fmt.Fprintf(out, "%-20s %-10s %-12s %s\n", session.Neutralise(l.Name), session.Neutralise(l.Version),
+			session.Neutralise(src), session.Neutralise(l.Repo))
 		if len(l.Commands) > 0 {
 			cs := make([]string, len(l.Commands))
 			for i, c := range l.Commands {
@@ -760,13 +770,13 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 					cs[i] += fmt.Sprintf(" (not verified: %s; it won't run)", c.Unverified)
 				}
 			}
-			_, _ = fmt.Fprintf(out, "  commands: %s\n", strings.Join(cs, ", "))
+			_, _ = fmt.Fprintf(out, "  commands: %s\n", session.Neutralise(strings.Join(cs, ", ")))
 		}
 		if len(l.Skills) > 0 {
-			_, _ = fmt.Fprintf(out, "  skills: %s\n", formatSkills(l.Skills))
+			_, _ = fmt.Fprintf(out, "  skills: %s\n", session.Neutralise(formatSkills(l.Skills)))
 		}
 		if l.LedgerError != "" {
-			_, _ = fmt.Fprintf(out, "  commands: (can't read %s: %s)\n", extension.LedgerPath(root, l.Name), l.LedgerError)
+			_, _ = fmt.Fprintf(out, "  commands: (can't read %s: %s)\n", session.Neutralise(extension.LedgerPath(root, l.Name)), session.Neutralise(l.LedgerError))
 		}
 		if l.requirementReason != "" {
 			_, _ = fmt.Fprintf(out, "  %s\n", l.requirementReason)
@@ -853,23 +863,23 @@ func requireWorkspace(cmd *cobra.Command) (string, *workspace.Config, error) {
 		return "", nil, err
 	}
 	if cfg == nil {
-		return "", nil, cgerr.New(cgerr.ExitUsage, "%s not found in %s; run `cg init` first", workspace.ConfigFile, root)
+		return "", nil, cgerr.New(cgerr.ExitUsage, "%s not found in %s; run `cg init` first", workspace.ConfigFile, session.Neutralise(root))
 	}
 	return root, cfg, nil
 }
 
 func printInstallSummary(cmd *cobra.Command, m *extension.Manifest, dest, source, regAlias, repo, path string) {
 	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Installed %s v%s — %s\n", m.Name, m.Version, m.Description)
+	_, _ = fmt.Fprintf(out, "Installed %s v%s — %s\n", m.Name, session.Neutralise(m.Version), session.Neutralise(m.Description))
 	if regAlias != "" {
-		_, _ = fmt.Fprintf(out, "  source:   %s %s/%s (%s)\n", source, regAlias, m.Name, repo)
+		_, _ = fmt.Fprintf(out, "  source:   %s %s/%s (%s)\n", source, regAlias, m.Name, session.Neutralise(repo))
 	} else {
-		_, _ = fmt.Fprintf(out, "  source:   %s (%s)\n", source, repo)
+		_, _ = fmt.Fprintf(out, "  source:   %s (%s)\n", source, session.Neutralise(repo))
 	}
 	if path != "" {
-		_, _ = fmt.Fprintf(out, "  subdir:   %s\n", filepath.ToSlash(path))
+		_, _ = fmt.Fprintf(out, "  subdir:   %s\n", session.Neutralise(filepath.ToSlash(path)))
 	}
-	_, _ = fmt.Fprintf(out, "  location: %s\n", dest)
+	_, _ = fmt.Fprintf(out, "  location: %s\n", session.Neutralise(dest))
 
 	c := m.Contributes
 	declared := []string{}
@@ -930,7 +940,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("reversing contributions for %q: %w", name, rerr)
 		}
 		for _, k := range kept {
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  kept %s: you changed it since install; delete it yourself if it's not needed\n", k)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  kept %s: you changed it since install; delete it yourself if it's not needed\n", session.Neutralise(k))
 		}
 		if rmErr := os.Remove(extension.LedgerPath(root, name)); rmErr != nil && !os.IsNotExist(rmErr) {
 			return fmt.Errorf("removing ledger for %q: %w", name, rmErr)
@@ -944,7 +954,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))
 
 	out := cmd.OutOrStdout()
-	_, _ = fmt.Fprintf(out, "Removed %s from this workspace\n", name)
+	_, _ = fmt.Fprintf(out, "Removed %s from this workspace\n", session.Neutralise(name))
 	// The store's trees are shared by every workspace on the machine and keyed
 	// by commit, so they stay; --purge deletes only a legacy name-keyed clone.
 	clone := extension.CloneDir(name)
@@ -953,11 +963,11 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	}
 	if extRemovePurge {
 		if err := os.RemoveAll(clone); err != nil {
-			return fmt.Errorf("purging clone %s: %w", clone, err)
+			return fmt.Errorf("purging clone %s: %w", session.Neutralise(clone), err)
 		}
-		_, _ = fmt.Fprintf(out, "  purged legacy clone: %s\n", clone)
+		_, _ = fmt.Fprintf(out, "  purged legacy clone: %s\n", session.Neutralise(clone))
 	} else {
-		_, _ = fmt.Fprintf(out, "  legacy clone left in place: %s (use --purge to delete)\n", clone)
+		_, _ = fmt.Fprintf(out, "  legacy clone left in place: %s (use --purge to delete)\n", session.Neutralise(clone))
 	}
 	return nil
 }
@@ -1047,9 +1057,9 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
 		}
 		if old == ref.Version {
-			_, _ = fmt.Fprintf(out, "%s: already at v%s\n", ref.Name, ref.Version)
+			_, _ = fmt.Fprintf(out, "%s: already at v%s\n", session.Neutralise(ref.Name), session.Neutralise(ref.Version))
 		} else {
-			_, _ = fmt.Fprintf(out, "%s: v%s → v%s\n", ref.Name, old, ref.Version)
+			_, _ = fmt.Fprintf(out, "%s: v%s → v%s\n", session.Neutralise(ref.Name), session.Neutralise(old), session.Neutralise(ref.Version))
 		}
 	}
 	printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))

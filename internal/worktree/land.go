@@ -74,8 +74,51 @@ type LandResult struct {
 //
 // pr: pushes the session branch to origin and opens a pull request via `gh`
 // (no rebase-onto-main); returns the PR URL.
+//
+// What Land prints reads neutralised, as CreateOn's: the branch and the
+// landing branch come from .cg.json (worktree.branchPrefix, the landing
+// branch), which a cloned workspace can set, and paths, git's and gh's
+// messages can hold any character. Each value Land logs is neutralised
+// (neutralLogf), and an error it returns reads neutralised on one line
+// (neutralError).
 func Land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, error) {
-	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(logw, format, a...) }
+	res, err := land(ctx, opt, logw)
+	if err != nil {
+		return LandResult{}, neutralError{err}
+	}
+	return res, nil
+}
+
+// textLines is a neutralLogf argument whose line breaks are kept (git's
+// one-line-per-entry output): each line is neutralised on its own.
+type textLines string
+
+// neutralLogf returns a logf for w that neutralises each string and error
+// argument before it is formatted (an error's lines are joined with " | ", as
+// neutralError's), so no value can break or add a line; the format's own
+// line breaks stay, and so do a textLines argument's. Write errors are
+// ignored: diagnostics must never fail the operation.
+func neutralLogf(w io.Writer) func(string, ...any) {
+	return func(format string, a ...any) {
+		shown := make([]any, len(a))
+		for i, v := range a {
+			switch v := v.(type) {
+			case textLines:
+				shown[i] = neutraliseLines(string(v))
+			case string:
+				shown[i] = session.Neutralise(v)
+			case error:
+				shown[i] = neutralError{v}.Error()
+			default:
+				shown[i] = v
+			}
+		}
+		_, _ = fmt.Fprintf(w, format, shown...)
+	}
+}
+
+func land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, error) {
+	logf := neutralLogf(logw)
 
 	dir := opt.WorktreeDir
 	branchPrefix := opt.BranchPrefix
@@ -305,7 +348,14 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 	if err := fetchToVerify(ctx, dir, landingBranch, logf); err != nil {
 		// The fetch is part of the check: the push already moved the local
 		// tracking ref, so merge-base alone would pass without the remote.
-		confirm := fmt.Sprintf("once the remote is reachable, confirm with `git fetch origin %s && git merge-base --is-ancestor %s %s`", landingBranch, landed, landingRef)
+		// The landing branch is shell-quoted in the command, and one that
+		// neutralising changed gets no command.
+		confirm := "once the remote is reachable, confirm with git fetch origin and git merge-base --is-ancestor " +
+			"(the landing branch holds characters cg doesn't print, shown as ?, so no command is given)"
+		if session.Printable(landingBranch) {
+			confirm = fmt.Sprintf("once the remote is reachable, confirm with `git fetch origin %s && git merge-base --is-ancestor %s %s`",
+				session.ShellWord(landingBranch), landed, session.ShellWord(landingRef))
+		}
 		// A cancelled land (Ctrl-C during a retry) takes this path too: it
 		// still says the push succeeded, and git cannot run on a dead ctx.
 		if !errors.Is(err, gitx.ErrRemoteUnreachable) || ctx.Err() != nil {

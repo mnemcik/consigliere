@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/minio/selfupdate"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // binaryName is the executable name inside a release archive.
@@ -181,7 +182,7 @@ func downloadFile(ctx context.Context, url string) ([]byte, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
+		return nil, fmt.Errorf("GET %s: %s", session.Neutralise(url), session.Neutralise(resp.Status))
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, maxDownloadBytes))
 }
@@ -203,7 +204,7 @@ func verifyChecksum(archive, checksums []byte, archiveName string) error {
 	sum := sha256.Sum256(archive)
 	got := hex.EncodeToString(sum[:])
 	if got != want {
-		return fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", archiveName, want, got)
+		return fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", archiveName, session.Neutralise(want), got)
 	}
 	return nil
 }

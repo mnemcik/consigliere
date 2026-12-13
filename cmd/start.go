@@ -17,6 +17,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -57,7 +58,7 @@ var startCmd = &cobra.Command{
 		if root == "" {
 			cmd.SilenceUsage = true
 			cwd, _ := os.Getwd()
-			return cgerr.New(cgerr.ExitUsage, "cg start: not inside a Consigliere workspace: %s", cwd)
+			return cgerr.New(cgerr.ExitUsage, "cg start: not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 		}
 		run, err := resolveAgent(root, args)
 		if err != nil {
@@ -161,7 +162,7 @@ func (r *agentRun) exec() error {
 	if isExitCode(err) {
 		return err
 	}
-	return fmt.Errorf("cg start: launcher of extension %s (%s): %w", r.launcher, r.path, err)
+	return fmt.Errorf("cg start: launcher of extension %s (%s): %w", session.Neutralise(r.launcher), session.Neutralise(r.path), err)
 }
 
 // sessionEnv is the environment of the session `cg start` starts for the
@@ -202,7 +203,7 @@ func resolveAgent(root string, extra []string) (agentRun, error) {
 	// Only the program must be named; later elements are passed verbatim (an
 	// empty string is a valid argument).
 	if strings.TrimSpace(agent[0]) == "" {
-		return agentRun{}, cgerr.New(cgerr.ExitUsage, "cg start: session.agent in %s has an empty program name: %q", filepath.Join(root, ".cg.json"), agent)
+		return agentRun{}, cgerr.New(cgerr.ExitUsage, "cg start: session.agent in %s has an empty program name: %q", session.Neutralise(filepath.Join(root, ".cg.json")), agent)
 	}
 	path, err := exec.LookPath(agent[0])
 	if err != nil {
@@ -257,7 +258,7 @@ func findLauncher(root string, cfg *workspace.Config) (*launcher, error) {
 			continue
 		}
 		warn := func(format string, a ...any) {
-			_, _ = fmt.Fprintf(os.Stderr, "cg start: extension %s: "+format+"; starting the agent without it\n", append([]any{e.Name}, a...)...)
+			_, _ = fmt.Fprintf(os.Stderr, "cg start: extension %s: "+format+"; starting the agent without it\n", append([]any{session.Neutralise(e.Name)}, a...)...)
 		}
 		dir, m, err := verifiedManifest(e)
 		if err != nil {
@@ -269,19 +270,19 @@ func findLauncher(root string, cfg *workspace.Config) (*launcher, error) {
 			continue
 		}
 		if len(m.Contributes.Launcher) == 0 || !sameLauncher(led.Launcher[0], m.Contributes.Launcher[0]) {
-			warn("the launcher in .cg/ext/%s.json doesn't match the extension's manifest", e.Name)
+			warn("the launcher in .cg/ext/%s.json doesn't match the extension's manifest", session.Neutralise(e.Name))
 			continue
 		}
 		lc := m.Contributes.Launcher[0]
 		bin := filepath.Join(dir, "bin", lc.Binary)
 		if info, serr := os.Stat(bin); serr != nil || info.IsDir() {
-			warn("launcher %s is missing; `cg init` restores the recorded version", bin)
+			warn("launcher %s is missing; `cg init` restores the recorded version", session.Neutralise(bin))
 			continue
 		}
 		if need, have, unmet := extension.UnmetRequirement(m, Version); unmet {
 			// #212 S13b. The hint is a sentence; its full stop gives way to
 			// the warning's "; starting the agent without it".
-			warn("%s; %s", extension.RequirementReason(need, have), strings.TrimSuffix(extension.UpdateHint, "."))
+			warn("%s; %s", session.Neutralise(extension.RequirementReason(need, have)), strings.TrimSuffix(extension.UpdateHint, "."))
 			continue
 		}
 		found = append(found, launcher{ext: e.Name, bin: bin, args: lc.Args})
@@ -296,7 +297,7 @@ func findLauncher(root string, cfg *workspace.Config) (*launcher, error) {
 	for i, l := range found {
 		names[i] = l.ext
 	}
-	return nil, cgerr.New(cgerr.ExitUsage, "cg start: more than one installed extension contributes a launcher (%s); remove all but one", strings.Join(names, ", "))
+	return nil, cgerr.New(cgerr.ExitUsage, "cg start: more than one installed extension contributes a launcher (%s); remove all but one", session.Neutralise(strings.Join(names, ", ")))
 }
 
 // sameLauncher compares two launcher entries, treating absent and empty args

@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // PrintUpdatedNoticeIfAny prints a one-line "cg updated to vX" notice on the
@@ -32,9 +34,9 @@ func PrintUpdatedNoticeIfAny(w io.Writer) {
 	if m.ToVersion != "" {
 		from := ""
 		if m.FromVersion != "" {
-			from = fmt.Sprintf(" (from %s)", m.FromVersion)
+			from = fmt.Sprintf(" (from %s)", session.Neutralise(m.FromVersion))
 		}
-		_, _ = fmt.Fprintf(w, "✅ cg updated to %s%s\n", m.ToVersion, from)
+		_, _ = fmt.Fprintf(w, "✅ cg updated to %s%s\n", session.Neutralise(m.ToVersion), from)
 	}
 	_ = os.Remove(UpdatedMarkerPath())
 }
@@ -57,6 +59,6 @@ func PrintMajorNoticeIfAny(w io.Writer) {
 			return
 		}
 	}
-	_, _ = fmt.Fprintf(w, "⚠ cg %s is available (major release — review the changelog: %s)\n", m.ToVersion, m.ChangelogURL)
+	_, _ = fmt.Fprintf(w, "⚠ cg %s is available (major release — review the changelog: %s)\n", session.Neutralise(m.ToVersion), session.Neutralise(m.ChangelogURL))
 	_, _ = fmt.Fprintln(w, "  Upgrade with: cg update upgrade   (or: cg update snooze --major / cg update ignore --major)")
 }

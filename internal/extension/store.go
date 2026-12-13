@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -244,7 +245,7 @@ func FetchTree(ctx context.Context, repo, commit string) (string, error) {
 			return "", err
 		}
 		if !HasCommit(ctx, mirror, commit) || !Reachable(ctx, mirror, commit) {
-			return "", errors.New("commit " + commit[:12] + " is not on any branch or tag of " + repo)
+			return "", errors.New("commit " + commit[:12] + " is not on any branch or tag of " + session.Neutralise(repo))
 		}
 	}
 	return EnsureTree(ctx, repo, mirror, commit)

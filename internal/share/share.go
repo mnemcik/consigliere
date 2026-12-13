@@ -29,6 +29,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 const (
@@ -104,11 +106,11 @@ func Render(in *Input) (map[string]string, error) {
 	out := make(map[string]string, len(names))
 	for _, name := range names {
 		if isResume(name) {
-			return nil, fmt.Errorf("share: %s is never exported", name)
+			return nil, fmt.Errorf("share: %s is never exported", session.Neutralise(name))
 		}
 		body, err := renderFile(in, name, targets)
 		if err != nil {
-			return nil, fmt.Errorf("share: %s: %w", name, err)
+			return nil, fmt.Errorf("share: %s: %w", session.Neutralise(name), err)
 		}
 		out[in.Project.Slug+"/"+name] = body
 	}

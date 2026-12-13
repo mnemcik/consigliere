@@ -2,7 +2,6 @@ package worktree
 
 import (
 	"context"
-	"fmt"
 	"io"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -32,11 +31,22 @@ func Remove(ctx context.Context, slug string, opt Options, logw io.Writer) error
 // RemoveOn is Remove with branch, when not empty, as the branch to delete
 // instead of BranchPrefix+slug: outside a workspace, the branch checked out
 // in the worktree at "<root>--<slug>" (CheckedOutBranch).
+//
+// What it prints reads neutralised, as Land's: each value it logs, and an
+// error it returns on one line (the worktree path and the branch carry the
+// prefixes from .cg.json, which a cloned workspace can set).
 func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
+	if err := removeOn(ctx, slug, branch, opt, logw); err != nil {
+		return neutralError{err}
+	}
+	return nil
+}
+
+func removeOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
-	logf := func(format string, a ...any) { _, _ = fmt.Fprintf(logw, format, a...) }
+	logf := neutralLogf(logw)
 
 	worktreePath := opt.worktreePath(slug)
 	if branch == "" {
@@ -62,7 +72,7 @@ func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 			if err != nil {
 				return err
 			}
-			logf("branch %s has unlanded commits:\n%s\n", branch, unlanded)
+			logf("branch %s has unlanded commits:\n%s\n", branch, textLines(unlanded))
 			logf("land them first (cg worktree land) or re-run with --force to discard\n")
 			return cgerr.New(cgerr.ExitDirty, "unlanded commits on branch %s", branch)
 		}
@@ -86,7 +96,7 @@ func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				return err
 			}
 			if dirty != "" {
-				logf("worktree %s has uncommitted changes:\n%s\n", worktreePath, dirty)
+				logf("worktree %s has uncommitted changes:\n%s\n", worktreePath, textLines(dirty))
 				logf("commit or discard them, or re-run with --force to delete them\n")
 				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
 			}

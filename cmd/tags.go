@@ -10,6 +10,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/audit"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -44,7 +45,7 @@ func runTags(cmd *cobra.Command, _ []string) error {
 	_, _ = fmt.Fprintln(out, "Tag counts (descending) — areas carrying each tag:")
 	_, _ = fmt.Fprintln(out)
 	for _, c := range counts {
-		_, _ = fmt.Fprintf(out, "  %3d  %-20s  %s\n", len(c.Areas), c.Tag, strings.Join(c.Areas, ","))
+		_, _ = fmt.Fprintf(out, "  %3d  %-20s  %s\n", len(c.Areas), session.Neutralise(c.Tag), session.Neutralise(strings.Join(c.Areas, ",")))
 	}
 	return nil
 }
@@ -68,7 +69,7 @@ func workspaceRoot(cmd *cobra.Command) (string, error) {
 		cfg, derr := workspace.Detect(top)
 		if derr != nil {
 			// A .cg.json that does not parse: say which, not "not a workspace".
-			return "", fmt.Errorf("%s: %w", filepath.Join(top, workspace.ConfigFile), derr)
+			return "", fmt.Errorf("%s: %w", session.Neutralise(filepath.Join(top, workspace.ConfigFile)), derr)
 		}
 		if cfg != nil {
 			return top, nil

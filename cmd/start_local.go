@@ -14,6 +14,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -91,7 +92,7 @@ func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (str
 	if err == nil && pre.Mode()&os.ModeSymlink != 0 {
 		// A link can lead to a file the repository holds, under a name git's
 		// checks below don't see: not followed.
-		_, _ = fmt.Fprintf(warn, "cg start: %s is a link, which cg doesn't follow; starting the agent without it\n", path)
+		_, _ = fmt.Fprintf(warn, "cg start: %s is a link, which cg doesn't follow; starting the agent without it\n", session.Neutralise(path))
 		return "", nil
 	}
 	// A tracked copy can only have come with the repository: it is set aside
@@ -100,17 +101,17 @@ func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (str
 	state, marker := localConfigGitState(ctx, dir)
 	switch state {
 	case gitTracked:
-		_, _ = fmt.Fprintf(warn, "cg start: %s is tracked by git, but holds one machine's settings; starting the agent without it: `git rm --cached %s` and add it to .gitignore\n", path, workspace.LocalConfigFile)
+		_, _ = fmt.Fprintf(warn, "cg start: %s is tracked by git, but holds one machine's settings; starting the agent without it: `git rm --cached %s` and add it to .gitignore\n", session.Neutralise(path), workspace.LocalConfigFile)
 		return "", nil
 	case gitUnknown:
 		found := ""
 		if marker != "" {
-			found = " (repository " + marker + ")"
+			found = " (repository " + session.Neutralise(marker) + ")"
 		}
-		_, _ = fmt.Fprintf(warn, "cg start: %s: git couldn't tell whether it tracks the file%s; starting the agent without it\n", path, found)
+		_, _ = fmt.Fprintf(warn, "cg start: %s: git couldn't tell whether it tracks the file%s; starting the agent without it\n", session.Neutralise(path), found)
 		return "", nil
 	case gitUnignored:
-		_, _ = fmt.Fprintf(warn, "cg start: %s is not ignored by git; add it to .gitignore so it isn't committed\n", path)
+		_, _ = fmt.Fprintf(warn, "cg start: %s is not ignored by git; add it to .gitignore so it isn't committed\n", session.Neutralise(path))
 	case gitIgnored:
 	}
 	cfg, err := workspace.LoadLocal(dir)
@@ -122,7 +123,7 @@ func localClaudeConfigDir(ctx context.Context, root string, warn io.Writer) (str
 		return "", nil
 	}
 	if info, serr := os.Stat(seat); serr != nil || !info.IsDir() {
-		_, _ = fmt.Fprintf(warn, "cg start: %s: session.claudeConfigDir %s is not a folder; starting the agent without it\n", path, seat)
+		_, _ = fmt.Fprintf(warn, "cg start: %s: session.claudeConfigDir %s is not a folder; starting the agent without it\n", session.Neutralise(path), session.Neutralise(seat))
 		return "", nil
 	}
 	return seat, nil

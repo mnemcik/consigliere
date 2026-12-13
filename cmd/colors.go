@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mnemcik/consigliere/internal/audit"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 func init() {
@@ -46,19 +47,19 @@ func runColorsCheck(cmd *cobra.Command, _ []string) error {
 	for _, d := range rep.Duplicates {
 		_, _ = fmt.Fprintf(out, "DUPLICATE: color %q is used by %d items:\n", d.Color, len(d.Files))
 		for _, f := range d.Files {
-			_, _ = fmt.Fprintf(out, "  - %s\n", f)
+			_, _ = fmt.Fprintf(out, "  - %s\n", session.Neutralise(f))
 		}
 		_, _ = fmt.Fprintln(out)
 	}
 
 	_, _ = fmt.Fprintf(out, "Assigned colors (%d):\n", len(rep.Assigned))
 	for _, e := range rep.Assigned {
-		_, _ = fmt.Fprintf(out, "  %-20s %s\n", e.Color, e.File)
+		_, _ = fmt.Fprintf(out, "  %-20s %s\n", session.Neutralise(e.Color), session.Neutralise(e.File))
 	}
 	if len(rep.Missing) > 0 {
 		_, _ = fmt.Fprintf(out, "\nWithout color (%d):\n", len(rep.Missing))
 		for _, f := range rep.Missing {
-			_, _ = fmt.Fprintf(out, "  %s\n", f)
+			_, _ = fmt.Fprintf(out, "  %s\n", session.Neutralise(f))
 		}
 	}
 	_, _ = fmt.Fprintf(out, "\nSummary: %d assigned, %d without color, %d duplicate group(s).\n",

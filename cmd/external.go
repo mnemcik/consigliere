@@ -167,8 +167,13 @@ func externalDispatch(args []string) (*externalRun, error) {
 	// A declared namespace never reaches PATH (S33), also when typed in a
 	// spelling the PATH lookup would still match.
 	if ns := declaredSpelling(roots, typed[0]); ns != "" {
+		// ns comes from a ledger, which anyone can edit.
+		if !session.Printable(ns) {
+			return nil, cgerr.New(cgerr.ExitUsage,
+				"unknown command \"cg %s\": the namespace %q is an extension's", session.Neutralise(typed[0]), ns)
+		}
 		return nil, cgerr.New(cgerr.ExitUsage,
-			"unknown command \"cg %s\": the namespace %q is an extension's (did you mean `cg %s`?)", typed[0], ns, ns)
+			"unknown command \"cg %s\": the namespace %q is an extension's (did you mean `cg %s`?)", session.Neutralise(typed[0]), ns, session.ShellWord(ns))
 	}
 	if p, err := exec.LookPath("cg-" + typed[0]); err == nil {
 		return &externalRun{path: p, args: rest}, nil
@@ -229,7 +234,7 @@ func consultedRoots() (roots []string, cwdErr error) {
 		// symlink, read as absent); for dispatch it might declare the
 		// command, so it counts as unreadable.
 		if dangling = danglingConfig(cwd, root); dangling != "" {
-			err = fmt.Errorf("%s is a dangling symlink", dangling)
+			err = fmt.Errorf("%s is a dangling symlink", session.Neutralise(dangling))
 		}
 	}
 	if err != nil {
@@ -242,7 +247,7 @@ func consultedRoots() (roots []string, cwdErr error) {
 			name = "a " + workspace.ConfigFile + " in or above " + cwd
 		}
 		cwdErr = cgerr.New(cgerr.ExitUsage, "can't read %s (%v), so cg can't tell which extension commands it declares",
-			name, err)
+			session.Neutralise(name), err)
 		if dir := filepath.Dir(broken); broken == "" || (sroot != "" && (samePath(dir, sroot) || sessionWorktree(sroot, dir))) {
 			return nil, cwdErr
 		}
@@ -278,7 +283,7 @@ func brokenSessionRoots(sdir string, broken error) ([]string, error) {
 		return nil, broken
 	}
 	if dangling := danglingConfig(cwd, root); dangling != "" {
-		return nil, fmt.Errorf("%w; %s is a dangling symlink too", broken, dangling)
+		return nil, fmt.Errorf("%w; %s is a dangling symlink too", broken, session.Neutralise(dangling))
 	}
 	return []string{root}, nil
 }
@@ -368,7 +373,7 @@ func readSession() (value, root, ignored string, broken error) {
 // used.
 func sessionConfigError(dir string, err error) error {
 	return cgerr.New(cgerr.ExitUsage, "can't read %s (%v), the session's workspace (CG_WORKSPACE), so cg can't tell which extension commands it declares",
-		filepath.Join(dir, workspace.ConfigFile), err)
+		session.Neutralise(filepath.Join(dir, workspace.ConfigFile)), err)
 }
 
 // servedFromOutside reports whether root, which serves a command, is the
@@ -768,7 +773,7 @@ func namespaceEntries(root, ns string) ([]commandEntry, error) {
 	cfg, err := workspace.Detect(root)
 	if err != nil {
 		return nil, cgerr.New(cgerr.ExitUsage, "can't read %s (%v), so cg can't tell which extension commands it declares",
-			filepath.Join(root, workspace.ConfigFile), err)
+			session.Neutralise(filepath.Join(root, workspace.ConfigFile)), err)
 	}
 	if cfg == nil {
 		return nil, nil
@@ -832,7 +837,7 @@ func namespaceEntries(root, ns string) ([]commandEntry, error) {
 // reinstalling the extension.
 func unreadableLedgerError(root, name string, err error) error {
 	return cgerr.New(cgerr.ExitUsage, "can't read %s (%v), so cg can't tell which commands extension %q declares; if it is damaged, restore it (for example from git), or delete it and reinstall the extension with `cg extension install --force`",
-		extension.LedgerPath(root, name), err, name)
+		session.Neutralise(extension.LedgerPath(root, name)), err, name)
 }
 
 // dispatchIn looks for the typed command among the declared commands of the
@@ -855,7 +860,7 @@ func dispatchIn(root string, typed []string) (run *externalRun, decided bool, er
 		if other, dup := first[en.ext.Command]; dup && other != en.name {
 			return nil, true, cgerr.New(cgerr.ExitUsage,
 				"command %q is declared by both extension %q and extension %q in %s; remove one of them (`cg extension remove <name>`)",
-				en.ext.Command, other, en.name, root)
+				en.ext.Command, other, en.name, session.Neutralise(root))
 		}
 		first[en.ext.Command] = en.name
 	}
@@ -881,18 +886,18 @@ func dispatchIn(root string, typed []string) (run *externalRun, decided bool, er
 		cmds := make([]string, 0, len(entries))
 		for _, en := range entries {
 			// An extension .cg.json lists twice repeats its entries.
-			if c := "  cg " + en.ext.Command; !slices.Contains(cmds, c) {
+			if c := "  cg " + session.Neutralise(en.ext.Command); !slices.Contains(cmds, c) {
 				cmds = append(cmds, c)
 			}
 		}
 		return nil, true, cgerr.New(cgerr.ExitUsage,
 			"unknown command \"cg %s\": the extensions installed in %s declare these commands in %q:\n%s",
-			strings.Join(typed, " "), root, ns, strings.Join(cmds, "\n"))
+			session.Neutralise(strings.Join(typed, " ")), session.Neutralise(root), ns, strings.Join(cmds, "\n"))
 	}
 	if best.requirement {
 		return nil, true, cgerr.New(cgerr.ExitUsage,
 			"cg %s: extension %q (installed in %s) can't run it: %s. %s",
-			best.ext.Command, best.name, root, best.unverified, extension.UpdateHint)
+			session.Neutralise(best.ext.Command), best.name, session.Neutralise(root), session.Neutralise(best.unverified), extension.UpdateHint)
 	}
 	if best.unverified != "" {
 		// A damaged tree (manifest unreadable, binary missing): cg init
@@ -900,22 +905,34 @@ func dispatchIn(root string, typed []string) (run *externalRun, decided bool, er
 		// existing workspace only with --force, so it has to go first; other
 		// workspaces sharing it were damaged too and re-export it the same
 		// way. update moves to the latest version instead.
-		fix := fmt.Sprintf("remove %s if it is still there and run `cg init --force` in %s to re-export the recorded version, or run `cg extension update %s` there to move to its latest",
-			best.tree, root, best.name)
+		tree, shownRoot, update := session.Neutralise(best.tree), session.Neutralise(root), updateAdvice(best.name)
+		fix := fmt.Sprintf("remove %s if it is still there and run `cg init --force` in %s to re-export the recorded version, or %s there to move to its latest",
+			tree, shownRoot, update)
 		switch {
 		case best.badPath:
-			fix = fmt.Sprintf("correct its entry in %s", filepath.Join(root, workspace.ConfigFile))
+			fix = fmt.Sprintf("correct its entry in %s", session.Neutralise(filepath.Join(root, workspace.ConfigFile)))
 		case best.legacy && !best.mismatch:
-			fix = fmt.Sprintf("remove %s if it is still there and run `cg init --force` in %s to reinstall it from its default branch, or run `cg extension update %s` there",
-				best.tree, root, best.name)
+			fix = fmt.Sprintf("remove %s if it is still there and run `cg init --force` in %s to reinstall it from its default branch, or %s there",
+				tree, shownRoot, update)
 		case best.mismatch:
-			fix = fmt.Sprintf("run `cg extension update %s` in %s, which moves it to its latest version and rewrites its record (its tree is intact and shared with other workspaces, so leave it)", best.name, root)
+			fix = fmt.Sprintf("%s in %s, which moves it to its latest version and rewrites its record (its tree is intact and shared with other workspaces, so leave it)", update, shownRoot)
 		}
 		return nil, true, cgerr.New(cgerr.ExitUsage,
 			"cg %s: extension %q (installed in %s) can't run it: %s; %s",
-			best.ext.Command, best.name, root, best.unverified, fix)
+			session.Neutralise(best.ext.Command), best.name, shownRoot, session.Neutralise(best.unverified), fix)
 	}
 	return &externalRun{path: best.bin, command: best.ext.Command, root: root}, true, nil
+}
+
+// updateAdvice is "run `cg extension update <name>`", or, for a name (from
+// .cg.json, which anyone can edit) that Neutralise changes, the same advice
+// without the command.
+func updateAdvice(name string) string {
+	if !session.Printable(name) {
+		return "run cg extension update for " + session.Neutralise(name) +
+			" (its name holds characters cg doesn't print, shown as ?, so no command is given)"
+	}
+	return "run `cg extension update " + session.ShellWord(name) + "`"
 }
 
 // wordsPrefix reports whether words is a prefix of typed.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -89,19 +90,29 @@ func OutsideLandingBranch(ctx context.Context, root string) (string, error) {
 		if err != nil {
 			return "", cgerr.New(cgerr.ExitUsage,
 				"%s has an origin remote but no refs/remotes/origin/HEAD, so its default branch is unknown — "+
-					"run `git -C %s remote set-head origin --auto`, then re-run", root, root)
+					"%s, then re-run", session.Neutralise(root), gitFix(root, "remote set-head origin --auto", "set origin's HEAD"))
 		}
 		return checkLandingBranch(ctx, root, b, "refs/remotes/origin/HEAD",
-			"run `git -C "+root+" remote set-head origin <branch>` with the default branch")
+			gitFix(root, "remote set-head origin <branch>", "set origin's HEAD")+" with the default branch")
 	}
 	b, err := gitx.HeadBranch(ctx, root)
 	if err != nil || b == "" {
 		return "", cgerr.New(cgerr.ExitUsage,
 			"%s has no origin remote and its main worktree is not on a branch (detached HEAD), so there is no landing branch — "+
-				"check out the branch sessions should land onto there, then re-run", root)
+				"check out the branch sessions should land onto there, then re-run", session.Neutralise(root))
 	}
 	return checkLandingBranch(ctx, root, b, "the main worktree's HEAD",
-		"run `git -C "+root+" switch <branch>` with the branch sessions should land onto")
+		gitFix(root, "switch <branch>", "switch its main worktree")+" with the branch sessions should land onto")
+}
+
+// gitFix is the advice to run `git -C <root> <args>`: the command, with root
+// shell-quoted, when root prints as it is, else what to do (what) and why no
+// command is given.
+func gitFix(root, args, what string) string {
+	if !session.Printable(root) {
+		return what + " (git " + args + " in the repository; its path holds characters cg doesn't print, shown as ?, so no command is given)"
+	}
+	return "run `git -C " + session.ShellWord(root) + " " + args + "`"
 }
 
 // checkLandingBranch refuses a landing branch read from the repository (from,
@@ -112,7 +123,7 @@ func checkLandingBranch(ctx context.Context, root, b, from, fix string) (string,
 	if !plainBranchName(ctx, root, b) {
 		return "", cgerr.New(cgerr.ExitUsage,
 			"%s in %s names the branch %q, which is not a branch name cg accepts (a leading '-', or one `git check-ref-format --branch` changes) — "+
-				"%s, then re-run", from, root, b, fix)
+				"%s, then re-run", from, session.Neutralise(root), b, fix)
 	}
 	return b, nil
 }
@@ -126,7 +137,7 @@ func CheckConfiguredLandingBranch(ctx context.Context, root, b string) error {
 	}
 	return cgerr.New(cgerr.ExitUsage,
 		"worktree.landingBranch in %s names the branch %q, which is not a branch name cg accepts (a leading '-', or one `git check-ref-format --branch` changes) — "+
-			"set it to the branch sessions land onto, then re-run", filepath.Join(root, workspace.ConfigFile), b)
+			"set it to the branch sessions land onto, then re-run", session.Neutralise(filepath.Join(root, workspace.ConfigFile)), b)
 }
 
 // plainBranchName reports whether name is a branch name git accepts as is
@@ -176,7 +187,7 @@ func ValidBranchName(ctx context.Context, dir, name, landingBranch string) error
 	}
 	if name == landingBranch {
 		return cgerr.New(cgerr.ExitUsage,
-			"--branch %s is the landing branch; a session worktree needs a branch of its own", name)
+			"--branch %s is the landing branch; a session worktree needs a branch of its own", session.Neutralise(name))
 	}
 	return nil
 }
@@ -196,7 +207,7 @@ func CheckedOutBranch(ctx context.Context, root, path, landingBranch string) (st
 		}
 		if wt.Branch == landingBranch {
 			return "", cgerr.New(cgerr.ExitUsage,
-				"the worktree at %s is on the landing branch %s — refusing to remove it and delete that branch", path, landingBranch)
+				"the worktree at %s is on the landing branch %s — refusing to remove it and delete that branch", session.Neutralise(path), session.Neutralise(landingBranch))
 		}
 		return wt.Branch, nil
 	}

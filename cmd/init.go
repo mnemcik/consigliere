@@ -16,6 +16,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/wizard"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/templates"
@@ -66,7 +67,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
 	}
 	if cfg != nil && !forceInit {
-		fmt.Printf("This directory is already a Consigliere workspace (version %s).\n", cfg.Version)
+		fmt.Printf("This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
 		fmt.Println("Use `cg init --force` to re-initialize.")
 		return nil
 	}
@@ -379,7 +380,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if len(created) > 0 {
 		fmt.Println("### Created")
 		for _, f := range created {
-			fmt.Printf("- %s\n", f)
+			fmt.Printf("- %s\n", session.Neutralise(f))
 		}
 		fmt.Println()
 	}
@@ -387,7 +388,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if len(skipped) > 0 {
 		fmt.Println("### Skipped (already existed)")
 		for _, f := range skipped {
-			fmt.Printf("- %s\n", f)
+			fmt.Printf("- %s\n", session.Neutralise(f))
 		}
 		fmt.Println()
 	}
@@ -450,15 +451,15 @@ func initConfig(prior *workspace.Config, homeDir string) workspace.Config {
 	// statuslineUpstream is seeded from the user's prior statusLine command
 	// so the badge layers on top of their existing status line rather than
 	// replacing it with a bare badge.
-	var session workspace.SessionConfig
+	var sess workspace.SessionConfig
 	if c.Session != nil {
-		session = *c.Session
+		sess = *c.Session
 	}
-	if session.GateTemplate == "" {
-		session.GateTemplate = gateTemplateRel
+	if sess.GateTemplate == "" {
+		sess.GateTemplate = gateTemplateRel
 	}
-	session.StatuslineUpstream = detectStatuslineUpstream(c.Session, homeDir)
-	c.Session = &session
+	sess.StatuslineUpstream = detectStatuslineUpstream(c.Session, homeDir)
+	c.Session = &sess
 
 	// Seed the public registry under the built-in "cg" alias so `cg extension
 	// install cg/<name>` works out of the box. On re-init preserve any
@@ -550,7 +551,7 @@ func copyEmbeddedFileMode(dir, src, dst string, overwrite bool, mode os.FileMode
 	// Ensure parent directory exists
 	if parent := filepath.Dir(destPath); parent != dir {
 		if err := os.MkdirAll(parent, 0o755); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: cannot create directory %s: %v\n", parent, err)
+			fmt.Fprintf(os.Stderr, "warning: cannot create directory %s: %v\n", session.Neutralise(parent), err)
 			return nil, nil
 		}
 	}

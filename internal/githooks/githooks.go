@@ -32,6 +32,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // DirRel is the workspace-relative directory holding contributed scripts, one
@@ -300,14 +301,14 @@ func install(path string) error {
 			// A hard link to a symlink is not portable; rename, refusing
 			// to overwrite.
 			if exists(pre) {
-				return fmt.Errorf("both %s and %s exist; move one of them away", path, pre)
+				return fmt.Errorf("both %s and %s exist; move one of them away", session.Neutralise(path), session.Neutralise(pre))
 			}
 			if err := os.Rename(path, pre); err != nil {
 				return err
 			}
 		} else if err := os.Link(path, pre); err != nil {
 			if exists(pre) {
-				return fmt.Errorf("both %s and %s exist; move one of them away", path, pre)
+				return fmt.Errorf("both %s and %s exist; move one of them away", session.Neutralise(path), session.Neutralise(pre))
 			}
 			return err
 		} else if err := os.Remove(path); err != nil {

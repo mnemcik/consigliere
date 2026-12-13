@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -317,11 +318,11 @@ func readSkill(manifestDir string, sc SkillContribution) (*skillSource, error) {
 		rel = filepath.ToSlash(rel)
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:
-			return fmt.Errorf("skill %q: %s is a symbolic link; skills can't contain symbolic links", name, rel)
+			return fmt.Errorf("skill %q: %s is a symbolic link; skills can't contain symbolic links", name, session.Neutralise(rel))
 		case d.IsDir():
 			return nil
 		case !d.Type().IsRegular():
-			return fmt.Errorf("skill %q: %s is not a regular file", name, rel)
+			return fmt.Errorf("skill %q: %s is not a regular file", name, session.Neutralise(rel))
 		}
 		if clean, cerr := CleanSubdir(rel); cerr != nil || filepath.ToSlash(clean) != rel || strings.Contains(rel, `\`) {
 			return fmt.Errorf("skill %q: file name %q can't be recorded as given (leading or trailing spaces, or a backslash); rename it", name, rel)
@@ -347,7 +348,7 @@ func readSkill(manifestDir string, sc SkillContribution) (*skillSource, error) {
 		}
 	}
 	if md == nil {
-		return nil, fmt.Errorf("skill %q: no %s at the top of %s", name, skillFileName, sc.Src)
+		return nil, fmt.Errorf("skill %q: no %s at the top of %s", name, skillFileName, session.Neutralise(sc.Src))
 	}
 	if err := checkSkillFrontmatter(name, md); err != nil {
 		return nil, err
@@ -445,9 +446,9 @@ func (e *SkillEditError) Error() string {
 	var parts []string
 	for _, p := range e.Paths {
 		if slices.Contains(e.Ignored, p) {
-			parts = append(parts, fmt.Sprintf("%s: git ignores it, so it can't keep your change; move the change to %s or discard it", p, localFileFor(p)))
+			parts = append(parts, fmt.Sprintf("%s: git ignores it, so it can't keep your change; move the change to %s or discard it", session.Neutralise(p), session.Neutralise(localFileFor(p))))
 		} else {
-			parts = append(parts, fmt.Sprintf("commit or discard your change to %s first", p))
+			parts = append(parts, fmt.Sprintf("commit or discard your change to %s first", session.Neutralise(p)))
 		}
 	}
 	return "cg manages these skill files and would replace your change: " + strings.Join(parts, "; ") + "; then run the command again"
@@ -607,7 +608,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 				adir := SkillDir(alias, s.name)
 				for c := range shipped {
 					if c == adir || strings.HasPrefix(c, adir+"/") {
-						return nil, fmt.Errorf("%s, which extension %q ships as a note or template, lies inside its skill %q (%s)", c, m.Name, s.name, dir)
+						return nil, fmt.Errorf("%s, which extension %q ships as a note or template, lies inside its skill %q (%s)", session.Neutralise(c), m.Name, s.name, session.Neutralise(dir))
 					}
 				}
 			}
@@ -771,7 +772,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		plan.paths = append(plan.paths, p)
 	}
 	if len(blocked) > 0 {
-		return nil, fmt.Errorf("these skill paths are blocked: %s; move what is in the way aside and run the command again", strings.Join(blocked, "; "))
+		return nil, fmt.Errorf("these skill paths are blocked: %s; move what is in the way aside and run the command again", session.Neutralise(strings.Join(blocked, "; ")))
 	}
 	if len(refused) > 0 {
 		return nil, &ConflictError{Paths: refused}
@@ -935,7 +936,7 @@ func validLedgerSkills(l *Ledger) error {
 }
 
 // ledgerRel is l's path relative to the workspace, for messages.
-func ledgerRel(l *Ledger) string { return ledgerSubdir + "/" + l.Name + ".json" }
+func ledgerRel(l *Ledger) string { return ledgerSubdir + "/" + session.Neutralise(l.Name) + ".json" }
 
 // ledgerFix says how to get past a ledger entry cg refuses.
 func ledgerFix(l *Ledger) string {
@@ -1032,7 +1033,7 @@ func checkInsideWorkspace(root, rootReal, rel string) error {
 	existing := root
 	for _, part := range strings.Split(rel, "/") {
 		if part == "" || part == "." || part == ".." || strings.Contains(part, `\`) {
-			return fmt.Errorf("%s is not a plain path inside the workspace", rel)
+			return fmt.Errorf("%s is not a plain path inside the workspace", session.Neutralise(rel))
 		}
 		next := filepath.Join(cur, part)
 		info, err := os.Lstat(next)
@@ -1044,7 +1045,7 @@ func checkInsideWorkspace(root, rootReal, rel string) error {
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
 			if _, err := os.Stat(next); err != nil {
-				return fmt.Errorf("%s is a symbolic link that points nowhere; cg won't write skill files through it", relTo(root, next))
+				return fmt.Errorf("%s is a symbolic link that points nowhere; cg won't write skill files through it", session.Neutralise(relTo(root, next)))
 			}
 		}
 		cur, existing = next, next
@@ -1057,7 +1058,8 @@ func checkInsideWorkspace(root, rootReal, rel string) error {
 		return err
 	}
 	if !withinDir(rootReal, resolved) {
-		return fmt.Errorf("%s resolves through a symbolic link to %s, outside the workspace; cg won't write or delete skill files there", relTo(root, existing), resolved)
+		return fmt.Errorf("%s resolves through a symbolic link to %s, outside the workspace; cg won't write or delete skill files there",
+			session.Neutralise(relTo(root, existing)), session.Neutralise(resolved))
 	}
 	return nil
 }
@@ -1218,6 +1220,16 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 	return nil
 }
 
+// gitMvWord quotes path p for the suggested git mv: in double quotes, as cg
+// always showed it, when the shell reads it as it is anyway, and otherwise
+// shell-quoted, so a "$" or backquote in it can't run anything.
+func gitMvWord(p string) string {
+	if w := session.ShellWord(p); w != p {
+		return w
+	}
+	return `"` + p + `"`
+}
+
 // applySkillPath carries out one managed path's decision.
 func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, report *SkillReport) error {
 	abs := filepath.Join(root, filepath.FromSlash(p.dest))
@@ -1226,7 +1238,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		// committed (an editor saving): stop before touching or renaming
 		// anything, so the rollback leaves that change alone.
 		if now, err := skillDiskID(abs); err != nil || now != p.seen {
-			return fmt.Errorf("%s changed while cg was running; run the command again", p.dest)
+			return fmt.Errorf("%s changed while cg was running; run the command again", session.Neutralise(p.dest))
 		}
 	}
 	switch p.op {
@@ -1239,10 +1251,17 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		snap.touch(filepath.Join(root, filepath.FromSlash(p.renameFrom)))
 		// The same file on disk under another case: give it the new name.
 		if err := os.Rename(filepath.Join(root, filepath.FromSlash(p.renameFrom)), abs); err != nil {
-			return fmt.Errorf("renaming %s to %s: %w", p.renameFrom, p.dest, err)
+			return fmt.Errorf("renaming %s to %s: %w", session.Neutralise(p.renameFrom), session.Neutralise(p.dest), err)
 		}
-		report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so run `git mv --force \"%s\" \"%s\"` from the workspace root before you commit",
-			p.renameFrom, p.dest, p.renameFrom, p.dest)
+		// The paths come from the extension's tree.
+		if session.Printable(p.renameFrom) && session.Printable(p.dest) {
+			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so run `git mv --force %s %s` from the workspace root before you commit",
+				p.renameFrom, p.dest, gitMvWord(p.renameFrom), gitMvWord(p.dest))
+		} else {
+			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so rename it with git mv --force "+
+				"from the workspace root before you commit (its path holds characters cg doesn't print, shown as ?, so no command is given)",
+				session.Neutralise(p.renameFrom), session.Neutralise(p.dest))
+		}
 	}
 	write := func() error {
 		if p.clearDir {
@@ -1255,18 +1274,18 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		}
 		if skillWriteHook != nil {
 			if err := skillWriteHook(p.dest); err != nil {
-				return fmt.Errorf("writing %s: %w", p.dest, err)
+				return fmt.Errorf("writing %s: %w", session.Neutralise(p.dest), err)
 			}
 		}
 		if err := writeFileAtomicMode(abs, p.data, p.mode); err != nil {
-			return fmt.Errorf("writing %s: %w", p.dest, err)
+			return fmt.Errorf("writing %s: %w", session.Neutralise(p.dest), err)
 		}
 		l.Files[p.dest] = p.next
 		return nil
 	}
 	remove := func() error {
 		if err := removeIfPresent(abs); err != nil {
-			return fmt.Errorf("deleting %s: %w", p.dest, err)
+			return fmt.Errorf("deleting %s: %w", session.Neutralise(p.dest), err)
 		}
 		return nil
 	}
@@ -1286,7 +1305,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		l.Files[p.dest] = p.next
 	case opMode:
 		if err := os.Chmod(abs, p.mode); err != nil {
-			return fmt.Errorf("setting the mode of %s: %w", p.dest, err)
+			return fmt.Errorf("setting the mode of %s: %w", session.Neutralise(p.dest), err)
 		}
 		l.Files[p.dest] = p.next
 	case opKeep:

@@ -56,20 +56,22 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 		return PullResult{} // already up to date
 	}
 
+	// The root path and the configured branch are printed neutralised.
+	shownRoot, shownBranch, shownRef := Neutralise(root), Neutralise(landingBranch), Neutralise(remoteRef)
 	switch {
 	case gitx.IsAncestor(ctx, root, local, remote):
 		// Clean fast-forward available.
 		if err := gitx.MergeFFOnly(ctx, root, remoteRef); err != nil {
 			return PullResult{SystemMessage: fmt.Sprintf(
-				"Auto-pull: fast-forward of %s in %s failed (%v). Resolve manually.", landingBranch, root, err)}
+				"Auto-pull: fast-forward of %s in %s failed (%v). Resolve manually.", shownBranch, shownRoot, err)}
 		}
 		newSHA, _ := gitx.RevParse(ctx, root, "HEAD")
-		return PullResult{SystemMessage: fmt.Sprintf("Pulled %s into %s → %s", remoteRef, root, short(newSHA))}
+		return PullResult{SystemMessage: fmt.Sprintf("Pulled %s into %s → %s", shownRef, shownRoot, Neutralise(short(newSHA)))}
 	case gitx.IsAncestor(ctx, root, remote, local):
 		return PullResult{} // local is ahead — nothing to pull
 	default:
 		return PullResult{SystemMessage: fmt.Sprintf(
-			"WARNING: %s in %s has diverged from %s — auto-pull skipped. Resolve manually.", landingBranch, root, remoteRef)}
+			"WARNING: %s in %s has diverged from %s — auto-pull skipped. Resolve manually.", shownBranch, shownRoot, shownRef)}
 	}
 }
 
@@ -77,8 +79,13 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 // session gate says whether the network or the credential needs attention.
 // ctxErr is the fetch context's error: a fetch killed by pullFetchTimeout has
 // no stderr to classify, and a remote that never answers is the usual reason.
+// A root path that neutralising changes gets no command, as in
+// externalWorktreeWarning.
 func fetchFailureMessage(err, ctxErr error, root string) string {
-	manual := fmt.Sprintf("`git -C %s fetch origin`", root)
+	manual := fmt.Sprintf("`git -C %s fetch origin`", ShellWord(root))
+	if !Printable(root) {
+		manual = fmt.Sprintf("git fetch origin in %s (its path holds characters cg doesn't print, shown as ?, so no command is given)", Neutralise(root))
+	}
 	switch {
 	case errors.Is(err, gitx.ErrRemoteUnreachable):
 		return fmt.Sprintf("Auto-pull skipped: origin is unreachable (%v). Run %s once the network is back.", err, manual)

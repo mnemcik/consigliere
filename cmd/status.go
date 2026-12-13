@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/nofollow"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -38,7 +39,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	fmt.Printf("Consigliere workspace (v%s)\n\n", cfg.Version)
+	fmt.Printf("Consigliere workspace (v%s)\n\n", session.Neutralise(cfg.Version))
 
 	// Count projects
 	if indexPath, ok := cfg.Indexes["projects"]; ok {

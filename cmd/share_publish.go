@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/share"
 )
 
@@ -123,7 +124,13 @@ func runSharePublish(cmd *cobra.Command, args []string) error {
 			return publishSummary(done, failed, "interrupted")
 		}
 		if err := env.publishAudience(ctx, w, name, dryRun, yes); err != nil {
-			_, _ = fmt.Fprintf(w, "%s: %s\n", name, err)
+			// Printed here, not by the central error handler: each line of
+			// the message is neutralised, keeping its line breaks.
+			lines := strings.Split(err.Error(), "\n")
+			for i, l := range lines {
+				lines[i] = session.Neutralise(l)
+			}
+			_, _ = fmt.Fprintf(w, "%s: %s\n", name, strings.Join(lines, "\n"))
 			failed = append(failed, name)
 			continue
 		}
@@ -153,7 +160,8 @@ func publishSummary(done, failed []string, why string) error {
 
 func (e *shareEnv) publishAudience(ctx context.Context, w io.Writer, name string, dryRun, yes bool) error {
 	a, _ := e.audience(name)
-	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, share.RedactURL(a.Repo), a.BranchOrDefault())
+	// The name passed Validate's charset; the repo URL and branch are config text.
+	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, session.Neutralise(share.RedactURL(a.Repo)), session.Neutralise(a.BranchOrDefault()))
 
 	// Every shared project must export cleanly: an audience is published
 	// whole or not at all, so its share repo never mixes states.
@@ -251,7 +259,7 @@ func confirmPublish(ctx context.Context, w io.Writer, plan *share.PublishPlan, y
 		if !consent.Interactive() {
 			return fmt.Errorf("%s must be confirmed at an interactive terminal (run: cg share publish %s)", what, plan.Audience)
 		}
-		_, _ = fmt.Fprintf(w, "\n  %s to %q. Review the content in the staged copy before confirming:\n    %s\n", heading, plan.Audience, plan.Dir)
+		_, _ = fmt.Fprintf(w, "\n  %s to %q. Review the content in the staged copy before confirming:\n    %s\n", heading, plan.Audience, session.Neutralise(plan.Dir))
 		answer, err := consent.Ask(ctx, w, fmt.Sprintf("  Type the audience name (%s) to publish, anything else to cancel: ", plan.Audience))
 		if err != nil {
 			return err
@@ -294,13 +302,14 @@ func printPlan(w io.Writer, plan *share.PublishPlan) {
 		}
 		_, _ = fmt.Fprintf(w, "  %-32s %s\n", s, state)
 		if !c.First && len(c.Added) > 0 {
-			_, _ = fmt.Fprintf(w, "  %-32s new file(s): %s\n", "", strings.Join(c.Added, ", "))
+			_, _ = fmt.Fprintf(w, "  %-32s new file(s): %s\n", "", session.Neutralise(strings.Join(c.Added, ", ")))
 		}
 	}
 	for _, s := range plan.Removed {
-		_, _ = fmt.Fprintf(w, "  %-32s removed: no longer shared, deleted from the share repo (git history keeps it)\n", s)
+		// The slug comes from the share repo's manifest.
+		_, _ = fmt.Fprintf(w, "  %-32s removed: no longer shared, deleted from the share repo (git history keeps it)\n", session.Neutralise(s))
 	}
 	if len(plan.Foreign) > 0 {
-		_, _ = fmt.Fprintf(w, "  replaces %d file(s) cg did not write: %s\n", len(plan.Foreign), strings.Join(plan.Foreign, ", "))
+		_, _ = fmt.Fprintf(w, "  replaces %d file(s) cg did not write: %s\n", len(plan.Foreign), session.Neutralise(strings.Join(plan.Foreign, ", ")))
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // itemDirs are the workspace trees that hold items.
@@ -207,7 +208,7 @@ func managedNotes(root string) (map[string]bool, error) {
 			Notes []string `json:"notes"`
 		}
 		if err := json.Unmarshal(b, &led); err != nil {
-			return nil, fmt.Errorf("%s: %w", l, err)
+			return nil, fmt.Errorf("%s: %w", session.Neutralise(l), err)
 		}
 		for _, n := range led.Notes {
 			out[n] = true

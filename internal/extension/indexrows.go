@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // DefaultNotesIndex is the notes index a workspace uses when .cg.json names
@@ -65,7 +66,7 @@ func applyIndexRows(root, indexRel string, m *Manifest, plans []copyPlan) (*Ledg
 	marker := indexMarker(m.Name)
 	start, end := indexMarkers(marker)
 	if err := checkBlock(lf, start, end); err != nil {
-		return nil, fmt.Errorf("%s: %w", indexRel, err)
+		return nil, fmt.Errorf("%s: %w", session.Neutralise(indexRel), err)
 	}
 	others, _ := removeBlock(lf, start, end, indexLine)
 	linked := linkTargets(others, path.Dir(indexRel))
@@ -140,7 +141,7 @@ func reverseIndexRows(root string, l *Ledger) error {
 		}
 		start, end := indexMarkers(r.Marker)
 		if err := checkBlock(lf, start, end); err != nil {
-			return fmt.Errorf("%s: %w", r.File, err)
+			return fmt.Errorf("%s: %w", session.Neutralise(r.File), err)
 		}
 		next, found := removeBlock(lf, start, end, indexLine)
 		if !found {
@@ -181,7 +182,7 @@ func CheckIndexRows(root string, l *Ledger) error {
 		}
 		start, end := indexMarkers(r.Marker)
 		if err := checkBlock(lf, start, end); err != nil {
-			return fmt.Errorf("%s: %w", r.File, err)
+			return fmt.Errorf("%s: %w", session.Neutralise(r.File), err)
 		}
 	}
 	return nil

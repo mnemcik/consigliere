@@ -14,6 +14,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/autoupdate"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/session"
 	syncpkg "github.com/mnemcik/consigliere/internal/sync"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
@@ -206,7 +207,7 @@ func printUnwiredHooks(wrappers []string) {
 	}
 	fmt.Println("\nHook wrappers .claude/settings.json doesn't call (cg sync never edits it):")
 	for _, w := range wrappers {
-		fmt.Printf("  - %s is not wired: add its entry to .claude/settings.json, as shown in %s\n", w, hookWiringDocs)
+		fmt.Printf("  - %s is not wired: add its entry to .claude/settings.json, as shown in %s\n", session.Neutralise(w), hookWiringDocs)
 	}
 }
 
@@ -234,7 +235,7 @@ func syncLineEndings(ctx context.Context, dir string, apply bool) error {
 		fmt.Printf("  - %s .gitattributes so shell scripts are checked out with LF\n", update)
 	}
 	for _, s := range scripts {
-		fmt.Printf("  - %s %s from CRLF to LF\n", convert, s)
+		fmt.Printf("  - %s %s from CRLF to LF\n", convert, session.Neutralise(s))
 	}
 	return nil
 }
@@ -247,7 +248,7 @@ func printHookNormalizeDryRun(pending []string) {
 	}
 	fmt.Printf("\nHook command paths to pin to $CLAUDE_PROJECT_DIR (%d):\n", len(pending))
 	for _, cmd := range pending {
-		fmt.Printf("  - %s\n", cmd)
+		fmt.Printf("  - %s\n", session.Neutralise(cmd))
 	}
 	fmt.Println("(run `cg sync --apply` to rewrite them)")
 }
@@ -259,7 +260,7 @@ func printHookNormalizeApplied(normalized []string) {
 	}
 	fmt.Printf("\nPinned %d hook command path(s) to $CLAUDE_PROJECT_DIR:\n", len(normalized))
 	for _, cmd := range normalized {
-		fmt.Printf("  - %s → %s\n", cmd, extension.PinnedCommand(cmd))
+		fmt.Printf("  - %s → %s\n", session.Neutralise(cmd), session.Neutralise(extension.PinnedCommand(cmd)))
 	}
 }
 
@@ -605,13 +606,13 @@ func printApplySummary(report syncpkg.Report, applied applyResult) {
 		fmt.Printf("Applied %d change(s): %d section(s), %d note(s), %d file(s).\n",
 			total, len(applied.Sections), len(applied.Notes), len(applied.Files))
 		for _, id := range applied.Sections {
-			fmt.Printf("  updated section %s\n", id)
+			fmt.Printf("  updated section %s\n", session.Neutralise(id))
 		}
 		for _, id := range applied.Notes {
-			fmt.Printf("  wrote note %s\n", id)
+			fmt.Printf("  wrote note %s\n", session.Neutralise(id))
 		}
 		for _, id := range applied.Files {
-			fmt.Printf("  wrote file %s\n", id)
+			fmt.Printf("  wrote file %s\n", session.Neutralise(id))
 		}
 	}
 
@@ -620,7 +621,7 @@ func printApplySummary(report syncpkg.Report, applied applyResult) {
 	if left := byStatus[syncpkg.StatusDrifted]; len(left) > 0 {
 		fmt.Printf("\n%d artifact(s) you edited were left untouched — resolve manually:\n", len(left))
 		for _, it := range left {
-			fmt.Printf("  - %s %s\n", it.Kind, it.ID)
+			fmt.Printf("  - %s %s\n", it.Kind, session.Neutralise(it.ID))
 		}
 	}
 	for _, st := range []struct {
@@ -633,7 +634,7 @@ func printApplySummary(report syncpkg.Report, applied applyResult) {
 		if items := byStatus[st.s]; len(items) > 0 {
 			fmt.Printf("\n%d artifact(s) %s:\n", len(items), st.label)
 			for _, it := range items {
-				fmt.Printf("  - %s %s\n", it.Kind, it.ID)
+				fmt.Printf("  - %s %s\n", it.Kind, session.Neutralise(it.ID))
 			}
 		}
 	}
@@ -783,7 +784,7 @@ var reportSections = []struct {
 }
 
 func printSyncReport(report syncpkg.Report, workspaceVer, binaryVer string) {
-	fmt.Printf("Workspace framework version: %s\n", workspaceVer)
+	fmt.Printf("Workspace framework version: %s\n", session.Neutralise(workspaceVer))
 	fmt.Printf("This cg binary ships:        %s\n\n", binaryVer)
 
 	if !report.Actionable() {
@@ -799,7 +800,7 @@ func printSyncReport(report syncpkg.Report, workspaceVer, binaryVer string) {
 		}
 		fmt.Printf("%s:\n", sec.label)
 		for _, it := range items {
-			fmt.Printf("  - %s %s\n", it.Kind, it.ID)
+			fmt.Printf("  - %s %s\n", it.Kind, session.Neutralise(it.ID))
 		}
 		fmt.Println()
 	}

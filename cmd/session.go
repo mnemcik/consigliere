@@ -296,7 +296,7 @@ func pendingFilesNotice(ctx context.Context, dir string) (user, claude string) {
 			list = append(list, fmt.Sprintf("and %d more (`cg extension pending` lists all)", len(rows)-maxListed))
 			break
 		}
-		list = append(list, r.Extension+" "+r.File)
+		list = append(list, session.Neutralise(r.Extension+" "+r.File))
 	}
 	files := strings.Join(list, ", ")
 	user = fmt.Sprintf("cg: %d extension file(s) differ from the extension's version and need your decision: %s", len(rows), files)
@@ -321,6 +321,16 @@ func emitHookOutput(w io.Writer, systemMessage, additionalContext string) {
 	if systemMessage == "" && additionalContext == "" {
 		return
 	}
+	// Both texts carry git output, error text and names from files: each line
+	// is neutralised, keeping the line breaks.
+	neutraliseLines := func(s string) string {
+		lines := strings.Split(s, "\n")
+		for i, l := range lines {
+			lines[i] = session.Neutralise(l)
+		}
+		return strings.Join(lines, "\n")
+	}
+	systemMessage, additionalContext = neutraliseLines(systemMessage), neutraliseLines(additionalContext)
 	type specific struct {
 		HookEventName     string `json:"hookEventName"`
 		AdditionalContext string `json:"additionalContext"`
@@ -420,7 +430,7 @@ func runSessionPause(cmd *cobra.Command, _ []string) error {
 	}
 	root, wsRoot, _ := sessionCommandRoots(cmd.Context(), cwd)
 	if wsRoot == "" || root == "" {
-		return fmt.Errorf("not inside a Consigliere workspace: %s", cwd)
+		return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 	}
 	marked, err := session.MarkPaused(root, id, time.Now())
 	if err != nil {
@@ -481,7 +491,7 @@ func runSessionRelease(cmd *cobra.Command, _ []string) error {
 	}
 	root, wsRoot, _ := sessionCommandRoots(cmd.Context(), cwd)
 	if wsRoot == "" || root == "" {
-		return fmt.Errorf("not inside a Consigliere workspace: %s", cwd)
+		return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 	}
 	if err := session.Release(root, id); err != nil {
 		return err
@@ -525,7 +535,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	// (S36).
 	root, wsRoot, cfg := sessionCommandRoots(cmd.Context(), cwd)
 	if wsRoot == "" || root == "" {
-		return fmt.Errorf("not inside a Consigliere workspace: %s", cwd)
+		return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 	}
 	out := cmd.OutOrStdout()
 	// Validate the worktree before writing anything, and record it after the
@@ -534,7 +544,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	if worktreeSet {
 		badge, repoRoot, _ := sessionRoots(cmd.Context(), cwd)
 		if repoRoot == "" || badge == "" {
-			return fmt.Errorf("not inside a Consigliere workspace: %s", cwd)
+			return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 		}
 		p, werr := listedWorktree(cmd.Context(), repoRoot, setContextWorktree)
 		if werr != nil {
@@ -592,7 +602,7 @@ func listedWorktree(ctx context.Context, repoRoot, p string) (string, error) {
 	}
 	listed, ok := sessionRepoWorktreePath(ctx, repoRoot, abs)
 	if !ok {
-		return "", fmt.Errorf("%s is not one of the session repository's linked worktrees (see `git worktree list` in %s; the main checkout doesn't count)", abs, repoRoot)
+		return "", fmt.Errorf("%s is not one of the session repository's linked worktrees (see `git worktree list` in %s; the main checkout doesn't count)", session.Neutralise(abs), session.Neutralise(repoRoot))
 	}
 	return recordPath(listed), nil // the form create and remove record
 }

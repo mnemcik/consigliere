@@ -137,7 +137,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		if len(truncated) > 50 {
 			truncated = truncated[:50] + "..."
 		}
-		fmt.Printf("NO_MATCH: No project matches the prompt \"%s\"\n", truncated)
+		fmt.Printf("NO_MATCH: No project matches the prompt \"%s\"\n", session.Neutralise(truncated))
 		// Every project row, so the /match-project fallback can match by
 		// meaning without reading the index itself.
 		for i := range projects {
