@@ -21,6 +21,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/nofollow"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/shellx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
@@ -156,7 +157,7 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 
 	switch Lookup(areasDir, slug) {
 	case Direct:
-		return permission("allow", "area declares direct-push policy for "+slug), true
+		return permission("allow", "area declares direct-push policy for "+session.Neutralise(slug)), true
 	case PR:
 		return prGate(ctx, targetCwd, in.Command, slug), true
 	default:
@@ -429,7 +430,7 @@ func landDenyRepo(ctx context.Context, areasDir, target string, direct, noFlag b
 	if !deny {
 		return "", false
 	}
-	return permission("deny", "area declares PR-only policy for "+slug+
+	return permission("deny", "area declares PR-only policy for "+session.Neutralise(slug)+
 		" — this command runs `cg worktree land` with direct-to-main, or names direct-to-main or a --strategy value this check can't read, and a direct-to-main land pushes straight to the default branch; "+
 		"run `cg worktree land --strategy pr` (or without --strategy where pr is the default) to open a pull request instead, with no other mention of direct-to-main in the same command"), true
 }
@@ -1042,8 +1043,8 @@ func prGate(ctx context.Context, targetCwd, command, slug string) string {
 	args := pushArgs(command)
 
 	if broadRe.MatchString(" " + args + " ") {
-		return permission("deny", "area declares PR-only policy for "+slug+
-			" — broad pushes (--all/--mirror) would land changes on "+defaultBranch+", which requires a PR")
+		return permission("deny", "area declares PR-only policy for "+session.Neutralise(slug)+
+			" — broad pushes (--all/--mirror) would land changes on "+session.Neutralise(defaultBranch)+", which requires a PR")
 	}
 
 	target := destRef(args)
@@ -1056,11 +1057,11 @@ func prGate(ctx context.Context, targetCwd, command, slug string) string {
 	target = strings.TrimPrefix(target, "refs/heads/")
 
 	if target == defaultBranch {
-		return permission("deny", "area declares PR-only policy for "+slug+
-			" — direct push to "+defaultBranch+" is blocked; push a session branch and open a PR instead")
+		return permission("deny", "area declares PR-only policy for "+session.Neutralise(slug)+
+			" — direct push to "+session.Neutralise(defaultBranch)+" is blocked; push a session branch and open a PR instead")
 	}
-	return permission("allow", "area declares PR-only policy for "+slug+
-		"; pushing feature branch "+target+" is allowed (PR enforcement happens at merge time on the host)")
+	return permission("allow", "area declares PR-only policy for "+session.Neutralise(slug)+
+		"; pushing feature branch "+session.Neutralise(target)+" is allowed (PR enforcement happens at merge time on the host)")
 }
 
 // pushArgs returns the arguments following "git push" in the command segment

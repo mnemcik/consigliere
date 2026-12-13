@@ -7,6 +7,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/migrate"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/templates"
 )
@@ -52,7 +53,7 @@ func runMigrate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if cfg, _ := workspace.Detect(root); cfg == nil {
-		return fmt.Errorf("%s is not a Consigliere workspace (no .cg.json)", root)
+		return fmt.Errorf("%s is not a Consigliere workspace (no .cg.json)", session.Neutralise(root))
 	}
 	if migrateApply && !gitx.IsClean(cmd.Context(), root) {
 		return fmt.Errorf("the working tree has uncommitted changes; commit or stash them first so the migration is one reviewable diff")
@@ -96,22 +97,22 @@ func report(cmd *cobra.Command, p *migrate.Plan) {
 		len(p.Changes), conflicts, notes, len(p.Skipped))
 	for _, c := range p.Changes {
 		for _, x := range c.Conflicts {
-			_, _ = fmt.Fprintf(out, "  conflict  %s: %s\n", c.Path, x)
+			_, _ = fmt.Fprintf(out, "  conflict  %s: %s\n", session.Neutralise(c.Path), session.Neutralise(x))
 		}
 		for _, x := range c.Notes {
-			_, _ = fmt.Fprintf(out, "  note      %s: %s\n", c.Path, x)
+			_, _ = fmt.Fprintf(out, "  note      %s: %s\n", session.Neutralise(c.Path), session.Neutralise(x))
 		}
 	}
 	for _, t := range p.Templates {
 		switch t.Action {
 		case migrate.TemplateReplace:
-			_, _ = fmt.Fprintf(out, "  template  %s: unedited copy, replaced with the frontmatter version\n", t.Path)
+			_, _ = fmt.Fprintf(out, "  template  %s: unedited copy, replaced with the frontmatter version\n", session.Neutralise(t.Path))
 		case migrate.TemplateCustomised:
-			_, _ = fmt.Fprintf(out, "  template  %s: edited by this workspace, left alone; port your edits to the frontmatter form by hand\n", t.Path)
+			_, _ = fmt.Fprintf(out, "  template  %s: edited by this workspace, left alone; port your edits to the frontmatter form by hand\n", session.Neutralise(t.Path))
 		}
 	}
 	for _, e := range p.Errors {
-		_, _ = fmt.Fprintf(out, "  error     %s (left unchanged)\n", e)
+		_, _ = fmt.Fprintf(out, "  error     %s (left unchanged)\n", session.Neutralise(e))
 	}
 	if len(p.Changes) == 0 && len(p.Templates) == 0 && len(p.Errors) == 0 {
 		_, _ = fmt.Fprintln(out, "Nothing to migrate.")

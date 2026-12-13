@@ -9,6 +9,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // Local lands are serialised by an OS file lock on a file in the shared git
@@ -47,7 +48,7 @@ func acquireLandLock(ctx context.Context, dir string, logf func(string, ...any))
 		got, err := tryLockFile(f)
 		if err != nil {
 			_ = f.Close()
-			return nil, fmt.Errorf("locking %s: %w", path, err)
+			return nil, fmt.Errorf("locking %s: %w", session.Neutralise(path), err)
 		}
 		if got {
 			return func() {
@@ -58,7 +59,7 @@ func acquireLandLock(ctx context.Context, dir string, logf func(string, ...any))
 		if time.Now().After(deadline) {
 			_ = f.Close()
 			return nil, cgerr.New(cgerr.ExitPushFail,
-				"another land has held %s for over %s", path, landLockWait)
+				"another land has held %s for over %s", session.Neutralise(path), landLockWait)
 		}
 		if !waiting {
 			logf("waiting for another session's land to finish\n")

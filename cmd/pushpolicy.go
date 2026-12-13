@@ -89,7 +89,7 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 			ToolName:  in.ToolName,
 			Command:   in.ToolInput.Command,
 		}); ok {
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), deny)
+			_, _ = fmt.Fprintln(session.RawWriter(cmd.OutOrStdout()), deny) // JSON
 			return nil
 		}
 	}
@@ -101,7 +101,7 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		SessionCWD:   in.CWD,
 	})
 	if emit {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), decision)
+		_, _ = fmt.Fprintln(session.RawWriter(cmd.OutOrStdout()), decision) // JSON
 	}
 	return nil
 }

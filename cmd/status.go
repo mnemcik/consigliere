@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/nofollow"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -33,29 +34,29 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
 	}
 	if cfg == nil {
-		fmt.Println("Not a Consigliere workspace.")
-		fmt.Println("Run `cg init` to set one up.")
+		_, _ = fmt.Fprintln(stdout(), "Not a Consigliere workspace.")
+		_, _ = fmt.Fprintln(stdout(), "Run `cg init` to set one up.")
 		return nil
 	}
 
-	fmt.Printf("Consigliere workspace (v%s)\n\n", cfg.Version)
+	_, _ = fmt.Fprintf(stdout(), "Consigliere workspace (v%s)\n\n", session.Neutralise(cfg.Version))
 
 	// Count projects
 	if indexPath, ok := cfg.Indexes["projects"]; ok {
-		fmt.Println(projectsSummary(dir, indexPath))
+		_, _ = fmt.Fprintln(stdout(), projectsSummary(dir, indexPath))
 	}
 
 	// Count areas
 	areaCount := countDirFiles(filepath.Join(dir, "areas"), ".md", "INDEX.md")
-	fmt.Printf("Areas:    %d\n", areaCount)
+	_, _ = fmt.Fprintf(stdout(), "Areas:    %d\n", areaCount)
 
 	// Count ideas
 	ideaCount := countDirFiles(filepath.Join(dir, "ideas"), ".md", "BACKLOG.md")
-	fmt.Printf("Ideas:    %d\n", ideaCount)
+	_, _ = fmt.Fprintf(stdout(), "Ideas:    %d\n", ideaCount)
 
 	// Count notes
 	noteCount := countDirFiles(filepath.Join(dir, "notes"), ".md", "INDEX.md")
-	fmt.Printf("Notes:    %d\n", noteCount)
+	_, _ = fmt.Fprintf(stdout(), "Notes:    %d\n", noteCount)
 
 	return nil
 }

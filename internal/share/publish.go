@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // PublishTrailer marks a commit as written by `cg share publish`. A branch
@@ -118,7 +119,7 @@ func PreparePublish(ctx context.Context, opts *PublishOptions) (plan *PublishPla
 	}
 	for slug, res := range opts.Exports {
 		if len(res.Findings) > 0 {
-			return nil, fmt.Errorf("project %s has %d open scan finding(s); nothing can be published until they are resolved", slug, len(res.Findings))
+			return nil, fmt.Errorf("project %s has %d open scan finding(s); nothing can be published until they are resolved", session.Neutralise(slug), len(res.Findings))
 		}
 	}
 
@@ -163,7 +164,7 @@ func cloneForPublish(ctx context.Context, repo, branch, dest string) (branchExis
 	env := readEnv(ctx)
 	refs, err := gitx.RunEnv(ctx, "", env, "ls-remote", "--heads", "--tags", repo)
 	if err != nil {
-		return false, nil, fmt.Errorf("reading share repo %s: %s", RedactURL(repo), RedactURL(err.Error()))
+		return false, nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo))
 	}
 	for _, line := range strings.Split(refs, "\n") {
 		sha, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
@@ -177,11 +178,11 @@ func cloneForPublish(ctx context.Context, repo, branch, dest string) (branchExis
 	}
 
 	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "--", repo, dest); err != nil {
-		return false, nil, fmt.Errorf("cloning share repo %s: %s", RedactURL(repo), RedactURL(err.Error()))
+		return false, nil, fmt.Errorf("cloning share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, dest))
 	}
 	if branchExists {
 		if _, err := gitx.RunEnv(ctx, dest, env, "checkout", "--quiet", "-B", branch, "origin/"+branch); err != nil {
-			return false, nil, fmt.Errorf("checking out %s: %s", branch, RedactURL(err.Error()))
+			return false, nil, fmt.Errorf("checking out %s: %s", session.Neutralise(branch), gitErrText(err, branch))
 		}
 		return true, tips, nil
 	}
@@ -471,11 +472,11 @@ func (p *PublishPlan) Commit(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if _, err := gitx.RunEnv(ctx, p.Dir, readEnv(ctx), "-c", "core.hooksPath="+noHooks, "push", "--quiet", "origin", "HEAD:refs/heads/"+p.Branch); err != nil {
-		msg := RedactURL(err.Error())
+		msg := gitErrText(err, p.Repo, p.Branch)
 		if strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") || strings.Contains(msg, "[rejected]") {
-			return "", fmt.Errorf("pushing to %s was rejected: the share repo changed since it was read (someone published meanwhile?); run cg share status and retry", RedactURL(p.Repo))
+			return "", fmt.Errorf("pushing to %s was rejected: the share repo changed since it was read (someone published meanwhile?); run cg share status and retry", session.Neutralise(RedactURL(p.Repo)))
 		}
-		return "", fmt.Errorf("pushing to %s: %s", RedactURL(p.Repo), msg)
+		return "", fmt.Errorf("pushing to %s: %s", session.Neutralise(RedactURL(p.Repo)), msg)
 	}
 	return sha, nil
 }

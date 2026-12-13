@@ -13,6 +13,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -183,9 +184,9 @@ func checkSkills(c *skillCheck) ([]string, error) {
 					// Another target whose directory is the same one on disk
 					// (a linked target directory) is the same place.
 					if t2, ok := sameTargetIn(c.root, t, final[other].skills[skill]); ok {
-						line := fmt.Sprintf("skill %q of extension %q is already shipped by extension %q, for target %s", skill, name, other, t)
+						line := fmt.Sprintf("skill %q of extension %q is already shipped by extension %q, for target %s", skill, name, other, session.Neutralise(t))
 						if t2 != t {
-							line += fmt.Sprintf(" (whose directory is the same as target %s's)", t2)
+							line += fmt.Sprintf(" (whose directory is the same as target %s's)", session.Neutralise(t2))
 						}
 						if _, incoming := c.incoming[other]; c.update && !incoming {
 							line += fmt.Sprintf("; if a newer version of %q drops the skill, update it first", other)
@@ -212,7 +213,8 @@ func checkSkills(c *skillCheck) ([]string, error) {
 						for _, alias := range targetAliases(c.root, t) {
 							dir := extension.SkillDir(alias, skill)
 							if dest == dir || strings.HasPrefix(dest, dir+"/") {
-								lines = append(lines, fmt.Sprintf("%s, a note or template of extension %q, lies inside skill %q of extension %q (%s)", dest, name, skill, other, extension.SkillDir(t, skill)))
+								lines = append(lines, fmt.Sprintf("%s, a note or template of extension %q, lies inside skill %q of extension %q (%s)", session.Neutralise(dest), name, skill, other,
+									session.Neutralise(extension.SkillDir(t, skill))))
 							}
 						}
 					}
@@ -398,7 +400,7 @@ func checkSkillMoves(c *skillCheck, old map[string]extSkills) error {
 					grouped[m] = true
 				}
 			}
-			cycles = append(cycles, "  "+strings.Join(group, ", "))
+			cycles = append(cycles, "  "+session.Neutralise(strings.Join(group, ", ")))
 		}
 		msg := fmt.Sprintf("extension skills move between extensions in a cycle, so no extension was applied:\n%s\n"+
 			"No order of updates can apply it. Each group below holds one or more cycles; every one of them must be broken:\n%s\n"+
@@ -407,13 +409,19 @@ func checkSkillMoves(c *skillCheck, old map[string]extSkills) error {
 			"`cg extension update` again; repeat until no cycle is left, and install the removed extensions again after the others are updated.",
 			strings.Join(desc, "\n"), strings.Join(cycles, "\n"))
 		if len(waiting) > 0 {
-			msg += fmt.Sprintf(" Extensions %s only wait on the cycle; removing them doesn't help.", strings.Join(waiting, ", "))
+			msg += fmt.Sprintf(" Extensions %s only wait on the cycle; removing them doesn't help.", session.Neutralise(strings.Join(waiting, ", ")))
 		}
 		return cgerr.New(cgerr.ExitUsage, "%s", msg)
 	}
 	var cmds []string
 	for _, n := range order {
-		cmds = append(cmds, "  cg extension update "+n)
+		// An installed name comes from .cg.json, which anyone can edit.
+		if !session.CommandArg(n) {
+			cmds = append(cmds, "  cg extension update for "+session.Neutralise(n)+
+				" (its name holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)")
+			continue
+		}
+		cmds = append(cmds, "  cg extension update "+session.ShellWord(n))
 	}
 	cmds = append(cmds, "  cg extension update")
 	return cgerr.New(cgerr.ExitUsage, "extension skills move between extensions, which takes one update per extension, so no extension was applied:\n%s\n"+
@@ -464,10 +472,10 @@ func printSkillReport(out, errw io.Writer, r *extension.SkillReport) {
 		return
 	}
 	for _, n := range r.Notices {
-		_, _ = fmt.Fprintf(out, "  %s\n", n)
+		_, _ = fmt.Fprintf(out, "  %s\n", session.Neutralise(n))
 	}
 	for _, w := range r.Warnings {
-		_, _ = fmt.Fprintf(errw, "warning: %s\n", w)
+		_, _ = fmt.Fprintf(errw, "warning: %s\n", session.Neutralise(w))
 	}
 }
 

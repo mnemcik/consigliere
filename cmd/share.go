@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/share"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -100,21 +101,22 @@ func runShareExport(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("%d finding(s); nothing was written", len(res.Findings))
 	}
 	if check {
-		_, _ = fmt.Fprintf(w, "No findings in %s @ %.12s; %d file(s) would be exported.\n", slug, res.Stamp.SHA, len(res.Files))
+		_, _ = fmt.Fprintf(w, "No findings in %s @ %.12s; %d file(s) would be exported.\n", session.Neutralise(slug), res.Stamp.SHA, len(res.Files))
 		return nil
 	}
 	if err := res.Write(out); err != nil {
 		return err
 	}
 
-	_, _ = fmt.Fprintf(w, "Exported %s @ %.12s (%s), owner %s:\n", slug, res.Stamp.SHA, res.Stamp.Date, res.Stamp.Owner)
+	_, _ = fmt.Fprintf(w, "Exported %s @ %.12s (%s), owner %s:\n",
+		session.Neutralise(slug), res.Stamp.SHA, session.Neutralise(res.Stamp.Date), session.Neutralise(res.Stamp.Owner))
 	paths := make([]string, 0, len(res.Files))
 	for p := range res.Files {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		_, _ = fmt.Fprintf(w, "  %s\n", filepath.Join(out, filepath.FromSlash(p)))
+		_, _ = fmt.Fprintf(w, "  %s\n", session.Neutralise(filepath.Join(out, filepath.FromSlash(p))))
 	}
 	return nil
 }
@@ -345,7 +347,7 @@ func landedWorkspaceRoot(cmd *cobra.Command) (string, error) {
 	candidate := filepath.Join(main, rel)
 	cfg, derr := workspace.Detect(candidate)
 	if derr != nil {
-		return "", fmt.Errorf("%s: %w", filepath.Join(candidate, workspace.ConfigFile), derr)
+		return "", fmt.Errorf("%s: %w", session.Neutralise(filepath.Join(candidate, workspace.ConfigFile)), derr)
 	}
 	if cfg == nil {
 		return current, nil // the main checkout does not have this workspace
@@ -436,7 +438,8 @@ func runShareStatus(cmd *cobra.Command, args []string) error {
 
 func (e *shareEnv) printAudienceStatus(cmd *cobra.Command, w io.Writer, name string) {
 	a, _ := e.audience(name)
-	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, share.RedactURL(a.Repo), a.BranchOrDefault())
+	// The name passed Validate's charset; the repo URL and branch are config text.
+	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, session.Neutralise(share.RedactURL(a.Repo)), session.Neutralise(a.BranchOrDefault()))
 	ctx, cancel := context.WithTimeout(cmd.Context(), shareReadTimeout)
 	manifest, err := share.ReadPublished(ctx, a.Repo, a.BranchOrDefault())
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
@@ -445,7 +448,7 @@ func (e *shareEnv) printAudienceStatus(cmd *cobra.Command, w io.Writer, name str
 	case err != nil && timedOut:
 		_, _ = fmt.Fprintf(w, "  cannot read the share repo: timed out after %s\n", shareReadTimeout)
 	case err != nil:
-		_, _ = fmt.Fprintf(w, "  cannot read the share repo: %s\n", firstLine(err.Error()))
+		_, _ = fmt.Fprintf(w, "  cannot read the share repo: %s\n", session.Neutralise(firstLine(err.Error())))
 	}
 	if manifest != nil && manifest.Audience != name {
 		// Another audience's copy: comparing against it would report its
@@ -460,7 +463,7 @@ func (e *shareEnv) printAudienceStatus(cmd *cobra.Command, w io.Writer, name str
 
 	for _, slug := range a.ProjectSlugs() {
 		state, detail := e.projectStatus(cmd, name, slug, published, err == nil)
-		_, _ = fmt.Fprintf(w, "  %-32s %-16s %s\n", slug, state, detail)
+		_, _ = fmt.Fprintf(w, "  %-32s %-16s %s\n", slug, state, session.Neutralise(detail))
 	}
 	var removed []string
 	for slug := range published {
@@ -470,7 +473,8 @@ func (e *shareEnv) printAudienceStatus(cmd *cobra.Command, w io.Writer, name str
 	}
 	sort.Strings(removed)
 	for _, slug := range removed {
-		_, _ = fmt.Fprintf(w, "  %-32s %-16s %s\n", slug, "removed", "published, no longer in the config; the next publish deletes it")
+		// The slug comes from the share repo's manifest.
+		_, _ = fmt.Fprintf(w, "  %-32s %-16s %s\n", session.Neutralise(slug), "removed", "published, no longer in the config; the next publish deletes it")
 	}
 }
 
@@ -540,7 +544,7 @@ func parseAcks(flags []string) ([]share.Ack, error) {
 func printFindings(w io.Writer, findings []share.Finding) {
 	_, _ = fmt.Fprintln(w, "Confidentiality findings (line numbers are in the rendered file):")
 	for _, f := range findings {
-		_, _ = fmt.Fprintf(w, "  %s:%d  %-22s %s  [ack: %s:%s]\n", f.File, f.Line, f.Rule, f.Match, f.Rule, f.Hash)
+		_, _ = fmt.Fprintf(w, "  %s:%d  %-22s %s  [ack: %s:%s]\n", session.Neutralise(f.File), f.Line, f.Rule, session.Neutralise(f.Match), f.Rule, f.Hash)
 	}
 	_, _ = fmt.Fprintln(w, "Fix the source, exclude the passage with share:exclude markers, or acknowledge a false positive:\n--ack rule:hash for this export, or the project's \"acknowledged\" entry in .cg.json to unblock publish.")
 }

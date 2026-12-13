@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // LocalConfigFile holds a workspace's machine-local settings: settings that
@@ -52,6 +54,7 @@ func (c *LocalConfig) ClaudeConfigDir() string {
 // claudeConfigDir is expanded ("~" replaced by the home folder) and cleaned.
 func LoadLocal(dir string) (*LocalConfig, error) {
 	path := filepath.Join(dir, LocalConfigFile)
+	shown := session.Neutralise(path)
 	// Only a regular file is opened, never a link (it could lead to a file the
 	// repository holds), a FIFO or a device (one would block or never end,
 	// and opening some devices does something). The open looks the path
@@ -64,36 +67,36 @@ func LoadLocal(dir string) (*LocalConfig, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if pre.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%s: is a link, which cg doesn't follow", path)
+		return nil, fmt.Errorf("%s: is a link, which cg doesn't follow", shown)
 	}
 	if !pre.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s: not a regular file", path)
+		return nil, fmt.Errorf("%s: not a regular file", shown)
 	}
 	f, err := openNoBlock(path)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if !info.Mode().IsRegular() || !os.SameFile(pre, info) {
-		return nil, fmt.Errorf("%s: changed while being read", path)
+		return nil, fmt.Errorf("%s: changed while being read", shown)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxLocalConfigSize+1))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	if len(data) > maxLocalConfigSize {
-		return nil, fmt.Errorf("%s: larger than %d bytes", path, maxLocalConfigSize)
+		return nil, fmt.Errorf("%s: larger than %d bytes", shown, maxLocalConfigSize)
 	}
 	c, err := parseLocal(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, fmt.Errorf("%s: %w", shown, err)
 	}
 	return c, nil
 }
@@ -149,14 +152,14 @@ func checkLocalKeys(data []byte) error {
 		if string(bytes.TrimSpace(m.value)) == "null" {
 			continue
 		}
-		session, err := objectMembers(m.value)
+		members, err := objectMembers(m.value)
 		if errors.Is(err, errRepeatedKey) {
 			return fmt.Errorf("session: %w", err)
 		}
 		if err != nil {
 			return fmt.Errorf("session: must be a JSON object: %w", err)
 		}
-		for _, sm := range session {
+		for _, sm := range members {
 			if sm.key != "claudeConfigDir" {
 				return unknown("session." + sm.key)
 			}

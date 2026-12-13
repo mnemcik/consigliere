@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // ManifestFile is the manifest at the root of a share repo. cg writes it on
@@ -92,6 +93,21 @@ func RedactURL(s string) string {
 	return userinfoRe.ReplaceAllString(s, "${1}***@")
 }
 
+// gitErrText is a git error's text for cg's own error: credentials are
+// redacted first, then each value cg passed to git (a repo URL, a branch)
+// that git repeats in it is neutralised in its redacted form. git's own line
+// breaks are kept. Redacting first matters: a "?" from neutralising would
+// stop the redaction from matching the userinfo.
+func gitErrText(err error, values ...string) string {
+	s := RedactURL(err.Error())
+	for _, v := range values {
+		if r := RedactURL(v); r != "" {
+			s = strings.ReplaceAll(s, r, session.Neutralise(r))
+		}
+	}
+	return s
+}
+
 // readEnv makes remote reads fail instead of waiting on a prompt: no
 // credential prompt over https, and ssh in batch mode (an unknown host key or
 // a key passphrase fails). A user's own GIT_SSH_COMMAND, GIT_SSH or
@@ -122,7 +138,7 @@ func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) 
 	env := readEnv(ctx)
 	heads, err := gitx.RunEnv(ctx, "", env, "ls-remote", "--heads", repo, "refs/heads/"+branch)
 	if err != nil {
-		return nil, fmt.Errorf("reading share repo %s: %s", RedactURL(repo), RedactURL(err.Error()))
+		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, branch))
 	}
 	if strings.TrimSpace(heads) == "" {
 		return nil, nil
@@ -135,7 +151,7 @@ func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) 
 	defer func() { _ = os.RemoveAll(tmp) }()
 	dest := filepath.Join(tmp, "repo")
 	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", branch, "--", repo, dest); err != nil {
-		return nil, fmt.Errorf("reading share repo %s: %s", RedactURL(repo), RedactURL(err.Error()))
+		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, branch))
 	}
 	if _, err := gitx.Run(ctx, dest, "cat-file", "-e", "HEAD:"+ManifestFile); err != nil {
 		return nil, nil
@@ -146,13 +162,13 @@ func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) 
 	}
 	var m Manifest
 	if err := json.Unmarshal([]byte(data), &m); err != nil {
-		return nil, fmt.Errorf("share repo %s: %s is not valid: %w", RedactURL(repo), ManifestFile, err)
+		return nil, fmt.Errorf("share repo %s: %s is not valid: %w", session.Neutralise(RedactURL(repo)), ManifestFile, err)
 	}
 	switch {
 	case m.Version < 1:
-		return nil, fmt.Errorf("share repo %s: %s has no schema version; it was not written by cg", RedactURL(repo), ManifestFile)
+		return nil, fmt.Errorf("share repo %s: %s has no schema version; it was not written by cg", session.Neutralise(RedactURL(repo)), ManifestFile)
 	case m.Version > ManifestVersion:
-		return nil, fmt.Errorf("share repo %s: manifest version %d is newer than this cg understands (%d); update cg", RedactURL(repo), m.Version, ManifestVersion)
+		return nil, fmt.Errorf("share repo %s: manifest version %d is newer than this cg understands (%d); update cg", session.Neutralise(RedactURL(repo)), m.Version, ManifestVersion)
 	}
 	return &m, nil
 }

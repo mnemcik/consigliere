@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // Options configures Export.
@@ -50,7 +51,7 @@ func Export(ctx context.Context, opts *Options) (*Result, error) {
 	rel := projectsDir + "/" + slug
 	dir := filepath.Join(opts.Root, filepath.FromSlash(rel))
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("project folder %s not found", rel)
+		return nil, fmt.Errorf("project folder %s not found", session.Neutralise(rel))
 	}
 
 	names, err := selectFiles(dir, opts.Include)
@@ -144,7 +145,7 @@ func checkContained(realDir, dir, name string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", name)
+		return fmt.Errorf("%s is not a regular file", session.Neutralise(name))
 	}
 	// On a case-insensitive filesystem Lstat("Readme.md") succeeds for
 	// README.md, so a name could select a file other than the one it spells.
@@ -158,7 +159,7 @@ func checkContained(realDir, dir, name string) error {
 	}
 	rel, err := filepath.Rel(realDir, resolved)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("%s resolves outside the project folder", name)
+		return fmt.Errorf("%s resolves outside the project folder", session.Neutralise(name))
 	}
 	return nil
 }
@@ -175,8 +176,13 @@ func resolveStamp(ctx context.Context, opts *Options, rel string) (Stamp, error)
 		return Stamp{}, fmt.Errorf("checking for uncommitted changes: %w", err)
 	}
 	if status != "" {
+		// git's status output keeps its line breaks; each line is neutralised.
+		lines := strings.Split(status, "\n")
+		for i, l := range lines {
+			lines[i] = session.Neutralise(l)
+		}
 		return Stamp{}, fmt.Errorf("uncommitted changes under %s; commit them first so the export matches its stamped commit:\n%s",
-			strings.Join(paths, " or "), status)
+			session.Neutralise(strings.Join(paths, " or ")), strings.Join(lines, "\n"))
 	}
 
 	log, err := gitx.Run(ctx, opts.Root, "log", "-1", "--format=%H %cs", "--", rel)
@@ -185,7 +191,7 @@ func resolveStamp(ctx context.Context, opts *Options, rel string) (Stamp, error)
 	}
 	sha, date, ok := strings.Cut(log, " ")
 	if !ok || sha == "" {
-		return Stamp{}, fmt.Errorf("%s has no commits", rel)
+		return Stamp{}, fmt.Errorf("%s has no commits", session.Neutralise(rel))
 	}
 
 	owner := strings.TrimSpace(opts.Owner)
@@ -215,7 +221,7 @@ func writeFiles(out string, files map[string]string) error {
 	entries, err := os.ReadDir(out)
 	switch {
 	case err == nil && len(entries) > 0:
-		return fmt.Errorf("output directory %s is not empty", out)
+		return fmt.Errorf("output directory %s is not empty", session.Neutralise(out))
 	case err != nil && !os.IsNotExist(err):
 		return err
 	}
@@ -254,7 +260,7 @@ func checkExactName(dir, name string) error {
 			}
 		}
 		if !found {
-			return fmt.Errorf("%s: no file with exactly this name (letter case differs on disk)", name)
+			return fmt.Errorf("%s: no file with exactly this name (letter case differs on disk)", session.Neutralise(name))
 		}
 		cur = filepath.Join(cur, elem)
 	}

@@ -817,3 +817,22 @@ func TestFallbackNamespace(t *testing.T) {
 		}
 	}
 }
+
+// A ledger command a manifest couldn't declare is listed as text, not as a
+// command to run.
+func TestDispatchListsInvalidLedgerCommandAsText(t *testing.T) {
+	requireGit(t)
+	ws := dispatchWorkspace(t, t.TempDir(), []string{"alpha", "pr merge"})
+	bad := "pr $(touch x)"
+	if extension.ValidCommand(bad) == nil {
+		t.Fatalf("%q is a valid command", bad)
+	}
+	ledgerAdd(t, ws, "alpha", extension.CommandContribution{Command: bad, Binary: "cg-alpha"})
+	_, err := externalDispatch([]string{"pr", "zzz"})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if strings.Contains(err.Error(), "  cg "+bad) || !strings.Contains(err.Error(), "an invalid command") || !strings.Contains(err.Error(), "  cg pr merge") {
+		t.Errorf("listing: %v", err)
+	}
+}

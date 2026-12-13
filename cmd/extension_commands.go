@@ -14,6 +14,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -172,14 +173,20 @@ func unverifiableExtension(root string, installed []workspace.ExtensionRef, inco
 		if err == nil {
 			continue
 		}
-		fix := "run `cg init --force` in " + root + " to restore it"
+		fix := "run `cg init --force` in " + session.Neutralise(root) + " to restore it"
 		switch tree := extension.SourceRoot(e); {
 		case errors.Is(err, errBadPath):
-			fix = "correct its entry in " + filepath.Join(root, workspace.ConfigFile)
+			fix = "correct its entry in " + session.Neutralise(filepath.Join(root, workspace.ConfigFile))
 		case pathExists(tree):
 			// A damaged tree is re-exported; a manifest this cg can't use
 			// (a newer schema) comes back the same, so upgrade cg instead.
-			fix = fmt.Sprintf("remove %s and run `cg init --force` in %s to restore it, or, if its manifest needs a newer cg, upgrade cg (or run `cg extension remove %s` there)", tree, root, e.Name)
+			// The name comes from .cg.json, which anyone can edit.
+			remove := "run `cg extension remove " + session.ShellWord(e.Name) + "` there"
+			if !session.CommandArg(e.Name) {
+				remove = "remove the extension there with cg extension remove; its name holds characters cg doesn't print, shown as ?, or starts with -, so no command is given"
+			}
+			fix = fmt.Sprintf("remove %s and run `cg init --force` in %s to restore it, or, if its manifest needs a newer cg, upgrade cg (or %s)",
+				session.Neutralise(tree), session.Neutralise(root), remove)
 		}
 		return cgerr.New(cgerr.ExitUsage, "extension %q: %v, so its commands can't be verified and no extension was applied: %s", e.Name, err, fix)
 	}

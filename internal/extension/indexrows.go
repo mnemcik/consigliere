@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // DefaultNotesIndex is the notes index a workspace uses when .cg.json names
@@ -65,7 +66,7 @@ func applyIndexRows(root, indexRel string, m *Manifest, plans []copyPlan) (*Ledg
 	marker := indexMarker(m.Name)
 	start, end := indexMarkers(marker)
 	if err := checkBlock(lf, start, end); err != nil {
-		return nil, fmt.Errorf("%s: %w", indexRel, err)
+		return nil, fmt.Errorf("%s: %w", session.Neutralise(indexRel), err)
 	}
 	others, _ := removeBlock(lf, start, end, indexLine)
 	linked := linkTargets(others, path.Dir(indexRel))
@@ -140,7 +141,7 @@ func reverseIndexRows(root string, l *Ledger) error {
 		}
 		start, end := indexMarkers(r.Marker)
 		if err := checkBlock(lf, start, end); err != nil {
-			return fmt.Errorf("%s: %w", r.File, err)
+			return fmt.Errorf("%s: %w", session.Neutralise(r.File), err)
 		}
 		next, found := removeBlock(lf, start, end, indexLine)
 		if !found {
@@ -181,7 +182,7 @@ func CheckIndexRows(root string, l *Ledger) error {
 		}
 		start, end := indexMarkers(r.Marker)
 		if err := checkBlock(lf, start, end); err != nil {
-			return fmt.Errorf("%s: %w", r.File, err)
+			return fmt.Errorf("%s: %w", session.Neutralise(r.File), err)
 		}
 	}
 	return nil
@@ -223,12 +224,18 @@ func checkBlock(content, start, end string) error {
 	case si < 0 && ei < 0:
 		return nil
 	case si < 0 || ei < 0 || ei < si:
-		return fmt.Errorf("the %s block's markers are broken; fix or delete them, then retry", strings.TrimSuffix(strings.TrimPrefix(start, "<!-- "), ":start -->"))
+		return fmt.Errorf("the %s block's markers are broken; fix or delete them, then retry", blockName(start))
 	}
 	if indexLine(content[si+len(start):], start) >= 0 || indexLine(content[ei+len(end):], end) >= 0 {
-		return fmt.Errorf("the %s block appears twice; delete one copy, then retry", strings.TrimSuffix(strings.TrimPrefix(start, "<!-- "), ":start -->"))
+		return fmt.Errorf("the %s block appears twice; delete one copy, then retry", blockName(start))
 	}
 	return nil
+}
+
+// blockName is the marker a block's start line names, neutralised for an
+// error: the marker comes from the ledger, which anyone can edit.
+func blockName(start string) string {
+	return session.Neutralise(strings.TrimSuffix(strings.TrimPrefix(start, "<!-- "), ":start -->"))
 }
 
 // noteIndexText is the manifest's index text for the note copied to dest.
