@@ -19,12 +19,13 @@ import (
 
 const badEntryName = "../p"
 
-// plantEntry records, in the workspace at ws, an extension entry named name
-// without a commit, and writes a ledger and a manifest (with a launcher and a
+// plantEntry records, in the workspace at ws, an extension entry named
+// badEntryName without a commit, and writes a ledger and a manifest (with a launcher and a
 // command, and the binary both name) at the paths a ledger and a legacy clone
 // of that name resolve to. It returns those two paths.
-func plantEntry(t *testing.T, ws, name string) (ledgerFile, cloneDir string) {
+func plantEntry(t *testing.T, ws string) (ledgerFile, cloneDir string) {
 	t.Helper()
+	name := badEntryName
 	cfg, err := workspace.Detect(ws)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +68,7 @@ func plantEntry(t *testing.T, ws, name string) (ledgerFile, cloneDir string) {
 // fix, and no launcher is taken from the paths its name would point at.
 func TestStartSkipsEntryWithInvalidName(t *testing.T) {
 	ws, exe := launcherWorkspace(t)
-	plantEntry(t, ws, badEntryName)
+	plantEntry(t, ws)
 	s := newStubStart(t, true)
 
 	errOut := captureStderr(t, func() {
@@ -96,7 +97,8 @@ func TestStartIgnoresManifestOfAnotherName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(mf, []byte(strings.Replace(string(data), `"name":"tmux"`, `"name":"other"`, 1)), 0o644); err != nil {
+	renamed := strings.Replace(string(data), `"name":"tmux"`, `"name":"other"`, 1)
+	if err := os.WriteFile(mf, []byte(renamed), 0o644); err != nil { //nolint:gosec // mf is in the test's temp store
 		t.Fatal(err)
 	}
 	s := newStubStart(t, true)
@@ -118,7 +120,7 @@ func TestStartIgnoresManifestOfAnotherName(t *testing.T) {
 func TestDispatchRefusesEntryWithInvalidName(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ws := newWorkspace(t)
-	plantEntry(t, ws, badEntryName)
+	plantEntry(t, ws)
 
 	run, decided, err := dispatchIn(ws, []string{"zz", "run"})
 	if run != nil || err == nil {
@@ -144,7 +146,7 @@ func TestExtListShowsEntryWithInvalidName(t *testing.T) {
 	cfgHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	ws := newWorkspace(t)
-	plantEntry(t, ws, badEntryName)
+	plantEntry(t, ws)
 
 	out, err := runExtCfg(t, cfgHome, ws, "list")
 	if err != nil {
@@ -169,7 +171,7 @@ func TestExtRemoveEntryWithInvalidName(t *testing.T) {
 		cfgHome := t.TempDir()
 		t.Setenv("XDG_CONFIG_HOME", cfgHome)
 		ws := newWorkspace(t)
-		ledgerFile, cloneDir := plantEntry(t, ws, badEntryName)
+		ledgerFile, cloneDir := plantEntry(t, ws)
 
 		out, err := runExtCfg(t, cfgHome, ws, args...)
 		if err != nil {
@@ -228,7 +230,7 @@ func TestResolveRefusesEntryWithInvalidName(t *testing.T) {
 	cfgHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	ws := newWorkspace(t)
-	plantEntry(t, ws, badEntryName)
+	plantEntry(t, ws)
 
 	_, err := runExtCfg(t, cfgHome, ws, "resolve", "--keep", badEntryName, "notes/x.md")
 	if err == nil || !strings.Contains(err.Error(), "isn't a valid extension name") {
