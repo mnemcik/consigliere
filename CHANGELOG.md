@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.11](https://github.com/mnemcik/consigliere/compare/v2.5.10...v2.5.11) (2026-12-13)
+
+
+### Bug Fixes
+
+* neutralise untrusted values in everything cg prints ([#405](https://github.com/mnemcik/consigliere/issues/405)) ([1ffc104](https://github.com/mnemcik/consigliere/commit/1ffc104a6d7bb04814ba979822d87967bf2807aa))
+
 ## [2.5.10](https://github.com/mnemcik/consigliere/compare/v2.5.9...v2.5.10) (2026-12-13)
 
 
