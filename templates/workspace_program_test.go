@@ -23,9 +23,9 @@ import (
 //     newlines, ;, &, |, backticks and parentheses, quotes ignored, so
 //     $( … ) and ( … ) hold commands of their own. Before the program come
 //     a console prompt ($, >, PS …>) and the keywords in commandPrefixes. A
-//     command that starts with for, or holds only a closing keyword (done,
-//     fi, }), runs nothing; one that is only a placeholder (exactly <word>,
-//     ... or …) is skipped.
+//     for loop sets its variable, so it fails too. A command that holds only
+//     a closing keyword (done, fi, }) runs nothing; one that is only a
+//     placeholder (exactly <word>, ... or …) is skipped.
 //   - All code (every fence and every inline code span): a path starting
 //     with ./, ../, .\ or ..\; a relative path ending in a script or program
 //     suffix (runnableSuffix; quotes ignored; not starting with /, ~, a
@@ -49,6 +49,10 @@ import (
 //   - What an allowed program does with its options, arguments, variables
 //     already set in the environment or its configuration files (git -c,
 //     git --git-dir, gh alias set --shell).
+//   - A script named without a folder (bash setup.sh passes outside shell
+//     fences) or by a drive-relative Windows path (C:x.ps1); in cmd and bat
+//     fences, cmd.exe looks in the current folder before PATH, so even an
+//     allowed name can resolve to a workspace file.
 //   - A nested fence with the same marker and no info string; indented
 //     code blocks, HTML code tags and inline spans that wrap across lines.
 //   - Heredoc bodies are checked as commands, so they fail.
@@ -78,6 +82,8 @@ var closingKeywords = map[string]bool{"done": true, "fi": true, "}": true, "esac
 // shellFences are the info strings of fences that hold commands to run.
 var shellFences = map[string]bool{
 	"bash": true, "sh": true, "shell": true, "zsh": true, "console": true,
+	"fish": true, "ksh": true, "csh": true, "tcsh": true, "dash": true,
+	"shell-session": true, "sh-session": true, "shellsession": true, "terminal": true,
 	"powershell": true, "pwsh": true, "ps1": true, "ps": true, "posh": true,
 	"cmd": true, "bat": true, "batch": true,
 }
@@ -88,9 +94,10 @@ var (
 	assignment        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
 	commandSplit      = regexp.MustCompile("\r?\n|&&|\\|\\||[;&|`()]")
 	psPrompt          = regexp.MustCompile(`^\s*PS [^>]*>`)
-	// relativeStart finds a word, or the value of an option or assignment
-	// (--x=./y, PATH=./bin:…), that starts with ./, ../, .\ or ..\ .
-	relativeStart = regexp.MustCompile(`(^|[\s=:"'(<>])\.\.?[/\\]`)
+	// relativeStart finds a ./, ../, .\ or ..\ that starts a path: one not
+	// inside a name (a./b, x../y) and not after a /, so after a space, a
+	// separator, a quote, = or :, or glued to a one-letter option (-C./x).
+	relativeStart = regexp.MustCompile(`(^|[^\w./\\]|(^|\s)-\w)\.\.?[/\\]`)
 	// outsidePath is a path that is not relative: absolute, home, a drive
 	// letter, a UNC path or a URL.
 	outsidePath = regexp.MustCompile(`^(/|~|[A-Za-z]:[/\\]|\\\\|[A-Za-z][A-Za-z0-9+.-]*://)`)
@@ -104,7 +111,7 @@ func checkPaths(code string) []string {
 	if relativeStart.MatchString(code) {
 		found = append(found, "relative path in "+strings.TrimSpace(code))
 	}
-	if cgBin.MatchString(code) {
+	if cgBin.MatchString(quotes.Replace(code)) {
 		found = append(found, ".cg/bin in "+strings.TrimSpace(code))
 	}
 	for _, w := range strings.Fields(code) {
@@ -130,7 +137,10 @@ func commandWords(command string) (words []string, assigns bool) {
 		assigns = assigns || assignment.MatchString(words[0])
 		words = words[1:]
 	}
-	if len(words) == 0 || words[0] == "for" || (len(words) == 1 && closingKeywords[words[0]]) {
+	if len(words) > 0 && words[0] == "for" {
+		return nil, true // the loop sets its variable
+	}
+	if len(words) == 0 || (len(words) == 1 && closingKeywords[words[0]]) {
 		return nil, assigns
 	}
 	return words, assigns
@@ -179,7 +189,9 @@ func fenceRun(line string, c byte) int {
 // splitFences separates a Markdown document into its fenced code blocks and
 // the rest of the text. A fence opens with a line starting with three or
 // more backticks or tildes and closes with a line holding only a run of the
-// same character at least as long; one left open runs to the end. bad
+// same character at least as long; one left open runs to the end. Inside a
+// fence, only as many blockquote markers (>) are removed as the fence opened
+// with. bad
 // reports a fence left open at the end, or a line inside a fence that opens
 // a fence with the same character, at least as wide, and an info string: a
 // nested fence that would close its outer fence early.
@@ -190,10 +202,13 @@ func splitFences(doc string) (fences []fence, rest string, bad bool) {
 	var char byte
 	var width int
 	var lang string
+	var depth int // blockquote depth of the open fence
 	for _, line := range strings.Split(doc, "\n") {
 		trimmed := strings.TrimRight(strings.TrimLeft(line, " \t"), "\r")
-		for strings.HasPrefix(trimmed, ">") { // a blockquote
+		quoted := 0
+		for strings.HasPrefix(trimmed, ">") && (!open || quoted < depth) { // a blockquote
 			trimmed = strings.TrimLeft(trimmed[1:], " \t")
+			quoted++
 		}
 		if open {
 			n := fenceRun(trimmed, char)
@@ -214,7 +229,7 @@ func splitFences(doc string) (fences []fence, rest string, bad bool) {
 			if n < 3 || (c == '`' && strings.Contains(info, "`")) {
 				continue
 			}
-			open, char, width = true, c, n
+			open, char, width, depth = true, c, n, quoted
 			lang = strings.Trim(strings.ToLower(strings.Fields(info + " x")[0]), "{}.")
 			body.Reset()
 			break
@@ -302,6 +317,9 @@ func TestCheckDoc(t *testing.T) {
 		"```bash\ncg a `bash x`\n```",
 		"```bash\nif cg a; then bash x; fi\n```",
 		"```sh\nfor f in *; do bash \"$f\"; done\n```",
+		"```sh\nfor PATH in .; do git status; done\n```",
+		"```fish\nbash x\n```",
+		"```shell-session\n$ bash x\n```",
 		"```console\n$ python3 x\n```",
 		"```powershell\nPS C:\\> pwsh -File x\n```",
 		"```bash\ncg sync \\\n  && bash x\n```",
@@ -333,8 +351,15 @@ func TestCheckDoc(t *testing.T) {
 		"```yaml\nrun: scripts/x.py\n```",
 		"```text\n$ tools/x.ps1 --all\n```",
 		"Run `scripts/<name>.sh --all`.",
+		"Run `cg a;./x`, `cd x&&./tool` or `cg x|../tool`.",
+		"Run `{./x}`.",
+		"Run `git -C./x status`.",
+		"```\ncg a;./x\n```",
+		"```text\nrun `./x`\n```",
+		"Run `\"$PWD/.cg\"/bin/cg sync`.",
 		// Fences that hide the rest of the file.
-		"```bash\nbash x\n",
+		"```text\nls\n",
+		"```bash\n> ```\nbash x\n```\n> ```\n",
 		"```\n```bash\ncg sync\n```\n```\nRun `bash x`.\n\n```bash\nbash y\n```\n",
 		"````markdown\n```bash\nls\n```\n```bash\nbash x\n```\n````",
 	}
@@ -352,9 +377,10 @@ func TestCheckDoc(t *testing.T) {
 		"```bash\ngit log --format=%h\ncg x --flag=value\n```",
 		"```console\n$ cg sync\n```",
 		"```powershell\nPS C:\\work> cg sync\n```",
-		"```sh\nfor f in a b; do cg x \"$f\"; done\n```",
 		"```sh\nif cg a; then cg b; else cg c; fi\n```",
 		"```bash\ncg sync \\\n  --dry-run\n```",
+		"> ```bash\n> cg sync\n> ```",
+		"Paths `a./b`, `x../y`, `docs/../README.md` and `..`.",
 		"```\nMATCH: {project-name}\nPATH: projects/{folder-slug}/\n```",
 		"```json\n{\"cmd\": \"python3 x\"}\n```",
 		"````markdown\n```bash\ncg sync\n```\n````",
