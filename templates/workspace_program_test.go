@@ -16,9 +16,11 @@ import (
 //
 // The check is an allow-list, not a shell parser. Shipped text may run only
 // the programs in allowedPrograms; anything else fails the test, and so does
-// any word that names a path starting with ./, ../, .\ or ..\. A failure is
-// fixed by rewording the text, or, for a program the agent should run, by
-// adding it to the list in review.
+// any word that names a path starting with ./, ../, .\ or ..\, git given
+// configuration on its command line (-c, --config-env), gh extension
+// install, PATH set in front of a command, and a fence left open at the end
+// of a file. A failure is fixed by rewording the text, or,
+// for a program the agent should run, by adding it to the list in review.
 //
 // What is checked:
 //   - Shell fences (shellFences): every command. The code is split into
@@ -27,33 +29,44 @@ import (
 //     program must be in allowedPrograms, after leading variable assignments
 //     (X=1), a console prompt ($, >, PS …>) and the keywords in
 //     commandPrefixes. A command that starts with for, or holds only a
-//     closing keyword (done, fi, }), runs nothing; one whose first word is a
-//     placeholder (<cmd>, ...) is skipped.
+//     closing keyword (done, fi, }), runs nothing; one that is only a
+//     placeholder (exactly <word>, ... or …) is skipped.
 //   - Markdown fences (markdown, md): checked as a document of their own.
 //   - Inline code spans that read as a command: two or more words with a
 //     first word that is a lowercase name (letters, digits, _ . + -, so not
-//     a key: or a call()) or starts with $ or a quote (after leading
-//     assignments), or a single word that is a relative path ending
-//     in a script or program suffix (runnableSuffix). They are checked like
-//     a shell fence. Spans in inlineMentions are prose or samples, not
-//     commands, and are skipped.
-//   - Every line of every fence and every inline span: the path rule above.
+//     a key: or a call()), starts with $ or a quote, is ! or {, or is a
+//     relative path (it holds / or \ and doesn't start with /, ~ or a URL
+//     scheme); or a single word that is a relative path ending in a script
+//     or program suffix (runnableSuffix). They are checked like a shell
+//     fence. Spans in inlineMentions are prose or samples, not commands, and
+//     are skipped.
+//   - Each line of every other fence (untagged, text, yaml, …): checked like
+//     a shell fence when it reads as a command by the relative-path rules
+//     above (those fences hold sample output and wrapped prose, whose lines
+//     start with lowercase words too).
+//   - Every other inline span and fence line: the path rule above.
 //
 // It errs towards failing: quotes don't protect a separator, so
-// echo "a; b" checks b as a program. Not covered: the program of an inline
-// span whose first word isn't such a name (prose such as `Done when:`,
-// `status: done` and slash commands such as `/wrap pause` look the same),
-// heredoc bodies (checked as commands, so they fail), indented code blocks,
-// HTML code tags and inline spans that wrap across lines.
+// echo "a; b" checks b as a program. Not covered: a span or non-shell fence
+// line whose first word starts with an uppercase letter or a / (prose such
+// as `Done when:`, `status: done`, sample output such as `MATCH: x` and
+// slash commands such as `/wrap pause` look the same); in a non-shell fence,
+// a line whose program is a bare name or follows another word (bash x,
+// run: .cg/bin/cg), unless it names a path the path rule finds; a single-word span
+// naming a program without a script suffix (`.cg/bin/cg` reads the same as
+// a folder or file name); programs an allowed program runs through its own
+// configuration files or options other than those named above; heredoc bodies
+// (checked as commands, so they fail); indented code blocks, HTML code tags
+// and inline spans that wrap across lines.
 
 // allowedPrograms are the programs shipped text may tell the agent to run:
-// cg itself, git and gh, and a few shell builtins and system tools that run
-// no code from the workspace. Interpreters, task runners and wrappers that
-// run another program (bash, python3, node, go, make, npx, env, sudo,
-// xargs, find) are deliberately absent.
+// cg itself, git and gh, and a few shell builtins and system tools. None of
+// them is an interpreter, task runner or wrapper (bash, python3, node, go,
+// make, npx, env, sudo, xargs, find, sed are deliberately absent); git can
+// run a program named in configuration, so git -c fails the test.
 var allowedPrograms = map[string]bool{
 	"cg": true, "git": true, "gh": true,
-	"cd": true, "ls": true, "cat": true, "sed": true, "cp": true, "mkdir": true, "rm": true,
+	"cd": true, "ls": true, "cat": true, "cp": true, "mkdir": true, "rm": true,
 	"read": true, "top": true, "vm_stat": true,
 }
 
@@ -87,6 +100,7 @@ var inlineMentions = map[string]string{
 	"no author email for the publish commit":                 "sample cg share output",
 	"push succeeded; could not verify":                       "sample wrap report",
 	"find -exec":                                             "a pattern the bulk-ops note names",
+	"sed -i":                                                 "a mass-edit verb the bulk-ops note names",
 	"run it":                                                 "an approval phrase the bulk-ops note quotes",
 	"go install github.com/mnemcik/consigliere@latest":       "builds cg from a module version, outside the workspace",
 }
@@ -101,8 +115,9 @@ var (
 	relativePath = regexp.MustCompile(`(^|[\s=:"'(<>])\.\.?[/\\]`)
 	psPrompt     = regexp.MustCompile(`^\s*PS [^>]*>`)
 	// programName is a first word that reads as a program: a lowercase
-	// name (not a key: or a call()), or one that starts with $ or a quote.
-	programName = regexp.MustCompile(`^([a-z][a-z0-9_.+-]*|[$"'].*)$`)
+	// name (not a key: or a call()), one that starts with $ or a quote, or
+	// the ! or { that starts a command.
+	programName = regexp.MustCompile(`^([a-z][a-z0-9_.+-]*|[$"'].*|[!{])$`)
 )
 
 // hasRelativePath reports whether text names a path starting with ./, ../,
@@ -111,8 +126,9 @@ func hasRelativePath(text string) bool {
 	return relativePath.MatchString(text)
 }
 
-// programOf returns the program a command runs, or "" when it runs none.
-func programOf(command string) string {
+// commandWords returns a command's program and its arguments, or nil when
+// it runs nothing.
+func commandWords(command string) []string {
 	words := strings.Fields(psPrompt.ReplaceAllString(command, ""))
 	for i, w := range words {
 		if strings.HasPrefix(w, "#") {
@@ -124,15 +140,50 @@ func programOf(command string) string {
 		words = words[1:]
 	}
 	if len(words) == 0 || words[0] == "for" || (len(words) == 1 && closingKeywords[words[0]]) {
-		return ""
+		return nil
 	}
-	return words[0]
+	return words
 }
 
-// placeholder reports whether a program word stands for a command the
-// reader fills in (<cmd>, ..., …).
-func placeholder(w string) bool {
-	return strings.HasPrefix(w, "<") || strings.Trim(w, ".…") == ""
+// placeholder reports whether a command is only a word that stands for a
+// command the reader fills in (<cmd>, ..., …).
+func placeholder(words []string) bool {
+	w := words[0]
+	return len(words) == 1 && (w == "..." || w == "…" ||
+		(len(w) > 2 && strings.HasPrefix(w, "<") && strings.HasSuffix(w, ">")))
+}
+
+// pathAssignment reports whether a command sets PATH in front of its
+// program, which can make the shell find a program in the workspace.
+func pathAssignment(command string) bool {
+	for _, w := range strings.Fields(command) {
+		if !assignment.MatchString(w) {
+			return false
+		}
+		if strings.EqualFold(strings.TrimSuffix(strings.SplitN(w, "=", 2)[0], "+"), "PATH") {
+			return true
+		}
+	}
+	return false
+}
+
+// ghExtensionInstall reports whether gh is told to install an extension,
+// which may come from a folder in the workspace.
+func ghExtensionInstall(words []string) bool {
+	return len(words) > 2 && (words[1] == "extension" || words[1] == "extensions" || words[1] == "ext") &&
+		words[2] == "install"
+}
+
+// gitConfigOption reports whether git is given configuration on its command
+// line, which can name a program for it to run (alias.x=!…, core.hooksPath,
+// core.fsmonitor, core.sshCommand).
+func gitConfigOption(words []string) bool {
+	for _, w := range words[1:] {
+		if w == "-c" || strings.HasPrefix(w, "--config-env") {
+			return true
+		}
+	}
+	return false
 }
 
 // checkCommands returns the problems in shell code: programs not in
@@ -143,19 +194,28 @@ func checkCommands(code string) []string {
 		found = append(found, "relative path in "+strings.TrimSpace(code))
 	}
 	for _, command := range commandSplit.Split(strings.ReplaceAll(code, "\\\n", " "), -1) {
-		p := programOf(command)
-		if p == "" || placeholder(p) {
+		words := commandWords(command)
+		if words == nil || placeholder(words) {
 			continue
 		}
-		if !allowedPrograms[strings.TrimSuffix(strings.ToLower(p), ".exe")] {
-			found = append(found, "program "+p+" in "+strings.TrimSpace(command))
+		p := strings.TrimSuffix(strings.ToLower(words[0]), ".exe")
+		switch {
+		case !allowedPrograms[p]:
+			found = append(found, "program "+words[0]+" in "+strings.TrimSpace(command))
+		case p == "git" && gitConfigOption(words):
+			found = append(found, "git configuration on the command line in "+strings.TrimSpace(command))
+		case p == "gh" && ghExtensionInstall(words):
+			found = append(found, "gh extension install in "+strings.TrimSpace(command))
+		case pathAssignment(command):
+			found = append(found, "PATH set in front of the program in "+strings.TrimSpace(command))
 		}
 	}
 	return found
 }
 
-// commandSpan reports whether an inline code span reads as a command.
-func commandSpan(span string) bool {
+// commandSpan reports whether an inline code span, or with fenceLine a line
+// of a fence that isn't a shell fence, reads as a command.
+func commandSpan(span string, fenceLine bool) bool {
 	words := strings.Fields(span)
 	for len(words) > 0 && assignment.MatchString(words[0]) {
 		words = words[1:]
@@ -163,13 +223,13 @@ func commandSpan(span string) bool {
 	if len(words) == 0 {
 		return false
 	}
-	first := words[0]
+	bare := strings.Trim(words[0], `"'`)
+	relative := strings.ContainsAny(bare, `/\`) && !strings.HasPrefix(bare, "/") &&
+		!strings.HasPrefix(bare, "~") && !strings.Contains(bare, "://")
 	if len(words) == 1 {
-		bare := strings.Trim(first, `"'`)
-		return strings.ContainsAny(bare, `/\`) && runnableSuffix.MatchString(bare) &&
-			!strings.HasPrefix(bare, "/") && !strings.HasPrefix(bare, "~")
+		return relative && runnableSuffix.MatchString(bare)
 	}
-	return programName.MatchString(first)
+	return relative || (!fenceLine && programName.MatchString(words[0]))
 }
 
 // fence is one fenced code block: its info string's first word, lowercased,
@@ -188,8 +248,9 @@ func fenceRun(line string, c byte) int {
 // splitFences separates a Markdown document into its fenced code blocks and
 // the rest of the text. A fence opens with a line starting with three or
 // more backticks or tildes and closes with a line holding only a run of the
-// same character at least as long; one left open runs to the end.
-func splitFences(doc string) (fences []fence, rest string) {
+// same character at least as long; one left open runs to the end, and
+// unclosed reports it.
+func splitFences(doc string) (fences []fence, rest string, unclosed bool) {
 	var out strings.Builder
 	var body strings.Builder
 	var open bool
@@ -217,7 +278,7 @@ func splitFences(doc string) (fences []fence, rest string) {
 				continue
 			}
 			open, char, width = true, c, n
-			lang = strings.ToLower(strings.Fields(info + " x")[0])
+			lang = strings.Trim(strings.ToLower(strings.Fields(info + " x")[0]), "{}.")
 			body.Reset()
 			break
 		}
@@ -228,13 +289,18 @@ func splitFences(doc string) (fences []fence, rest string) {
 	if open {
 		fences = append(fences, fence{lang, body.String()})
 	}
-	return fences, out.String()
+	return fences, out.String(), open
 }
 
 // checkDoc returns the problems in a Markdown document, and the
 // inlineMentions it skipped.
 func checkDoc(doc string) (found, mentions []string) {
-	fences, rest := splitFences(doc)
+	fences, rest, unclosed := splitFences(doc)
+	if unclosed {
+		// Often a nested fence that closed its outer one early, which
+		// would leave the rest of the file unchecked.
+		found = append(found, "a fence is left open at the end of the file")
+	}
 	for _, f := range fences {
 		if shellFences[f.lang] {
 			found = append(found, checkCommands(f.body)...)
@@ -247,23 +313,30 @@ func checkDoc(doc string) (found, mentions []string) {
 			continue
 		}
 		for _, line := range strings.Split(f.body, "\n") {
-			if hasRelativePath(line) {
-				found = append(found, "relative path in "+strings.TrimSpace(line))
-			}
+			found = append(found, checkSpan(strings.TrimSpace(line), true)...)
 		}
 	}
 	for _, m := range inlineCodePattern.FindAllStringSubmatch(rest, -1) {
-		span := m[1]
-		switch {
-		case inlineMentions[span] != "":
-			mentions = append(mentions, span)
-		case commandSpan(span):
-			found = append(found, checkCommands(span)...)
-		case hasRelativePath(span):
-			found = append(found, "relative path in "+span)
+		if inlineMentions[m[1]] != "" {
+			mentions = append(mentions, m[1])
+			continue
 		}
+		found = append(found, checkSpan(m[1], false)...)
 	}
 	return found, mentions
+}
+
+// checkSpan checks an inline code span, or a line of a fence that isn't a
+// shell fence: as shell code when it reads as a command, otherwise only for
+// relative paths.
+func checkSpan(span string, fenceLine bool) []string {
+	if commandSpan(strings.TrimSpace(psPrompt.ReplaceAllString(span, "")), fenceLine) {
+		return checkCommands(span)
+	}
+	if hasRelativePath(span) {
+		return []string{"relative path in " + span}
+	}
+	return nil
 }
 
 // TestShippedTextRunsOnlyAllowedPrograms fails if any embedded Markdown file
@@ -349,6 +422,31 @@ func TestCheckDoc(t *testing.T) {
 		"```bash\nPATH=./bin:$PATH cg sync\n```",
 		"```bash\ncg x \"./y\"\n```",
 		"Run `(./x)` here.",
+		// Relative program paths without ./, inline and in other fences.
+		"Run `.cg/bin/cg sync` now.",
+		"Run `.claude/hooks/x.sh arg` now.",
+		"Run `scripts/area-tags.sh --all` now.",
+		"Run `Scripts/x.sh arg` now.",
+		"```\n.cg/bin/cg sync\n```",
+		"```\nscripts/run.sh --all\n```",
+		"```{bash}\nbash x\n```",
+		// Placeholders excuse only themselves; ! and { start commands.
+		"```bash\n... bash x\n```",
+		"Run `! bash x`.",
+		"Run `{ bash x; }`.",
+		// Programs an allowed program would run.
+		"```bash\ngit -c alias.x=!scripts/x.sh x\n```",
+		"Run `git --config-env=core.hooksPath=X status`.",
+		"Run `sed -f scripts/x.sed f`.",
+		// Dot-source and a leading redirection are no placeholders.
+		"```bash\n. scripts/env.sh\n. .env\n```",
+		"```bash\n< /dev/null bash scripts/x.sh\n```",
+		// Allowed programs pointed at the workspace.
+		"```bash\nPATH=.cg/bin:$PATH cg sync\n```",
+		"```bash\nX=1 PATH+=:.cg/bin cg sync\n```",
+		"```bash\ngh extension install .\n```",
+		// A nested fence that closes its outer fence leaves the file open.
+		"```markdown\n```bash\ncg sync\n```\n```\nRun `bash x`.\n",
 	}
 	for _, doc := range bad {
 		if found, _ := checkDoc(doc); len(found) == 0 {
@@ -381,6 +479,9 @@ func TestCheckDoc(t *testing.T) {
 		"The `## Meta` section and `<!-- user:section -->`.",
 		"Files `README.md`, `projects/<slug>/`, `.cg/bin/`.",
 		"Statuses: `raw → exploring → ready → promoted | parked | rejected`.",
+		"```\nMATCH: {project-name}\nPATH: projects/{folder-slug}/\n- [Bullet points]\n```",
+		"Open `https://github.com/mnemcik/consigliere/releases` or `~/bin/x arg`.",
+		"```text\n$ cg sync\nbash x is the old way\n```",
 	}
 	for _, doc := range good {
 		if found, _ := checkDoc(doc); len(found) != 0 {
