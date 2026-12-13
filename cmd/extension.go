@@ -1021,6 +1021,13 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "no extensions installed")
 		return nil
 	}
+	// An entry whose name isn't valid has no source cg will read: stop before
+	// anything is fetched.
+	for i := range targets {
+		if !extension.ValidName(targets[i].Name) {
+			return refusedEntryError(targets[i].Name)
+		}
+	}
 
 	// Resolve every target and check the commands of the whole new set before
 	// applying any, so a conflict leaves every installed version in place.

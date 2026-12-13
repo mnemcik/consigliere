@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -253,5 +254,26 @@ func TestMergeOverlapErrorOptionLikeValues(t *testing.T) {
 	msg := mergeOverlapError("notes/x.md", "demo", "notes/x.md").Error()
 	if !strings.Contains(msg, "`cg extension diff demo notes/x.md`") {
 		t.Errorf("plain values: %s", msg)
+	}
+}
+
+// E3: update stops on such an entry before fetching anything, named or not.
+func TestExtUpdateRefusesEntryWithInvalidName(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	for _, args := range [][]string{{"update", badEntryName}, {"update"}} {
+		cfgHome := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", cfgHome)
+		ws := newWorkspace(t)
+		plantEntry(t, ws)
+
+		_, err := runExtCfg(t, cfgHome, ws, args...)
+		if err == nil || !strings.Contains(err.Error(), "isn't a valid extension name") || !strings.Contains(err.Error(), "cg extension remove") {
+			t.Errorf("%v: err = %v, want the refusal with the fix", args, err)
+		}
+		if _, serr := os.Stat(filepath.Join(cfgHome, "consigliere", "extensions", "mirrors")); serr == nil {
+			t.Errorf("%v: a mirror was fetched", args)
+		}
 	}
 }
