@@ -224,12 +224,18 @@ func checkBlock(content, start, end string) error {
 	case si < 0 && ei < 0:
 		return nil
 	case si < 0 || ei < 0 || ei < si:
-		return fmt.Errorf("the %s block's markers are broken; fix or delete them, then retry", strings.TrimSuffix(strings.TrimPrefix(start, "<!-- "), ":start -->"))
+		return fmt.Errorf("the %s block's markers are broken; fix or delete them, then retry", blockName(start))
 	}
 	if indexLine(content[si+len(start):], start) >= 0 || indexLine(content[ei+len(end):], end) >= 0 {
-		return fmt.Errorf("the %s block appears twice; delete one copy, then retry", strings.TrimSuffix(strings.TrimPrefix(start, "<!-- "), ":start -->"))
+		return fmt.Errorf("the %s block appears twice; delete one copy, then retry", blockName(start))
 	}
 	return nil
+}
+
+// blockName is the marker a block's start line names, neutralised for an
+// error: the marker comes from the ledger, which anyone can edit.
+func blockName(start string) string {
+	return session.Neutralise(strings.TrimSuffix(strings.TrimPrefix(start, "<!-- "), ":start -->"))
 }
 
 // noteIndexText is the manifest's index text for the note copied to dest.

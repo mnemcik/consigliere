@@ -116,3 +116,17 @@ func TestPrintFileOutcomesOptionLike(t *testing.T) {
 		}
 	}
 }
+
+// An install argument that isn't a qualified name is neutralised in the
+// error's example too, so a line break in it can't start a line.
+func TestInstallBadNameNeutralised(t *testing.T) {
+	requireGit(t)
+	ws := newWorkspace(t)
+	_, err := runCg(t, ws, "extension", "install", "bad\nFAKE")
+	if err == nil {
+		t.Fatal("install succeeded")
+	}
+	if strings.Contains(err.Error(), "\nFAKE") {
+		t.Errorf("error carries the raw line break: %q", err)
+	}
+}

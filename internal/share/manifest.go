@@ -93,6 +93,19 @@ func RedactURL(s string) string {
 	return userinfoRe.ReplaceAllString(s, "${1}***@")
 }
 
+// gitErrText is a git error's text for cg's own error: each value cg passed
+// to git (a repo URL, a branch) that git repeats in it is neutralised, and
+// credentials are redacted. git's own line breaks are kept.
+func gitErrText(err error, values ...string) string {
+	s := err.Error()
+	for _, v := range values {
+		if v != "" {
+			s = strings.ReplaceAll(s, v, session.Neutralise(v))
+		}
+	}
+	return RedactURL(s)
+}
+
 // readEnv makes remote reads fail instead of waiting on a prompt: no
 // credential prompt over https, and ssh in batch mode (an unknown host key or
 // a key passphrase fails). A user's own GIT_SSH_COMMAND, GIT_SSH or
@@ -123,7 +136,7 @@ func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) 
 	env := readEnv(ctx)
 	heads, err := gitx.RunEnv(ctx, "", env, "ls-remote", "--heads", repo, "refs/heads/"+branch)
 	if err != nil {
-		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), RedactURL(err.Error()))
+		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, branch))
 	}
 	if strings.TrimSpace(heads) == "" {
 		return nil, nil
@@ -136,7 +149,7 @@ func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) 
 	defer func() { _ = os.RemoveAll(tmp) }()
 	dest := filepath.Join(tmp, "repo")
 	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", branch, "--", repo, dest); err != nil {
-		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), RedactURL(err.Error()))
+		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, branch))
 	}
 	if _, err := gitx.Run(ctx, dest, "cat-file", "-e", "HEAD:"+ManifestFile); err != nil {
 		return nil, nil

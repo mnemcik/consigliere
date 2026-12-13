@@ -113,7 +113,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 		if !ok {
 			return cgerr.New(cgerr.ExitUsage,
 				"install needs a fully-qualified name <registry>/<extension> (e.g. %s/%s) or a repo URL; got %q. Configured registries: %s",
-				extension.BuiltinRegistryAlias, arg, arg, session.Neutralise(registryAliasList(cfg)))
+				extension.BuiltinRegistryAlias, session.Neutralise(arg), arg, session.Neutralise(registryAliasList(cfg)))
 		}
 		entry, rerr := resolveQualified(cmd.Context(), cfg, alias, name)
 		if rerr != nil {

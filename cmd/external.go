@@ -885,8 +885,14 @@ func dispatchIn(root string, typed []string) (run *externalRun, decided bool, er
 	if best == nil {
 		cmds := make([]string, 0, len(entries))
 		for _, en := range entries {
-			// An extension .cg.json lists twice repeats its entries.
-			if c := "  cg " + session.Neutralise(en.ext.Command); !slices.Contains(cmds, c) {
+			// An extension .cg.json lists twice repeats its entries. A command
+			// the ledger holds that a manifest couldn't declare is shown as
+			// text, not as one to run.
+			c := "  cg " + session.Neutralise(en.ext.Command)
+			if extension.ValidCommand(en.ext.Command) != nil {
+				c = "  (an invalid command, not shown as one to run: " + fmt.Sprintf("%q", session.Neutralise(en.ext.Command)) + ")"
+			}
+			if !slices.Contains(cmds, c) {
 				cmds = append(cmds, c)
 			}
 		}
