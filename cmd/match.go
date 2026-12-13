@@ -50,11 +50,11 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	// Guard: verify workspace
 	cfg, err := workspace.Detect(dir)
 	if err != nil {
-		fmt.Println("NO_MATCH: Error reading .cg.json")
+		_, _ = fmt.Fprintln(stdout(), "NO_MATCH: Error reading .cg.json")
 		return nil
 	}
 	if cfg == nil {
-		fmt.Println("NO_MATCH: Not a Consigliere workspace. Run `cg init` to set one up.")
+		_, _ = fmt.Fprintln(stdout(), "NO_MATCH: Not a Consigliere workspace. Run `cg init` to set one up.")
 		return nil
 	}
 
@@ -66,7 +66,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 
 	projects, err := parseProjectIndex(dir, indexPath)
 	if err != nil || len(projects) == 0 {
-		fmt.Println("NO_MATCH: Project index not found or empty.")
+		_, _ = fmt.Fprintln(stdout(), "NO_MATCH: Project index not found or empty.")
 		return nil
 	}
 
@@ -137,7 +137,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 		if len(truncated) > 50 {
 			truncated = truncated[:50] + "..."
 		}
-		fmt.Printf("NO_MATCH: No project matches the prompt \"%s\"\n", session.Neutralise(truncated))
+		_, _ = fmt.Fprintf(stdout(), "NO_MATCH: No project matches the prompt \"%s\"\n", session.Neutralise(truncated))
 		// Every project row, so the /match-project fallback can match by
 		// meaning without reading the index itself.
 		for i := range projects {
@@ -145,7 +145,7 @@ func runMatch(cmd *cobra.Command, args []string) error {
 				continue
 			}
 			p := printable(&projects[i])
-			fmt.Printf("PROJECT: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
+			_, _ = fmt.Fprintf(stdout(), "PROJECT: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
 				p.Name, p.Folder, p.Folder, p.Status)
 		}
 		return nil
@@ -163,10 +163,10 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	// Clear winner: top score is significantly higher than second
 	if len(candidates) == 1 || candidates[0].score > candidates[1].score*2 {
 		p := printable(&candidates[0].project)
-		fmt.Printf("MATCH: %s\n", p.Name)
-		fmt.Printf("SLUG: %s\n", p.Folder)
-		fmt.Printf("PATH: projects/%s/\n", p.Folder)
-		fmt.Printf("STATUS: %s\n", p.Status)
+		_, _ = fmt.Fprintf(stdout(), "MATCH: %s\n", p.Name)
+		_, _ = fmt.Fprintf(stdout(), "SLUG: %s\n", p.Folder)
+		_, _ = fmt.Fprintf(stdout(), "PATH: projects/%s/\n", p.Folder)
+		_, _ = fmt.Fprintf(stdout(), "STATUS: %s\n", p.Status)
 		return nil
 	}
 
@@ -175,15 +175,15 @@ func runMatch(cmd *cobra.Command, args []string) error {
 	if len(candidates) < limit {
 		limit = len(candidates)
 	}
-	fmt.Printf("AMBIGUOUS: %d candidates\n", limit)
+	_, _ = fmt.Fprintf(stdout(), "AMBIGUOUS: %d candidates\n", limit)
 	for i := 0; i < limit; i++ {
 		p := printable(&candidates[i].project)
-		fmt.Printf("CANDIDATE: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
+		_, _ = fmt.Fprintf(stdout(), "CANDIDATE: %s | SLUG: %s | PATH: projects/%s/ | STATUS: %s\n",
 			p.Name, p.Folder, p.Folder, p.Status)
 		// The README's first lines, so the /match-project fallback can tell
 		// the candidates apart without reading the file itself.
 		for _, line := range readmeHead(dir, candidates[i].project.Folder) {
-			fmt.Printf("README: %s\n", line)
+			_, _ = fmt.Fprintf(stdout(), "README: %s\n", line)
 		}
 	}
 

@@ -67,8 +67,8 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
 	}
 	if cfg != nil && !forceInit {
-		fmt.Printf("This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
-		fmt.Println("Use `cg init --force` to re-initialize.")
+		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
+		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
 		return nil
 	}
 
@@ -186,13 +186,13 @@ func runInit(cmd *cobra.Command, args []string) error {
 	notesSub, notesErr := fs.Sub(embeddedFS, notesEmbedRoot)
 	notesCopyOK := false
 	if notesErr != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot read embedded notes: %v\n", notesErr)
+		_, _ = fmt.Fprintf(stderr(), "warning: cannot read embedded notes: %v\n", notesErr)
 	} else {
 		// Copy notes into the workspace (skip-if-exists, like CLAUDE.md) so every
 		// manifest note record has a backing file.
 		nc, ns, cerr := copyFrameworkNotes(notesSub, dir, dirNotes)
 		if cerr != nil {
-			fmt.Fprintf(os.Stderr, "warning: cannot copy framework notes: %v\n", cerr)
+			_, _ = fmt.Fprintf(stderr(), "warning: cannot copy framework notes: %v\n", cerr)
 		} else {
 			notesCopyOK = true
 		}
@@ -208,14 +208,14 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// which may be preserved user copies under --force. See docs/workspace-sync.md.
 	var mf *manifest.Manifest
 	if claudeMD, rerr := embeddedFS.ReadFile(claudeSrc); rerr != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot read embedded CLAUDE.md for manifest: %v\n", rerr)
+		_, _ = fmt.Fprintf(stderr(), "warning: cannot read embedded CLAUDE.md for manifest: %v\n", rerr)
 	} else {
 		mf = manifest.FromCLAUDE(string(claudeMD), Version)
 		// Only register notes in the manifest if the copy succeeded, so a manifest
 		// entry never points at a file that was not written.
 		if notesErr == nil && notesCopyOK {
 			if notes, nerr := manifest.NotesFromFS(notesSub, dirNotes); nerr != nil {
-				fmt.Fprintf(os.Stderr, "warning: cannot hash embedded notes for manifest: %v\n", nerr)
+				_, _ = fmt.Fprintf(stderr(), "warning: cannot hash embedded notes for manifest: %v\n", nerr)
 			} else {
 				mf.Notes = notes
 			}
@@ -251,7 +251,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 		mf.Files = installedClaudeFiles(dir)
 		manifestRel := filepath.Join(manifest.Dir, manifest.File)
 		if werr := mf.Save(dir); werr != nil {
-			fmt.Fprintf(os.Stderr, "warning: cannot write %s: %v\n", manifestRel, werr)
+			_, _ = fmt.Fprintf(stderr(), "warning: cannot write %s: %v\n", manifestRel, werr)
 		} else {
 			created = append(created, manifestRel)
 		}
@@ -286,7 +286,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// An existing .gitignore (a clone, or a workspace from before the file
 	// existed) gets the machine-local settings file added.
 	if changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, true); gitignoreLeftAlone(err) {
-		fmt.Fprintf(os.Stderr, "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
+		_, _ = fmt.Fprintf(stderr(), "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
 	} else if err != nil {
 		return fmt.Errorf("writing .gitignore: %w", err)
 	} else if changed {
@@ -344,12 +344,12 @@ func runInit(cmd *cobra.Command, args []string) error {
 			skipped = append(skipped, ".git/ (already a git repo)")
 		case errors.Is(statErr, os.ErrNotExist):
 			if _, err := gitx.Run(cmd.Context(), dir, "init"); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: git init failed: %v\n", err)
+				_, _ = fmt.Fprintf(stderr(), "warning: git init failed: %v\n", err)
 			} else {
 				created = append(created, ".git/ (git init)")
 			}
 		default:
-			fmt.Fprintf(os.Stderr, "warning: cannot stat .git: %v\n", statErr)
+			_, _ = fmt.Fprintf(stderr(), "warning: cannot stat .git: %v\n", statErr)
 		}
 	}
 
@@ -371,49 +371,49 @@ func runInit(cmd *cobra.Command, args []string) error {
 	printGitBashWarning(commandErr(cmd), dir)
 
 	// Summary
-	fmt.Println()
-	fmt.Println("## Consigliere workspace initialized")
-	fmt.Println()
-	fmt.Printf("**Version:** %s\n", Version)
-	fmt.Println()
+	_, _ = fmt.Fprintln(stdout())
+	_, _ = fmt.Fprintln(stdout(), "## Consigliere workspace initialized")
+	_, _ = fmt.Fprintln(stdout())
+	_, _ = fmt.Fprintf(stdout(), "**Version:** %s\n", Version)
+	_, _ = fmt.Fprintln(stdout())
 
 	if len(created) > 0 {
-		fmt.Println("### Created")
+		_, _ = fmt.Fprintln(stdout(), "### Created")
 		for _, f := range created {
-			fmt.Printf("- %s\n", session.Neutralise(f))
+			_, _ = fmt.Fprintf(stdout(), "- %s\n", session.Neutralise(f))
 		}
-		fmt.Println()
+		_, _ = fmt.Fprintln(stdout())
 	}
 
 	if len(skipped) > 0 {
-		fmt.Println("### Skipped (already existed)")
+		_, _ = fmt.Fprintln(stdout(), "### Skipped (already existed)")
 		for _, f := range skipped {
-			fmt.Printf("- %s\n", session.Neutralise(f))
+			_, _ = fmt.Fprintf(stdout(), "- %s\n", session.Neutralise(f))
 		}
-		fmt.Println()
+		_, _ = fmt.Fprintln(stdout())
 	}
 
-	fmt.Println("### Next steps")
+	_, _ = fmt.Fprintln(stdout(), "### Next steps")
 	if wizardInit {
-		fmt.Println("1. Review `PROFILE.md` and fill any remaining placeholders")
-		fmt.Println("2. Edit the `Purpose` and `Area Tags` sections in `CLAUDE.md`")
+		_, _ = fmt.Fprintln(stdout(), "1. Review `PROFILE.md` and fill any remaining placeholders")
+		_, _ = fmt.Fprintln(stdout(), "2. Edit the `Purpose` and `Area Tags` sections in `CLAUDE.md`")
 		if answers.HasFirstArea() {
-			fmt.Printf("3. Flesh out `areas/%s.md` with key systems, contacts, and constraints\n", answers.AreaSlug)
+			_, _ = fmt.Fprintf(stdout(), "3. Flesh out `areas/%s.md` with key systems, contacts, and constraints\n", answers.AreaSlug)
 		} else {
-			fmt.Println("3. Define your first area in `areas/` using `templates/area.md`")
+			_, _ = fmt.Fprintln(stdout(), "3. Define your first area in `areas/` using `templates/area.md`")
 		}
 		if !answers.RunGitInit {
-			fmt.Println("4. Run `git init` if this is not yet a git repository")
+			_, _ = fmt.Fprintln(stdout(), "4. Run `git init` if this is not yet a git repository")
 		}
-		fmt.Println("5. Commit the initial workspace structure")
+		_, _ = fmt.Fprintln(stdout(), "5. Commit the initial workspace structure")
 	} else {
-		fmt.Println("1. Edit `PROFILE.md` with your role, responsibilities, and context")
-		fmt.Println("2. Edit the `Purpose` and `Area Tags` sections in `CLAUDE.md`")
-		fmt.Println("3. Define your first area in `areas/` using `templates/area.md`")
-		fmt.Println("4. Run `git init` if this is not yet a git repository")
-		fmt.Println("5. Commit the initial workspace structure")
-		fmt.Println()
-		fmt.Println("Tip: re-run with `cg init --wizard` for an interactive walkthrough.")
+		_, _ = fmt.Fprintln(stdout(), "1. Edit `PROFILE.md` with your role, responsibilities, and context")
+		_, _ = fmt.Fprintln(stdout(), "2. Edit the `Purpose` and `Area Tags` sections in `CLAUDE.md`")
+		_, _ = fmt.Fprintln(stdout(), "3. Define your first area in `areas/` using `templates/area.md`")
+		_, _ = fmt.Fprintln(stdout(), "4. Run `git init` if this is not yet a git repository")
+		_, _ = fmt.Fprintln(stdout(), "5. Commit the initial workspace structure")
+		_, _ = fmt.Fprintln(stdout())
+		_, _ = fmt.Fprintln(stdout(), "Tip: re-run with `cg init --wizard` for an interactive walkthrough.")
 	}
 
 	return nil
@@ -544,20 +544,20 @@ func copyEmbeddedFileMode(dir, src, dst string, overwrite bool, mode os.FileMode
 
 	data, err := embeddedFS.ReadFile(src)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot read embedded %s: %v\n", src, err)
+		_, _ = fmt.Fprintf(stderr(), "warning: cannot read embedded %s: %v\n", src, err)
 		return nil, nil
 	}
 
 	// Ensure parent directory exists
 	if parent := filepath.Dir(destPath); parent != dir {
 		if err := os.MkdirAll(parent, 0o755); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: cannot create directory %s: %v\n", session.Neutralise(parent), err)
+			_, _ = fmt.Fprintf(stderr(), "warning: cannot create directory %s: %v\n", session.Neutralise(parent), err)
 			return nil, nil
 		}
 	}
 
 	if err := os.WriteFile(destPath, data, mode); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot write %s: %v\n", dst, err)
+		_, _ = fmt.Fprintf(stderr(), "warning: cannot write %s: %v\n", dst, err)
 		return nil, nil
 	}
 	// WriteFile only applies mode on create; ensure the bit sticks on overwrite.
@@ -689,7 +689,7 @@ func writeFileIfNotExists(dir, dst, content string) (created, skipped []string) 
 	}
 
 	if err := os.WriteFile(destPath, []byte(content), 0o644); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: cannot write %s: %v\n", dst, err)
+		_, _ = fmt.Fprintf(stderr(), "warning: cannot write %s: %v\n", dst, err)
 		return nil, nil
 	}
 

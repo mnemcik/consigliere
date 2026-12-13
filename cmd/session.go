@@ -138,7 +138,7 @@ func runSessionRepoGate(cmd *cobra.Command, _ []string) error {
 		NotebookPath: in.ToolInput.NotebookPath,
 		Command:      in.ToolInput.Command,
 	}); ok {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), deny)
+		_, _ = fmt.Fprintln(session.RawWriter(cmd.OutOrStdout()), deny) // JSON
 	}
 	return nil
 }
@@ -346,7 +346,7 @@ func emitHookOutput(w io.Writer, systemMessage, additionalContext string) {
 	if err != nil {
 		return
 	}
-	_, _ = fmt.Fprintln(w, string(data))
+	_, _ = fmt.Fprintln(session.RawWriter(w), string(data))
 }
 
 var (
@@ -801,7 +801,9 @@ func runSessionStatusline(cmd *cobra.Command, _ []string) error {
 		SessionID: in.SessionID,
 		Raw:       raw,
 	}, s.StatuslineUpstream, s.BadgeFormat)
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), out)
+	// The status line prints its own colours (and the upstream command's):
+	// past the output filter; Statusline neutralises the badge values.
+	_, _ = fmt.Fprintln(session.RawWriter(cmd.OutOrStdout()), out)
 	return nil
 }
 

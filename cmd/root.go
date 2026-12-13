@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"io"
 	"os"
+	"strings"
 
 	"github.com/mnemcik/consigliere/internal/autoupdate"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/spf13/cobra"
 )
 
@@ -70,6 +73,39 @@ func autoUpdateDisabled(cmd *cobra.Command) bool {
 	return false
 }
 
+// termOut and termErr are the process's stdout and stderr behind the
+// OutputWriter that Execute installs; nil until then (tests, which set
+// rootCmd's writers themselves).
+var termOut, termErr *session.OutputWriter
+
+// stdout is where a command that has no cobra command at hand prints: the
+// filtered stdout Execute installs, else os.Stdout.
+func stdout() io.Writer {
+	if termOut != nil {
+		return termOut
+	}
+	return os.Stdout
+}
+
+// stderr is stdout's counterpart for os.Stderr.
+func stderr() io.Writer {
+	if termErr != nil {
+		return termErr
+	}
+	return os.Stderr
+}
+
+// printError prints a command's error the way cobra does ("Error: …"), with
+// each line neutralised and the line breaks kept: an error can carry a path
+// or a name inside an OS or git error that no message neutralised.
+func printError(err error) {
+	lines := strings.Split(err.Error(), "\n")
+	for i, l := range lines {
+		lines[i] = session.Neutralise(l)
+	}
+	rootCmd.PrintErrln("Error:", strings.Join(lines, "\n"))
+}
+
 func Execute() error {
 	// When invoked as the detached worker, run the update check and exit
 	// without dispatching any user command.
@@ -77,13 +113,21 @@ func Execute() error {
 		autoupdate.RunWorker(Version)
 		return nil
 	}
+	// Everything cg prints goes through one filter (session.OutputWriter);
+	// JSON and the status line write past it (session.RawWriter). Errors are
+	// printed here rather than by cobra, neutralised.
+	termOut, termErr = session.NewOutputWriter(os.Stdout), session.NewOutputWriter(os.Stderr)
+	defer func() { _ = termOut.Flush(); _ = termErr.Flush() }()
+	rootCmd.SetOut(termOut)
+	rootCmd.SetErr(termErr)
+	rootCmd.SilenceErrors = true
 	// Extension commands: if the first arg isn't a built-in cg command but an
 	// installed extension declares a command in its namespace (or, failing
 	// that, $PATH provides cg-<namespace>), run it. Built-ins always take
 	// precedence.
 	run, err := externalDispatch(os.Args[1:])
 	if err != nil {
-		rootCmd.PrintErrln("Error:", err)
+		printError(err)
 		return err
 	}
 	if run != nil {
@@ -91,11 +135,14 @@ func Execute() error {
 	}
 	args, err := argsForStart(os.Args[1:])
 	if err != nil {
-		rootCmd.PrintErrln("Error:", err)
+		printError(err)
 		return err
 	}
 	rootCmd.SetArgs(args)
 	err = rootCmd.Execute()
+	if err != nil {
+		printError(err)
+	}
 	if hint := unknownCommandHint(err); hint != "" {
 		rootCmd.PrintErrln(hint)
 	}

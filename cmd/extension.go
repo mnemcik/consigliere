@@ -375,20 +375,20 @@ func commandContext(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
-// commandOut returns cmd's output writer, or os.Stdout when cmd is nil.
+// commandOut returns cmd's output writer, or stdout() when cmd is nil.
 func commandOut(cmd *cobra.Command) io.Writer {
 	if cmd != nil {
 		return cmd.OutOrStdout()
 	}
-	return os.Stdout
+	return stdout()
 }
 
-// commandErr returns cmd's error writer, or os.Stderr when cmd is nil.
+// commandErr returns cmd's error writer, or stderr() when cmd is nil.
 func commandErr(cmd *cobra.Command) io.Writer {
 	if cmd != nil {
 		return cmd.ErrOrStderr()
 	}
-	return os.Stderr
+	return stderr()
 }
 
 // printGitHookWarnings writes ensureGitHooks messages as warnings.
@@ -738,7 +738,7 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 	}
 
 	if extListJSON {
-		enc := json.NewEncoder(out)
+		enc := json.NewEncoder(session.RawWriter(out))
 		enc.SetIndent("", "  ")
 		return enc.Encode(listed)
 	}

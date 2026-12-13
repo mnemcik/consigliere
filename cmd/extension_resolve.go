@@ -94,7 +94,7 @@ func runExtPending(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(out, string(data))
+		_, _ = fmt.Fprintln(session.RawWriter(out), string(data))
 		return nil
 	}
 	if len(rows) == 0 {

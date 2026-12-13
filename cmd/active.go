@@ -130,7 +130,7 @@ func runActive(cmd *cobra.Command, _ []string) error {
 		if merr != nil {
 			return merr
 		}
-		_, _ = fmt.Fprintln(out, string(data))
+		_, _ = fmt.Fprintln(session.RawWriter(out), string(data))
 	case activeSlugs:
 		seen := map[string]bool{}
 		for i := range sessions {

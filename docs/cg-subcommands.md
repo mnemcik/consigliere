@@ -112,6 +112,31 @@ case $out in
 esac
 ```
 
+## What cg prints
+
+Paths, branch names, IDs, and values from `.cg.json`, extension manifests,
+ledgers, git and gh can hold any character, and an agent reads what cg prints.
+So everything cg writes to stdout and stderr goes through one filter: each
+control character (C0, DEL, C1), each invisible or formatting character (the
+list in "Reading the values" under [Session badge file](#session-badge-file))
+and each byte that isn't valid UTF-8 shows as `?`. Line breaks and tabs are
+kept. JSON output (`--json`, the hook answers) and the status line, which
+prints its own colours, are written as they are; the values in them that an
+agent reads are neutralised where they are formatted. An extension's own
+command writes its output directly.
+
+A line break inside a value would still start a line, so the values cg
+formats into its messages and errors are neutralised before they are
+formatted, line breaks included; a suggested command quotes its values for a
+POSIX shell, and is left out when a value had such a character. An error is
+printed with each of its lines neutralised. A line break inside a path that
+only reaches the output inside an operating system's or git's own error can
+still start a line there. `cg worktree land` and `cg worktree remove` print
+their errors on one line, their lines joined with ` | `, as `cg worktree
+create` does. The session-start gate prints a session ID that `cg session
+set-context` would refuse with `?` for such characters, and gives no
+`set-context` command or badge file for it.
+
 ## Remote-free workspaces (`local` strategy)
 
 A workspace with no `origin` remote lands sessions onto its local landing
@@ -411,10 +436,10 @@ says why.
 The worktree path (`<root>--<slug>`) must not hold a control character, an
 invisible or formatting character, or a byte that isn't valid UTF-8:
 `cg worktree create` refuses such a path with a usage error before it runs git.
-In the messages of `cg worktree create`, branch names, pause-cursor paths and
-commit subjects show such characters as `?`, and so do the cursor paths in the
-pause-cursor refusal of `cg worktree land`; a suggested command is left out
-when a value in it had any.
+In the messages of `cg worktree create`, `land` and `remove`, branch names,
+paths, pause-cursor paths and commit subjects show such characters as `?`
+(see [What cg prints](#what-cg-prints)); a suggested command is left out when
+a value in it had any.
 
 ### Settings the hooks read
 

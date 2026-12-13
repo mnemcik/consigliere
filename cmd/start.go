@@ -212,7 +212,7 @@ func resolveAgent(root string, extra []string) (agentRun, error) {
 			agent[0], workspace.DefaultAgentCommand)
 	}
 	argv := append(append([]string{agent[0]}, agent[1:]...), extra...)
-	seat, err := localClaudeConfigDir(context.Background(), root, os.Stderr)
+	seat, err := localClaudeConfigDir(context.Background(), root, stderr())
 	if err != nil {
 		return agentRun{}, err
 	}
@@ -258,7 +258,7 @@ func findLauncher(root string, cfg *workspace.Config) (*launcher, error) {
 			continue
 		}
 		warn := func(format string, a ...any) {
-			_, _ = fmt.Fprintf(os.Stderr, "cg start: extension %s: "+format+"; starting the agent without it\n", append([]any{session.Neutralise(e.Name)}, a...)...)
+			_, _ = fmt.Fprintf(stderr(), "cg start: extension %s: "+format+"; starting the agent without it\n", append([]any{session.Neutralise(e.Name)}, a...)...)
 		}
 		dir, m, err := verifiedManifest(e)
 		if err != nil {

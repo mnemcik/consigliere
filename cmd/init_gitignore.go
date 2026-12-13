@@ -91,7 +91,7 @@ func gitignoreLeftAlone(err error) bool {
 func syncLocalConfigIgnore(dir string, apply bool) error {
 	changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, apply)
 	if gitignoreLeftAlone(err) {
-		fmt.Fprintf(os.Stderr, "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
+		_, _ = fmt.Fprintf(stderr(), "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
 		return nil
 	}
 	if err != nil {
@@ -101,9 +101,9 @@ func syncLocalConfigIgnore(dir string, apply bool) error {
 		return nil
 	}
 	if apply {
-		fmt.Printf("\n.gitignore:\n  - Added %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
+		_, _ = fmt.Fprintf(stdout(), "\n.gitignore:\n  - Added %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
 	} else {
-		fmt.Printf("\n.gitignore (run `cg sync --apply` to fix):\n  - Would add %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
+		_, _ = fmt.Fprintf(stdout(), "\n.gitignore (run `cg sync --apply` to fix):\n  - Would add %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
 	}
 	return nil
 }
