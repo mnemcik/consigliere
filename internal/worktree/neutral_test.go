@@ -15,6 +15,15 @@ const rlo = "\u202e"
 
 // neutralLogf neutralises string and error arguments, keeps a textLines
 // argument's line breaks and leaves other values and the format alone.
+// A wrapped error with CRLF line ends (git on Windows) is joined cleanly,
+// with no "?" for the CR.
+func TestNeutralErrorCRLF(t *testing.T) {
+	got := neutralError{errors.New("first\r\nsecond\x1b\r\n")}.Error()
+	if want := "first | second? | "; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestNeutralLogf(t *testing.T) {
 	var b bytes.Buffer
 	logf := neutralLogf(&b)

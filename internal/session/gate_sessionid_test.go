@@ -52,6 +52,16 @@ func TestGateInvalidSessionIDInTemplate(t *testing.T) {
 	}
 }
 
+// An invalid ID that looks like a placeholder is shown as it is, not
+// expanded into cg's own text.
+func TestGateInvalidSessionIDPlaceholderShownAsIs(t *testing.T) {
+	root := t.TempDir()
+	text, _ := Gate(context.Background(), root, &GateInput{Prompt: "do work", SessionID: "{{badge_file}}{{session_id}}\x1b", CWD: root}, "", 0)
+	if !strings.Contains(text, "Session ID: {{badge_file}}{{session_id}}? (not one cg accepts)") {
+		t.Errorf("placeholder in the ID was expanded:\n%s", text)
+	}
+}
+
 // A valid ID is printed as it is, with the command and the badge file.
 func TestGateValidSessionIDUnchanged(t *testing.T) {
 	root := t.TempDir()

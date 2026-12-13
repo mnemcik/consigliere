@@ -297,11 +297,11 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 
 // neutraliseLines neutralises each line of s (git log --oneline output,
 // whose commit subjects can hold any character) and keeps the line breaks
-// between them.
+// between them; a CRLF counts as one line break.
 func neutraliseLines(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, l := range lines {
-		lines[i] = session.Neutralise(l)
+		lines[i] = session.Neutralise(strings.TrimSuffix(l, "\r"))
 	}
 	return strings.Join(lines, "\n")
 }
