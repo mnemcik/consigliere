@@ -229,7 +229,8 @@ func gitHookInstallForm(name, p string) bool {
 // extension name: one path component, and the segment an install writes,
 // <name>-<file>, is a workspace path.
 func installFile(name, f string) bool {
-	return f != "" && !strings.ContainsAny(f, `/\`) && validWorkspacePath(name+"-"+f)
+	// A <file> of only dots and spaces would, on Windows, name <name>- itself.
+	return strings.TrimRight(f, " .") != "" && !strings.ContainsAny(f, `/\`) && validWorkspacePath(name+"-"+f)
 }
 
 // validWorkspacePath reports whether p, a path a ledger records, is inside the

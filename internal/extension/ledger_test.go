@@ -212,7 +212,7 @@ func TestLoadLedgerAcceptsUnknownSkillTarget(t *testing.T) {
 // #406 A2: the install form checks the segment an install writes,
 // <name>-<file>, so a script base such as "..." an install accepts loads.
 func TestInstallFormChecksWrittenSegment(t *testing.T) {
-	for _, base := range []string{"...", ". .", "x..", " a.sh"} {
+	for _, base := range []string{"x..", " a.sh", "a b.sh"} {
 		if !hookInstallForm("ext", hookDestRel("ext", "hooks/"+base)) {
 			t.Errorf("hook wrapper with base %q refused", base)
 		}
@@ -221,7 +221,7 @@ func TestInstallFormChecksWrittenSegment(t *testing.T) {
 			t.Errorf("git hook with base %q refused", base)
 		}
 	}
-	for _, p := range []string{".claude/hooks/ext-a/b", ".claude/hooks/ext-", ".claude/hooks/other-x", `.claude/hooks/ext-a\b`} {
+	for _, p := range []string{".claude/hooks/ext-a/b", ".claude/hooks/ext-", ".claude/hooks/ext-.", ".claude/hooks/ext- ", ".claude/hooks/ext-..", ".claude/hooks/other-x", `.claude/hooks/ext-a\b`} {
 		if hookInstallForm("ext", p) {
 			t.Errorf("hook wrapper %q accepted", p)
 		}
