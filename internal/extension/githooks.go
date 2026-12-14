@@ -51,13 +51,16 @@ func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.Ext
 // install path now, which always wins.
 func gitHookTrustKeys(name string, gs []GitHookContribution, oids []string) map[string]string {
 	keys := map[string]string{}
+	current := map[string]bool{} // every script's install path, known blob or not
 	for i, g := range gs {
+		dest := gitHookDestRel(name, g)
+		current[dest] = true
 		if oids[i] != "" {
-			keys[gitHookDestRel(name, g)] = oids[i]
+			keys[dest] = oids[i]
 		}
 	}
 	for i, g := range gs {
-		if legacy, ok := legacyGitHookDestRel(name, g); ok && oids[i] != "" {
+		if legacy, ok := legacyGitHookDestRel(name, g); ok && oids[i] != "" && !current[legacy] {
 			if _, taken := keys[legacy]; !taken {
 				keys[legacy] = oids[i]
 			}

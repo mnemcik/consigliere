@@ -526,6 +526,11 @@ func TestGitHookTrustKeysCurrentWins(t *testing.T) {
 	if got := keys[".cg/git-hooks/pre-commit.d/x-a.sh"]; got != "s2" {
 		t.Errorf("x-a.sh trusted for %q, want s2", got)
 	}
+	// A current path stays reserved when its script's blob is unknown.
+	keys = gitHookTrustKeys("x", gs, []string{"", "s2"})
+	if got, ok := keys[".cg/git-hooks/pre-commit.d/x- a.sh"]; ok {
+		t.Errorf("x- a.sh trusted for %q, want no key (its script's blob is unknown)", got)
+	}
 	keys = gitHookTrustKeys("x", []GitHookContribution{{Hook: "pre-push", Script: "c.sh "}}, []string{"s"})
 	if keys[".cg/git-hooks/pre-push.d/x-c.sh "] != "s" || keys[".cg/git-hooks/pre-push.d/x-c.sh"] != "s" {
 		t.Errorf("legacy and current keys = %v", keys)
