@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -406,7 +407,7 @@ func OrphanLedger(old, next *Ledger) *Ledger {
 		}
 	}
 	for _, p := range old.GitHooks {
-		if !containsStr(next.GitHooks, p) {
+		if !containsInstallPath(next.GitHooks, p) {
 			orphan.GitHooks = append(orphan.GitHooks, p)
 		}
 	}
@@ -476,11 +477,45 @@ func indexRowsContain(rs []LedgerIndexRow, want LedgerIndexRow) bool {
 
 func hooksContainWrapper(hs []LedgerHook, wrapper string) bool {
 	for _, h := range hs {
-		if h.Wrapper == wrapper {
+		if sameInstallPath(h.Wrapper, wrapper) {
 			return true
 		}
 	}
 	return false
+}
+
+func containsInstallPath(ps []string, p string) bool {
+	for _, q := range ps {
+		if sameInstallPath(q, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// windowsNames is whether the file system resolves a name with its trailing
+// spaces and dots removed, as Windows does; a variable so tests can set it.
+var windowsNames = runtime.GOOS == "windows"
+
+// sameInstallPath reports whether two recorded hook or git-hook paths name one
+// file. On Windows an older cg's "p-a.sh " is the file "p-a.sh" an update
+// installs now (#406 A5), so the update must not delete it as dropped.
+func sameInstallPath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if !windowsNames {
+		return false
+	}
+	return winName(a) == winName(b)
+}
+
+func winName(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = strings.TrimRight(s, " .")
+	}
+	return strings.Join(segs, "/")
 }
 
 func applySection(root, cloneDir, name string, s SectionContribution) error {

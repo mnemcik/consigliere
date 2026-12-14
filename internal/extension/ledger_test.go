@@ -236,3 +236,23 @@ func TestLoadLedgerAcceptsOlderRawHookName(t *testing.T) {
 		t.Errorf("older ledger refused: %v", err)
 	}
 }
+
+// #406 A5 H3: on Windows an update from an older trailing-space install keeps
+// the file it just installed; elsewhere the old name is a different file.
+func TestOrphanLedgerOlderTrailingSpaceHookName(t *testing.T) {
+	old := &Ledger{Name: "p",
+		Hooks:    []LedgerHook{{Event: "Stop", Wrapper: ".claude/hooks/p-a.sh "}},
+		GitHooks: []string{".cg/git-hooks/pre-push.d/p-c.sh."}}
+	next := &Ledger{Name: "p",
+		Hooks:    []LedgerHook{{Event: "Stop", Wrapper: ".claude/hooks/p-a.sh"}},
+		GitHooks: []string{".cg/git-hooks/pre-push.d/p-c.sh"}}
+	defer func(v bool) { windowsNames = v }(windowsNames)
+	windowsNames = true
+	if o := OrphanLedger(old, next); o != nil && (len(o.Hooks) != 0 || len(o.GitHooks) != 0) {
+		t.Errorf("windows: orphan hooks %v, git hooks %v; want none", o.Hooks, o.GitHooks)
+	}
+	windowsNames = false
+	if o := OrphanLedger(old, next); o == nil || len(o.Hooks) != 1 || len(o.GitHooks) != 1 {
+		t.Errorf("unix: orphan hooks %v, git hooks %v; want the old names", o.Hooks, o.GitHooks)
+	}
+}
