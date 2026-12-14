@@ -290,3 +290,20 @@ func TestOrphanLedgerOlderTrailingSpaceHookName(t *testing.T) {
 		t.Errorf("unix: orphan hooks %v, git hooks %v; want the old names", o.Hooks, o.GitHooks)
 	}
 }
+
+// #406 L5: a skill file is checked as Windows resolves it, so a segment that
+// trims to ".." can't leave the skill's directory.
+func TestLoadLedgerRefusesSkillFileLeavingDirOnWindows(t *testing.T) {
+	root := t.TempDir()
+	dir := SkillDir("claude", "demo")
+	for _, f := range []string{dir + "/.. /.. /.. /x", dir + "/a/. /b", dir + "/..."} {
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude"],"files":["`+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("skill file %q loaded", f)
+		}
+	}
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude"],"files":["`+dir+`/SKILL.md","`+dir+`/a.b/c"]}]}`)
+	if _, err := LoadLedger(root, "p"); err != nil {
+		t.Errorf("valid skill files refused: %v", err)
+	}
+}

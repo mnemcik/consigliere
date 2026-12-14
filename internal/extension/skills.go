@@ -324,8 +324,8 @@ func readSkill(manifestDir string, sc SkillContribution) (*skillSource, error) {
 		case !d.Type().IsRegular():
 			return fmt.Errorf("skill %q: %s is not a regular file", name, session.Neutralise(rel))
 		}
-		if clean, cerr := CleanSubdir(rel); cerr != nil || filepath.ToSlash(clean) != rel || strings.Contains(rel, `\`) {
-			return fmt.Errorf("skill %q: file name %q can't be recorded as given (leading or trailing spaces, or a backslash); rename it", name, rel)
+		if clean, cerr := CleanSubdir(rel); cerr != nil || filepath.ToSlash(clean) != rel || strings.Contains(rel, `\`) || !validWorkspacePath(rel) {
+			return fmt.Errorf("skill %q: file name %q can't be recorded as given (leading or trailing spaces, a backslash, or a name of only dots and spaces); rename it", name, rel)
 		}
 		if !strings.Contains(rel, "/") && strings.EqualFold(rel, SkillLocalFile) {
 			return fmt.Errorf("skill %q ships %s, a name that belongs to the workspace: rename it", name, rel)
@@ -930,7 +930,9 @@ func checkLedgerSkills(l *Ledger, onLoad bool) error {
 		}
 		for _, f := range s.Files {
 			clean, err := CleanSubdir(f)
-			ok := err == nil && filepath.ToSlash(clean) == f && !strings.Contains(f, `\`)
+			// validWorkspacePath: Windows drops a segment's trailing spaces
+			// and dots, so "x/.. " would leave the skill's directory there.
+			ok := err == nil && filepath.ToSlash(clean) == f && !strings.Contains(f, `\`) && validWorkspacePath(f)
 			if ok {
 				inKnown := slices.ContainsFunc(s.Targets, func(t string) bool {
 					if _, known := SkillTargetDir(t); !known {
