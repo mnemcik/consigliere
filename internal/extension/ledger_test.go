@@ -324,3 +324,13 @@ func TestLoadLedgerRefusesSkillLocalVariants(t *testing.T) {
 		}
 	}
 }
+
+// #406 L5: for an unknown target, as for a known one, only the top-level
+// SKILL.local.md is the workspace's; a nested one loads.
+func TestLoadLedgerUnknownTargetNestedSkillLocal(t *testing.T) {
+	root := t.TempDir()
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":[".future/skills/demo/sub/SKILL.local.md"]}]}`)
+	if _, err := LoadLedger(root, "p"); err != nil {
+		t.Errorf("nested SKILL.local.md refused: %v", err)
+	}
+}

@@ -1485,7 +1485,9 @@ func inSkillNamedDir(f, name string) bool {
 		return false
 	}
 	dir, file, ok := strings.Cut(f, "/"+name+"/")
-	return ok && dir != "" && file != "" && !isSkillLocal(path.Base(f))
+	// Only the file at the top of the skill's directory is the workspace's,
+	// as for a known target.
+	return ok && dir != "" && file != "" && !isSkillLocal(file)
 }
 
 // skillFileText reports whether a skill file path, as install records it and a
