@@ -81,6 +81,7 @@ func TestShareConfigValidate(t *testing.T) {
 		"option repo": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "--upload-pack=x", Projects: map[string]ShareProject{"p": ok}}}}, "cannot start with '-'"},
 		// #406 S1, S2 (A1): control characters anywhere, whitespace only where a URL's userinfo is.
 		"space in userinfo":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://user:se cret@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
+		"space in scheme":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https ://user:token@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
 		"tab in host":        {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://u@exa\tmple.com/r", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
 		"newline in repo":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://u:p@example.com/r\n", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
 		"control in path":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/sh\x7fare.git", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},

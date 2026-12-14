@@ -202,7 +202,7 @@ func (l *Ledger) validate(name string) error {
 // writes it for extension name (hookDestRel): .claude/hooks/<name>-<file>.
 func hookInstallForm(name, p string) bool {
 	file, ok := strings.CutPrefix(p, hooksDirRel+"/"+name+"-")
-	return ok && installFile(file)
+	return ok && installFile(name, file)
 }
 
 // gitHookInstallForm reports whether p is a git-hook script path as an install
@@ -222,13 +222,14 @@ func gitHookInstallForm(name, p string) bool {
 		return false
 	}
 	file, ok = strings.CutPrefix(file, name+"-")
-	return ok && installFile(file)
+	return ok && installFile(name, file)
 }
 
-// installFile reports whether f is the <file> part of an install form: one
-// path component that is a workspace path.
-func installFile(f string) bool {
-	return f != "" && !strings.ContainsAny(f, `/\`) && validWorkspacePath(f)
+// installFile reports whether f is the <file> part of an install form for
+// extension name: one path component, and the segment an install writes,
+// <name>-<file>, is a workspace path.
+func installFile(name, f string) bool {
+	return f != "" && !strings.ContainsAny(f, `/\`) && validWorkspacePath(name+"-"+f)
 }
 
 // validWorkspacePath reports whether p, a path a ledger records, is inside the

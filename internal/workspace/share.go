@@ -192,17 +192,19 @@ func (a ShareAudience) ProjectSlugs() []string {
 }
 
 // safeRepoText reports whether repo holds no control character, and no
-// whitespace between a "scheme://" and the next "/", where a URL's userinfo
-// is: credential redaction (share.RedactURL) stops at whitespace there. A local
-// path or a file:// URL may hold spaces ("My Drive").
+// whitespace before the path of a "scheme://" URL: in the scheme or in the
+// part up to the next "/", where a URL's userinfo is. Credential redaction
+// (share.RedactURL) needs a scheme directly before "://" and stops at
+// whitespace after it. A local path or a file:// URL may hold spaces
+// ("My Drive").
 func safeRepoText(repo string) bool {
 	if strings.IndexFunc(repo, unicode.IsControl) >= 0 {
 		return false
 	}
-	_, rest, ok := strings.Cut(repo, "://")
+	scheme, rest, ok := strings.Cut(repo, "://")
 	if !ok {
 		return true
 	}
 	authority, _, _ := strings.Cut(rest, "/")
-	return strings.IndexFunc(authority, unicode.IsSpace) < 0
+	return strings.IndexFunc(scheme+authority, unicode.IsSpace) < 0
 }

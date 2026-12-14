@@ -940,7 +940,7 @@ func checkLedgerSkills(l *Ledger, onLoad bool) error {
 					// The workspace's own file is never cg's to delete.
 					return strings.HasPrefix(f, dir) && !strings.EqualFold(strings.TrimPrefix(f, dir), SkillLocalFile)
 				})
-				ok = inKnown || unknown && validWorkspacePath(f)
+				ok = inKnown || unknown && inSkillNamedDir(f, s.Name)
 			}
 			if !ok {
 				return fmt.Errorf("%s records %q for skill %q, which isn't a path inside that skill's directory; %s", ledgerRel(l), f, s.Name, ledgerFix(l))
@@ -1473,4 +1473,15 @@ func CheckSkillPaths(root string, targets []string, l *Ledger) error {
 		}
 	}
 	return nil
+}
+
+// inSkillNamedDir reports, for a skill whose target this cg doesn't know (so
+// its directory isn't known either), whether f is a workspace path below a
+// directory named after the skill, and isn't the workspace's own file there.
+func inSkillNamedDir(f, name string) bool {
+	if !validWorkspacePath(f) {
+		return false
+	}
+	dir, file, ok := strings.Cut(f, "/"+name+"/")
+	return ok && dir != "" && file != "" && !strings.EqualFold(path.Base(f), SkillLocalFile)
 }

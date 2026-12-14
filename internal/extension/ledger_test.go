@@ -193,9 +193,36 @@ func TestLoadLedgerAcceptsUnknownSkillTarget(t *testing.T) {
 	if err := validLedgerSkills(l); err == nil || !strings.Contains(err.Error(), "which this cg doesn't know") {
 		t.Errorf("full skill check: err = %v, want the unknown target refused", err)
 	}
+	// Such a file must still be below a directory named after the skill, and
+	// not the workspace's own file there.
+	for _, f := range []string{"CLAUDE.md", ".future/skills/other/SKILL.md", ".future/skills/demo/SKILL.local.md"} {
+		writeRawLedger(t, root, "p", `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["`+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("skill file %q of an unknown target loaded", f)
+		}
+	}
 	// A file outside the workspace is refused on load even then.
 	writeRawLedger(t, root, "p", `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["../x"]}]}`)
 	if _, err := LoadLedger(root, "p"); err == nil {
 		t.Error("a skill file outside the workspace loaded")
+	}
+}
+
+// #406 A2: the install form checks the segment an install writes,
+// <name>-<file>, so a script base such as "..." an install accepts loads.
+func TestInstallFormChecksWrittenSegment(t *testing.T) {
+	for _, base := range []string{"...", ". .", "x..", " a.sh"} {
+		if !hookInstallForm("ext", hookDestRel("ext", "hooks/"+base)) {
+			t.Errorf("hook wrapper with base %q refused", base)
+		}
+		g := GitHookContribution{Hook: "post-commit", Script: "git/" + base}
+		if !gitHookInstallForm("ext", gitHookDestRel("ext", g)) {
+			t.Errorf("git hook with base %q refused", base)
+		}
+	}
+	for _, p := range []string{".claude/hooks/ext-a/b", ".claude/hooks/ext-", ".claude/hooks/other-x", `.claude/hooks/ext-a\b`} {
+		if hookInstallForm("ext", p) {
+			t.Errorf("hook wrapper %q accepted", p)
+		}
 	}
 }
