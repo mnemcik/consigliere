@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.13](https://github.com/mnemcik/consigliere/compare/v2.5.12...v2.5.13) (2026-12-14)
+
+
+### Bug Fixes
+
+* validate extension entries, ledgers and share repo URLs when cg loads them ([#413](https://github.com/mnemcik/consigliere/issues/413)) ([162dcdf](https://github.com/mnemcik/consigliere/commit/162dcdfc8910edbb2d32300a7df0403b6b7df5ed))
+
 ## [2.5.12](https://github.com/mnemcik/consigliere/compare/v2.5.11...v2.5.12) (2026-12-13)
 
 
