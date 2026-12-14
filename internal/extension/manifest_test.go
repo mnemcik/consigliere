@@ -514,3 +514,20 @@ func TestLegacyGitHookDestRel(t *testing.T) {
 		}
 	}
 }
+
+// #413 review: a script's legacy path never takes over another script's
+// install path now.
+func TestGitHookTrustKeysCurrentWins(t *testing.T) {
+	gs := []GitHookContribution{{Hook: "pre-commit", Script: "d/ a.sh"}, {Hook: "pre-commit", Script: " a.sh"}}
+	keys := gitHookTrustKeys("x", gs, []string{"s1", "s2"})
+	if got := keys[".cg/git-hooks/pre-commit.d/x- a.sh"]; got != "s1" {
+		t.Errorf("x- a.sh trusted for %q, want s1 (its current install)", got)
+	}
+	if got := keys[".cg/git-hooks/pre-commit.d/x-a.sh"]; got != "s2" {
+		t.Errorf("x-a.sh trusted for %q, want s2", got)
+	}
+	keys = gitHookTrustKeys("x", []GitHookContribution{{Hook: "pre-push", Script: "c.sh "}}, []string{"s"})
+	if keys[".cg/git-hooks/pre-push.d/x-c.sh "] != "s" || keys[".cg/git-hooks/pre-push.d/x-c.sh"] != "s" {
+		t.Errorf("legacy and current keys = %v", keys)
+	}
+}

@@ -289,9 +289,6 @@ func gitHookDestRel(name string, g GitHookContribution) string {
 	return githooks.DirRel + "/" + g.Hook + ".d/" + name + "-" + installBase(g.Script)
 }
 
-// hookDestRel is the workspace-relative install path of a hook wrapper: the
-// extension name prefixes the base filename so wrappers from different
-// extensions never collide.
 // legacyGitHookDestRel is where a cg before #406 A5 installed a git-hook
 // script, under its raw base name, when that differs from the install path
 // now and is still one the ledger check accepts.
@@ -304,6 +301,9 @@ func legacyGitHookDestRel(name string, g GitHookContribution) (string, bool) {
 	return legacy, true
 }
 
+// hookDestRel is the workspace-relative install path of a hook wrapper: the
+// extension name prefixes the base filename so wrappers from different
+// extensions never collide.
 func hookDestRel(name, wrapper string) string {
 	return hooksDirRel + "/" + name + "-" + installBase(wrapper)
 }

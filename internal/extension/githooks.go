@@ -31,19 +31,37 @@ func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.Ext
 		if err != nil || m.Validate() != nil || m.Name != ref.Name {
 			continue
 		}
-		for _, g := range m.Contributes.GitHooks {
-			oid, err := githooks.BlobID(ctx, dir, filepath.Join(manifestDir, filepath.FromSlash(g.Script)))
-			if err != nil || oid == "" {
-				continue
+		oids := make([]string, len(m.Contributes.GitHooks))
+		for i, g := range m.Contributes.GitHooks {
+			if oid, err := githooks.BlobID(ctx, dir, filepath.Join(manifestDir, filepath.FromSlash(g.Script))); err == nil {
+				oids[i] = oid
 			}
-			trusted[gitHookDestRel(m.Name, g)] = oid
-			// An older cg named the file after the raw base (#406 A5 H3); that
-			// file stays approved, for the same content, until an update
-			// installs it under the cleaned name.
-			if legacy, ok := legacyGitHookDestRel(m.Name, g); ok {
-				trusted[legacy] = oid
-			}
+		}
+		for k, oid := range gitHookTrustKeys(m.Name, m.Contributes.GitHooks, oids) {
+			trusted[k] = oid
 		}
 	}
 	return trusted
+}
+
+// gitHookTrustKeys maps each git-hook script's install path to its pinned blob
+// id (oids[i], empty when unknown). An older cg named the file after the raw
+// base (#406 A5 H3); that path stays approved, for the same content, until an
+// update installs it under the cleaned name, unless it is another script's
+// install path now, which always wins.
+func gitHookTrustKeys(name string, gs []GitHookContribution, oids []string) map[string]string {
+	keys := map[string]string{}
+	for i, g := range gs {
+		if oids[i] != "" {
+			keys[gitHookDestRel(name, g)] = oids[i]
+		}
+	}
+	for i, g := range gs {
+		if legacy, ok := legacyGitHookDestRel(name, g); ok && oids[i] != "" {
+			if _, taken := keys[legacy]; !taken {
+				keys[legacy] = oids[i]
+			}
+		}
+	}
+	return keys
 }
