@@ -788,10 +788,13 @@ The ledger and the `.cg.json` entries are committed in the workspace, so cg
 checks them when it loads them, with the rules an install meets when it writes
 them: an entry's name and the ledger's `name` match the extension name pattern
 (`[a-z0-9-]+`) and the ledger's file name; section and gitignore ids and
-command and launcher binaries match it too; every path the ledger records
-(`notes`, `templates`, hook `wrapper`s, `gitHooks`, `files`, pending
-destinations, `indexRows` files, skill files) is a relative path inside the
-workspace. A ledger that fails a rule is refused whole, as an unreadable one
+command and launcher binaries match it too; hook `wrapper`s and `gitHooks`
+are the paths an install writes (`.claude/hooks/<name>-<file>`,
+`.cg/git-hooks/<hook>.d/<name>-<file>`); every other path the ledger records
+(`notes`, `templates`, `files`, pending destinations, `indexRows` files, skill
+files) is inside the workspace, both as written and as Windows resolves it.
+A skill target this cg doesn't know is refused only by the skill operations,
+as before. A ledger that fails a rule is refused whole, as an unreadable one
 is, with the value and the fix (restore it from git, or correct or delete the
 entry). An entry whose name fails is refused wherever cg would use it: no
 ledger, clone or tree is read for it, `cg start` skips it with a warning, the

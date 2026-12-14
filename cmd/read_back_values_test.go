@@ -216,10 +216,22 @@ func TestExtRemoveRefusesLedgerPathOutsideWorkspace(t *testing.T) {
 	}
 
 	_, err := runExtCfg(t, cfgHome, ws, "remove", "p")
-	if err == nil || !strings.Contains(err.Error(), "a relative path inside the workspace") {
+	if err == nil || !strings.Contains(err.Error(), "isn't the path an install writes") {
 		t.Errorf("remove: err = %v, want the ledger refused", err)
 	}
 	mustExist(t, victim)
+
+	// A2: a path inside the workspace that isn't the install form is refused
+	// too, and the file stays.
+	body = `{"name":"p","version":"0.1.0","hooks":[{"event":"Stop","wrapper":".cg.json"}],"gitHooks":["CLAUDE.md"]}`
+	if err := os.WriteFile(filepath.Join(dir, "p.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runExtCfg(t, cfgHome, ws, "remove", "p")
+	if err == nil || !strings.Contains(err.Error(), "isn't the path an install writes") {
+		t.Errorf("remove (inside): err = %v, want the ledger refused", err)
+	}
+	mustExist(t, filepath.Join(ws, ".cg.json"))
 	cfg, _ = workspace.Detect(ws)
 	if len(cfg.Extensions) != 1 {
 		t.Errorf("entry should stay, got %+v", cfg.Extensions)

@@ -132,10 +132,8 @@ func (s *ShareConfig) Validate() error {
 		if strings.HasPrefix(strings.TrimSpace(a.Repo), "-") {
 			return fmt.Errorf("share: audience %q: a repo URL cannot start with '-'", name)
 		}
-		// Credential redaction (share.RedactURL) stops at whitespace, so a URL
-		// holding it could show its userinfo in an error; git URLs don't.
-		if strings.IndexFunc(a.Repo, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
-			return fmt.Errorf("share: audience %q: a repo URL cannot contain whitespace or control characters", name)
+		if !safeRepoText(a.Repo) {
+			return fmt.Errorf("share: audience %q: a repo URL cannot contain control characters, or whitespace before its path", name)
 		}
 		if a.Branch != "" && !usableBranch(a.Branch) {
 			return fmt.Errorf("share: audience %q: %q is not a usable branch name", name, a.Branch)
@@ -191,4 +189,20 @@ func (a ShareAudience) ProjectSlugs() []string {
 	}
 	sort.Strings(slugs)
 	return slugs
+}
+
+// safeRepoText reports whether repo holds no control character, and no
+// whitespace between a "scheme://" and the next "/", where a URL's userinfo
+// is: credential redaction (share.RedactURL) stops at whitespace there. A local
+// path or a file:// URL may hold spaces ("My Drive").
+func safeRepoText(repo string) bool {
+	if strings.IndexFunc(repo, unicode.IsControl) >= 0 {
+		return false
+	}
+	_, rest, ok := strings.Cut(repo, "://")
+	if !ok {
+		return true
+	}
+	authority, _, _ := strings.Cut(rest, "/")
+	return strings.IndexFunc(authority, unicode.IsSpace) < 0
 }

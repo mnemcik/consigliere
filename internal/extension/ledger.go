@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -167,9 +169,15 @@ func (l *Ledger) validate(name string) error {
 	add("the note", l.Notes...)
 	add("the template", l.Templates...)
 	for _, h := range l.Hooks {
-		add("the hook wrapper", h.Wrapper)
+		if !hookInstallForm(name, h.Wrapper) {
+			return bad("the hook wrapper", h.Wrapper, "the path an install writes ("+hooksDirRel+"/"+name+"-<file>)")
+		}
 	}
-	add("the git hook", l.GitHooks...)
+	for _, g := range l.GitHooks {
+		if !gitHookInstallForm(name, g) {
+			return bad("the git hook", g, "the path an install writes ("+githooks.DirRel+"/<hook>.d/"+name+"-<file>)")
+		}
+	}
 	keys := make([]string, 0, len(l.Files))
 	for k := range l.Files {
 		keys = append(keys, k)
@@ -187,19 +195,67 @@ func (l *Ledger) validate(name string) error {
 			return bad(p[0], p[1], pathRule)
 		}
 	}
-	return validLedgerSkills(l)
+	return checkLedgerSkills(l, true)
 }
 
-// validWorkspacePath reports whether p, a path a ledger records, is a
-// relative path inside the workspace: non-empty, without surrounding
-// whitespace, and accepted by CleanSubdir with a non-empty result. A spelling
-// such as "./notes/x.md" is valid; the ledger keeps a manifest's spelling.
-func validWorkspacePath(p string) bool {
-	if p == "" || p != strings.TrimSpace(p) {
+// hookInstallForm reports whether p is a hook wrapper path as an install
+// writes it for extension name (hookDestRel): .claude/hooks/<name>-<file>.
+func hookInstallForm(name, p string) bool {
+	file, ok := strings.CutPrefix(p, hooksDirRel+"/"+name+"-")
+	return ok && installFile(file)
+}
+
+// gitHookInstallForm reports whether p is a git-hook script path as an install
+// writes it for extension name (gitHookDestRel):
+// .cg/git-hooks/<hook>.d/<name>-<file>.
+func gitHookInstallForm(name, p string) bool {
+	rest, ok := strings.CutPrefix(p, githooks.DirRel+"/")
+	if !ok {
 		return false
 	}
-	clean, err := CleanSubdir(p)
-	return err == nil && clean != ""
+	dir, file, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	hook, ok := strings.CutSuffix(dir, ".d")
+	if !ok || !ValidName(hook) {
+		return false
+	}
+	file, ok = strings.CutPrefix(file, name+"-")
+	return ok && installFile(file)
+}
+
+// installFile reports whether f is the <file> part of an install form: one
+// path component that is a workspace path.
+func installFile(f string) bool {
+	return f != "" && !strings.ContainsAny(f, `/\`) && validWorkspacePath(f)
+}
+
+// validWorkspacePath reports whether p, a path a ledger records, is inside the
+// workspace both as CleanSubdir reads it (trimmed) and as recorded, the value
+// cg joins to the workspace root and removes (#406 A4): the recorded value,
+// with either separator and cleaned but not trimmed, has no root, drive or
+// ".." leaving the workspace, and no segment that is empty, "." or ".." once
+// trailing spaces and dots are removed, as Windows resolves a path. A spelling
+// such as "./notes/x.md" is valid; the ledger keeps a manifest's spelling.
+func validWorkspacePath(p string) bool {
+	if clean, err := CleanSubdir(p); err != nil || clean == "" {
+		return false
+	}
+	slash := strings.ReplaceAll(p, `\`, "/")
+	if rooted(slash) {
+		return false
+	}
+	cleaned := path.Clean(slash)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return false
+	}
+	for _, seg := range strings.Split(cleaned, "/") {
+		if t := strings.TrimRight(seg, " ."); t == "" {
+			return false // "", ".", "..", "...", ".. ", ". " all trim to ""
+		}
+	}
+	return true
 }
 
 // Save writes the ledger, creating .cg/ext/ as needed.

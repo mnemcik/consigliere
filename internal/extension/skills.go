@@ -903,7 +903,14 @@ func realRel(root, rootReal, rel string) (string, bool) {
 // validLedgerSkills refuses a ledger whose skills cg can't act on safely: the
 // ledger is committed in the workspace, so a skill name, target or file path
 // in it is checked before cg writes, deletes or prunes anything from it.
-func validLedgerSkills(l *Ledger) error {
+func validLedgerSkills(l *Ledger) error { return checkLedgerSkills(l, false) }
+
+// checkLedgerSkills is validLedgerSkills; onLoad is the check LoadLedger runs
+// (#406 L5): a target this cg doesn't know isn't refused there, only in the
+// skill operations, which run the full check before touching a skill file. A
+// file of a skill with such a target must then be inside the skill's directory
+// for one of its known targets, or, failing that, a workspace path.
+func checkLedgerSkills(l *Ledger, onLoad bool) error {
 	if l == nil {
 		return nil
 	}
@@ -911,8 +918,12 @@ func validLedgerSkills(l *Ledger) error {
 		if !ValidSkillName(s.Name) {
 			return fmt.Errorf("%s records a skill named %q, which isn't a valid skill name; %s", ledgerRel(l), s.Name, ledgerFix(l))
 		}
+		unknown := false
 		for _, t := range s.Targets {
-			if _, ok := SkillTargetDir(t); !ok {
+			if _, ok := SkillTargetDir(t); !ok && onLoad {
+				unknown = true
+				continue
+			} else if !ok {
 				return fmt.Errorf("%s records skill %q for target %q, which this cg doesn't know (known targets: %s); if a newer cg wrote it, upgrade cg, otherwise %s",
 					ledgerRel(l), s.Name, t, strings.Join(SkillTargetNames(), ", "), ledgerFix(l))
 			}
@@ -921,11 +932,15 @@ func validLedgerSkills(l *Ledger) error {
 			clean, err := CleanSubdir(f)
 			ok := err == nil && filepath.ToSlash(clean) == f && !strings.Contains(f, `\`)
 			if ok {
-				ok = slices.ContainsFunc(s.Targets, func(t string) bool {
+				inKnown := slices.ContainsFunc(s.Targets, func(t string) bool {
+					if _, known := SkillTargetDir(t); !known {
+						return false
+					}
 					dir := SkillDir(t, s.Name) + "/"
 					// The workspace's own file is never cg's to delete.
 					return strings.HasPrefix(f, dir) && !strings.EqualFold(strings.TrimPrefix(f, dir), SkillLocalFile)
 				})
+				ok = inKnown || unknown && validWorkspacePath(f)
 			}
 			if !ok {
 				return fmt.Errorf("%s records %q for skill %q, which isn't a path inside that skill's directory; %s", ledgerRel(l), f, s.Name, ledgerFix(l))
