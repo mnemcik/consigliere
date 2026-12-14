@@ -351,12 +351,7 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		// The landing branch (from .cg.json) is shell-quoted in the command,
 		// and one that neutralising changed or that starts with "-" gets no
 		// command.
-		confirm := "once the remote is reachable, confirm with git fetch origin and git merge-base --is-ancestor " +
-			"(the landing branch holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)"
-		if session.CommandArg(landingBranch) {
-			confirm = fmt.Sprintf("once the remote is reachable, confirm with `git fetch origin %s && git merge-base --is-ancestor %s %s`",
-				session.ShellWord(landingBranch), landed, session.ShellWord(landingRef))
-		}
+		confirm := landConfirmText(landingBranch, landed, landingRef)
 		// A cancelled land (Ctrl-C during a retry) takes this path too: it
 		// still says the push succeeded, and git cannot run on a dead ctx.
 		if !errors.Is(err, gitx.ErrRemoteUnreachable) || ctx.Err() != nil {
@@ -742,4 +737,16 @@ func ghStderr(err error) string {
 		}
 	}
 	return err.Error()
+}
+
+// landConfirmText tells the user how to confirm a land whose push succeeded
+// but couldn't be verified. The landing branch comes from .cg.json, so the
+// command is given only when it prints unchanged and doesn't start with "-".
+func landConfirmText(landingBranch, landed, landingRef string) string {
+	if !session.CommandArg(landingBranch) {
+		return "once the remote is reachable, confirm with git fetch origin and git merge-base --is-ancestor " +
+			"(the landing branch holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)"
+	}
+	return fmt.Sprintf("once the remote is reachable, confirm with `git fetch origin %s && git merge-base --is-ancestor %s %s`",
+		session.ShellWord(landingBranch), landed, session.ShellWord(landingRef))
 }

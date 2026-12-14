@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -285,14 +286,38 @@ func applyAll(root, cloneDir string, m *Manifest, l *Ledger, plans []copyPlan, n
 // .cg/git-hooks/<hook>.d/<extension>-<base>. Callers run githooks.Ensure
 // afterwards to install the dispatcher that runs it.
 func gitHookDestRel(name string, g GitHookContribution) string {
-	return filepath.ToSlash(filepath.Join(githooks.DirRel, g.Hook+".d", name+"-"+filepath.Base(g.Script)))
+	return githooks.DirRel + "/" + g.Hook + ".d/" + name + "-" + installBase(g.Script)
+}
+
+// legacyGitHookDestRel is where a cg before #406 A5 installed a git-hook
+// script, under its raw base name, when that differs from the install path
+// now and is still one the ledger check accepts.
+func legacyGitHookDestRel(name string, g GitHookContribution) (string, bool) {
+	base := filepath.Base(g.Script)
+	legacy := githooks.DirRel + "/" + g.Hook + ".d/" + name + "-" + base
+	if legacy == gitHookDestRel(name, g) || !installFile(name, base) {
+		return "", false
+	}
+	return legacy, true
 }
 
 // hookDestRel is the workspace-relative install path of a hook wrapper: the
 // extension name prefixes the base filename so wrappers from different
 // extensions never collide.
 func hookDestRel(name, wrapper string) string {
-	return filepath.ToSlash(filepath.Join(hooksDirRel, name+"-"+filepath.Base(wrapper)))
+	return hooksDirRel + "/" + name + "-" + installBase(wrapper)
+}
+
+// installBase is the install file name of a hook wrapper or git-hook script p
+// (#406 A5): the base name of p as CleanSubdir cleans it, in slash form, so
+// "hooks\a.sh" gives "a.sh" on every OS. Every destination is built from it.
+func installBase(p string) string {
+	clean, err := CleanSubdir(p)
+	if err != nil || clean == "" {
+		return ""
+	}
+	slash := filepath.ToSlash(clean)
+	return slash[strings.LastIndex(slash, "/")+1:]
 }
 
 // Reverse undoes everything recorded in l from the workspace at root. It is
@@ -343,7 +368,9 @@ func Reverse(root string, l *Ledger) (kept []string, err error) {
 		}
 	}
 	for _, h := range l.Hooks {
-		if err := removeIfPresent(filepath.Join(root, filepath.FromSlash(h.Wrapper))); err != nil {
+		if l.keepFiles[h.Wrapper] {
+			// fall through to unregister only
+		} else if err := removeIfPresent(filepath.Join(root, filepath.FromSlash(h.Wrapper))); err != nil {
 			return kept, err
 		}
 		if err := unregisterHook(root, h.Wrapper); err != nil {
@@ -389,12 +416,21 @@ func OrphanLedger(old, next *Ledger) *Ledger {
 		}
 	}
 	for _, h := range old.Hooks {
-		if !hooksContainWrapper(next.Hooks, h.Wrapper) {
-			orphan.Hooks = append(orphan.Hooks, h)
+		if hooksContainWrapper(next.Hooks, h.Wrapper) {
+			continue
+		}
+		// The old registration goes either way; the file stays when it is the
+		// file the update just installed under another spelling (#406 A5).
+		orphan.Hooks = append(orphan.Hooks, h)
+		if hooksNameFile(next.Hooks, h.Wrapper) {
+			if orphan.keepFiles == nil {
+				orphan.keepFiles = map[string]bool{}
+			}
+			orphan.keepFiles[h.Wrapper] = true
 		}
 	}
 	for _, p := range old.GitHooks {
-		if !containsStr(next.GitHooks, p) {
+		if !containsInstallPath(next.GitHooks, p) {
 			orphan.GitHooks = append(orphan.GitHooks, p)
 		}
 	}
@@ -469,6 +505,50 @@ func hooksContainWrapper(hs []LedgerHook, wrapper string) bool {
 		}
 	}
 	return false
+}
+
+// hooksNameFile reports whether a wrapper in hs names the same file as wrapper.
+func hooksNameFile(hs []LedgerHook, wrapper string) bool {
+	for _, h := range hs {
+		if sameInstallPath(h.Wrapper, wrapper) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsInstallPath(ps []string, p string) bool {
+	for _, q := range ps {
+		if sameInstallPath(q, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// windowsNames is whether the file system resolves a name with its trailing
+// spaces and dots removed, as Windows does; a variable so tests can set it.
+var windowsNames = runtime.GOOS == "windows"
+
+// sameInstallPath reports whether two recorded hook or git-hook paths name one
+// file. On Windows an older cg's "p-a.sh " is the file "p-a.sh" an update
+// installs now (#406 A5), so the update must not delete it as dropped.
+func sameInstallPath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if !windowsNames {
+		return false
+	}
+	return winName(a) == winName(b)
+}
+
+func winName(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = strings.TrimRight(s, " .")
+	}
+	return strings.Join(segs, "/")
 }
 
 func applySection(root, cloneDir, name string, s SectionContribution) error {

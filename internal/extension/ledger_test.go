@@ -1,7 +1,10 @@
 package extension
 
 import (
+	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -12,7 +15,7 @@ func TestLedgerSaveLoadRoundtrip(t *testing.T) {
 		Version:          "0.1.0",
 		ClaudeMDSections: []string{"credentials-1password"},
 		Notes:            []string{"notes/credentials-policy.md"},
-		Hooks:            []LedgerHook{{Event: "SessionStart", Wrapper: ".claude/hooks/gate.sh"}},
+		Hooks:            []LedgerHook{{Event: "SessionStart", Wrapper: hookDestRel("1password", "hooks/gate.sh")}},
 		Templates:        []string{"templates/req.md"},
 		Commands:         []CommandContribution{{Command: "secret get", Binary: "cg-1password"}},
 		IndexRows:        []LedgerIndexRow{{File: "notes/INDEX.md", Marker: "ext:1password"}},
@@ -54,5 +57,280 @@ func TestLoadLedgerMissingIsNotError(t *testing.T) {
 	}
 	if got != nil {
 		t.Errorf("expected nil ledger for a missing file, got %+v", got)
+	}
+}
+
+// writeRawLedger writes body as the ledger file of extension "p", bypassing
+// Save.
+func writeRawLedger(t *testing.T, root, body string) {
+	t.Helper()
+	dir := filepath.Join(root, ".cg", "ext")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "p.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// #406 L1: an invalid name is refused before anything is read, so no path is
+// built from it.
+func TestLoadLedgerRefusesInvalidName(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"", "..", "../x", "a/b", `a\b`, "A", "x.y", "x y", "/abs"} {
+		l, err := LoadLedger(root, name)
+		if err == nil || l != nil {
+			t.Errorf("LoadLedger(%q) = %v, %v; want a refusal", name, l, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), "isn't a valid extension name") {
+			t.Errorf("LoadLedger(%q) error = %v", name, err)
+		}
+	}
+}
+
+// #406 L2–L4, L6: a ledger that fails a write rule is refused whole, naming the
+// file, the field and the fix.
+func TestLoadLedgerRefusesInvalidContent(t *testing.T) {
+	cases := []struct{ field, body, want string }{
+		{"name", `{"name":"other","version":"1"}`, `records the name "other", not "p"`},
+		{"section id", `{"name":"p","claudeMdSections":["a b"]}`, "the section id"},
+		{"gitignore id", `{"name":"p","gitignore":["../x"]}`, "the gitignore id"},
+		{"command binary", `{"name":"p","commands":[{"command":"p run","binary":"../bin"}]}`, "the command binary"},
+		{"launcher binary", `{"name":"p","launcher":[{"binary":"a/b"}]}`, "the launcher binary"},
+		{"note", `{"name":"p","notes":["../outside.md"]}`, "the note"},
+		{"template", `{"name":"p","templates":["/abs/t.md"]}`, "the template"},
+		{"hook wrapper", `{"name":"p","hooks":[{"event":"Stop","wrapper":"../x.sh"}]}`, "the hook wrapper"},
+		// A2: inside the workspace, but not the path an install writes.
+		{"hook wrapper elsewhere", `{"name":"p","hooks":[{"event":"Stop","wrapper":".cg.json"}]}`, "the path an install writes"},
+		{"hook wrapper of another extension", `{"name":"p","hooks":[{"event":"Stop","wrapper":".claude/hooks/other-guard.sh"}]}`, "the hook wrapper"},
+		{"hook wrapper in a subdir", `{"name":"p","hooks":[{"event":"Stop","wrapper":".claude/hooks/p-a/b.sh"}]}`, "the hook wrapper"},
+		{"git hook", `{"name":"p","gitHooks":["a/../../x"]}`, "the git hook"},
+		{"git hook elsewhere", `{"name":"p","gitHooks":["CLAUDE.md"]}`, "the path an install writes"},
+		{"git hook of another extension", `{"name":"p","gitHooks":[".cg/git-hooks/pre-push.d/other-x"]}`, "the git hook"},
+		{"git hook bad hook dir", `{"name":"p","gitHooks":[".cg/git-hooks/../x.d/p-x"]}`, "the git hook"},
+		{"file key", `{"name":"p","files":{"..\\x":"0000000000000000000000000000000000000000"}}`, "the file"},
+		{"pending dest", `{"name":"p","pending":[{"dest":"../notes/x.md","base":"","upstream":""}]}`, "the pending file"},
+		// A4: the recorded (untrimmed) value is checked too, also as Windows
+		// resolves a segment's trailing spaces and dots.
+		{"note trailing dots", `{"name":"p","notes":["x/../.. "]}`, "the note"},
+		{"template dot segment", `{"name":"p","templates":["a/.../b"]}`, "the template"},
+		{"index file", `{"name":"p","indexRows":[{"file":"","marker":"m"}]}`, "the index file"},
+		{"skill", `{"name":"p","skills":[{"name":"Bad","targets":["claude"]}]}`, "isn't a valid skill name"},
+	}
+	for _, c := range cases {
+		t.Run(c.field, func(t *testing.T) {
+			root := t.TempDir()
+			writeRawLedger(t, root, c.body)
+			l, err := LoadLedger(root, "p")
+			if err == nil || l != nil {
+				t.Fatalf("LoadLedger = %v, %v; want a refusal", l, err)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, c.want) || !strings.Contains(msg, ".cg/ext/p.json") {
+				t.Errorf("error %q lacks %q or the ledger file", msg, c.want)
+			}
+		})
+	}
+}
+
+// #406 L8: a ledger as cg writes it, including a "./" spelling the ledger keeps
+// from a manifest, loads unchanged.
+func TestLoadLedgerAcceptsWrittenLedger(t *testing.T) {
+	root := t.TempDir()
+	l := &Ledger{
+		Name:             "p",
+		Version:          "1.0.0",
+		ClaudeMDSections: []string{"sec-1"},
+		Gitignore:        []string{"ign"},
+		Notes:            []string{"./notes/x.md", "notes/sub/./y.md"},
+		Templates:        []string{"templates/t.md"},
+		Hooks:            []LedgerHook{{Event: "Stop", Wrapper: hookDestRel("p", "hooks/w.sh")}},
+		GitHooks:         []string{gitHookDestRel("p", GitHookContribution{Hook: "pre-push", Script: "git/check.sh"})},
+		Commands:         []CommandContribution{{Command: "p run", Binary: "cg-p"}},
+		Launcher:         []LauncherContribution{{Binary: "launch"}},
+		IndexRows:        []LedgerIndexRow{{File: "notes/INDEX.md", Marker: "ext:p"}},
+		Files:            map[string]string{"./notes/x.md": "abc"},
+		Pending:          []PendingFile{{Dest: "templates/t.md"}},
+	}
+	if err := l.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadLedger(root, "p")
+	if err != nil || got == nil {
+		t.Fatalf("LoadLedger = %v, %v", got, err)
+	}
+	if !reflect.DeepEqual(got, l) {
+		t.Errorf("loaded %+v, want %+v", got, l)
+	}
+}
+
+func TestValidWorkspacePath(t *testing.T) {
+	for p, want := range map[string]bool{
+		"x": true, "a/b": true, "./x": true, "a/./b": true, `a\b`: true,
+		"": false, ".": false, "..": false, "../x": false, "a/../../x": false, `..\x`: false,
+		"/x": false, `\x`: false, "C:/x": false, "C:x": false, `\\server\share`: false,
+		// A4: surrounding whitespace is valid as long as the recorded value
+		// itself stays inside; a segment Windows resolves to "", "." or ".."
+		// is not.
+		" x": true, "x ": true, " notes/x.md": true, "a b/c": true,
+		"x/.. ": false, ".. ": false, "...": false, "a/. /b": false, "a/../.. ": false, " ": false,
+	} {
+		if got := validWorkspacePath(p); got != want {
+			t.Errorf("validWorkspacePath(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+// #406 L5 (A3): a skill target this cg doesn't know doesn't refuse the ledger on
+// load; the skill operations' full check still refuses it.
+func TestLoadLedgerAcceptsUnknownSkillTarget(t *testing.T) {
+	root := t.TempDir()
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude","future-tool"],"files":[".claude/skills/demo/SKILL.md",".future/skills/demo/SKILL.md"]}]}`)
+	l, err := LoadLedger(root, "p")
+	if err != nil || l == nil {
+		t.Fatalf("LoadLedger = %v, %v; want it loaded", l, err)
+	}
+	if err := validLedgerSkills(l); err == nil || !strings.Contains(err.Error(), "which this cg doesn't know") {
+		t.Errorf("full skill check: err = %v, want the unknown target refused", err)
+	}
+	// Such a file must still be below a directory named after the skill, and
+	// not the workspace's own file there.
+	for _, f := range []string{"CLAUDE.md", ".future/skills/other/SKILL.md", ".future/skills/demo/SKILL.local.md"} {
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["`+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("skill file %q of an unknown target loaded", f)
+		}
+	}
+	// A file outside the workspace is refused on load even then.
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["../x"]}]}`)
+	if _, err := LoadLedger(root, "p"); err == nil {
+		t.Error("a skill file outside the workspace loaded")
+	}
+}
+
+// #406 A2: the install form checks the segment an install writes,
+// <name>-<file>, so a script base such as "..." an install accepts loads.
+func TestInstallFormChecksWrittenSegment(t *testing.T) {
+	for _, base := range []string{"x..", " a.sh", "a b.sh"} {
+		if !hookInstallForm("ext", hookDestRel("ext", "hooks/"+base)) {
+			t.Errorf("hook wrapper with base %q refused", base)
+		}
+		g := GitHookContribution{Hook: "post-commit", Script: "git/" + base}
+		if !gitHookInstallForm("ext", gitHookDestRel("ext", g)) {
+			t.Errorf("git hook with base %q refused", base)
+		}
+	}
+	for _, p := range []string{".claude/hooks/ext-a/b", ".claude/hooks/ext-", ".claude/hooks/ext-.", ".claude/hooks/ext- ", ".claude/hooks/ext-..", ".claude/hooks/other-x", `.claude/hooks/ext-a\b`} {
+		if hookInstallForm("ext", p) {
+			t.Errorf("hook wrapper %q accepted", p)
+		}
+	}
+}
+
+// #406 A5 H3: a ledger an older cg wrote with the raw base name still loads.
+func TestLoadLedgerAcceptsOlderRawHookName(t *testing.T) {
+	root := t.TempDir()
+	writeRawLedger(t, root, `{"name":"p","hooks":[{"event":"Stop","wrapper":".claude/hooks/p- a.sh"}],"gitHooks":[".cg/git-hooks/pre-push.d/p-c.sh "]}`)
+	if _, err := LoadLedger(root, "p"); err != nil {
+		t.Errorf("older ledger refused: %v", err)
+	}
+}
+
+// #406 A5 H3: on Windows an update from an older trailing-space install keeps
+// the file it just installed; elsewhere the old name is a different file.
+func TestOrphanLedgerOlderTrailingSpaceHookName(t *testing.T) {
+	old := &Ledger{Name: "p",
+		Hooks:    []LedgerHook{{Event: "Stop", Wrapper: ".claude/hooks/p-a.sh "}},
+		GitHooks: []string{".cg/git-hooks/pre-push.d/p-c.sh."}}
+	next := &Ledger{Name: "p",
+		Hooks:    []LedgerHook{{Event: "Stop", Wrapper: ".claude/hooks/p-a.sh"}},
+		GitHooks: []string{".cg/git-hooks/pre-push.d/p-c.sh"}}
+	defer func(v bool) { windowsNames = v }(windowsNames)
+	windowsNames = true
+	o := OrphanLedger(old, next)
+	if o == nil || len(o.Hooks) != 1 || len(o.GitHooks) != 0 || !o.keepFiles[".claude/hooks/p-a.sh "] {
+		t.Fatalf("windows: orphan %+v; want the old hook to unregister, keeping its file, and no git hook", o)
+	}
+	// Reverse unregisters the old spelling, keeps the file and the new
+	// registration.
+	root := t.TempDir()
+	newFile := filepath.Join(root, ".claude", "hooks", "p-a.sh")
+	if err := os.MkdirAll(filepath.Dir(newFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// On Linux the old spelling is a file of its own; Reverse must keep it as
+	// well, since on Windows it is the new file.
+	oldFile := newFile + " "
+	for _, f := range []string{newFile, oldFile} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := registerHooks(root, []hookReg{{Event: "Stop", CommandRel: ".claude/hooks/p-a.sh "}, {Event: "Stop", CommandRel: ".claude/hooks/p-a.sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reverse(root, o); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{newFile, oldFile} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("wrapper %q removed: %v", f, err)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(root, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b); strings.Contains(got, "p-a.sh \"") || !strings.Contains(got, "p-a.sh\"") {
+		t.Errorf("settings after reverse = %s; want only the new registration", got)
+	}
+	windowsNames = false
+	if o := OrphanLedger(old, next); o == nil || len(o.Hooks) != 1 || len(o.GitHooks) != 1 {
+		t.Errorf("unix: orphan hooks %v, git hooks %v; want the old names", o.Hooks, o.GitHooks)
+	}
+}
+
+// #406 L5: a skill file is checked as Windows resolves it, so a segment that
+// trims to ".." can't leave the skill's directory.
+func TestLoadLedgerRefusesSkillFileLeavingDirOnWindows(t *testing.T) {
+	root := t.TempDir()
+	dir := SkillDir("claude", "demo")
+	for _, f := range []string{dir + "/.. /.. /.. /x", dir + "/a/. /b", dir + "/..."} {
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude"],"files":["`+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("skill file %q loaded", f)
+		}
+	}
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude"],"files":["`+dir+`/SKILL.md","`+dir+`/a.b/c"]}]}`)
+	if _, err := LoadLedger(root, "p"); err != nil {
+		t.Errorf("valid skill files refused: %v", err)
+	}
+}
+
+// #406 L5: the workspace's SKILL.local.md is refused as Windows resolves it,
+// and a colon (a Windows stream name) is refused in a skill file.
+func TestLoadLedgerRefusesSkillLocalVariants(t *testing.T) {
+	root := t.TempDir()
+	dir := SkillDir("claude", "demo")
+	for _, f := range []string{"SKILL.local.md.", "SKILL.local.md .", "SKILL.local.md::$DATA", "skill.LOCAL.md", "a:b"} {
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude"],"files":["`+dir+"/"+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("skill file %q loaded", f)
+		}
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":[".future/skills/demo/`+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("unknown-target skill file %q loaded", f)
+		}
+	}
+}
+
+// #406 L5: for an unknown target, as for a known one, only the top-level
+// SKILL.local.md is the workspace's; a nested one loads.
+func TestLoadLedgerUnknownTargetNestedSkillLocal(t *testing.T) {
+	root := t.TempDir()
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":[".future/skills/demo/sub/SKILL.local.md"]}]}`)
+	if _, err := LoadLedger(root, "p"); err != nil {
+		t.Errorf("nested SKILL.local.md refused: %v", err)
 	}
 }

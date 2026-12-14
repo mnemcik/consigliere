@@ -240,7 +240,9 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    workspace notes index: see [Notes index rows](#notes-index-rows).
 
 3. **`hooks`** — `[{ event, wrapper, command, matcher?, if? }]`. Installs the
-   bash wrapper at `wrapper` into `.claude/hooks/<name>-<base>`, registers it
+   bash wrapper at `wrapper` into `.claude/hooks/<name>-<base>` (`<base>` is the
+   file name of the cleaned path, with `/` or `\` as separator; a file name of
+   only dots and spaces is refused), registers it
    for `event` in `.claude/settings.json` (additive merge — never clobbers
    existing hooks or user padding), and the wrapper `exec`s `command` (typically
    one of the extension's binaries).
@@ -294,7 +296,8 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    `0644`. See [Extension skills](#extension-skills).
 
 7. **`git-hooks`** — `[{ hook, script }]`. Copies the executable `script` to
-   `.cg/git-hooks/<hook>.d/<name>-<base>` in the workspace, where it is
+   `.cg/git-hooks/<hook>.d/<name>-<base>` in the workspace (`<base>` as for
+   `hooks`), where it is
    versioned like any other file. `hook` is a client-side git hook:
    `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`,
    `post-checkout`, `post-merge`, `post-rewrite`, `pre-push` or `pre-rebase`.
@@ -364,8 +367,8 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    Like `commands` it touches no workspace files and is recorded in the
    ledger. Because the ledger is committed in the workspace, `cg start` doesn't
    trust it alone: it runs a launcher only when the extension's own manifest,
-   in its tree at the recorded commit, validates and declares the same entry,
-   and the binary exists there. Otherwise it warns, naming the extension, and
+   in its tree at the recorded commit, validates, carries the extension's name
+   and declares the same entry, and the binary exists there. Otherwise it warns, naming the extension, and
    starts the agent directly; `cg init` restores a missing tree. When two
    installed extensions contribute a launcher, `cg start` refuses and names
    them (bare `cg` prints help instead), and a launcher that fails to start is
@@ -387,7 +390,7 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 | `cg extension install … --ref <tag\|branch\|commit>` | Install at that ref. Default: the default branch. |
 | `cg extension install <repo-url> --path <subdir>` | Install a co-located extension whose manifest lives in `<subdir>` of a monorepo. Direct installs only; registry entries carry their own `path`. See [Co-located extensions](#co-located-extensions-monorepo). |
 | `cg extension list [--json]` | List installed extensions for the current workspace: name, version, source, repo, and the commands each declares. A command whose namespace is a built-in is flagged: it can't run, because the built-in wins. An extension that [needs a newer cg](#requiring-a-cg-version) is flagged too. |
-| `cg extension remove <name> [--purge]` | Reverse every contribution recorded in the workspace ledger (delete the `ext:<name>:section` block, copied notes/templates that are still as cg wrote them, hook wrapper + settings entry, git-hook scripts and any dispatcher left with nothing to run, the notes index block), drop the `.cg.json` entry, delete the ledger. The store's trees are shared, so they stay; `--purge` deletes only a legacy name-keyed clone. |
+| `cg extension remove <name> [--purge]` | Reverse every contribution recorded in the workspace ledger (delete the `ext:<name>:section` block, copied notes/templates that are still as cg wrote them, hook wrapper + settings entry, git-hook scripts and any dispatcher left with nothing to run, the notes index block), drop the `.cg.json` entry, delete the ledger. The store's trees are shared, so they stay; `--purge` deletes only a legacy name-keyed clone. For an entry whose name isn't a valid extension name, it drops only the `.cg.json` entry and reads and deletes nothing else. |
 | `cg extension update [<name>]` | Move a **single-repo** extension to its latest tag (or its default branch when untagged), record the new commit, then re-apply contributions (replace-in-place). A **co-located** (subdir) extension instead tracks the default branch and versions from its manifest — see [Co-located extensions](#co-located-extensions-monorepo). No `<name>` updates all installed extensions. Copied notes and templates you changed are kept: see [Files you change](#files-you-change). Every target's new version is fetched and its [commands checked](#extension-commands), with the extensions not being updated, before any target is applied; so are its [skills](#extension-skills), including uncommitted edits to managed skill files across all targets. |
 | `cg extension pending [--json]` | List copied files that both you and the extension changed, which update left as yours. |
 | `cg extension diff <name> <file>` | For a pending file, show the extension's change and yours, each against what cg installed, and whether a three-way merge is clean. |
@@ -784,13 +787,30 @@ Additive and optional; absence = no extensions. Existing fields unchanged.
 Records exactly what `install` applied so `remove` is exact and `update` can
 diff. Not user-edited.
 
+The ledger and the `.cg.json` entries are committed in the workspace, so cg
+checks them when it loads them, with the rules an install meets when it writes
+them: an entry's name and the ledger's `name` match the extension name pattern
+(`[a-z0-9-]+`) and the ledger's file name; section and gitignore ids and
+command and launcher binaries match it too; hook `wrapper`s and `gitHooks`
+are the paths an install writes (`.claude/hooks/<name>-<file>`,
+`.cg/git-hooks/<hook>.d/<name>-<file>`); every other path the ledger records
+(`notes`, `templates`, `files`, pending destinations, `indexRows` files, skill
+files) is inside the workspace, both as written and as Windows resolves it.
+A skill target this cg doesn't know is refused only by the skill operations,
+as before. A ledger that fails a rule is refused whole, as an unreadable one
+is, with the value and the fix (restore it from git, or correct or delete the
+entry). An entry whose name fails is refused wherever cg would use it: no
+ledger, clone or tree is read for it, `cg start` skips it with a warning, the
+commands that stop on an unreadable ledger stop on it, and
+`cg extension remove <name>` drops just the entry.
+
 ```jsonc
 {
   "name": "1password",
   "version": "0.1.0",
   "claudeMdSections": ["credentials-1password"],
   "notes": ["notes/credentials-policy.md"],
-  "hooks": [{ "event": "SessionStart", "wrapper": ".claude/hooks/credentials-gate.sh" }],
+  "hooks": [{ "event": "SessionStart", "wrapper": ".claude/hooks/1password-credentials-gate.sh" }],
   "templates": ["templates/credential-request.md"],
   "commands": [{ "command": "secret get", "binary": "cg-1password" }],
   // one entry per skill: its targets and every managed file (bases in "files")

@@ -44,6 +44,12 @@ var wordRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 // [a-z0-9-]+ keeps every one of those uses safe.
 var nameRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
+// ValidName reports whether name is a valid extension name: the rule a
+// manifest's name, section ids, gitignore ids and binaries meet. Values read
+// back from .cg.json and the ledgers are checked with it before cg builds a
+// path from them.
+func ValidName(name string) bool { return nameRe.MatchString(name) }
+
 // Manifest is a parsed cg-extension.json (schema v1 or v2).
 type Manifest struct {
 	Manifest    int    `json:"manifest"`
@@ -312,6 +318,9 @@ func (m *Manifest) Validate() error {
 		if err != nil || clean == "" {
 			return fmt.Errorf("git-hooks[%d]: script %q must be a relative path inside the extension", i, g.Script)
 		}
+		if base := installBase(g.Script); !installFile(m.Name, base) {
+			return fmt.Errorf("git-hooks[%d]: script %q installs as %q, which isn't a usable file name; rename it", i, g.Script, m.Name+"-"+base)
+		}
 		dest := gitHookDestRel(m.Name, g)
 		if j, dup := gitHookDests[dest]; dup {
 			return fmt.Errorf("git-hooks[%d]: script %q installs to %s, as git-hooks[%d] does; give it a different file name", i, g.Script, session.Neutralise(dest), j)
@@ -326,7 +335,7 @@ func (m *Manifest) Validate() error {
 // exact duplicate entry, and no two wrappers installing to one path.
 func (m *Manifest) validateHooks() error {
 	entries := map[[4]string]int{}
-	wrappers := map[string]string{} // cleaned wrapper -> install path
+	wrappers := map[string]string{} // source file, as install reads it -> install path
 	dests := map[string]int{}       // install path -> first entry index
 	for i, h := range m.Contributes.Hooks {
 		if h.Event == "" || h.Wrapper == "" || h.Command == "" {
@@ -343,17 +352,23 @@ func (m *Manifest) validateHooks() error {
 		}
 		clean, _ := CleanSubdir(h.Wrapper) // valid: insideDir passed
 		wrapper := filepath.ToSlash(clean)
+		if base := installBase(h.Wrapper); !installFile(m.Name, base) {
+			return fmt.Errorf("hooks[%d]: wrapper %q installs as %q, which isn't a usable file name; rename it", i, h.Wrapper, m.Name+"-"+base)
+		}
 		key := hookKey(h.Event, h.Matcher, h.If, wrapper)
 		if j, dup := entries[key]; dup {
 			return fmt.Errorf("hooks[%d]: same event, matcher, if and wrapper as hooks[%d]", i, j)
 		}
 		entries[key] = i
 		dest := hookDestRel(m.Name, wrapper)
-		if _, seen := wrappers[wrapper]; !seen {
+		// Install copies the wrapper as written ("hooks/a.sh " and "hooks/a.sh"
+		// are two files on Unix), so two sources sharing a destination clash.
+		source := filepath.Clean(filepath.FromSlash(h.Wrapper))
+		if _, seen := wrappers[source]; !seen {
 			if j, clash := dests[dest]; clash {
 				return fmt.Errorf("hooks[%d]: wrapper %q installs to %s, as hooks[%d] does; give it a different file name", i, h.Wrapper, session.Neutralise(dest), j)
 			}
-			wrappers[wrapper] = dest
+			wrappers[source] = dest
 			dests[dest] = i
 		}
 	}
@@ -385,7 +400,15 @@ func copyPathsInside(c CopyContribution) error {
 	if err := insideDir("src", c.Src, "extension"); err != nil {
 		return err
 	}
-	return insideDir("dest", c.Dest, "workspace")
+	if err := insideDir("dest", c.Dest, "workspace"); err != nil {
+		return err
+	}
+	// The ledger records dest and refuses one that isn't a workspace path as
+	// Windows resolves it (#406 L4), so install refuses it first.
+	if !validWorkspacePath(c.Dest) {
+		return fmt.Errorf("dest %q has a segment of only dots and spaces; rename it", c.Dest)
+	}
+	return nil
 }
 
 // insideDir rejects a manifest path that is absolute or climbs out of its base

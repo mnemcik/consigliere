@@ -160,7 +160,11 @@ func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([
 	if !ValidCommit(id) { // a blob id has the same shape as a commit id
 		return nil, fmt.Errorf("invalid blob id %q", id)
 	}
-	for _, dir := range []string{MirrorDir(ref.Repo), CloneDir(ref.Name)} {
+	dirs := []string{MirrorDir(ref.Repo)}
+	if ValidName(ref.Name) {
+		dirs = append(dirs, CloneDir(ref.Name))
+	}
+	for _, dir := range dirs {
 		if !dirExists(dir) {
 			continue
 		}

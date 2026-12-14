@@ -420,6 +420,13 @@ func TestValidateHookFiltersRejects(t *testing.T) {
 			HookContribution{Event: "Stop", Wrapper: "hooks/b.sh", Command: "c"},
 			HookContribution{Event: "PostToolUse", Wrapper: "other/a.sh", Command: "c"}),
 			`hooks[2]: wrapper "other/a.sh" installs to .claude/hooks/a-a.sh, as hooks[0] does; give it a different file name`},
+		{"A5 wrapper of only dots", hookManifest(1,
+			HookContribution{Event: "SessionStart", Wrapper: "hooks/...", Command: "c"}),
+			`hooks[0]: wrapper "hooks/..." installs as "a-...", which isn't a usable file name`},
+		{"A5 backslash and slash wrappers share an install path", hookManifest(1,
+			HookContribution{Event: "SessionStart", Wrapper: `hooks\a.sh`, Command: "c"},
+			HookContribution{Event: "Stop", Wrapper: "other/a.sh", Command: "c"}),
+			`installs to .claude/hooks/a-a.sh, as hooks[0] does`},
 		{"H7 in v1", hookManifest(1,
 			HookContribution{Event: "SessionStart", Wrapper: "hooks/a.sh", Command: "c"},
 			HookContribution{Event: "Stop", Wrapper: "other/a.sh", Command: "c"}),
@@ -440,5 +447,92 @@ func TestValidateHookMatchersCompareAsWritten(t *testing.T) {
 		HookContribution{Event: "PreToolUse", Matcher: "Edit|Bash", Wrapper: "hooks/a.sh", Command: "c"})
 	if err := m.Validate(); err != nil {
 		t.Errorf("Validate: %v", err)
+	}
+}
+
+// #406 A5: one function builds every install file name from the cleaned,
+// slash-form path, and Manifest.Validate refuses a name the ledger check would.
+func TestInstallBase(t *testing.T) {
+	for in, want := range map[string]string{
+		"hooks/a.sh": "a.sh", `hooks\a.sh`: "a.sh", "a/b/..": "a", " a.sh ": "a.sh", "./x/y.sh": "y.sh", "a b.sh": "a b.sh",
+	} {
+		if got := installBase(in); got != want {
+			t.Errorf("installBase(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := hookDestRel("ext", `hooks\a.sh`); got != ".claude/hooks/ext-a.sh" {
+		t.Errorf("hookDestRel = %q", got)
+	}
+	if got := gitHookDestRel("ext", GitHookContribution{Hook: "pre-push", Script: `git\c.sh`}); got != ".cg/git-hooks/pre-push.d/ext-c.sh" {
+		t.Errorf("gitHookDestRel = %q", got)
+	}
+	m := &Manifest{Manifest: 1, Name: "demo", Version: "1.0.0", Description: "d",
+		Contributes: Contributions{GitHooks: []GitHookContribution{{Hook: "post-commit", Script: "git/. ."}}}}
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "isn't a usable file name") {
+		t.Errorf("script of only dots and spaces: err = %v", err)
+	}
+}
+
+// #413 review: two different wrapper sources that install to one path clash;
+// one source in several entries doesn't.
+func TestValidateHookSourcesSharingDestination(t *testing.T) {
+	m := hookManifest(1,
+		HookContribution{Event: "SessionStart", Wrapper: "hooks/a.sh ", Command: "c"},
+		HookContribution{Event: "Stop", Wrapper: "hooks/a.sh", Command: "c"})
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "installs to .claude/hooks/a-a.sh, as hooks[0] does") {
+		t.Errorf("distinct sources to one destination: err = %v", err)
+	}
+	m = hookManifest(1,
+		HookContribution{Event: "SessionStart", Wrapper: "./hooks/a.sh", Command: "c"},
+		HookContribution{Event: "Stop", Wrapper: "hooks/a.sh", Command: "c"})
+	if err := m.Validate(); err != nil {
+		t.Errorf("one source in two entries refused: %v", err)
+	}
+}
+
+// #413 review: a note or template destination the ledger check would refuse
+// is refused by the manifest check, so an install never writes such a ledger.
+func TestValidateCopyDestAsLedgerReadsIt(t *testing.T) {
+	for _, dest := range []string{"notes/.../n.md", "notes/. ./n.md"} {
+		m := &Manifest{Manifest: 1, Name: "a", Version: "1.0.0", Description: "d",
+			Contributes: Contributions{Notes: []CopyContribution{{Src: "n.md", Dest: dest}}}}
+		if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "only dots and spaces") {
+			t.Errorf("dest %q: err = %v", dest, err)
+		}
+	}
+}
+
+// #413 review: a git-hook script an older cg installed under its raw base
+// name stays approvable until an update renames it.
+func TestLegacyGitHookDestRel(t *testing.T) {
+	if got, ok := legacyGitHookDestRel("p", GitHookContribution{Hook: "pre-push", Script: "git/c.sh "}); !ok || got != ".cg/git-hooks/pre-push.d/p-c.sh " {
+		t.Errorf("trailing space: %q, %v", got, ok)
+	}
+	for _, s := range []string{"git/c.sh", "git/..."} {
+		if got, ok := legacyGitHookDestRel("p", GitHookContribution{Hook: "pre-push", Script: s}); ok {
+			t.Errorf("script %q: legacy %q, want none", s, got)
+		}
+	}
+}
+
+// #413 review: a script's legacy path never takes over another script's
+// install path now.
+func TestGitHookTrustKeysCurrentWins(t *testing.T) {
+	gs := []GitHookContribution{{Hook: "pre-commit", Script: "d/ a.sh"}, {Hook: "pre-commit", Script: " a.sh"}}
+	keys := gitHookTrustKeys("x", gs, []string{"s1", "s2"})
+	if got := keys[".cg/git-hooks/pre-commit.d/x- a.sh"]; got != "s1" {
+		t.Errorf("x- a.sh trusted for %q, want s1 (its current install)", got)
+	}
+	if got := keys[".cg/git-hooks/pre-commit.d/x-a.sh"]; got != "s2" {
+		t.Errorf("x-a.sh trusted for %q, want s2", got)
+	}
+	// A current path stays reserved when its script's blob is unknown.
+	keys = gitHookTrustKeys("x", gs, []string{"", "s2"})
+	if got, ok := keys[".cg/git-hooks/pre-commit.d/x- a.sh"]; ok {
+		t.Errorf("x- a.sh trusted for %q, want no key (its script's blob is unknown)", got)
+	}
+	keys = gitHookTrustKeys("x", []GitHookContribution{{Hook: "pre-push", Script: "c.sh "}}, []string{"s"})
+	if keys[".cg/git-hooks/pre-push.d/x-c.sh "] != "s" || keys[".cg/git-hooks/pre-push.d/x-c.sh"] != "s" {
+		t.Errorf("legacy and current keys = %v", keys)
 	}
 }

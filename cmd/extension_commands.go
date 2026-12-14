@@ -26,6 +26,9 @@ import (
 // manifest can't be used, ready to show after the extension's name; unless it
 // wraps errBadPath, `cg init` restoring the recorded version is the fix.
 func verifiedManifest(e *workspace.ExtensionRef) (dir string, m *extension.Manifest, err error) {
+	if !extension.ValidName(e.Name) {
+		return "", nil, errRefusedName
+	}
 	sub, err := extension.CleanSubdir(e.Path)
 	if err != nil {
 		return "", nil, fmt.Errorf("%w %q in %s", errBadPath, e.Path, workspace.ConfigFile)
@@ -38,12 +41,27 @@ func verifiedManifest(e *workspace.ExtensionRef) (dir string, m *extension.Manif
 	if err != nil {
 		return "", nil, fmt.Errorf("can't read its manifest (%w)", err)
 	}
+	if m.Name != e.Name {
+		// The manifest read for the entry must be that entry's own.
+		return "", nil, fmt.Errorf("its manifest names extension %q, not %q", m.Name, e.Name)
+	}
 	return dir, m, nil
 }
 
 // errBadPath marks a .cg.json entry whose path is invalid: no restore fixes
 // that, only correcting the entry.
 var errBadPath = errors.New("invalid path")
+
+// errRefusedName marks a .cg.json entry whose name isn't a valid extension
+// name. cg builds no path from it (no ledger, clone or tree is read); the fix
+// is correcting the entry, or removing it, which then touches nothing else.
+var errRefusedName = errors.New("its name in " + workspace.ConfigFile + " isn't a valid extension name ([a-z0-9-]); correct the entry or remove it with cg extension remove")
+
+// refusedEntryError is the error for a command that stops on an entry whose
+// name isn't valid.
+func refusedEntryError(name string) error {
+	return cgerr.New(cgerr.ExitUsage, "extension %q: %v", session.Neutralise(name), errRefusedName)
+}
 
 // verifiedCommand reports whether the ledger entry c is declared, with the same
 // binary, by the manifest m read from dir, and that binary exists in dir/bin.
@@ -172,6 +190,9 @@ func unverifiableExtension(root string, installed []workspace.ExtensionRef, inco
 		_, _, err := verifiedManifest(e)
 		if err == nil {
 			continue
+		}
+		if errors.Is(err, errRefusedName) {
+			return refusedEntryError(e.Name)
 		}
 		fix := "run `cg init --force` in " + session.Neutralise(root) + " to restore it"
 		switch tree := extension.SourceRoot(e); {

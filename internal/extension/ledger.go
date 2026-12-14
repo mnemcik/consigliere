@@ -3,8 +3,15 @@ package extension
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/mnemcik/consigliere/internal/githooks"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // ledgerSubdir is the per-workspace directory holding one ledger file per
@@ -51,6 +58,11 @@ type Ledger struct {
 	// Pending lists copied files both the user and the extension changed. cg
 	// left the user's version; `cg extension resolve` settles each one.
 	Pending []PendingFile `json:"pending,omitempty"`
+
+	// keepFiles lists orphaned hook wrappers whose file Reverse keeps while it
+	// still unregisters them: on Windows they name the file an update just
+	// installed under another spelling (#406 A5). Set by OrphanLedger only.
+	keepFiles map[string]bool
 }
 
 // HasContentIDs reports whether the ledger records the content ids of the
@@ -92,7 +104,15 @@ func LedgerPath(root, name string) string {
 
 // LoadLedger reads the ledger for name. A missing ledger is not an error:
 // it returns (nil, nil), meaning "nothing recorded for this extension".
+//
+// The ledger is committed in the workspace, so it is checked against the
+// rules an install meets when it writes one (see validate): an invalid name
+// is refused before anything is read, and a ledger that fails a rule is
+// refused whole, so no caller acts on any part of it.
 func LoadLedger(root, name string) (*Ledger, error) {
+	if !ValidName(name) {
+		return nil, fmt.Errorf("extension name %q isn't a valid extension name (%s)", session.Neutralise(name), nameRe.String())
+	}
 	data, err := os.ReadFile(LedgerPath(root, name))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -104,7 +124,145 @@ func LoadLedger(root, name string) (*Ledger, error) {
 	if err := json.Unmarshal(data, &l); err != nil {
 		return nil, err
 	}
+	if err := l.validate(name); err != nil {
+		return nil, err
+	}
 	return &l, nil
+}
+
+// validate checks a loaded ledger against the rules a ledger cg writes meets:
+// its name is the name it was loaded for, its ids and binaries are valid
+// names, every path it records is a workspace path, and its skill entries pass
+// validLedgerSkills.
+func (l *Ledger) validate(name string) error {
+	file := ledgerSubdir + "/" + name + ".json"
+	fix := "restore " + file + " from git, or correct or delete that entry in it, then run the command again"
+	if l.Name != name {
+		return fmt.Errorf("%s records the name %q, not %q; %s", file, session.Neutralise(l.Name), name, fix)
+	}
+	bad := func(field, v, rule string) error {
+		return fmt.Errorf("%s records %s %q, which isn't %s; %s", file, field, session.Neutralise(v), rule, fix)
+	}
+	const nameRule = "a valid name ([a-z0-9-])"
+	const pathRule = "a relative path inside the workspace"
+	for _, id := range l.ClaudeMDSections {
+		if !ValidName(id) {
+			return bad("the section id", id, nameRule)
+		}
+	}
+	for _, id := range l.Gitignore {
+		if !ValidName(id) {
+			return bad("the gitignore id", id, nameRule)
+		}
+	}
+	for _, c := range l.Commands {
+		if !ValidName(c.Binary) {
+			return bad("the command binary", c.Binary, nameRule)
+		}
+	}
+	for _, c := range l.Launcher {
+		if !ValidName(c.Binary) {
+			return bad("the launcher binary", c.Binary, nameRule)
+		}
+	}
+	paths := [][2]string{}
+	add := func(field string, vs ...string) {
+		for _, v := range vs {
+			paths = append(paths, [2]string{field, v})
+		}
+	}
+	add("the note", l.Notes...)
+	add("the template", l.Templates...)
+	for _, h := range l.Hooks {
+		if !hookInstallForm(name, h.Wrapper) {
+			return bad("the hook wrapper", h.Wrapper, "the path an install writes ("+hooksDirRel+"/"+name+"-<file>)")
+		}
+	}
+	for _, g := range l.GitHooks {
+		if !gitHookInstallForm(name, g) {
+			return bad("the git hook", g, "the path an install writes ("+githooks.DirRel+"/<hook>.d/"+name+"-<file>)")
+		}
+	}
+	keys := make([]string, 0, len(l.Files))
+	for k := range l.Files {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	add("the file", keys...)
+	for _, p := range l.Pending {
+		add("the pending file", p.Dest)
+	}
+	for _, r := range l.IndexRows {
+		add("the index file", r.File)
+	}
+	for _, p := range paths {
+		if !validWorkspacePath(p[1]) {
+			return bad(p[0], p[1], pathRule)
+		}
+	}
+	return checkLedgerSkills(l, true)
+}
+
+// hookInstallForm reports whether p is a hook wrapper path as an install
+// writes it for extension name (hookDestRel): .claude/hooks/<name>-<file>.
+func hookInstallForm(name, p string) bool {
+	file, ok := strings.CutPrefix(p, hooksDirRel+"/"+name+"-")
+	return ok && installFile(name, file)
+}
+
+// gitHookInstallForm reports whether p is a git-hook script path as an install
+// writes it for extension name (gitHookDestRel):
+// .cg/git-hooks/<hook>.d/<name>-<file>.
+func gitHookInstallForm(name, p string) bool {
+	rest, ok := strings.CutPrefix(p, githooks.DirRel+"/")
+	if !ok {
+		return false
+	}
+	dir, file, ok := strings.Cut(rest, "/")
+	if !ok {
+		return false
+	}
+	hook, ok := strings.CutSuffix(dir, ".d")
+	if !ok || !ValidName(hook) {
+		return false
+	}
+	file, ok = strings.CutPrefix(file, name+"-")
+	return ok && installFile(name, file)
+}
+
+// installFile reports whether f is an install file name for extension name
+// (#406 A5): one path component, not made only of dots and spaces (on Windows
+// such a name would be <name>- itself), and <name>-<file> is a workspace path.
+// The ledger check and Manifest.Validate apply this one rule.
+func installFile(name, f string) bool {
+	return strings.TrimRight(f, " .") != "" && !strings.ContainsAny(f, `/\`) && validWorkspacePath(name+"-"+f)
+}
+
+// validWorkspacePath reports whether p, a path a ledger records, is inside the
+// workspace both as CleanSubdir reads it (trimmed) and as recorded, the value
+// cg joins to the workspace root and removes (#406 A4): the recorded value,
+// with either separator and cleaned but not trimmed, has no root, drive or
+// ".." leaving the workspace, and no segment that is empty, "." or ".." once
+// trailing spaces and dots are removed, as Windows resolves a path. A spelling
+// such as "./notes/x.md" is valid; the ledger keeps a manifest's spelling.
+func validWorkspacePath(p string) bool {
+	if clean, err := CleanSubdir(p); err != nil || clean == "" {
+		return false
+	}
+	slash := strings.ReplaceAll(p, `\`, "/")
+	if rooted(slash) {
+		return false
+	}
+	cleaned := path.Clean(slash)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return false
+	}
+	for _, seg := range strings.Split(cleaned, "/") {
+		if t := strings.TrimRight(seg, " ."); t == "" {
+			return false // "", ".", "..", "...", ".. ", ". " all trim to ""
+		}
+	}
+	return true
 }
 
 // Save writes the ledger, creating .cg/ext/ as needed.
