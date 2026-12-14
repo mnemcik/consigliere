@@ -3,14 +3,25 @@
 Implements the recommendation of [analysis.md](analysis.md) (items 1–5). Each scenario is one behaviour and maps to
 at least one test. Written against `main` at `fea81a1`.
 
+Amended by the owner's answers A1–A4
+(https://github.com/mnemcik/consigliere/issues/406#issuecomment-7691779399), found by the author's own review: S1
+(A1), L4 (A2), L5 (A3) and the workspace path term (A4, with the condition that the check runs on the exact value cg
+removes).
+
 ## Terms
 
 - **Valid name:** a string that matches the extension name pattern `^[a-z0-9-]+$` (`nameRe`), the rule a manifest's
   name, section ids, gitignore ids and binaries already meet when written. One exported function,
   `extension.ValidName`, tests it.
-- **Workspace path:** a recorded path that is non-empty, has no leading or trailing whitespace, and passes
-  `CleanSubdir` to a non-empty result: relative, either separator, no `..` leaving the workspace. `./x` and `a/./b`
-  are workspace paths; `/x`, `C:\x`, `..`, `../x`, `a/../../x`, `""`, `" x"` are not.
+- **Workspace path:** a recorded path that is inside the workspace both as `CleanSubdir` reads it (trimmed) and
+  as it is recorded, which is the value cg joins to the workspace root and removes (A4): non-empty; `CleanSubdir`
+  gives a non-empty result; the recorded value itself, with either separator and cleaned but not trimmed, is
+  relative (no root, no drive or UNC prefix) and has no `..` leaving the workspace; and no segment of it, with
+  trailing spaces and dots removed (as Windows resolves a path), is empty, `.` or `..`. `./x`, `a/./b` and
+  `" notes/x.md"` are workspace paths; `/x`, `C:\x`, `..`, `../x`, `a/../../x`, `""`, `x/.. `, `...` are not.
+- **Install form** (A2): the form an install writes for a hook wrapper, `.claude/hooks/<name>-<file>`, and for a
+  git-hook script, `.cg/git-hooks/<hook>.d/<name>-<file>`, where `<name>` is the ledger's name, `<hook>` is a
+  valid name and `<file>` is one path component that is a workspace path.
 - **Refused entry:** an extension entry in `.cg.json` whose name isn't a valid name.
 - **Refused ledger:** a ledger `LoadLedger` returns an error for under L1–L4.
 
@@ -43,8 +54,11 @@ at least one test. Written against `main` at `fea81a1`.
 - **L3** refuses a ledger with a section id (`claudeMdSections`), gitignore id (`gitignore`), command binary
   (`commands[].binary`) or launcher binary (`launcher[].binary`) that isn't a valid name.
 - **L4** refuses a ledger with a recorded path that isn't a workspace path: each of `notes[]`, `templates[]`,
-  `hooks[].wrapper`, `gitHooks[]`, the keys of `files`, `pending[].dest`, `indexRows[].file`.
-- **L5** keeps the skill check (`validLedgerSkills`) as it is, now also run on load.
+  the keys of `files`, `pending[].dest`, `indexRows[].file`; and a `hooks[].wrapper` or `gitHooks[]` entry that
+  isn't in its install form (A2).
+- **L5** on load, checks each skill entry's name and that each of its files is inside that skill's directory (as
+  `validLedgerSkills` does); the refusal of a skill target this cg doesn't know stays in the skill operations
+  (install, update, remove of skills, `cg init`'s skill checks), where it is today (A3).
 - **L6** Each error names the ledger file relative to the workspace, the field and the value (neutralised), and ends
   with the fix `restore .cg/ext/<name>.json from git, or correct or delete that entry in it, then run the command
   again` (the wording `ledgerFix` uses for skills).
@@ -62,9 +76,11 @@ at least one test. Written against `main` at `fea81a1`.
 
 ## Share (S)
 
-- **S1** `ShareConfig.Validate` refuses an audience whose `repo` contains whitespace (space, tab, line break) or a
-  control character: `share: audience %q: a repo URL cannot contain whitespace or control characters`.
-- **S2** A repo URL without them is accepted as today.
+- **S1** `ShareConfig.Validate` refuses an audience whose `repo` contains a control character anywhere, or
+  whitespace between a `scheme://` and the next `/` (where a URL's userinfo is): `share: audience %q: a repo URL
+  cannot contain control characters, or whitespace before its path` (A1).
+- **S2** Any other repo is accepted as today, including a local path or a `file://` URL with spaces
+  (`/Users/me/My Drive/share.git`, `C:\Users\Jane Doe\share`, `file:///Volumes/My Drive/s.git`).
 
 ## Option-like values (T)
 
