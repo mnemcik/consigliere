@@ -60,14 +60,15 @@ func TestLoadLedgerMissingIsNotError(t *testing.T) {
 	}
 }
 
-// writeRawLedger writes body as the ledger file for name, bypassing Save.
-func writeRawLedger(t *testing.T, root, name, body string) {
+// writeRawLedger writes body as the ledger file of extension "p", bypassing
+// Save.
+func writeRawLedger(t *testing.T, root, body string) {
 	t.Helper()
 	dir := filepath.Join(root, ".cg", "ext")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "p.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -120,7 +121,7 @@ func TestLoadLedgerRefusesInvalidContent(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.field, func(t *testing.T) {
 			root := t.TempDir()
-			writeRawLedger(t, root, "p", c.body)
+			writeRawLedger(t, root, c.body)
 			l, err := LoadLedger(root, "p")
 			if err == nil || l != nil {
 				t.Fatalf("LoadLedger = %v, %v; want a refusal", l, err)
@@ -185,7 +186,7 @@ func TestValidWorkspacePath(t *testing.T) {
 // load; the skill operations' full check still refuses it.
 func TestLoadLedgerAcceptsUnknownSkillTarget(t *testing.T) {
 	root := t.TempDir()
-	writeRawLedger(t, root, "p", `{"name":"p","skills":[{"name":"demo","targets":["claude","future-tool"],"files":[".claude/skills/demo/SKILL.md",".future/skills/demo/SKILL.md"]}]}`)
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude","future-tool"],"files":[".claude/skills/demo/SKILL.md",".future/skills/demo/SKILL.md"]}]}`)
 	l, err := LoadLedger(root, "p")
 	if err != nil || l == nil {
 		t.Fatalf("LoadLedger = %v, %v; want it loaded", l, err)
@@ -196,13 +197,13 @@ func TestLoadLedgerAcceptsUnknownSkillTarget(t *testing.T) {
 	// Such a file must still be below a directory named after the skill, and
 	// not the workspace's own file there.
 	for _, f := range []string{"CLAUDE.md", ".future/skills/other/SKILL.md", ".future/skills/demo/SKILL.local.md"} {
-		writeRawLedger(t, root, "p", `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["`+f+`"]}]}`)
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["`+f+`"]}]}`)
 		if _, err := LoadLedger(root, "p"); err == nil {
 			t.Errorf("skill file %q of an unknown target loaded", f)
 		}
 	}
 	// A file outside the workspace is refused on load even then.
-	writeRawLedger(t, root, "p", `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["../x"]}]}`)
+	writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["../x"]}]}`)
 	if _, err := LoadLedger(root, "p"); err == nil {
 		t.Error("a skill file outside the workspace loaded")
 	}
