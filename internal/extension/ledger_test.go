@@ -259,8 +259,13 @@ func TestOrphanLedgerOlderTrailingSpaceHookName(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(newFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(newFile, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+	// On Linux the old spelling is a file of its own; Reverse must keep it as
+	// well, since on Windows it is the new file.
+	oldFile := newFile + " "
+	for _, f := range []string{newFile, oldFile} {
+		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := registerHooks(root, []hookReg{{Event: "Stop", CommandRel: ".claude/hooks/p-a.sh "}, {Event: "Stop", CommandRel: ".claude/hooks/p-a.sh"}}); err != nil {
 		t.Fatal(err)
@@ -268,8 +273,10 @@ func TestOrphanLedgerOlderTrailingSpaceHookName(t *testing.T) {
 	if _, err := Reverse(root, o); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(newFile); err != nil {
-		t.Errorf("installed wrapper removed: %v", err)
+	for _, f := range []string{newFile, oldFile} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("wrapper %q removed: %v", f, err)
+		}
 	}
 	b, err := os.ReadFile(filepath.Join(root, ".claude", "settings.json"))
 	if err != nil {
