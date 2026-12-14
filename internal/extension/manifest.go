@@ -335,7 +335,7 @@ func (m *Manifest) Validate() error {
 // exact duplicate entry, and no two wrappers installing to one path.
 func (m *Manifest) validateHooks() error {
 	entries := map[[4]string]int{}
-	wrappers := map[string]string{} // cleaned wrapper -> install path
+	wrappers := map[string]string{} // source file, as install reads it -> install path
 	dests := map[string]int{}       // install path -> first entry index
 	for i, h := range m.Contributes.Hooks {
 		if h.Event == "" || h.Wrapper == "" || h.Command == "" {
@@ -361,11 +361,14 @@ func (m *Manifest) validateHooks() error {
 		}
 		entries[key] = i
 		dest := hookDestRel(m.Name, wrapper)
-		if _, seen := wrappers[wrapper]; !seen {
+		// Install copies the wrapper as written ("hooks/a.sh " and "hooks/a.sh"
+		// are two files on Unix), so two sources sharing a destination clash.
+		source := filepath.Clean(filepath.FromSlash(h.Wrapper))
+		if _, seen := wrappers[source]; !seen {
 			if j, clash := dests[dest]; clash {
 				return fmt.Errorf("hooks[%d]: wrapper %q installs to %s, as hooks[%d] does; give it a different file name", i, h.Wrapper, session.Neutralise(dest), j)
 			}
-			wrappers[wrapper] = dest
+			wrappers[source] = dest
 			dests[dest] = i
 		}
 	}
@@ -397,7 +400,15 @@ func copyPathsInside(c CopyContribution) error {
 	if err := insideDir("src", c.Src, "extension"); err != nil {
 		return err
 	}
-	return insideDir("dest", c.Dest, "workspace")
+	if err := insideDir("dest", c.Dest, "workspace"); err != nil {
+		return err
+	}
+	// The ledger records dest and refuses one that isn't a workspace path as
+	// Windows resolves it (#406 L4), so install refuses it first.
+	if !validWorkspacePath(c.Dest) {
+		return fmt.Errorf("dest %q has a segment of only dots and spaces; rename it", c.Dest)
+	}
+	return nil
 }
 
 // insideDir rejects a manifest path that is absolute or climbs out of its base

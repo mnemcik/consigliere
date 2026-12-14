@@ -37,6 +37,12 @@ func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.Ext
 				continue
 			}
 			trusted[gitHookDestRel(m.Name, g)] = oid
+			// An older cg named the file after the raw base (#406 A5 H3); that
+			// file stays approved, for the same content, until an update
+			// installs it under the cleaned name.
+			if legacy, ok := legacyGitHookDestRel(m.Name, g); ok {
+				trusted[legacy] = oid
+			}
 		}
 	}
 	return trusted

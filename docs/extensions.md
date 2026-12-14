@@ -810,7 +810,7 @@ commands that stop on an unreadable ledger stop on it, and
   "version": "0.1.0",
   "claudeMdSections": ["credentials-1password"],
   "notes": ["notes/credentials-policy.md"],
-  "hooks": [{ "event": "SessionStart", "wrapper": ".claude/hooks/credentials-gate.sh" }],
+  "hooks": [{ "event": "SessionStart", "wrapper": ".claude/hooks/1password-gate.sh" }],
   "templates": ["templates/credential-request.md"],
   "commands": [{ "command": "secret get", "binary": "cg-1password" }],
   // one entry per skill: its targets and every managed file (bases in "files")

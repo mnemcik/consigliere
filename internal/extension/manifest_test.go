@@ -472,3 +472,45 @@ func TestInstallBase(t *testing.T) {
 		t.Errorf("script of only dots and spaces: err = %v", err)
 	}
 }
+
+// #413 review: two different wrapper sources that install to one path clash;
+// one source in several entries doesn't.
+func TestValidateHookSourcesSharingDestination(t *testing.T) {
+	m := hookManifest(1,
+		HookContribution{Event: "SessionStart", Wrapper: "hooks/a.sh ", Command: "c"},
+		HookContribution{Event: "Stop", Wrapper: "hooks/a.sh", Command: "c"})
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "installs to .claude/hooks/a-a.sh, as hooks[0] does") {
+		t.Errorf("distinct sources to one destination: err = %v", err)
+	}
+	m = hookManifest(1,
+		HookContribution{Event: "SessionStart", Wrapper: "./hooks/a.sh", Command: "c"},
+		HookContribution{Event: "Stop", Wrapper: "hooks/a.sh", Command: "c"})
+	if err := m.Validate(); err != nil {
+		t.Errorf("one source in two entries refused: %v", err)
+	}
+}
+
+// #413 review: a note or template destination the ledger check would refuse
+// is refused by the manifest check, so an install never writes such a ledger.
+func TestValidateCopyDestAsLedgerReadsIt(t *testing.T) {
+	for _, dest := range []string{"notes/.../n.md", "notes/. ./n.md"} {
+		m := &Manifest{Manifest: 1, Name: "a", Version: "1.0.0", Description: "d",
+			Contributes: Contributions{Notes: []CopyContribution{{Src: "n.md", Dest: dest}}}}
+		if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "only dots and spaces") {
+			t.Errorf("dest %q: err = %v", dest, err)
+		}
+	}
+}
+
+// #413 review: a git-hook script an older cg installed under its raw base
+// name stays approvable until an update renames it.
+func TestLegacyGitHookDestRel(t *testing.T) {
+	if got, ok := legacyGitHookDestRel("p", GitHookContribution{Hook: "pre-push", Script: "git/c.sh "}); !ok || got != ".cg/git-hooks/pre-push.d/p-c.sh " {
+		t.Errorf("trailing space: %q, %v", got, ok)
+	}
+	for _, s := range []string{"git/c.sh", "git/..."} {
+		if got, ok := legacyGitHookDestRel("p", GitHookContribution{Hook: "pre-push", Script: s}); ok {
+			t.Errorf("script %q: legacy %q, want none", s, got)
+		}
+	}
+}
