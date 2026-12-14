@@ -240,7 +240,9 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    workspace notes index: see [Notes index rows](#notes-index-rows).
 
 3. **`hooks`** — `[{ event, wrapper, command, matcher?, if? }]`. Installs the
-   bash wrapper at `wrapper` into `.claude/hooks/<name>-<base>`, registers it
+   bash wrapper at `wrapper` into `.claude/hooks/<name>-<base>` (`<base>` is the
+   file name of the cleaned path, with `/` or `\` as separator; a file name of
+   only dots and spaces is refused), registers it
    for `event` in `.claude/settings.json` (additive merge — never clobbers
    existing hooks or user padding), and the wrapper `exec`s `command` (typically
    one of the extension's binaries).
@@ -294,7 +296,8 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    `0644`. See [Extension skills](#extension-skills).
 
 7. **`git-hooks`** — `[{ hook, script }]`. Copies the executable `script` to
-   `.cg/git-hooks/<hook>.d/<name>-<base>` in the workspace, where it is
+   `.cg/git-hooks/<hook>.d/<name>-<base>` in the workspace (`<base>` as for
+   `hooks`), where it is
    versioned like any other file. `hook` is a client-side git hook:
    `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`,
    `post-checkout`, `post-merge`, `post-rewrite`, `pre-push` or `pre-rebase`.

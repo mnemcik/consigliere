@@ -420,6 +420,13 @@ func TestValidateHookFiltersRejects(t *testing.T) {
 			HookContribution{Event: "Stop", Wrapper: "hooks/b.sh", Command: "c"},
 			HookContribution{Event: "PostToolUse", Wrapper: "other/a.sh", Command: "c"}),
 			`hooks[2]: wrapper "other/a.sh" installs to .claude/hooks/a-a.sh, as hooks[0] does; give it a different file name`},
+		{"A5 wrapper of only dots", hookManifest(1,
+			HookContribution{Event: "SessionStart", Wrapper: "hooks/...", Command: "c"}),
+			`hooks[0]: wrapper "hooks/..." installs as "a-...", which isn't a usable file name`},
+		{"A5 backslash and slash wrappers share an install path", hookManifest(1,
+			HookContribution{Event: "SessionStart", Wrapper: `hooks\a.sh`, Command: "c"},
+			HookContribution{Event: "Stop", Wrapper: "other/a.sh", Command: "c"}),
+			`installs to .claude/hooks/a-a.sh, as hooks[0] does`},
 		{"H7 in v1", hookManifest(1,
 			HookContribution{Event: "SessionStart", Wrapper: "hooks/a.sh", Command: "c"},
 			HookContribution{Event: "Stop", Wrapper: "other/a.sh", Command: "c"}),
@@ -440,5 +447,28 @@ func TestValidateHookMatchersCompareAsWritten(t *testing.T) {
 		HookContribution{Event: "PreToolUse", Matcher: "Edit|Bash", Wrapper: "hooks/a.sh", Command: "c"})
 	if err := m.Validate(); err != nil {
 		t.Errorf("Validate: %v", err)
+	}
+}
+
+// #406 A5: one function builds every install file name from the cleaned,
+// slash-form path, and Manifest.Validate refuses a name the ledger check would.
+func TestInstallBase(t *testing.T) {
+	for in, want := range map[string]string{
+		"hooks/a.sh": "a.sh", `hooks\a.sh`: "a.sh", "a/b/..": "a", " a.sh ": "a.sh", "./x/y.sh": "y.sh", "a b.sh": "a b.sh",
+	} {
+		if got := installBase(in); got != want {
+			t.Errorf("installBase(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := hookDestRel("ext", `hooks\a.sh`); got != ".claude/hooks/ext-a.sh" {
+		t.Errorf("hookDestRel = %q", got)
+	}
+	if got := gitHookDestRel("ext", GitHookContribution{Hook: "pre-push", Script: `git\c.sh`}); got != ".cg/git-hooks/pre-push.d/ext-c.sh" {
+		t.Errorf("gitHookDestRel = %q", got)
+	}
+	m := &Manifest{Manifest: 1, Name: "demo", Version: "1.0.0", Description: "d",
+		Contributes: Contributions{GitHooks: []GitHookContribution{{Hook: "post-commit", Script: "git/. ."}}}}
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "isn't a usable file name") {
+		t.Errorf("script of only dots and spaces: err = %v", err)
 	}
 }

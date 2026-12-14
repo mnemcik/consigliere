@@ -318,6 +318,9 @@ func (m *Manifest) Validate() error {
 		if err != nil || clean == "" {
 			return fmt.Errorf("git-hooks[%d]: script %q must be a relative path inside the extension", i, g.Script)
 		}
+		if base := installBase(g.Script); !installFile(m.Name, base) {
+			return fmt.Errorf("git-hooks[%d]: script %q installs as %q, which isn't a usable file name; rename it", i, g.Script, m.Name+"-"+base)
+		}
 		dest := gitHookDestRel(m.Name, g)
 		if j, dup := gitHookDests[dest]; dup {
 			return fmt.Errorf("git-hooks[%d]: script %q installs to %s, as git-hooks[%d] does; give it a different file name", i, g.Script, session.Neutralise(dest), j)
@@ -349,6 +352,9 @@ func (m *Manifest) validateHooks() error {
 		}
 		clean, _ := CleanSubdir(h.Wrapper) // valid: insideDir passed
 		wrapper := filepath.ToSlash(clean)
+		if base := installBase(h.Wrapper); !installFile(m.Name, base) {
+			return fmt.Errorf("hooks[%d]: wrapper %q installs as %q, which isn't a usable file name; rename it", i, h.Wrapper, m.Name+"-"+base)
+		}
 		key := hookKey(h.Event, h.Matcher, h.If, wrapper)
 		if j, dup := entries[key]; dup {
 			return fmt.Errorf("hooks[%d]: same event, matcher, if and wrapper as hooks[%d]", i, j)

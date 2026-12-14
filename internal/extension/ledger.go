@@ -225,11 +225,11 @@ func gitHookInstallForm(name, p string) bool {
 	return ok && installFile(name, file)
 }
 
-// installFile reports whether f is the <file> part of an install form for
-// extension name: one path component, and the segment an install writes,
-// <name>-<file>, is a workspace path.
+// installFile reports whether f is an install file name for extension name
+// (#406 A5): one path component, not made only of dots and spaces (on Windows
+// such a name would be <name>- itself), and <name>-<file> is a workspace path.
+// The ledger check and Manifest.Validate apply this one rule.
 func installFile(name, f string) bool {
-	// A <file> of only dots and spaces would, on Windows, name <name>- itself.
 	return strings.TrimRight(f, " .") != "" && !strings.ContainsAny(f, `/\`) && validWorkspacePath(name+"-"+f)
 }
 

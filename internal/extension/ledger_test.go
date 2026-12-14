@@ -227,3 +227,12 @@ func TestInstallFormChecksWrittenSegment(t *testing.T) {
 		}
 	}
 }
+
+// #406 A5 H3: a ledger an older cg wrote with the raw base name still loads.
+func TestLoadLedgerAcceptsOlderRawHookName(t *testing.T) {
+	root := t.TempDir()
+	writeRawLedger(t, root, `{"name":"p","hooks":[{"event":"Stop","wrapper":".claude/hooks/p- a.sh"}],"gitHooks":[".cg/git-hooks/pre-push.d/p-c.sh "]}`)
+	if _, err := LoadLedger(root, "p"); err != nil {
+		t.Errorf("older ledger refused: %v", err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -285,14 +286,25 @@ func applyAll(root, cloneDir string, m *Manifest, l *Ledger, plans []copyPlan, n
 // .cg/git-hooks/<hook>.d/<extension>-<base>. Callers run githooks.Ensure
 // afterwards to install the dispatcher that runs it.
 func gitHookDestRel(name string, g GitHookContribution) string {
-	return filepath.ToSlash(filepath.Join(githooks.DirRel, g.Hook+".d", name+"-"+filepath.Base(g.Script)))
+	return githooks.DirRel + "/" + g.Hook + ".d/" + name + "-" + installBase(g.Script)
 }
 
 // hookDestRel is the workspace-relative install path of a hook wrapper: the
 // extension name prefixes the base filename so wrappers from different
 // extensions never collide.
 func hookDestRel(name, wrapper string) string {
-	return filepath.ToSlash(filepath.Join(hooksDirRel, name+"-"+filepath.Base(wrapper)))
+	return hooksDirRel + "/" + name + "-" + installBase(wrapper)
+}
+
+// installBase is the install file name of a hook wrapper or git-hook script p
+// (#406 A5): the base name of p as CleanSubdir cleans it, in slash form, so
+// "hooks\a.sh" gives "a.sh" on every OS. Every destination is built from it.
+func installBase(p string) string {
+	clean, err := CleanSubdir(p)
+	if err != nil || clean == "" {
+		return ""
+	}
+	return path.Base(filepath.ToSlash(clean))
 }
 
 // Reverse undoes everything recorded in l from the workspace at root. It is
