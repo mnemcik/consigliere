@@ -8,6 +8,10 @@ Amended by the owner's answers A1–A4
 (A1), L4 (A2), L5 (A3) and the workspace path term (A4, with the condition that the check runs on the exact value cg
 removes).
 
+Amended by the owner's answer A5
+(https://github.com/mnemcik/consigliere/issues/406#issuecomment-7692219061): the install form's file name has one
+source (the install file name term, H1, H2).
+
 ## Terms
 
 - **Valid name:** a string that matches the extension name pattern `^[a-z0-9-]+$` (`nameRe`), the rule a manifest's
@@ -21,7 +25,10 @@ removes).
   `" notes/x.md"` are workspace paths; `/x`, `C:\x`, `..`, `../x`, `a/../../x`, `""`, `x/.. `, `...` are not.
 - **Install form** (A2): the form an install writes for a hook wrapper, `.claude/hooks/<name>-<file>`, and for a
   git-hook script, `.cg/git-hooks/<hook>.d/<name>-<file>`, where `<name>` is the ledger's name, `<hook>` is a
-  valid name and `<file>` is one path component that is a workspace path.
+  valid name and `<file>` is an install file name.
+- **Install file name** (A5): a `<file>` that is one path component (no `/` or `\`), is not made only of dots and
+  spaces, and makes `<name>-<file>` a workspace path. The load check (L4) and `Manifest.Validate` (H2) apply this
+  one rule.
 - **Refused entry:** an extension entry in `.cg.json` whose name isn't a valid name.
 - **Refused ledger:** a ledger `LoadLedger` returns an error for under L1–L4.
 
@@ -67,6 +74,18 @@ removes).
 - **L8** A ledger cg wrote (every field from a validated manifest) loads unchanged; a missing ledger is still
   `(nil, nil)`.
 
+## Hook destinations (H) (A5)
+
+- **H1** one function builds the install file name of a hook wrapper or git-hook script: the base name of the
+  path as `CleanSubdir` cleans it, in slash form (`hooks\a.sh` → `a.sh` on every OS; `a/b/..` → `a`). The
+  manifest's duplicate-destination checks, install, update and the trusted git-hook scripts all build the
+  destination with it.
+- **H2** `Manifest.Validate` refuses a hook wrapper or git-hook script whose install file name isn't an install
+  file name (for example one made only of dots and spaces, such as `...`).
+- **H3** a ledger an older cg wrote with the raw base name (for example `.claude/hooks/<name>- a.sh`) still loads
+  when that name is an install file name. A ledger with a backslash in a recorded hook file name stays refused by
+  L4; none is known.
+
 ## Manifest identity (M)
 
 - **M1** `verifiedManifest` returns an error `its manifest names extension %q, not %q` when the validated manifest's
@@ -92,7 +111,9 @@ removes).
 
 ## Not changed
 
-- What cg writes: install, update and remove write the same `.cg.json` entries and ledgers.
+- What cg writes: install, update and remove write the same `.cg.json` entries and ledgers, except a hook
+  wrapper or git-hook script whose raw base name differs from its install file name (H1): an install or update
+  now writes it at the install file name.
 - Output neutralisation (#405) stays; this adds no output filter.
 - Links at recorded paths: whether a workspace path resolves through a symlink is the writers' concern
   (`nofollow`), not this item's.
