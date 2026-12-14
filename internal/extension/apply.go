@@ -356,7 +356,9 @@ func Reverse(root string, l *Ledger) (kept []string, err error) {
 		}
 	}
 	for _, h := range l.Hooks {
-		if err := removeIfPresent(filepath.Join(root, filepath.FromSlash(h.Wrapper))); err != nil {
+		if l.keepFiles[h.Wrapper] {
+			// fall through to unregister only
+		} else if err := removeIfPresent(filepath.Join(root, filepath.FromSlash(h.Wrapper))); err != nil {
 			return kept, err
 		}
 		if err := unregisterHook(root, h.Wrapper); err != nil {
@@ -402,8 +404,17 @@ func OrphanLedger(old, next *Ledger) *Ledger {
 		}
 	}
 	for _, h := range old.Hooks {
-		if !hooksContainWrapper(next.Hooks, h.Wrapper) {
-			orphan.Hooks = append(orphan.Hooks, h)
+		if hooksContainWrapper(next.Hooks, h.Wrapper) {
+			continue
+		}
+		// The old registration goes either way; the file stays when it is the
+		// file the update just installed under another spelling (#406 A5).
+		orphan.Hooks = append(orphan.Hooks, h)
+		if hooksNameFile(next.Hooks, h.Wrapper) {
+			if orphan.keepFiles == nil {
+				orphan.keepFiles = map[string]bool{}
+			}
+			orphan.keepFiles[h.Wrapper] = true
 		}
 	}
 	for _, p := range old.GitHooks {
@@ -476,6 +487,16 @@ func indexRowsContain(rs []LedgerIndexRow, want LedgerIndexRow) bool {
 }
 
 func hooksContainWrapper(hs []LedgerHook, wrapper string) bool {
+	for _, h := range hs {
+		if h.Wrapper == wrapper {
+			return true
+		}
+	}
+	return false
+}
+
+// hooksNameFile reports whether a wrapper in hs names the same file as wrapper.
+func hooksNameFile(hs []LedgerHook, wrapper string) bool {
 	for _, h := range hs {
 		if sameInstallPath(h.Wrapper, wrapper) {
 			return true

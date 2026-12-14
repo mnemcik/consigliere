@@ -58,6 +58,11 @@ type Ledger struct {
 	// Pending lists copied files both the user and the extension changed. cg
 	// left the user's version; `cg extension resolve` settles each one.
 	Pending []PendingFile `json:"pending,omitempty"`
+
+	// keepFiles lists orphaned hook wrappers whose file Reverse keeps while it
+	// still unregisters them: on Windows they name the file an update just
+	// installed under another spelling (#406 A5). Set by OrphanLedger only.
+	keepFiles map[string]bool
 }
 
 // HasContentIDs reports whether the ledger records the content ids of the

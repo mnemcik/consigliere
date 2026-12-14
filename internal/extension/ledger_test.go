@@ -248,8 +248,35 @@ func TestOrphanLedgerOlderTrailingSpaceHookName(t *testing.T) {
 		GitHooks: []string{".cg/git-hooks/pre-push.d/p-c.sh"}}
 	defer func(v bool) { windowsNames = v }(windowsNames)
 	windowsNames = true
-	if o := OrphanLedger(old, next); o != nil && (len(o.Hooks) != 0 || len(o.GitHooks) != 0) {
-		t.Errorf("windows: orphan hooks %v, git hooks %v; want none", o.Hooks, o.GitHooks)
+	o := OrphanLedger(old, next)
+	if o == nil || len(o.Hooks) != 1 || len(o.GitHooks) != 0 || !o.keepFiles[".claude/hooks/p-a.sh "] {
+		t.Fatalf("windows: orphan %+v; want the old hook to unregister, keeping its file, and no git hook", o)
+	}
+	// Reverse unregisters the old spelling, keeps the file and the new
+	// registration.
+	root := t.TempDir()
+	newFile := filepath.Join(root, ".claude", "hooks", "p-a.sh")
+	if err := os.MkdirAll(filepath.Dir(newFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newFile, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := registerHooks(root, []hookReg{{Event: "Stop", CommandRel: ".claude/hooks/p-a.sh "}, {Event: "Stop", CommandRel: ".claude/hooks/p-a.sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reverse(root, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(newFile); err != nil {
+		t.Errorf("installed wrapper removed: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, ".claude", "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b); strings.Contains(got, "p-a.sh \"") || !strings.Contains(got, "p-a.sh\"") {
+		t.Errorf("settings after reverse = %s; want only the new registration", got)
 	}
 	windowsNames = false
 	if o := OrphanLedger(old, next); o == nil || len(o.Hooks) != 1 || len(o.GitHooks) != 1 {
