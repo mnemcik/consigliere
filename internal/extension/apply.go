@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -304,7 +303,8 @@ func installBase(p string) string {
 	if err != nil || clean == "" {
 		return ""
 	}
-	return path.Base(filepath.ToSlash(clean))
+	slash := filepath.ToSlash(clean)
+	return slash[strings.LastIndex(slash, "/")+1:]
 }
 
 // Reverse undoes everything recorded in l from the workspace at root. It is
