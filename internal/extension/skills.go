@@ -324,10 +324,10 @@ func readSkill(manifestDir string, sc SkillContribution) (*skillSource, error) {
 		case !d.Type().IsRegular():
 			return fmt.Errorf("skill %q: %s is not a regular file", name, session.Neutralise(rel))
 		}
-		if clean, cerr := CleanSubdir(rel); cerr != nil || filepath.ToSlash(clean) != rel || strings.Contains(rel, `\`) || !validWorkspacePath(rel) {
-			return fmt.Errorf("skill %q: file name %q can't be recorded as given (leading or trailing spaces, a backslash, or a name of only dots and spaces); rename it", name, rel)
+		if clean, cerr := CleanSubdir(rel); cerr != nil || filepath.ToSlash(clean) != rel || !skillFileText(rel) {
+			return fmt.Errorf("skill %q: file name %q can't be recorded as given (leading or trailing spaces, a backslash or colon, or a name of only dots and spaces); rename it", name, rel)
 		}
-		if !strings.Contains(rel, "/") && strings.EqualFold(rel, SkillLocalFile) {
+		if !strings.Contains(rel, "/") && isSkillLocal(rel) {
 			return fmt.Errorf("skill %q ships %s, a name that belongs to the workspace: rename it", name, rel)
 		}
 		data, rerr := os.ReadFile(p) //nolint:gosec // a file inside the extension's tree
@@ -932,7 +932,7 @@ func checkLedgerSkills(l *Ledger, onLoad bool) error {
 			clean, err := CleanSubdir(f)
 			// validWorkspacePath: Windows drops a segment's trailing spaces
 			// and dots, so "x/.. " would leave the skill's directory there.
-			ok := err == nil && filepath.ToSlash(clean) == f && !strings.Contains(f, `\`) && validWorkspacePath(f)
+			ok := err == nil && filepath.ToSlash(clean) == f && skillFileText(f)
 			if ok {
 				inKnown := slices.ContainsFunc(s.Targets, func(t string) bool {
 					if _, known := SkillTargetDir(t); !known {
@@ -940,7 +940,7 @@ func checkLedgerSkills(l *Ledger, onLoad bool) error {
 					}
 					dir := SkillDir(t, s.Name) + "/"
 					// The workspace's own file is never cg's to delete.
-					return strings.HasPrefix(f, dir) && !strings.EqualFold(strings.TrimPrefix(f, dir), SkillLocalFile)
+					return strings.HasPrefix(f, dir) && !isSkillLocal(strings.TrimPrefix(f, dir))
 				})
 				ok = inKnown || unknown && inSkillNamedDir(f, s.Name)
 			}
@@ -1485,5 +1485,18 @@ func inSkillNamedDir(f, name string) bool {
 		return false
 	}
 	dir, file, ok := strings.Cut(f, "/"+name+"/")
-	return ok && dir != "" && file != "" && !strings.EqualFold(path.Base(f), SkillLocalFile)
+	return ok && dir != "" && file != "" && !isSkillLocal(path.Base(f))
+}
+
+// skillFileText reports whether a skill file path, as install records it and a
+// ledger holds it, has no backslash or colon (on Windows a colon names a
+// stream of a file, "x::$DATA" the file itself) and is a workspace path.
+func skillFileText(f string) bool {
+	return !strings.ContainsAny(f, `\:`) && validWorkspacePath(f)
+}
+
+// isSkillLocal reports whether name is the workspace's own SKILL.local.md as
+// Windows resolves it: any case, trailing spaces and dots dropped.
+func isSkillLocal(name string) bool {
+	return strings.EqualFold(strings.TrimRight(name, " ."), SkillLocalFile)
 }

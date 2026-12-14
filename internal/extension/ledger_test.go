@@ -307,3 +307,20 @@ func TestLoadLedgerRefusesSkillFileLeavingDirOnWindows(t *testing.T) {
 		t.Errorf("valid skill files refused: %v", err)
 	}
 }
+
+// #406 L5: the workspace's SKILL.local.md is refused as Windows resolves it,
+// and a colon (a Windows stream name) is refused in a skill file.
+func TestLoadLedgerRefusesSkillLocalVariants(t *testing.T) {
+	root := t.TempDir()
+	dir := SkillDir("claude", "demo")
+	for _, f := range []string{"SKILL.local.md.", "SKILL.local.md .", "SKILL.local.md::$DATA", "skill.LOCAL.md", "a:b"} {
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["claude"],"files":["`+dir+"/"+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("skill file %q loaded", f)
+		}
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":[".future/skills/demo/`+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); err == nil {
+			t.Errorf("unknown-target skill file %q loaded", f)
+		}
+	}
+}

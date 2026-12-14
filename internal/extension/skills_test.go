@@ -1145,16 +1145,17 @@ func TestReadSkillRefusesUnrecordableName(t *testing.T) {
 	wantErr(t, err, "can't be recorded")
 }
 
-// #406 L5: a source path with a segment of only dots and spaces, which the
-// ledger check would refuse, is refused at install as well.
+// #406 L5: a source path the ledger check would refuse (a segment of only dots
+// and spaces, a colon, SKILL.local.md as Windows resolves it) is refused at
+// install as well.
 func TestReadSkillRefusesDotsOnlySegment(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows can't create a name of only dots")
 	}
-	for _, name := range []string{"...", "a/. ./b.md"} {
+	for name, want := range map[string]string{"...": "can't be recorded", "a/. ./b.md": "can't be recorded", "a:b.md": "can't be recorded", "SKILL.local.md.": "belongs to the workspace"} {
 		clone := skillClone(t, "s", map[string]string{name: "x"})
 		_, _, err := runSkills(t, t.TempDir(), clone, oneSkill("s"), skillRunOpts{})
-		wantErr(t, err, "can't be recorded")
+		wantErr(t, err, want)
 	}
 }
 
