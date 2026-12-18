@@ -23,7 +23,7 @@ template.
 | `cg start [agent args…]`; bare `cg` in a workspace from a terminal (through an extension's `launcher` when one is installed) | none | **shipped** |
 | `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
-| `cg worktree remove <slug> [--force] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree remove <slug> [--force] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
 | `cg worktree list [--repo <path> \| --session]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
 | `cg session mark-dirty` | `mark-session-dirty.sh` | **shipped** |
@@ -111,6 +111,50 @@ case $out in
   *unverified*) echo "pushed $sha, not yet confirmed on the remote" ;;
 esac
 ```
+
+### Keeping ignored files (`remove --keep-ignored`)
+
+Ignored files (git's ignore rules: a local `.env`, notes, build output) don't
+make a worktree dirty, so `cg worktree remove` deletes them with the worktree.
+With `--keep-ignored` it moves them out first, after every check that can
+refuse the removal has passed and right before the worktree is deleted:
+
+- **What:** the `!!` entries of
+  `git status --porcelain -z --ignored=matching --untracked-files=all` in the
+  worktree. A directory that is ignored as a whole is one entry and moves as a
+  whole (empty subdirectories included); a directory holding a tracked file
+  never is, so only its ignored files move. With nothing ignored, nothing
+  moves and no folder is created.
+- **Where:** a new holding folder
+  `<config root>/kept-worktree-files/<UTC time YYYYMMDDTHHMMSSZ>-<repo folder name>--<slug>/`
+  (mode `0700`), each path at its path relative to the worktree root. The
+  config root is the one cg's other per-user state uses: `$XDG_CONFIG_HOME/consigliere`,
+  else `~/.config/consigliere`, on every platform. With no home directory, cg
+  keeps nothing and refuses the removal (no temporary-directory fallback: kept
+  files must survive a reboot).
+- **Output:** stdout names the folder and each kept path:
+
+  ```text
+  kept ignored files in /home/me/.config/consigliere/kept-worktree-files/20261218T090507Z-repo--fix-1:
+    .env
+    build/
+  ```
+
+- **Across filesystems:** each path is renamed; when a rename fails (another
+  filesystem, or any other reason), it is copied instead (directories, regular
+  files with their mode bits, symbolic links as links) and the original deleted
+  only after that path's copy completed. When a path can't be kept (an error,
+  or a file type cg can't copy, such as a socket), cg stops before deleting the
+  worktree and exits **2** with an error naming the path; what it already kept
+  stays in the holding folder, which it prints.
+- **Retention:** every `cg worktree create` and `cg worktree remove` run, in any
+  repository, deletes the holding folders whose name's time is more than 14
+  days old, judged by that name, not by file times (a move keeps the files'
+  own times). Only folders whose name matches the pattern are touched. A
+  failure there is a warning, never a refusal.
+
+`/wrap` uses it for an external worktree it removes without asking (clean and
+its pull request verified merged), and names the kept files in its summary.
 
 ## What cg prints
 

@@ -1,0 +1,250 @@
+package keptfiles
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func write(t *testing.T, path, content string, perm os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), perm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // test path
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func gone(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s still exists (err %v)", path, err)
+	}
+}
+
+// fixture is a worktree-like tree with an ignored file, an ignored directory
+// with a nested file and an empty subdirectory, and a symbolic link.
+func fixture(t *testing.T) (src string, paths []string) {
+	t.Helper()
+	src = t.TempDir()
+	write(t, filepath.Join(src, ".env"), "SECRET=1", 0o600)
+	write(t, filepath.Join(src, "build", "out", "bin"), "binary", 0o755)
+	if err := os.MkdirAll(filepath.Join(src, "build", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(src, "sub", "x.log"), "log", 0o644)
+	paths = []string{".env", "build/", "sub/x.log"}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink("../.env", filepath.Join(src, "sub", "link")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("bin", filepath.Join(src, "build", "out", "l")); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, "sub/link")
+	}
+	return src, paths
+}
+
+func checkKept(t *testing.T, src, dst string, paths []string) {
+	t.Helper()
+	if got := read(t, filepath.Join(dst, ".env")); got != "SECRET=1" {
+		t.Errorf(".env = %q", got)
+	}
+	if got := read(t, filepath.Join(dst, "build", "out", "bin")); got != "binary" {
+		t.Errorf("build/out/bin = %q", got)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "build", "empty")); err != nil || !fi.IsDir() {
+		t.Errorf("build/empty not kept as a directory: %v", err)
+	}
+	if got := read(t, filepath.Join(dst, "sub", "x.log")); got != "log" {
+		t.Errorf("sub/x.log = %q", got)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(filepath.Join(dst, ".env")); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf(".env mode %v (%v), want 0600", fi.Mode().Perm(), err)
+		}
+		if fi, err := os.Stat(filepath.Join(dst, "build", "out", "bin")); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("bin mode %v (%v), want 0755", fi.Mode().Perm(), err)
+		}
+		if l, err := os.Readlink(filepath.Join(dst, "sub", "link")); err != nil || l != "../.env" {
+			t.Errorf("link = %q (%v), want ../.env as a link", l, err)
+		}
+		if l, err := os.Readlink(filepath.Join(dst, "build", "out", "l")); err != nil || l != "bin" {
+			t.Errorf("link in a directory = %q (%v), want bin as a link", l, err)
+		}
+		if fi, err := os.Stat(dst); err != nil || fi.Mode().Perm() != 0o700 {
+			t.Errorf("holding folder mode %v (%v), want 0700", fi.Mode().Perm(), err)
+		}
+	}
+	for _, p := range paths {
+		gone(t, filepath.Join(src, filepath.FromSlash(strings.TrimSuffix(p, "/"))))
+	}
+}
+
+func TestKeepRenames(t *testing.T) {
+	src, paths := fixture(t)
+	dst := filepath.Join(t.TempDir(), "kept", "f")
+	kept, err := Keep(src, dst, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept, paths) {
+		t.Errorf("kept %v, want %v", kept, paths)
+	}
+	checkKept(t, src, dst, paths)
+}
+
+// Across filesystems: when every rename fails, each path is copied and the
+// original deleted.
+func TestKeepCopiesWhenRenameFails(t *testing.T) {
+	rename = func(string, string) error { return errors.New("invalid cross-device link") }
+	t.Cleanup(func() { rename = os.Rename })
+	src, paths := fixture(t)
+	dst := filepath.Join(t.TempDir(), "f")
+	kept, err := Keep(src, dst, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(kept, paths) {
+		t.Errorf("kept %v, want %v", kept, paths)
+	}
+	checkKept(t, src, dst, paths)
+}
+
+// A file type the copy can't handle stops Keep at that path: it names the
+// path, leaves the original, and reports what it kept before.
+func TestKeepStopsOnUncopyable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix sockets as files: not on Windows")
+	}
+	rename = func(string, string) error { return errors.New("invalid cross-device link") }
+	t.Cleanup(func() { rename = os.Rename })
+	// A short base: socket paths are limited to about 100 bytes.
+	src, err := os.MkdirTemp("", "kf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(src) })
+	write(t, filepath.Join(src, "a.env"), "a", 0o600)
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(src, "s.sock"))
+	if err != nil {
+		t.Skipf("cannot create a socket: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	write(t, filepath.Join(src, "z.env"), "z", 0o600)
+
+	dst := filepath.Join(t.TempDir(), "f")
+	kept, err := Keep(src, dst, []string{"a.env", "s.sock", "z.env"})
+	if err == nil || !strings.Contains(err.Error(), "s.sock") {
+		t.Fatalf("err = %v, want one naming s.sock", err)
+	}
+	if !slices.Equal(kept, []string{"a.env"}) {
+		t.Errorf("kept %v, want [a.env]", kept)
+	}
+	if got := read(t, filepath.Join(dst, "a.env")); got != "a" {
+		t.Errorf("a.env kept = %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(src, "s.sock")); err != nil {
+		t.Errorf("the socket's original was touched: %v", err)
+	}
+	if got := read(t, filepath.Join(src, "z.env")); got != "z" {
+		t.Errorf("z.env after the failure = %q, want untouched", got)
+	}
+}
+
+// The holding folder must be new, and a path must stay inside the worktree.
+func TestKeepRefuses(t *testing.T) {
+	src, _ := fixture(t)
+	dst := t.TempDir() // exists already
+	if _, err := Keep(src, dst, []string{".env"}); err == nil {
+		t.Error("Keep into an existing folder: no error")
+	}
+	dst = filepath.Join(t.TempDir(), "f")
+	if kept, err := Keep(src, dst, []string{"../escape"}); err == nil || len(kept) != 0 {
+		t.Errorf("Keep(../escape) = %v, %v; want an error", kept, err)
+	}
+}
+
+func TestRoot(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	if got, err := Root(); err != nil || got != filepath.Join(xdg, "consigliere", "kept-worktree-files") {
+		t.Errorf("Root() = %q, %v under XDG_CONFIG_HOME", got, err)
+	}
+
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if got, err := Root(); err != nil || got != filepath.Join(home, ".config", "consigliere", "kept-worktree-files") {
+		t.Errorf("Root() = %q, %v under HOME", got, err)
+	}
+
+	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
+		return // the home directory comes from other variables there
+	}
+	t.Setenv("HOME", "")
+	if got, err := Root(); !errors.Is(err, ErrNoHome) {
+		t.Errorf("Root() with no home = %q, %v; want ErrNoHome", got, err)
+	}
+}
+
+func TestFolderName(t *testing.T) {
+	at := time.Date(2026, 12, 18, 9, 5, 7, 0, time.FixedZone("CET", 3600))
+	if got := FolderName(at, "repo", "one"); got != "20261218T080507Z-repo--one" {
+		t.Errorf("FolderName = %q", got)
+	}
+}
+
+// Prune deletes folders by their name's time, past 14 days only, and never
+// touches entries whose name doesn't match.
+func TestPrune(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	old := FolderName(now.Add(-Retention-time.Minute), "r", "old")
+	edge := FolderName(now.Add(-Retention), "r", "edge")
+	fresh := FolderName(now.Add(-time.Hour), "r", "fresh")
+	for _, d := range []string{old, edge, fresh, "notes", "2026-01-01-r--x"} {
+		write(t, filepath.Join(root, d, "f"), "x", 0o600)
+	}
+	// A file named like a folder, and old: not a directory, left alone.
+	oldFile := FolderName(now.AddDate(0, 0, -30), "r", "file")
+	write(t, filepath.Join(root, oldFile), "x", 0o600)
+
+	// The files' own times are old; only the name counts.
+	past := now.AddDate(-1, 0, 0)
+	if err := os.Chtimes(filepath.Join(root, fresh, "f"), past, past); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Prune(root, now); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, filepath.Join(root, old))
+	for _, d := range []string{edge, fresh, "notes", "2026-01-01-r--x", oldFile} {
+		if _, err := os.Lstat(filepath.Join(root, d)); err != nil {
+			t.Errorf("%s was touched: %v", d, err)
+		}
+	}
+	if err := Prune(filepath.Join(root, "missing"), now); err != nil {
+		t.Errorf("Prune of a missing root: %v", err)
+	}
+}

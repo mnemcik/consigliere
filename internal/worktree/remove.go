@@ -36,13 +36,21 @@ func Remove(ctx context.Context, slug string, opt Options, logw io.Writer) error
 // error it returns on one line (the worktree path and the branch carry the
 // prefixes from .cg.json, which a cloned workspace can set).
 func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
-	if err := removeOn(ctx, slug, branch, opt, logw); err != nil {
+	return RemoveOnBefore(ctx, slug, branch, opt, nil, logw)
+}
+
+// RemoveOnBefore is RemoveOn with before, when not nil, run after every check
+// that can refuse the removal has passed and right before the worktree at
+// path is deleted; an error from it stops the removal with the worktree and
+// the branch kept. It doesn't run when there is no worktree to delete.
+func RemoveOnBefore(ctx context.Context, slug, branch string, opt Options, before func(path string) error, logw io.Writer) error { //nolint:gocritic // Options by value, as RemoveOn
+	if err := removeOn(ctx, slug, branch, &opt, before, logw); err != nil {
 		return neutralError{err}
 	}
 	return nil
 }
 
-func removeOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
+func removeOn(ctx context.Context, slug, branch string, opt *Options, before func(path string) error, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
@@ -99,6 +107,11 @@ func removeOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				logf("worktree %s has uncommitted changes:\n%s\n", worktreePath, textLines(dirty))
 				logf("commit or discard them, or re-run with --force to delete them\n")
 				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
+			}
+		}
+		if before != nil {
+			if err := before(worktreePath); err != nil {
+				return err
 			}
 		}
 		logf("removing worktree %s\n", worktreePath)
