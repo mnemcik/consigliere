@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 // ShareConfig is the `share` block of .cg.json: which projects are shared
@@ -132,8 +134,11 @@ func (s *ShareConfig) Validate() error {
 		if strings.HasPrefix(strings.TrimSpace(a.Repo), "-") {
 			return fmt.Errorf("share: audience %q: a repo URL cannot start with '-'", name)
 		}
-		if !safeRepoText(a.Repo) {
+		if strings.IndexFunc(a.Repo, unicode.IsControl) >= 0 {
 			return fmt.Errorf("share: audience %q: a repo URL cannot contain control characters, or whitespace before its path", name)
+		}
+		if !gitx.URLRedactable(a.Repo) {
+			return fmt.Errorf("share: audience %q: a repo URL needs a scheme (a letter, then letters, digits, '+', '.' or '-') directly before \"://\", a host after it (only file:// may have none), and no whitespace, '?' or '#' before its path", name)
 		}
 		if a.Branch != "" && !usableBranch(a.Branch) {
 			return fmt.Errorf("share: audience %q: %q is not a usable branch name", name, a.Branch)
@@ -189,22 +194,4 @@ func (a ShareAudience) ProjectSlugs() []string {
 	}
 	sort.Strings(slugs)
 	return slugs
-}
-
-// safeRepoText reports whether repo holds no control character, and no
-// whitespace before the path of a "scheme://" URL: in the scheme or in the
-// part up to the next "/", where a URL's userinfo is. Credential redaction
-// (share.RedactURL) needs a scheme directly before "://" and stops at
-// whitespace after it. A local path or a file:// URL may hold spaces
-// ("My Drive").
-func safeRepoText(repo string) bool {
-	if strings.IndexFunc(repo, unicode.IsControl) >= 0 {
-		return false
-	}
-	scheme, rest, ok := strings.Cut(repo, "://")
-	if !ok {
-		return true
-	}
-	authority, _, _ := strings.Cut(rest, "/")
-	return strings.IndexFunc(scheme+authority, unicode.IsSpace) < 0
 }

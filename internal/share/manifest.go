@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
@@ -82,15 +81,11 @@ func PublishedEntry(res *Result) PublishedProject {
 	}
 }
 
-// userinfoRe matches the userinfo of a URL (scheme://user:secret@).
-// It runs to the last '@' before the path, so a password that itself
-// contains '@' is hidden whole.
-var userinfoRe = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s]+@`)
-
 // RedactURL hides URL userinfo in s, so a token embedded in a repo URL never
-// reaches a terminal or an error message.
+// reaches a terminal or an error message. The URL rule it applies is
+// gitx.RedactURL's, the one the share block's repo check uses too.
 func RedactURL(s string) string {
-	return userinfoRe.ReplaceAllString(s, "${1}***@")
+	return gitx.RedactURL(s)
 }
 
 // gitErrText is a git error's text for cg's own error: credentials are
