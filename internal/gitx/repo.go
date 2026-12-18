@@ -95,12 +95,13 @@ func (r Repo) RedactIn(s string) string {
 			s = strings.ReplaceAll(s, t, r.String())
 		}
 		// A remote helper is handed the address alone, and may quote it. A
-		// short address is replaced only where it stands alone, so letters
-		// inside other words of the message stay; a longer one, which is
-		// where a credential fits, is replaced wherever it occurs, glued to
-		// an ANSI colour code or a %-escape included.
+		// short address of letters and digits only (no room for userinfo)
+		// is replaced only where it stands alone, so letters inside other
+		// words of the message stay; every other address is replaced
+		// wherever it occurs, glued to an ANSI colour code or a %-escape
+		// included.
 		if m := transportRe.FindStringSubmatch(t); len(m) == 3 && m[2] != "" {
-			if len(m[2]) < shortAddress {
+			if plainShortAddress(m[2]) {
 				s = replaceStandalone(s, m[2], "***")
 			} else {
 				s = strings.ReplaceAll(s, m[2], "***")
@@ -110,9 +111,24 @@ func (r Repo) RedactIn(s string) string {
 	return RedactURL(s)
 }
 
-// shortAddress is the length below which a remote helper's address is
-// replaced only where it stands alone (see RedactIn).
+// shortAddress is the length below which a remote helper's address of
+// letters and digits only is replaced only where it stands alone (see
+// RedactIn).
 const shortAddress = 8
+
+// plainShortAddress reports whether a helper's address is short and made of
+// letters and digits only, so it can't carry userinfo.
+func plainShortAddress(a string) bool {
+	if len(a) >= shortAddress {
+		return false
+	}
+	for _, r := range a {
+		if !isWordRune(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // replaceStandalone replaces each occurrence of w in s that doesn't continue a
 // word: where w starts (ends) with a letter or digit, the character before

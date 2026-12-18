@@ -181,3 +181,16 @@ func TestRepoRedactInLongHelperAddressAnywhere(t *testing.T) {
 		}
 	}
 }
+
+// A short address with userinfo is hidden wherever it occurs, glued to a
+// colour code, a %-escape or a word included.
+func TestRepoRedactInShortAddressWithUserinfo(t *testing.T) {
+	r := NewRepo("x::u:p@h")
+	for _, in := range []string{
+		"\x1b[31mu:p@h\x1b[0m", "%20u:p@h", "fatalu:p@hx", "cannot reach u:p@h",
+	} {
+		if got := r.RedactIn(in); strings.Contains(got, "u:p@h") {
+			t.Errorf("RedactIn(%q) = %q", in, got)
+		}
+	}
+}
