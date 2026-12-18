@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 func TestContentHash(t *testing.T) {
@@ -62,7 +64,7 @@ func TestReadPublished(t *testing.T) {
 	want := &Manifest{Version: 1, Owner: "Ada", Audience: "team", Projects: map[string]PublishedProject{
 		"pilot": {SourceCommit: "abc", SourceDate: "2026-09-25", Files: []string{"README.md"}, ContentHash: "h"},
 	}}
-	got, err := ReadPublished(ctx, shareRemote(t, want), "main")
+	got, err := ReadPublished(ctx, gitx.NewRepo(shareRemote(t, want)), "main")
 	if err != nil {
 		t.Fatalf("ReadPublished: %v", err)
 	}
@@ -73,22 +75,22 @@ func TestReadPublished(t *testing.T) {
 
 func TestReadPublishedNothingYet(t *testing.T) {
 	ctx := context.Background()
-	if m, err := ReadPublished(ctx, shareRemote(t, nil), "main"); m != nil || err != nil {
+	if m, err := ReadPublished(ctx, gitx.NewRepo(shareRemote(t, nil)), "main"); m != nil || err != nil {
 		t.Errorf("empty repo: want (nil, nil), got (%v, %v)", m, err)
 	}
 	withManifest := shareRemote(t, &Manifest{Version: 1})
-	if m, err := ReadPublished(ctx, withManifest, "other"); m != nil || err != nil {
+	if m, err := ReadPublished(ctx, gitx.NewRepo(withManifest), "other"); m != nil || err != nil {
 		t.Errorf("missing branch: want (nil, nil), got (%v, %v)", m, err)
 	}
 }
 
 func TestReadPublishedErrors(t *testing.T) {
 	ctx := context.Background()
-	if _, err := ReadPublished(ctx, filepath.Join(t.TempDir(), "missing.git"), "main"); err == nil {
+	if _, err := ReadPublished(ctx, gitx.NewRepo(filepath.Join(t.TempDir(), "missing.git")), "main"); err == nil {
 		t.Error("an unreachable repo must be an error, not 'nothing published'")
 	}
 	newer := shareRemote(t, &Manifest{Version: ManifestVersion + 1})
-	if _, err := ReadPublished(ctx, newer, "main"); err == nil || !strings.Contains(err.Error(), "newer") {
+	if _, err := ReadPublished(ctx, gitx.NewRepo(newer), "main"); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Errorf("want a newer-version error, got %v", err)
 	}
 }
@@ -98,7 +100,7 @@ func TestReadPublishedRejectsUnversioned(t *testing.T) {
 	for name, m := range map[string]*Manifest{
 		"no version": {Projects: map[string]PublishedProject{"a": {}}},
 	} {
-		if _, err := ReadPublished(ctx, shareRemote(t, m), "main"); err == nil || !strings.Contains(err.Error(), "no schema version") {
+		if _, err := ReadPublished(ctx, gitx.NewRepo(shareRemote(t, m)), "main"); err == nil || !strings.Contains(err.Error(), "no schema version") {
 			t.Errorf("%s: want a no-version error, got %v", name, err)
 		}
 	}
@@ -119,10 +121,10 @@ func TestRedactURL(t *testing.T) {
 
 func TestReadPublishedRedactsAndRefusesOptions(t *testing.T) {
 	ctx := context.Background()
-	if _, err := ReadPublished(ctx, "--upload-pack=touch x", "main"); err == nil || !strings.Contains(err.Error(), "cannot start with '-'") {
+	if _, err := ReadPublished(ctx, gitx.NewRepo("--upload-pack=touch x"), "main"); err == nil || !strings.Contains(err.Error(), "cannot start with '-'") {
 		t.Errorf("want an option-shaped repo refused, got %v", err)
 	}
-	_, err := ReadPublished(ctx, "https://user:s3cr3t@127.0.0.1:1/x.git", "main")
+	_, err := ReadPublished(ctx, gitx.NewRepo("https://user:s3cr3t@127.0.0.1:1/x.git"), "main")
 	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
 		t.Errorf("want an error with the secret redacted, got %v", err)
 	}

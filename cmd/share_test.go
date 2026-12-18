@@ -109,7 +109,7 @@ func shareWorkspace(t *testing.T) (root, bare string) {
 			Owner:    "Ada Owner",
 			Denylist: []string{"acme"},
 			Audiences: map[string]workspace.ShareAudience{
-				"team": {Repo: bare, Projects: map[string]workspace.ShareProject{
+				"team": {Repo: gitx.NewRepo(bare), Projects: map[string]workspace.ShareProject{
 					"alpha": {Include: []string{"log.md"}},
 					"beta":  {},
 				}},

@@ -161,7 +161,7 @@ func publishSummary(done, failed []string, why string) error {
 func (e *shareEnv) publishAudience(ctx context.Context, w io.Writer, name string, dryRun, yes bool) error {
 	a, _ := e.audience(name)
 	// The name passed Validate's charset; the repo URL and branch are config text.
-	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, session.Neutralise(share.RedactURL(a.Repo)), session.Neutralise(a.BranchOrDefault()))
+	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, session.Neutralise(a.Repo.String()), session.Neutralise(a.BranchOrDefault()))
 
 	// Every shared project must export cleanly: an audience is published
 	// whole or not at all, so its share repo never mixes states.

@@ -28,7 +28,7 @@ type ShareConfig struct {
 // published to it.
 type ShareAudience struct {
 	// Repo is the git URL of the share repo, which cg owns entirely.
-	Repo string `json:"repo"`
+	Repo gitx.Repo `json:"repo"`
 	// Branch is the branch published to; empty means "main".
 	Branch string `json:"branch,omitempty"`
 	// AuthorName and AuthorEmail override the publish commit's author, for
@@ -128,22 +128,25 @@ func (s *ShareConfig) Validate() error {
 		if !shareNameRe.MatchString(name) {
 			return fmt.Errorf("share: audience %q: names are lowercase letters, digits, '.', '_' and '-'", name)
 		}
-		if strings.TrimSpace(a.Repo) == "" {
+		if strings.TrimSpace(a.Repo.Raw()) == "" {
 			return fmt.Errorf("share: audience %q has no repo", name)
 		}
-		if strings.HasPrefix(strings.TrimSpace(a.Repo), "-") {
+		if strings.HasPrefix(strings.TrimSpace(a.Repo.Raw()), "-") {
 			return fmt.Errorf("share: audience %q: a repo URL cannot start with '-'", name)
 		}
-		if strings.IndexFunc(a.Repo, unicode.IsControl) >= 0 {
+		if strings.IndexFunc(a.Repo.Raw(), unicode.IsControl) >= 0 {
 			return fmt.Errorf("share: audience %q: a repo URL cannot contain control characters, or whitespace before its path", name)
 		}
-		if !gitx.URLRedactable(a.Repo) {
+		if gitx.TransportForm(a.Repo.Raw()) {
+			return fmt.Errorf("share: audience %q: a repo in git's <transport>::<address> form is not supported; use a URL, an scp-like address or a local path", name)
+		}
+		if !gitx.URLRedactable(a.Repo.Raw()) {
 			return fmt.Errorf("share: audience %q: a repo URL needs a scheme (a letter, then letters, digits, '+', '.' or '-') directly before \"://\", a host after it (only file:// may have none), and no whitespace, '?' or '#' before its path", name)
 		}
 		if a.Branch != "" && !usableBranch(a.Branch) {
 			return fmt.Errorf("share: audience %q: %q is not a usable branch name", name, a.Branch)
 		}
-		target := NormalizeRepo(a.Repo) + "#" + a.BranchOrDefault()
+		target := NormalizeRepo(a.Repo.Raw()) + "#" + a.BranchOrDefault()
 		if other, dup := targets[target]; dup {
 			return fmt.Errorf("share: audiences %q and %q publish to the same repo and branch; each audience needs its own", other, name)
 		}

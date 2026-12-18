@@ -154,7 +154,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	cgJSON := initConfig(cfg, homeDir)
 	// Written before reinstallMissingExtensions below: re-installed extensions
 	// read the configured notes index from the file on disk (notesIndexRel).
-	data, _ := json.MarshalIndent(cgJSON, "", "  ")
+	data, _ := cgJSON.MarshalFile()
 	data = append(data, '\n')
 	if err := os.WriteFile(filepath.Join(dir, workspace.ConfigFile), data, 0o644); err != nil {
 		return fmt.Errorf("writing %s: %w", workspace.ConfigFile, err)
@@ -464,12 +464,12 @@ func initConfig(prior *workspace.Config, homeDir string) workspace.Config {
 	// Seed the public registry under the built-in "cg" alias so `cg extension
 	// install cg/<name>` works out of the box. On re-init preserve any
 	// user-configured registries, only adding "cg" if it's missing.
-	registries := map[string]string{}
+	registries := map[string]gitx.Repo{}
 	for alias, src := range c.Registries {
 		registries[alias] = src
 	}
 	if _, ok := registries[extension.BuiltinRegistryAlias]; !ok {
-		registries[extension.BuiltinRegistryAlias] = extension.DefaultRegistryURL
+		registries[extension.BuiltinRegistryAlias] = gitx.NewRepo(extension.DefaultRegistryURL)
 	}
 	c.Registries = registries
 	return c

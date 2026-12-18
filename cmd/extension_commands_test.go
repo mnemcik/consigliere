@@ -444,7 +444,7 @@ func TestListShowsCommands(t *testing.T) {
 	installRepo(t, cfgHome, ws, commandsManifest("alpha", "1.0.0", "shop", "shop add"))
 	// An extension installed by an older cg, before `start` was a built-in.
 	cfg, _ := workspace.Detect(ws)
-	cfg.UpsertExtension(&workspace.ExtensionRef{Name: "old", Version: "0.1.0", Source: workspace.ExtSourceDirect, Repo: "x"})
+	cfg.UpsertExtension(&workspace.ExtensionRef{Name: "old", Version: "0.1.0", Source: workspace.ExtSourceDirect, Repo: gitx.NewRepo("x")})
 	if err := cfg.Save(ws); err != nil {
 		t.Fatal(err)
 	}

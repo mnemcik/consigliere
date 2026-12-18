@@ -421,10 +421,10 @@ func TestInitForcePreservesConfiguredSettings(t *testing.T) {
 	if got.PushPolicy == nil || got.PushPolicy.Source != "my/policy.json" {
 		t.Errorf("pushPolicy = %+v, want source my/policy.json", got.PushPolicy)
 	}
-	if got.Registries["work"] != "https://example.com/index.json" || got.Registries[extension.BuiltinRegistryAlias] != extension.DefaultRegistryURL {
+	if got.Registries["work"].Raw() != "https://example.com/index.json" || got.Registries[extension.BuiltinRegistryAlias].Raw() != extension.DefaultRegistryURL {
 		t.Errorf("registries = %v, want work kept and %q added", got.Registries, extension.BuiltinRegistryAlias)
 	}
-	if got.Share == nil || got.Share.Owner != "Me" || len(got.Share.Denylist) != 1 || got.Share.Audiences["team"].Repo != "git@example.com:s.git" {
+	if got.Share == nil || got.Share.Owner != "Me" || len(got.Share.Denylist) != 1 || got.Share.Audiences["team"].Repo.Raw() != "git@example.com:s.git" {
 		t.Errorf("share = %+v, want it carried over", got.Share)
 	}
 }

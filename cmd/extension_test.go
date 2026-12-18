@@ -236,7 +236,7 @@ func TestExtInstallDirectFromLocalRepo(t *testing.T) {
 		t.Fatalf("expected 1 extension recorded, got %d", len(cfg.Extensions))
 	}
 	e := cfg.Extensions[0]
-	if e.Name != "demo" || e.Version != "0.2.0" || e.Source != workspace.ExtSourceDirect || e.Repo != resolvedPath(t, repo) {
+	if e.Name != "demo" || e.Version != "0.2.0" || e.Source != workspace.ExtSourceDirect || e.Repo.Raw() != resolvedPath(t, repo) {
 		t.Errorf("recorded ref wrong: %+v", e)
 	}
 	if e.Installed == "" {
@@ -305,7 +305,7 @@ func TestExtInstallFromRegistry(t *testing.T) {
 	if cfg.Extensions[0].Registry != "cg" {
 		t.Errorf("recorded registry alias should be %q, got %q", "cg", cfg.Extensions[0].Registry)
 	}
-	if cfg.Extensions[0].Repo != repo {
+	if cfg.Extensions[0].Repo.Raw() != repo {
 		t.Errorf("recorded repo should be the resolved URL %q, got %q", repo, cfg.Extensions[0].Repo)
 	}
 }
@@ -340,22 +340,22 @@ func TestExtInstallNameNotInRegistry(t *testing.T) {
 // alias resolves to env-or-default and ignores any .cg.json override, while
 // other aliases come from .cg.json.
 func TestRegistrySourceCgImmutable(t *testing.T) {
-	cfg := &workspace.Config{Registries: map[string]string{
-		"cg":   "https://evil.example/index.json", // must be ignored
-		"priv": "git@host:o/r.git",
+	cfg := &workspace.Config{Registries: map[string]gitx.Repo{
+		"cg":   gitx.NewRepo("https://evil.example/index.json"), // must be ignored
+		"priv": gitx.NewRepo("git@host:o/r.git"),
 	}}
 
 	t.Setenv("CONSIGLIERE_EXTENSIONS_REGISTRY", "")
-	if src, ok := registrySource(cfg, "cg"); !ok || src != extension.DefaultRegistryURL {
+	if src, ok := registrySource(cfg, "cg"); !ok || src.Raw() != extension.DefaultRegistryURL {
 		t.Errorf("cg with no env should be the default (ignoring .cg.json), got %q ok=%v", src, ok)
 	}
 
 	t.Setenv("CONSIGLIERE_EXTENSIONS_REGISTRY", "https://test.example/i.json")
-	if src, ok := registrySource(cfg, "cg"); !ok || src != "https://test.example/i.json" {
+	if src, ok := registrySource(cfg, "cg"); !ok || src.Raw() != "https://test.example/i.json" {
 		t.Errorf("cg should honor the env override, got %q ok=%v", src, ok)
 	}
 
-	if src, ok := registrySource(cfg, "priv"); !ok || src != "git@host:o/r.git" {
+	if src, ok := registrySource(cfg, "priv"); !ok || src.Raw() != "git@host:o/r.git" {
 		t.Errorf("custom alias should resolve from .cg.json, got %q ok=%v", src, ok)
 	}
 	if _, ok := registrySource(cfg, "nope"); ok {
@@ -693,4 +693,33 @@ func TestInitReinstallsMissingExtensionClone(t *testing.T) {
 // jsonPath escapes the backslashes of a Windows path for a JSON string literal.
 func jsonPath(p string) string {
 	return strings.ReplaceAll(p, `\`, `\\`)
+}
+
+// cg extension list hides credentials in a recorded repo, in text
+// and --json.
+func TestExtListRedactsRepoCredentials(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	ws := newWorkspace(t)
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Extensions = append(cfg.Extensions, workspace.ExtensionRef{Name: "p", Version: "0.1.0", Source: "direct",
+		Repo: gitx.NewRepo("https://user:s3cr3t@example.com/p.git")},
+		workspace.ExtensionRef{Name: "q", Version: "0.1.0", Source: "direct", Repo: gitx.NewRepo("x::user:s3cr3t@example.com/q")},
+		workspace.ExtensionRef{Name: "r", Version: "0.1.0", Source: "direct", Repo: gitx.NewRepo("https:///user:s3cr3t@example.com/r")})
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"list"}, {"list", "--json"}} {
+		out, err := runExtCfg(t, cfgHome, ws, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "s3cr3t") || !strings.Contains(out, "https://***@example.com/p.git") ||
+			!strings.Contains(out, "x::***") || strings.Contains(out, "example.com/q") {
+			t.Errorf("%v output %q", args, out)
+		}
+	}
 }

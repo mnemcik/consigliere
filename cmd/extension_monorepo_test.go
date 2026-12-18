@@ -118,7 +118,7 @@ func TestExtInstallViaNamedGitRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.Registries = map[string]string{"priv": registry}
+	cfg.Registries = map[string]gitx.Repo{"priv": gitx.NewRepo(registry)}
 	if err := cfg.Save(ws); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestExtInstallSubdirDirectIsolation(t *testing.T) {
 	if len(cfg.Extensions) != 2 {
 		t.Fatalf("expected 2 extensions recorded, got %+v", cfg.Extensions)
 	}
-	if r := findRef(cfg.Extensions, "1pw"); r == nil || r.Path != "1pw" || r.Repo != resolvedPath(t, repo) {
+	if r := findRef(cfg.Extensions, "1pw"); r == nil || r.Path != "1pw" || r.Repo.Raw() != resolvedPath(t, repo) {
 		t.Errorf("1pw ref wrong: %+v", r)
 	}
 	if r := findRef(cfg.Extensions, "vault"); r == nil || r.Path != "vault" {

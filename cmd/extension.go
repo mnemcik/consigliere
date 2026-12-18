@@ -103,7 +103,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	// named registry — there is no bare-name or first-match resolution. The
 	// subdir holding the manifest comes from --path for direct installs and from
 	// the catalogue entry for registry installs.
-	repo, source, path, regAlias := arg, workspace.ExtSourceDirect, extInstallPath, ""
+	repo, source, path, regAlias := gitx.NewRepo(arg), workspace.ExtSourceDirect, extInstallPath, ""
 	if !looksLikeRepoSource(arg) {
 		if extInstallPath != "" {
 			return cgerr.New(cgerr.ExitUsage,
@@ -113,7 +113,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 		if !ok {
 			return cgerr.New(cgerr.ExitUsage,
 				"install needs a fully-qualified name <registry>/<extension> (e.g. %s/%s) or a repo URL; got %q. Configured registries: %s",
-				extension.BuiltinRegistryAlias, session.Neutralise(arg), arg, session.Neutralise(registryAliasList(cfg)))
+				extension.BuiltinRegistryAlias, session.Neutralise(repo.String()), repo.String(), session.Neutralise(registryAliasList(cfg)))
 		}
 		entry, rerr := resolveQualified(cmd.Context(), cfg, alias, name)
 		if rerr != nil {
@@ -583,18 +583,18 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 // and validates the manifest at <tree>/<path> (path empty = repo root). It
 // returns the manifest, the tree root and the commit. It does not touch the
 // workspace: callers apply the contributions and record the .cg.json entry.
-func installFrom(ctx context.Context, repo, ref, path string) (m *extension.Manifest, tree, commit string, err error) {
+func installFrom(ctx context.Context, repo gitx.Repo, ref, path string) (m *extension.Manifest, tree, commit string, err error) {
 	mirror, err := extension.EnsureMirror(ctx, repo, true)
 	if err != nil {
-		return nil, "", "", cgerr.New(cgerr.ExitUsage, "fetching %s: %v", session.Neutralise(repo), err)
+		return nil, "", "", cgerr.New(cgerr.ExitUsage, "fetching %s: %v", session.Neutralise(repo.String()), err)
 	}
 	commit, err = extension.ResolveCommit(ctx, mirror, ref)
 	if err != nil {
-		return nil, "", "", cgerr.New(cgerr.ExitUsage, "resolving %s: %v", session.Neutralise(repo), err)
+		return nil, "", "", cgerr.New(cgerr.ExitUsage, "resolving %s: %v", session.Neutralise(repo.String()), repo.RedactErr(err))
 	}
 	tree, err = extension.EnsureTree(ctx, repo, mirror, commit)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("exporting %s at %s: %w", session.Neutralise(repo), commit[:12], err)
+		return nil, "", "", fmt.Errorf("exporting %s at %s: %w", session.Neutralise(repo.String()), commit[:12], repo.RedactErr(err))
 	}
 	m, err = loadValidManifest(filepath.Join(tree, path), "")
 	if err != nil {
@@ -666,19 +666,16 @@ func resolveQualified(ctx context.Context, cfg *workspace.Config, alias, name st
 // to another registry (which would reintroduce the name-shadowing risk that
 // fully-qualified names exist to prevent). Any other alias is resolved from
 // .cg.json registries.
-func registrySource(cfg *workspace.Config, alias string) (string, bool) {
+func registrySource(cfg *workspace.Config, alias string) (gitx.Repo, bool) {
 	if alias == extension.BuiltinRegistryAlias {
-		if env := strings.TrimSpace(os.Getenv("CONSIGLIERE_EXTENSIONS_REGISTRY")); env != "" {
-			return env, true
-		}
-		return extension.DefaultRegistryURL, true
+		return extension.RegistryURL(), true
 	}
 	if cfg != nil {
-		if src, ok := cfg.Registries[alias]; ok && strings.TrimSpace(src) != "" {
+		if src, ok := cfg.Registries[alias]; ok && strings.TrimSpace(src.Raw()) != "" {
 			return src, true
 		}
 	}
-	return "", false
+	return gitx.Repo{}, false
 }
 
 // registryAliasList returns the configured registry aliases (plus the builtin
@@ -770,7 +767,7 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 		}
 		// Every field comes from .cg.json, which anyone can edit.
 		_, _ = fmt.Fprintf(out, "%-20s %-10s %-12s %s\n", session.Neutralise(l.Name), session.Neutralise(l.Version),
-			session.Neutralise(src), session.Neutralise(l.Repo))
+			session.Neutralise(src), session.Neutralise(l.Repo.String()))
 		if len(l.Commands) > 0 {
 			cs := make([]string, len(l.Commands))
 			for i, c := range l.Commands {
@@ -849,21 +846,22 @@ func looksLikeRepoSource(s string) bool {
 
 // absLocalRepo returns repo as an absolute, symlink-resolved path when it is
 // an existing local directory, and unchanged otherwise (a URL).
-func absLocalRepo(repo string) string {
-	if strings.Contains(repo, "://") || strings.HasPrefix(repo, "git@") {
+func absLocalRepo(repo gitx.Repo) gitx.Repo {
+	r := repo.Raw()
+	if strings.Contains(r, "://") || strings.HasPrefix(r, "git@") {
 		return repo
 	}
-	if info, err := os.Stat(repo); err != nil || !info.IsDir() { //nolint:gosec // the user named this local repo to install from
+	if info, err := os.Stat(r); err != nil || !info.IsDir() { //nolint:gosec // the user named this local repo to install from
 		return repo
 	}
-	abs, err := filepath.Abs(repo)
+	abs, err := filepath.Abs(r)
 	if err != nil {
 		return repo
 	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved
+		return gitx.NewRepo(resolved)
 	}
-	return abs
+	return gitx.NewRepo(abs)
 }
 
 // requireWorkspace resolves the workspace root and its config, erroring when the
@@ -883,13 +881,13 @@ func requireWorkspace(cmd *cobra.Command) (string, *workspace.Config, error) {
 	return root, cfg, nil
 }
 
-func printInstallSummary(cmd *cobra.Command, m *extension.Manifest, dest, source, regAlias, repo, path string) {
+func printInstallSummary(cmd *cobra.Command, m *extension.Manifest, dest, source, regAlias string, repo gitx.Repo, path string) {
 	out := cmd.OutOrStdout()
 	_, _ = fmt.Fprintf(out, "Installed %s v%s — %s\n", m.Name, session.Neutralise(m.Version), session.Neutralise(m.Description))
 	if regAlias != "" {
-		_, _ = fmt.Fprintf(out, "  source:   %s %s/%s (%s)\n", source, regAlias, m.Name, session.Neutralise(repo))
+		_, _ = fmt.Fprintf(out, "  source:   %s %s/%s (%s)\n", source, regAlias, m.Name, session.Neutralise(repo.String()))
 	} else {
-		_, _ = fmt.Fprintf(out, "  source:   %s (%s)\n", source, session.Neutralise(repo))
+		_, _ = fmt.Fprintf(out, "  source:   %s (%s)\n", source, session.Neutralise(repo.String()))
 	}
 	if path != "" {
 		_, _ = fmt.Fprintf(out, "  subdir:   %s\n", session.Neutralise(filepath.ToSlash(path)))

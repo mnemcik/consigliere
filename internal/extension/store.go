@@ -39,10 +39,18 @@ func ValidCommit(c string) bool {
 
 // repoKey names a repo in the store: its last path segment, made filename-safe,
 // plus 12 hex characters of the URL's SHA-256. The readable part is for people;
-// the hash makes keys collision-safe and free of path traversal.
+// the hash makes keys collision-safe and free of path traversal. cg prints
+// store paths, so when the last segment could carry a URL's userinfo (an '@')
+// or a remote helper's address (a '::', when the address has no '/'), the
+// readable part is taken from the value with its credentials hidden
+// (gitx.RedactRepo) instead. Every other value keeps the key it always had, so
+// existing mirrors and trees are still found.
 func repoKey(repo string) string {
 	sum := sha256.Sum256([]byte(repo))
-	base := strings.TrimSuffix(path.Base(strings.TrimRight(filepath.ToSlash(repo), "/")), ".git")
+	base := lastSegment(repo)
+	if strings.Contains(base, "@") || strings.Contains(base, "::") {
+		base = lastSegment(gitx.RedactRepo(repo))
+	}
 	var b strings.Builder
 	for _, r := range strings.ToLower(base) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
@@ -58,15 +66,20 @@ func repoKey(repo string) string {
 	return name + "-" + hex.EncodeToString(sum[:6])
 }
 
+// lastSegment is a repo value's last path segment, without a ".git" suffix.
+func lastSegment(repo string) string {
+	return strings.TrimSuffix(path.Base(strings.TrimRight(filepath.ToSlash(repo), "/")), ".git")
+}
+
 // MirrorDir is the bare mirror of repo.
-func MirrorDir(repo string) string {
-	return filepath.Join(ExtensionsDir(), "mirrors", repoKey(repo)+".git")
+func MirrorDir(repo gitx.Repo) string {
+	return filepath.Join(ExtensionsDir(), "mirrors", repoKey(repo.Raw())+".git")
 }
 
 // TreeDir is the exported tree of repo at commit. commit must satisfy
 // ValidCommit.
-func TreeDir(repo, commit string) string {
-	return filepath.Join(ExtensionsDir(), "trees", repoKey(repo)+"@"+commit)
+func TreeDir(repo gitx.Repo, commit string) string {
+	return filepath.Join(ExtensionsDir(), "trees", repoKey(repo.Raw())+"@"+commit)
 }
 
 // SourceRoot is the root of the extension source a workspace entry reads: the
@@ -92,7 +105,15 @@ func SourceRoot(ref *workspace.ExtensionRef) string {
 // refs such as GitHub's refs/pull/*, which carry commits from unmerged forks:
 // a commit recorded in a pulled .cg.json could then select fork code under a
 // trusted repo URL.
-func EnsureMirror(ctx context.Context, repo string, fetch bool) (string, error) {
+//
+// git's errors quote the repo's URL, so every error is returned with its
+// credentials hidden (gitx.Repo.RedactErr).
+func EnsureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, error) {
+	dir, err := ensureMirror(ctx, repo, fetch)
+	return dir, repo.RedactErr(err)
+}
+
+func ensureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, error) {
 	dir := MirrorDir(repo)
 	if dirExists(dir) {
 		if fetch {
@@ -114,7 +135,7 @@ func EnsureMirror(ctx context.Context, repo string, fetch bool) (string, error) 
 	const config = "config"
 	for _, args := range [][]string{
 		{"init", "--quiet", "--bare"},
-		{config, "remote.origin.url", repo},
+		{config, "remote.origin.url", repo.Raw()},
 		{config, "remote.origin.fetch", "+refs/heads/*:refs/heads/*"},
 		{config, "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"},
 	} {
@@ -191,7 +212,7 @@ func HasCommit(ctx context.Context, mirror, commit string) bool {
 // and returns the tree's path. The tree is checked out into a staging directory
 // through a private index, then renamed into place, so a reader never sees a
 // partial tree and the mirror is left untouched.
-func EnsureTree(ctx context.Context, repo, mirror, commit string) (string, error) {
+func EnsureTree(ctx context.Context, repo gitx.Repo, mirror, commit string) (string, error) {
 	if !ValidCommit(commit) {
 		return "", fmt.Errorf("invalid commit %q", commit)
 	}
@@ -235,7 +256,7 @@ func EnsureTree(ctx context.Context, repo, mirror, commit string) (string, error
 
 // FetchTree returns the tree of repo at commit, creating the mirror and
 // fetching only when the commit is not available locally.
-func FetchTree(ctx context.Context, repo, commit string) (string, error) {
+func FetchTree(ctx context.Context, repo gitx.Repo, commit string) (string, error) {
 	if !ValidCommit(commit) {
 		return "", fmt.Errorf("invalid commit %q", commit)
 	}
@@ -251,7 +272,7 @@ func FetchTree(ctx context.Context, repo, commit string) (string, error) {
 			return "", err
 		}
 		if !HasCommit(ctx, mirror, commit) || !Reachable(ctx, mirror, commit) {
-			return "", errors.New("commit " + commit[:12] + " is not on any branch or tag of " + session.Neutralise(repo))
+			return "", errors.New("commit " + commit[:12] + " is not on any branch or tag of " + session.Neutralise(repo.String()))
 		}
 	}
 	return EnsureTree(ctx, repo, mirror, commit)

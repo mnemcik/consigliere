@@ -308,7 +308,9 @@ when the share block is read if it holds a control character, or if it holds
 `://` and the text before it is not a URL scheme (a letter, then letters,
 digits, `+`, `.` or `-`), no host follows it (only a `file://` URL may have
 none), or whitespace, `?` or `#` comes before its path (where credentials
-sit). Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
+sit). A repo in git's remote-helper form, `<transport>::<address>` (a
+run of letters, digits, `+`, `.` or `-`, possibly empty, directly followed
+by `::` at its start, as in `ext::…`), is refused too, whatever the address. Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
 not compared against.
 
 ## When a publish is refused

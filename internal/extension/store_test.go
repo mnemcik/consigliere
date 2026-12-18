@@ -86,7 +86,7 @@ func TestEnsureTreeExportsOnceWithModes(t *testing.T) {
 		}
 	}
 
-	mirror, err := EnsureMirror(ctx, repo, true)
+	mirror, err := EnsureMirror(ctx, gitx.NewRepo(repo), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,12 +94,12 @@ func TestEnsureTreeExportsOnceWithModes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree, err := EnsureTree(ctx, repo, mirror, commit)
+	tree, err := EnsureTree(ctx, gitx.NewRepo(repo), mirror, commit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tree != TreeDir(repo, commit) {
-		t.Errorf("tree at %s, want %s", tree, TreeDir(repo, commit))
+	if tree != TreeDir(gitx.NewRepo(repo), commit) {
+		t.Errorf("tree at %s, want %s", tree, TreeDir(gitx.NewRepo(repo), commit))
 	}
 	if b, err := os.ReadFile(filepath.Join(tree, ".cg-index")); err != nil || string(b) != "a tracked file with an awkward name" { //nolint:gosec // test temp dir
 		t.Errorf("tracked .cg-index = %q (err %v)", b, err)
@@ -122,7 +122,7 @@ func TestEnsureTreeExportsOnceWithModes(t *testing.T) {
 	if err := os.WriteFile(marker, nil, 0o644); err != nil { //nolint:gosec // test temp dir
 		t.Fatal(err)
 	}
-	if again, err := EnsureTree(ctx, repo, mirror, commit); err != nil || again != tree {
+	if again, err := EnsureTree(ctx, gitx.NewRepo(repo), mirror, commit); err != nil || again != tree {
 		t.Fatalf("second EnsureTree = %s, %v", again, err)
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -132,7 +132,7 @@ func TestEnsureTreeExportsOnceWithModes(t *testing.T) {
 	if _, err := ResolveCommit(ctx, mirror, "no-such-ref"); err == nil {
 		t.Error("resolving a missing ref should fail")
 	}
-	if _, err := EnsureTree(ctx, repo, mirror, "../escape"); err == nil {
+	if _, err := EnsureTree(ctx, gitx.NewRepo(repo), mirror, "../escape"); err == nil {
 		t.Error("an invalid commit must be refused")
 	}
 }
@@ -200,7 +200,7 @@ func TestStoreIgnoresPullRefs(t *testing.T) {
 		}
 	}
 
-	mirror, err := EnsureMirror(ctx, repo, true)
+	mirror, err := EnsureMirror(ctx, gitx.NewRepo(repo), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestStoreIgnoresPullRefs(t *testing.T) {
 	if _, err := ResolveCommit(ctx, mirror, fork); err == nil {
 		t.Error("--ref <fork commit> resolved")
 	}
-	if _, err := FetchTree(ctx, repo, fork); err == nil {
+	if _, err := FetchTree(ctx, gitx.NewRepo(repo), fork); err == nil {
 		t.Error("a recorded fork commit was restored")
 	}
 }
@@ -225,14 +225,14 @@ func TestStoreRefusesUnreachableCommit(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t)
 	gone := commitOnBranch(t, repo, "short-lived")
-	mirror, err := EnsureMirror(ctx, repo, true)
+	mirror, err := EnsureMirror(ctx, gitx.NewRepo(repo), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := gitx.Run(ctx, repo, "branch", "--quiet", "-D", "short-lived"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureMirror(ctx, repo, true); err != nil {
+	if _, err := EnsureMirror(ctx, gitx.NewRepo(repo), true); err != nil {
 		t.Fatal(err)
 	}
 	if !HasCommit(ctx, mirror, gone) {
@@ -241,7 +241,7 @@ func TestStoreRefusesUnreachableCommit(t *testing.T) {
 	if _, err := ResolveCommit(ctx, mirror, gone); err == nil {
 		t.Error("an unreachable commit resolved")
 	}
-	if _, err := FetchTree(ctx, repo, gone); err == nil {
+	if _, err := FetchTree(ctx, gitx.NewRepo(repo), gone); err == nil {
 		t.Error("an unreachable recorded commit was restored")
 	}
 }
@@ -254,14 +254,14 @@ func TestStoreFollowsDefaultBranchRename(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ctx := context.Background()
 	repo := newRepo(t)
-	mirror, err := EnsureMirror(ctx, repo, true)
+	mirror, err := EnsureMirror(ctx, gitx.NewRepo(repo), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := gitx.Run(ctx, repo, "branch", "--quiet", "-m", "main", "trunk"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureMirror(ctx, repo, true); err != nil {
+	if _, err := EnsureMirror(ctx, gitx.NewRepo(repo), true); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := gitx.Run(ctx, repo, "rev-parse", "trunk")
@@ -295,7 +295,7 @@ func TestEnsureTreeIgnoresAutocrlf(t *testing.T) {
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 
-	mirror, err := EnsureMirror(ctx, repo, true)
+	mirror, err := EnsureMirror(ctx, gitx.NewRepo(repo), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestEnsureTreeIgnoresAutocrlf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree, err := EnsureTree(ctx, repo, mirror, commit)
+	tree, err := EnsureTree(ctx, gitx.NewRepo(repo), mirror, commit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,5 +313,42 @@ func TestEnsureTreeIgnoresAutocrlf(t *testing.T) {
 	}
 	if string(got) != script {
 		t.Errorf("tree holds %q, want the repo's bytes %q", got, script)
+	}
+}
+
+// A store directory's readable name never carries a repo's credentials: cg
+// prints store paths, and a URL with no path would otherwise be named after
+// its userinfo.
+func TestRepoKeyHidesCredentials(t *testing.T) {
+	for _, repo := range []string{
+		"https://user:s3cr3t@git.example",
+		"https://user:s3cr3t@git.example/",
+		"x::user:s3cr3t@host",
+		"https://user:s3cr3t@git.example/r.git",
+	} {
+		if k := repoKey(repo); strings.Contains(strings.ToLower(k), "s3cr3t") {
+			t.Errorf("repoKey(%q) = %q", repo, k)
+		}
+	}
+	if repoKey("https://u:a@h") == repoKey("https://u:b@h") {
+		t.Error("repos differing only in credentials share a key")
+	}
+}
+
+// Values with no credential in their last segment keep the key they had
+// before credentials were hidden, so existing mirrors and trees are found.
+func TestRepoKeyUnchangedWithoutCredentials(t *testing.T) {
+	for repo, prefix := range map[string]string{
+		"https://github.com/o/r.git":             "r-",
+		"git@github.com:o/r.git":                 "r-",
+		"codecommit::us-east-1://myrepo":         "myrepo-",
+		"persistent-https::https://host/o/r.git": "r-",
+		"x::/local/path/r":                       "r-",
+		"https://user:tok@host/o/r.git":          "r-",
+		"/abs/path/ext":                          "ext-",
+	} {
+		if k := repoKey(repo); !strings.HasPrefix(k, prefix) {
+			t.Errorf("repoKey(%q) = %q, want prefix %q", repo, k, prefix)
+		}
 	}
 }

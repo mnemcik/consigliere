@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/mnemcik/consigliere/internal/githooks"
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 // claudeMDName is the workspace CLAUDE.md an extension's sections are inserted into.
@@ -67,7 +68,7 @@ type ApplyOptions struct {
 	Context context.Context
 	// ExtensionName and Repo name the extension in skill warnings.
 	ExtensionName string
-	Repo          string
+	Repo          gitx.Repo
 	// SkillReport, when set, receives what the run tells the user about
 	// skills.
 	SkillReport *SkillReport

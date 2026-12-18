@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/share"
 )
 
@@ -20,7 +21,7 @@ func TestShareConfigRoundTrips(t *testing.T) {
 			Denylist: []string{"acme"},
 			Audiences: map[string]ShareAudience{
 				"team-a": {
-					Repo:        "git@github.com:org/share.git",
+					Repo:        gitx.NewRepo("git@github.com:org/share.git"),
 					AuthorEmail: "ada@example.com",
 					Projects: map[string]ShareProject{
 						"pilot": {Include: []string{"log.md"}, Acknowledged: []ShareAck{{Rule: "local-path", Hash: "6c54c54b471a3e54"}}},
@@ -65,57 +66,60 @@ func TestShareConfigValidate(t *testing.T) {
 		wantErr string
 	}{
 		"nil is valid":   {nil, ""},
-		"valid":          {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"bad name":       {&ShareConfig{Audiences: map[string]ShareAudience{"Team A": {Repo: "r", Projects: map[string]ShareProject{"p": ok}}}}, "names are lowercase"},
+		"valid":          {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"bad name":       {&ShareConfig{Audiences: map[string]ShareAudience{"Team A": {Repo: gitx.NewRepo("r"), Projects: map[string]ShareProject{"p": ok}}}}, "names are lowercase"},
 		"no repo":        {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Projects: map[string]ShareProject{"p": ok}}}}, "has no repo"},
-		"no projects":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r"}}}, "shares no projects"},
-		"bad slug":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Projects: map[string]ShareProject{"../x": ok}}}}, "not a project slug"},
-		"incomplete ack": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Projects: map[string]ShareProject{"p": {Acknowledged: []ShareAck{{Rule: "token"}}}}}}}, "needs both rule and hash"},
-		"blank repo":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "   ", Projects: map[string]ShareProject{"p": ok}}}}, "has no repo"},
-		"dash branch":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "-x", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
-		"space branch":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "a b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
-		"dotdot branch":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "a..b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
-		"empty include":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Projects: map[string]ShareProject{"p": {Include: []string{" "}}}}}}, "empty entry"},
+		"no projects":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r")}}}, "shares no projects"},
+		"bad slug":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Projects: map[string]ShareProject{"../x": ok}}}}, "not a project slug"},
+		"incomplete ack": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Projects: map[string]ShareProject{"p": {Acknowledged: []ShareAck{{Rule: "token"}}}}}}}, "needs both rule and hash"},
+		"blank repo":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("   "), Projects: map[string]ShareProject{"p": ok}}}}, "has no repo"},
+		"dash branch":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "-x", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"space branch":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "a b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"dotdot branch":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "a..b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"empty include":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Projects: map[string]ShareProject{"p": {Include: []string{" "}}}}}}, "empty entry"},
 		"same target": {&ShareConfig{Audiences: map[string]ShareAudience{
-			"a": {Repo: "git@github.com:org/share.git", Projects: map[string]ShareProject{"p": ok}},
-			"b": {Repo: "git@github.com:Org/Share", Branch: "main", Projects: map[string]ShareProject{"q": ok}},
+			"a": {Repo: gitx.NewRepo("git@github.com:org/share.git"), Projects: map[string]ShareProject{"p": ok}},
+			"b": {Repo: gitx.NewRepo("git@github.com:Org/Share"), Branch: "main", Projects: map[string]ShareProject{"q": ok}},
 		}}, "same repo and branch"},
-		"option repo": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "--upload-pack=x", Projects: map[string]ShareProject{"p": ok}}}}, "cannot start with '-'"},
+		"option repo": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("--upload-pack=x"), Projects: map[string]ShareProject{"p": ok}}}}, "cannot start with '-'"},
 		// #406 S1, S2 (A1): control characters anywhere, whitespace only where a URL's userinfo is.
-		"space in userinfo": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://user:se cret@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "no whitespace, '?' or '#' before its path"},
-		"space in scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https ://user:token@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
-		"tab in host":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://u@exa\tmple.com/r", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
-		"newline in repo":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://u:p@example.com/r\n", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
-		"control in path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/sh\x7fare.git", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
+		"space in userinfo": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https://user:se cret@example.com/r.git"), Projects: map[string]ShareProject{"p": ok}}}}, "no whitespace, '?' or '#' before its path"},
+		"space in scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https ://user:token@example.com/r.git"), Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"tab in host":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("ssh://u@exa\tmple.com/r"), Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
+		"newline in repo":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https://u:p@example.com/r\n"), Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
+		"control in path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("/srv/sh\x7fare.git"), Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
 		// #412 V1: the URL forms the redaction would not read as one URL.
-		"empty scheme":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
-		"digit scheme":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "1http://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
-		"invisible scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "http\u200b://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
-		"query before creds": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host?user:tok@x/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
-		"hash before creds":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host#user:tok@x/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
-		"no host":            {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https:///user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "a host after it (only file:// may have none)"},
-		"path with scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/a://b", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
-		"query after path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host/r.git?x=1", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"ssh url with port":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://git@host:22/r.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"userinfo repo":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://user:token@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"spaced local path":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/Users/me/My Drive/share.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"spaced windows dir": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: `C:\Users\Jane Doe\share`, Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"spaced file url":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "file:///Volumes/My Drive/s.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"spaced url path":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://example.com/my repo.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"double slash":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "a//b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
-		"lock branch":        {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "a.lock", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
-		"dot component":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "a/.b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
-		"HEAD branch":        {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "HEAD", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
-		"release branch":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "release/1.0", Projects: map[string]ShareProject{"p": ok}}}}, ""},
-		"reserved slug":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Projects: map[string]ShareProject{"readme.md": ok}}}}, "reserved"},
-		"lock component":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "r", Branch: "foo.lock/bar", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"empty scheme":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("://user:tok@host/r"), Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"digit scheme":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("1http://user:tok@host/r"), Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"invisible scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("http\u200b://user:tok@host/r"), Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"query before creds": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https://host?user:tok@x/r"), Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"hash before creds":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https://host#user:tok@x/r"), Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"no host":            {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https:///user:tok@host/r"), Projects: map[string]ShareProject{"p": ok}}}}, "a host after it (only file:// may have none)"},
+		"path with scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("/srv/a://b"), Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		// git's <transport>::<address> form, with and without a URL address.
+		"transport form":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("ext::user:tok@host/r"), Projects: map[string]ShareProject{"p": ok}}}}, "<transport>::<address> form is not supported"},
+		"transport with url": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("x::https://user:tok@host/r"), Projects: map[string]ShareProject{"p": ok}}}}, "<transport>::<address> form is not supported"},
+		"query after path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https://host/r.git?x=1"), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"ssh url with port":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("ssh://git@host:22/r.git"), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"userinfo repo":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https://user:token@example.com/r.git"), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"spaced local path":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("/Users/me/My Drive/share.git"), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"spaced windows dir": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo(`C:\Users\Jane Doe\share`), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"spaced file url":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("file:///Volumes/My Drive/s.git"), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"spaced url path":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("https://example.com/my repo.git"), Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"double slash":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "a//b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"lock branch":        {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "a.lock", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"dot component":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "a/.b", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"HEAD branch":        {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "HEAD", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
+		"release branch":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "release/1.0", Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"reserved slug":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Projects: map[string]ShareProject{"readme.md": ok}}}}, "reserved"},
+		"lock component":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo("r"), Branch: "foo.lock/bar", Projects: map[string]ShareProject{"p": ok}}}}, "not a usable branch"},
 		"local paths differ by case": {&ShareConfig{Audiences: map[string]ShareAudience{
-			"a": {Repo: "/srv/Share", Projects: map[string]ShareProject{"p": ok}},
-			"b": {Repo: "/srv/share", Projects: map[string]ShareProject{"q": ok}},
+			"a": {Repo: gitx.NewRepo("/srv/Share"), Projects: map[string]ShareProject{"p": ok}},
+			"b": {Repo: gitx.NewRepo("/srv/share"), Projects: map[string]ShareProject{"q": ok}},
 		}}, ""},
 		"same repo, other branch": {&ShareConfig{Audiences: map[string]ShareAudience{
-			"a": {Repo: "r", Projects: map[string]ShareProject{"p": ok}},
-			"b": {Repo: "r", Branch: "team-b", Projects: map[string]ShareProject{"q": ok}},
+			"a": {Repo: gitx.NewRepo("r"), Projects: map[string]ShareProject{"p": ok}},
+			"b": {Repo: gitx.NewRepo("r"), Branch: "team-b", Projects: map[string]ShareProject{"q": ok}},
 		}}, ""},
 	}
 	for name, tc := range cases {
@@ -165,11 +169,15 @@ func TestShareRepoAcceptedOnlyWhenRedacted(t *testing.T) {
 		"https://user:s3cr3t@example.com/r.git", "https://s3cr3t@github.com/o/r", "https://user:p@s3cr3t@host/x",
 		"ssh://s3cr3t@host:22/r.git", "git+https://u:s3cr3t@host/r", "HTTPS://u:s3cr3t@host/r",
 		"https://u:s3cr3t@host", "https://u:s3cr3t@host?x", "https://u:s3cr3t@host/r?x=y#z",
+		// git's <transport>::<address> form, with and without a URL address.
+		"ext::user:s3cr3t@host/r", "x::user:s3cr3t@host/r", "x::https://user:s3cr3t@host/r",
+		"git+ssh::s3cr3t@host/r", " x::s3cr3t@host/r", "C::s3cr3t@host",
+		"1x::user:s3cr3t@host/r", "0::s3cr3t@host", "::user:s3cr3t@host/r", "+x::user:s3cr3t@host/r",
 		// Values that are not scheme URLs (#406 S2, #412 V3): nothing to redact, still accepted.
 		"/Users/me/My Drive/share.git", `C:\Users\Jane Doe\share`, "file:///Volumes/My Drive/s.git",
 		"git@github.com:org/r.git", "github-work:Org/Repo",
 	} {
-		cfg := &ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: repo, Projects: map[string]ShareProject{"p": ok}}}}
+		cfg := &ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: gitx.NewRepo(repo), Projects: map[string]ShareProject{"p": ok}}}}
 		if cfg.Validate() != nil {
 			continue
 		}
