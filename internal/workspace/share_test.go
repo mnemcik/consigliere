@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/share"
 )
 
 func TestShareConfigRoundTrips(t *testing.T) {
@@ -80,11 +82,20 @@ func TestShareConfigValidate(t *testing.T) {
 		}}, "same repo and branch"},
 		"option repo": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "--upload-pack=x", Projects: map[string]ShareProject{"p": ok}}}}, "cannot start with '-'"},
 		// #406 S1, S2 (A1): control characters anywhere, whitespace only where a URL's userinfo is.
-		"space in userinfo":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://user:se cret@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
-		"space in scheme":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https ://user:token@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
-		"tab in host":        {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://u@exa\tmple.com/r", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
-		"newline in repo":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://u:p@example.com/r\n", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
-		"control in path":    {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/sh\x7fare.git", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
+		"space in userinfo": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://user:se cret@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "no whitespace, '?' or '#' before its path"},
+		"space in scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https ://user:token@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"tab in host":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://u@exa\tmple.com/r", Projects: map[string]ShareProject{"p": ok}}}}, "whitespace before its path"},
+		"newline in repo":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://u:p@example.com/r\n", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
+		"control in path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/sh\x7fare.git", Projects: map[string]ShareProject{"p": ok}}}}, "control characters"},
+		// #412 V1: the URL forms the redaction would not read as one URL.
+		"empty scheme":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"digit scheme":       {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "1http://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"invisible scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "http\u200b://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"query before creds": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host?user:tok@x/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"hash before creds":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host#user:tok@x/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"path with scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/a://b", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"query after path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host/r.git?x=1", Projects: map[string]ShareProject{"p": ok}}}}, ""},
+		"ssh url with port":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://git@host:22/r.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
 		"userinfo repo":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://user:token@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
 		"spaced local path":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/Users/me/My Drive/share.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
 		"spaced windows dir": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: `C:\Users\Jane Doe\share`, Projects: map[string]ShareProject{"p": ok}}}}, ""},
@@ -131,5 +142,38 @@ func TestNormalizeRepo(t *testing.T) {
 		if got := NormalizeRepo(in); got != want {
 			t.Errorf("NormalizeRepo(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// #412 P1: every repo the check accepts has its credentials hidden by the
+// redaction cg prints repos through. The secret in each value is "s3cr3t".
+func TestShareRepoAcceptedOnlyWhenRedacted(t *testing.T) {
+	ok := ShareProject{}
+	accepted := 0
+	for _, repo := range []string{
+		// The forms of #412 (scheme not well-formed; '?' or '#' before the credentials).
+		"://user:s3cr3t@host/r", "1://user:s3cr3t@host/r", "1http://user:s3cr3t@host/r", "é://user:s3cr3t@host/r",
+		"http\u200b://user:s3cr3t@host/r", "+://user:s3cr3t@host/r", "-x://user:s3cr3t@host/r",
+		"https://host?user:s3cr3t@x/r", "https://host#user:s3cr3t@x/r", "https://user?x:s3cr3t@host/r",
+		"https://user#x:s3cr3t@host/r", "https://host?s3cr3t@x", "https://host#s3cr3t@x",
+		// Whitespace in the scheme or before the path (#406 S1).
+		"https ://user:s3cr3t@host/r", "https:// user:s3cr3t@host/r", "https://user:s3 cr3t@host/r",
+		"https://user:s3cr3t\u00a0@host/r", "https://user:s3cr3t\t@host/r",
+		// Well-formed URLs with credentials.
+		"https://user:s3cr3t@example.com/r.git", "https://s3cr3t@github.com/o/r", "https://user:p@s3cr3t@host/x",
+		"ssh://s3cr3t@host:22/r.git", "git+https://u:s3cr3t@host/r", "HTTPS://u:s3cr3t@host/r",
+		"https://u:s3cr3t@host", "https://u:s3cr3t@host?x", "https://u:s3cr3t@host/r?x=y#z",
+	} {
+		cfg := &ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: repo, Projects: map[string]ShareProject{"p": ok}}}}
+		if cfg.Validate() != nil {
+			continue
+		}
+		accepted++
+		if got := share.RedactURL(repo); strings.Contains(got, "s3cr3t") {
+			t.Errorf("repo %q is accepted but printed as %q", repo, got)
+		}
+	}
+	if accepted == 0 {
+		t.Fatal("no value accepted; the table no longer tests the redaction")
 	}
 }
