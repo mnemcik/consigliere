@@ -436,10 +436,13 @@ prints the folder and the paths it kept:
 
 where the config root is $XDG_CONFIG_HOME/consigliere, else
 ~/.config/consigliere. With nothing ignored it creates no folder. When a
-path can't be renamed (another filesystem), it is copied and the original
-deleted after the copy completed. When a path can't be kept, or no home
-directory is found, the removal stops (exit 2) before the worktree is
-deleted, naming the path; what was already kept stays in the folder.
+path can't be renamed (another filesystem; always on Windows), it is copied
+and the original deleted after the copy completed. When a path can't be
+kept, no home directory is found, or the folder would be inside the
+worktree, the removal stops (exit 2) before the worktree is deleted, naming
+the path; what was already kept stays in the folder. Ignored files inside
+submodules aren't kept. When git then refuses to delete the worktree (a
+locked one), the kept paths move back.
 
 Every cg worktree create and remove run deletes the holding folders whose
 name's time is more than 14 days old. A failure there is a warning.
@@ -546,6 +549,12 @@ func keepIgnored(ctx context.Context, w, errw io.Writer, path, repoName, slug st
 	}
 	root, err := keptFilesRoot()
 	if err != nil {
+		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
+	}
+	if inside, err := keptfiles.Inside(root, path); err != nil || inside {
+		if err == nil {
+			err = fmt.Errorf("the holding folder root %s is inside the worktree, which the removal deletes", root)
+		}
 		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
 	}
 	at := keptNow()

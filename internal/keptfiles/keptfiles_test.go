@@ -115,8 +115,8 @@ func TestKeepRenames(t *testing.T) {
 // Across filesystems: when every rename fails, each path is copied and the
 // original deleted.
 func TestKeepCopiesWhenRenameFails(t *testing.T) {
-	rename = func(string, string) error { return errors.New("invalid cross-device link") }
-	t.Cleanup(func() { rename = os.Rename })
+	rename = func(_, _ *os.File, _ string) error { return errors.New("invalid cross-device link") }
+	t.Cleanup(func() { rename = renameAt })
 	src, paths := fixture(t)
 	dst := filepath.Join(t.TempDir(), "f")
 	kept, err := Keep(src, dst, paths)
@@ -135,8 +135,8 @@ func TestKeepStopsOnUncopyable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix sockets as files: not on Windows")
 	}
-	rename = func(string, string) error { return errors.New("invalid cross-device link") }
-	t.Cleanup(func() { rename = os.Rename })
+	rename = func(_, _ *os.File, _ string) error { return errors.New("invalid cross-device link") }
+	t.Cleanup(func() { rename = renameAt })
 	// A short base: socket paths are limited to about 100 bytes.
 	src, err := os.MkdirTemp("", "kf")
 	if err != nil {
@@ -295,8 +295,8 @@ func TestReadOnlyDirectories(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("directory mode bits: not on Windows")
 	}
-	rename = func(string, string) error { return errors.New("invalid cross-device link") }
-	t.Cleanup(func() { rename = os.Rename })
+	rename = func(_, _ *os.File, _ string) error { return errors.New("invalid cross-device link") }
+	t.Cleanup(func() { rename = renameAt })
 	src := t.TempDir()
 	write(t, filepath.Join(src, "cache", "mod", "f"), "x", 0o444)
 	for _, d := range []string{"cache/mod", "cache"} {
@@ -324,4 +324,120 @@ func TestReadOnlyDirectories(t *testing.T) {
 		t.Fatalf("Prune of a read-only tree: %v", err)
 	}
 	gone(t, dst)
+}
+
+// A parent directory swapped for a link to somewhere else after git listed
+// the path: neither the move nor the copy follows it, in either direction.
+func TestKeepAndRestoreDontFollowSwappedParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need extra privileges on Windows")
+	}
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "x.log"), "outside", 0o600)
+
+	src := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(src, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(t.TempDir(), "f")
+	if kept, err := Keep(src, dst, []string{"sub/x.log"}); err == nil || len(kept) != 0 {
+		t.Errorf("Keep through a swapped parent = %v, %v; want an error", kept, err)
+	}
+	if got := read(t, filepath.Join(outside, "x.log")); got != "outside" {
+		t.Errorf("file outside the worktree touched: %q", got)
+	}
+	gone(t, filepath.Join(dst, "sub", "x.log"))
+
+	// Restore: the worktree's parent is swapped for a link before the move back.
+	src2 := t.TempDir()
+	write(t, filepath.Join(src2, "sub", "y.log"), "kept", 0o600)
+	dst2 := filepath.Join(t.TempDir(), "g")
+	if _, err := Keep(src2, dst2, []string{"sub/y.log"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(src2, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(src2, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(dst2, src2, []string{"sub/y.log"}); err == nil {
+		t.Error("Restore through a swapped parent: no error")
+	}
+	gone(t, filepath.Join(outside, "y.log"))
+	if got := read(t, filepath.Join(dst2, "sub", "y.log")); got != "kept" {
+		t.Errorf("kept copy lost: %q", got)
+	}
+}
+
+// The copy completed but deleting the original failed: the path counts as
+// kept, and the error says the original was only partly deleted.
+func TestKeepPartlyDeletedOriginal(t *testing.T) {
+	rename = func(_, _ *os.File, _ string) error { return errors.New("invalid cross-device link") }
+	removeAll = func(*os.Root, string) error { return errors.New("file in use") }
+	t.Cleanup(func() { rename, removeAll = renameAt, (*os.Root).RemoveAll })
+	src := t.TempDir()
+	write(t, filepath.Join(src, "a.env"), "a", 0o600)
+	write(t, filepath.Join(src, "b.env"), "b", 0o600)
+	dst := filepath.Join(t.TempDir(), "f")
+	kept, err := Keep(src, dst, []string{"a.env", "b.env"})
+	if err == nil || !strings.Contains(err.Error(), "kept a.env, but its original in the worktree was only partly deleted") {
+		t.Fatalf("err = %v", err)
+	}
+	if !slices.Equal(kept, []string{"a.env"}) {
+		t.Errorf("kept %v, want [a.env]", kept)
+	}
+	if got := read(t, filepath.Join(dst, "a.env")); got != "a" {
+		t.Errorf("kept a.env = %q", got)
+	}
+}
+
+// A directory with no permissions at all in an expired holding folder is
+// still pruned.
+func TestPruneUnreadableDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits: not on Windows")
+	}
+	root := t.TempDir()
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	dir := filepath.Join(root, FolderName(now.AddDate(0, 0, -15), "r", "s"))
+	write(t, filepath.Join(dir, "locked", "f"), "x", 0o600)
+	if err := os.Chmod(filepath.Join(dir, "locked"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "locked"), 0o700) }) //nolint:gosec // restore for cleanup
+	if err := Prune(root, now); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	gone(t, dir)
+}
+
+func TestInside(t *testing.T) {
+	base := t.TempDir()
+	wt := filepath.Join(base, "wt")
+	if err := os.MkdirAll(wt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		p    string
+		want bool
+	}{
+		{wt, true},
+		{filepath.Join(wt, "a", "b"), true},
+		{filepath.Join(base, "wt2", "x"), false},
+		{filepath.Join(base, "other"), false},
+	} {
+		if got, err := Inside(c.p, wt); err != nil || got != c.want {
+			t.Errorf("Inside(%s) = %v, %v; want %v", c.p, got, err, c.want)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		link := filepath.Join(base, "link")
+		if err := os.Symlink(wt, link); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Inside(filepath.Join(link, "new", "kept"), wt); err != nil || !got {
+			t.Errorf("Inside through a link = %v, %v; want true", got, err)
+		}
+	}
 }

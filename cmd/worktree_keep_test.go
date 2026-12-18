@@ -316,3 +316,24 @@ func TestWorktreeRemoveKeepIgnoredGitFailsPartway(t *testing.T) {
 		t.Errorf("a.env moved back into the half-deleted worktree: %v", err)
 	}
 }
+
+// A holding folder root inside the worktree (XDG_CONFIG_HOME pointing into
+// it) would be deleted with the worktree: nothing is kept, the removal is
+// refused, and the files stay.
+func TestWorktreeRemoveKeepIgnoredRootInsideWorktree(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, ".env"), "SECRET=1")
+	inside := filepath.Join(wt, "build", "cfg", "consigliere", "kept-worktree-files")
+	setKeptRoot(t, func() (string, error) { return inside, nil })
+
+	out, err := runCg(t, t.TempDir(), "worktree", "remove", "--repo", repo, "--keep-ignored", "one")
+	if exitCode(err) != cgerr.ExitDirty || !strings.Contains(err.Error(), "inside the worktree") {
+		t.Fatalf("remove: err %v (exit %d), want exit 2 naming the worktree\n%s", err, exitCode(err), out)
+	}
+	if got, err := os.ReadFile(filepath.Join(wt, ".env")); err != nil || string(got) != "SECRET=1" {
+		t.Errorf(".env after the refusal = %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(wt, "build")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("something was created inside the worktree: %v", err)
+	}
+}

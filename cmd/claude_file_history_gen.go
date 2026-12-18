@@ -23,7 +23,6 @@ var claudeFileHistory = map[string][]string{
 		"b4e3145deea5cf270c403113a92efd267a0677b4d641e55d41a91574060fe873",
 	},
 	"skills/wrap/SKILL.md": {
-		"02e94e37a233de02cc1bd6271e96e49ea6931a8d3a941c5b819e5008b5484264",
 		"168c6e2d2ccc7d9dc711b74f08febcdbbd6ee53a278a480cc9523b647bc3ea05",
 		"168d1dca521f1c34cabd54fa2ef974778de5682d3f7da979bf3815f95b6f069a",
 		"2daa3a84a45d99ada1e7a3b5d328be8fed3ee79294c40f51f9ac69985e610dce",
@@ -38,6 +37,7 @@ var claudeFileHistory = map[string][]string{
 		"c3a6bc8320b163c127306324b79bed724e2ce792a258e3b2d04981aaca9c1bad",
 		"deff61317fc7e7abc02df45560bf8b6372d71c37dcc149ba25cd295600c1bf72",
 		"df2f17f33d8404d2fe799f85372f4fb09abad8321638d1645ad74e2fdf3cc57b",
+		"f6ccdf84c8309a2bd29b790fc5fc4853499e680a1f3ce4b327162c99f7a137b2",
 		"fd645a0c8411030c4ac005790385229585befc16b49425a46ad6852e6e7bff60",
 	},
 	"workspace/.claude/hooks/external-repo-push-policy.sh": {

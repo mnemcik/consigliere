@@ -51,8 +51,14 @@ Each maps to a test.
   lists every file inside an ignored directory, not the directory, and loses empty ignored subdirectories. cg uses
   `--ignored=matching`, which lists an ignored directory as one entry (never one holding a tracked file) and the
   same ignored files otherwise, so the directory moves as a whole, as the text says.
-- **Exit code** of a keep failure and of no home directory: 2 (`ExitDirty`), like the other refusals; its message
-  never names "unlanded commits", so `/wrap` never takes the `--force` path on it.
+- **Exit code** of a keep failure and of no home directory: 2 (`ExitDirty`), like the other refusals. `/wrap` takes the
+  `--force` path only on an error line that starts `Error: unlanded commits on branch`, so a path name inside a keep
+  failure's message can't select it.
+- **The move** renames between parent directories opened through roots at the worktree and the holding folder, never
+  replacing an entry (Linux `RENAME_NOREPLACE`, macOS `RENAME_EXCL`); other platforms (Windows) always copy through
+  the roots. A path whose copy completed but whose original was only partly deleted is reported as kept.
+- **A holding folder inside the worktree** (links resolved) is refused, since the removal would delete it.
+- **Submodules:** their ignored files aren't listed by the superproject's `git status`, so they aren't kept.
 - **No home** is checked only when there is something to keep; retention without a config root does nothing.
 - **Holding folder mode** `0700` (kept files can be secrets); the folder must be new.
 - **A registered worktree whose directory is gone** has nothing to keep; the removal goes on as without the flag.

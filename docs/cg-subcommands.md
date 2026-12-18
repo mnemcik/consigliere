@@ -124,14 +124,19 @@ refuse the removal has passed and right before the worktree is deleted:
   worktree. A directory that is ignored as a whole is one entry and moves as a
   whole (empty subdirectories included); a directory holding a tracked file
   never is, so only its ignored files move. With nothing ignored, nothing
-  moves and no folder is created.
+  moves and no folder is created. Ignored files inside an initialised
+  submodule aren't listed by the superproject's `git status`, so they aren't
+  kept (git refuses an unforced removal of a worktree with submodules; with
+  `--force` they go with the worktree).
 - **Where:** a new holding folder
   `<config root>/kept-worktree-files/<UTC time YYYYMMDDTHHMMSSZ>-<repo folder name>--<slug>/`
   (mode `0700`), each path at its path relative to the worktree root. The
   config root is the one cg's other per-user state uses: `$XDG_CONFIG_HOME/consigliere`,
   else `~/.config/consigliere`, on every platform. With no home directory, cg
   keeps nothing and refuses the removal (no temporary-directory fallback: kept
-  files must survive a reboot).
+  files must survive a reboot). A holding folder that would be inside the
+  worktree (`$XDG_CONFIG_HOME` pointing into it, links resolved) is refused
+  the same way, since the removal would delete it.
 - **Output:** stdout names the folder and each kept path:
 
   ```text
@@ -140,15 +145,21 @@ refuse the removal has passed and right before the worktree is deleted:
     build/
   ```
 
-- **Across filesystems:** each path is renamed; when a rename fails (another
-  filesystem, or any other reason), it is copied instead (directories, regular
-  files with their mode bits, symbolic links as links) and the original deleted
-  only after that path's copy completed. When a path can't be kept (an error,
-  or a file type cg can't copy, such as a socket), cg stops before deleting the
-  worktree and exits **2** with an error naming the path; what it already kept
-  stays in the holding folder, which it prints (with a partial copy of the
-  path it stopped at, whose original stays in the worktree). Read-only
-  directories are made writable by their owner where cg deletes them.
+- **How a path moves:** on Linux and macOS, by a rename between the parent
+  directories opened under the worktree and the holding folder, which never
+  replaces an existing entry and can't be redirected by a directory swapped
+  for a link. When that fails (another filesystem), and always on other
+  platforms (Windows), it is copied instead, through the same directory
+  handles (directories, regular files with their mode bits, symbolic links as
+  links), and the original deleted only after that path's copy completed.
+  Directories lacking owner permissions are given them where cg deletes them.
+- **When a path can't be kept** (an error, or a file type cg can't copy, such
+  as a socket), cg stops before deleting the worktree and exits **2** with an
+  error naming the path; what it already kept stays in the holding folder,
+  which it prints. If copying that path failed, a partial copy of it may be in
+  the folder and its original stays in the worktree. If the copy completed but
+  deleting the original failed partway (a file held open on Windows), the path
+  is listed as kept and the error says its original was only partly deleted.
 - **When git refuses** to delete the worktree after the keep (a locked
   worktree, or one with submodules without `--force`), cg moves the kept paths
   back into the worktree and deletes the emptied holding folder; if it can't,
