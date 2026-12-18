@@ -147,12 +147,14 @@ refuse the removal has passed and right before the worktree is deleted:
 
 - **How a path moves:** by a rename between the parent directories opened
   under the worktree and the holding folder, which never replaces an existing
-  entry. On Linux and macOS it renames through the directory handles, so a
-  directory swapped for a link can't redirect it; on Windows through the
-  paths the opened handles resolve to. When that fails (another filesystem or
-  volume), and always on other platforms, it is copied instead, through the same directory
-  handles (directories, regular files with their mode bits, symbolic links as
-  links), and the original deleted only after that path's copy completed.
+  entry. It renames through the directory handles (Linux `renameat2`, macOS
+  `renameatx_np`, Windows `NtSetInformationFile` with the destination handle
+  as root), so a directory swapped for a link or junction can't redirect it,
+  and a link or junction moves as itself. When that fails (another filesystem
+  or volume), and always on other platforms, it is copied instead, through the
+  same directory handles (directories, regular files with their mode bits,
+  symbolic links as links), and the original deleted only after that path's
+  copy completed.
   Directories lacking owner permissions are given them where cg deletes them.
 - **When a path can't be kept** (an error, or a file type cg can't copy, such
   as a socket), cg stops before deleting the worktree and exits **2** with an

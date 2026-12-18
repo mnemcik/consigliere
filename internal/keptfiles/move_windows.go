@@ -4,48 +4,55 @@ package keptfiles
 
 import (
 	"os"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-// renameAt moves name from the directory fromDir to the same name in toDir,
-// refusing to replace an existing entry (MoveFileEx without
-// MOVEFILE_REPLACE_EXISTING) and refusing another volume (no
-// MOVEFILE_COPY_ALLOWED: the caller copies then). The directories are the
-// handles opened through the roots, named by their final paths, so a link
-// or junction on the way when they were opened can't redirect the move; only
-// an ancestor swapped between that and the move could.
-func renameAt(fromDir, toDir *os.File, name string) error {
-	fp, err := finalPath(fromDir)
-	if err != nil {
-		return err
-	}
-	tp, err := finalPath(toDir)
-	if err != nil {
-		return err
-	}
-	from, err := windows.UTF16PtrFromString(fp + `\` + name)
-	if err != nil {
-		return err
-	}
-	to, err := windows.UTF16PtrFromString(tp + `\` + name)
-	if err != nil {
-		return err
-	}
-	return windows.MoveFileEx(from, to, 0)
+// fileRenameInformation is FILE_RENAME_INFORMATION (ntifs.h), laid out as
+// the Go standard library's internal/syscall/windows declares it.
+type fileRenameInformation struct {
+	ReplaceIfExists bool
+	RootDirectory   windows.Handle
+	FileNameLength  uint32
+	FileName        [windows.MAX_PATH]uint16
 }
 
-// finalPath is the path Windows resolves the open handle f to.
-func finalPath(f *os.File) (string, error) {
-	buf := make([]uint16, windows.MAX_PATH)
-	for {
-		n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], uint32(len(buf)), 0) //nolint:gosec // len(buf) is MAX_PATH or a length Windows returned
-		if err != nil {
-			return "", err
-		}
-		if int(n) < len(buf) {
-			return windows.UTF16ToString(buf[:n]), nil
-		}
-		buf = make([]uint16, n+1)
+// renameAt moves name from the directory fromDir to the same name in toDir,
+// refusing to replace an existing entry. Like the standard library's
+// os.Root rename, it opens the entry relative to fromDir's handle (the entry
+// itself, not what a link or junction points to) and renames it with
+// RootDirectory set to toDir's handle, so no path is looked up again: a
+// directory swapped for a junction after the handles were opened can't
+// redirect it. Another volume fails, and the caller copies then.
+func renameAt(fromDir, toDir *os.File, name string) error {
+	objName, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return err
 	}
+	oa := &windows.OBJECT_ATTRIBUTES{
+		RootDirectory: windows.Handle(fromDir.Fd()),
+		ObjectName:    objName,
+	}
+	oa.Length = uint32(unsafe.Sizeof(*oa))
+	var h windows.Handle
+	if err := windows.NtCreateFile(&h, windows.SYNCHRONIZE|windows.DELETE, oa, &windows.IO_STATUS_BLOCK{}, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_OPEN_FOR_BACKUP_INTENT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0); err != nil {
+		return err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+
+	p16, err := windows.UTF16FromString(name)
+	if err != nil {
+		return err
+	}
+	info := fileRenameInformation{RootDirectory: windows.Handle(toDir.Fd())}
+	if len(p16) > len(info.FileName) {
+		return windows.ERROR_FILENAME_EXCED_RANGE
+	}
+	copy(info.FileName[:], p16)
+	info.FileNameLength = uint32((len(p16) - 1) * 2)                                                   //nolint:gosec // at most MAX_PATH
+	return windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&info)), //nolint:gosec // FILE_RENAME_INFORMATION buffer for the syscall
+		uint32(unsafe.Sizeof(info)), windows.FileRenameInformation)
 }

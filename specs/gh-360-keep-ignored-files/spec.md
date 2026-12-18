@@ -55,8 +55,8 @@ Each maps to a test.
   `--force` path only on an error line that starts `Error: unlanded commits on branch`, so a path name inside a keep
   failure's message can't select it.
 - **The move** renames between parent directories opened through roots at the worktree and the holding folder, never
-  replacing an entry (Linux `RENAME_NOREPLACE`, macOS `RENAME_EXCL`; Windows `MoveFileEx` without replace, on the
-  opened directories' final paths); other platforms always copy through the roots. A path whose copy completed but whose original was only partly deleted is reported as kept.
+  replacing an entry (Linux `RENAME_NOREPLACE`, macOS `RENAME_EXCL`; Windows `FileRenameInformation` relative to the
+  destination directory's handle, without replace); other platforms always copy through the roots. A path whose copy completed but whose original was only partly deleted is reported as kept.
 - **A holding folder inside the worktree** (links resolved) is refused, since the removal would delete it.
 - **Submodules:** their ignored files aren't listed by the superproject's `git status`, so they aren't kept.
 - **No home** is checked only when there is something to keep; retention without a config root does nothing.

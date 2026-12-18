@@ -99,8 +99,19 @@ func checkKept(t *testing.T, src, dst string, paths []string) {
 	}
 }
 
+// On the filesystem of one temporary directory, each path is renamed, not
+// copied: the kept entry is the same file (same inode or file ID) as the
+// original, on every platform with a handle-relative rename.
 func TestKeepRenames(t *testing.T) {
 	src, paths := fixture(t)
+	before := map[string]os.FileInfo{}
+	for _, p := range paths {
+		fi, err := os.Lstat(filepath.Join(src, filepath.FromSlash(strings.TrimSuffix(p, "/"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[p] = fi
+	}
 	dst := filepath.Join(t.TempDir(), "kept", "f")
 	kept, err := Keep(src, dst, paths)
 	if err != nil {
@@ -110,6 +121,52 @@ func TestKeepRenames(t *testing.T) {
 		t.Errorf("kept %v, want %v", kept, paths)
 	}
 	checkKept(t, src, dst, paths)
+	if !renameSupported() {
+		return
+	}
+	for _, p := range paths {
+		fi, err := os.Lstat(filepath.Join(dst, filepath.FromSlash(strings.TrimSuffix(p, "/"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(before[p], fi) {
+			t.Errorf("%s was copied, not renamed", p)
+		}
+	}
+}
+
+func renameSupported() bool {
+	switch runtime.GOOS {
+	case "linux", "darwin", "windows":
+		return true
+	}
+	return false
+}
+
+// renameAt never replaces an existing entry.
+func TestRenameAtRefusesExisting(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(a, "n"), "new", 0o600)
+	write(t, filepath.Join(b, "n"), "old", 0o600)
+	fa, err := os.Open(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fa.Close() }()
+	fb, err := os.Open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fb.Close() }()
+	if err := renameAt(fa, fb, "n"); err == nil {
+		t.Fatal("renameAt replaced an existing entry")
+	}
+	if got := read(t, filepath.Join(b, "n")); got != "old" {
+		t.Errorf("destination = %q, want old", got)
+	}
+	if got := read(t, filepath.Join(a, "n")); got != "new" {
+		t.Errorf("source = %q, want new", got)
+	}
 }
 
 // Across filesystems: when every rename fails, each path is copied and the
