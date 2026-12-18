@@ -149,12 +149,13 @@ refuse the removal has passed and right before the worktree is deleted:
   under the worktree and the holding folder, which never replaces an existing
   entry. It renames through the directory handles (Linux `renameat2`, macOS
   `renameatx_np`, Windows `NtSetInformationFile` with the destination handle
-  as root), so a directory swapped for a link or junction can't redirect it,
-  and a link or junction moves as itself. When that fails (another filesystem
-  or volume), and always on other platforms, it is copied instead, through the
-  same directory handles (directories, regular files with their mode bits,
-  symbolic links as links), and the original deleted only after that path's
-  copy completed.
+  as root), so a directory swapped for a link or junction can't redirect it
+  outside the worktree or the holding folder (a link that stays inside one
+  can move it elsewhere in that folder), and a link or junction moves as
+  itself. When that fails (another filesystem or volume), and always on other
+  platforms, it is copied instead, through the same directory handles
+  (directories, regular files with their mode bits, symbolic links as links),
+  and the original deleted only after that path's copy completed.
   Directories lacking owner permissions are given them where cg deletes them.
 - **When a path can't be kept** (an error, or a file type cg can't copy, such
   as a socket), cg stops before deleting the worktree and exits **2** with an
