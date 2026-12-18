@@ -163,6 +163,9 @@ func TestShareRepoAcceptedOnlyWhenRedacted(t *testing.T) {
 		"https://user:s3cr3t@example.com/r.git", "https://s3cr3t@github.com/o/r", "https://user:p@s3cr3t@host/x",
 		"ssh://s3cr3t@host:22/r.git", "git+https://u:s3cr3t@host/r", "HTTPS://u:s3cr3t@host/r",
 		"https://u:s3cr3t@host", "https://u:s3cr3t@host?x", "https://u:s3cr3t@host/r?x=y#z",
+		// Values that are not scheme URLs (#406 S2, #412 V3): nothing to redact, still accepted.
+		"/Users/me/My Drive/share.git", `C:\Users\Jane Doe\share`, "file:///Volumes/My Drive/s.git",
+		"git@github.com:org/r.git", "github-work:Org/Repo",
 	} {
 		cfg := &ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: repo, Projects: map[string]ShareProject{"p": ok}}}}
 		if cfg.Validate() != nil {
