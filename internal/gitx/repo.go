@@ -13,25 +13,40 @@ import (
 // (RedactRepo). The value itself is read only with Raw, where git or an HTTP
 // request needs it, and written back to the file it came from only through
 // ForStorage.
+//
+// The value sits behind a pointer, so that where fmt can't call Format (a
+// Repo in an unexported struct field, or a bad verb such as %p) it prints an
+// address, never the value. Compare repos with Raw: a Repo isn't comparable
+// with ==, which would compare the pointers.
 type Repo struct {
+	_ [0]func()
+	v *repoValue
+}
+
+type repoValue struct {
 	raw string
 	// store makes MarshalJSON write the raw value; only ForStorage sets it.
 	store bool
 }
 
 // NewRepo wraps a repository or registry location.
-func NewRepo(raw string) Repo { return Repo{raw: raw} }
+func NewRepo(raw string) Repo { return Repo{v: &repoValue{raw: raw}} }
 
 // Raw returns the value as written, credentials included. Use it only to hand
 // the value to git or an HTTP request, or to compare or key on it; never print
 // it, or put it into an error.
-func (r Repo) Raw() string { return r.raw }
+func (r Repo) Raw() string {
+	if r.v == nil {
+		return ""
+	}
+	return r.v.raw
+}
 
 // IsZero reports whether the value is empty.
-func (r Repo) IsZero() bool { return r.raw == "" }
+func (r Repo) IsZero() bool { return r.Raw() == "" }
 
 // String returns the value with its credentials hidden.
-func (r Repo) String() string { return RedactRepo(r.raw) }
+func (r Repo) String() string { return RedactRepo(r.Raw()) }
 
 // GoString keeps %#v from printing the raw value.
 func (r Repo) GoString() string { return fmt.Sprintf("%q", r.String()) }
@@ -49,8 +64,8 @@ func (r Repo) Format(f fmt.State, verb rune) {
 // MarshalJSON writes the value with its credentials hidden, so --json output
 // never carries them. A value from ForStorage writes the raw value.
 func (r Repo) MarshalJSON() ([]byte, error) {
-	if r.store {
-		return json.Marshal(r.raw)
+	if r.v != nil && r.v.store {
+		return json.Marshal(r.v.raw)
 	}
 	return json.Marshal(r.String())
 }
@@ -61,23 +76,28 @@ func (r *Repo) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return err
 	}
-	*r = Repo{raw: s}
+	*r = NewRepo(s)
 	return nil
 }
 
 // ForStorage returns a copy whose MarshalJSON writes the raw value, for
 // writing the value back to the configuration file it was read from. Never
 // marshal such a copy for output.
-func (r Repo) ForStorage() Repo { return Repo{raw: r.raw, store: true} }
+func (r Repo) ForStorage() Repo { return Repo{v: &repoValue{raw: r.Raw(), store: true}} }
 
 // RedactIn returns s with every occurrence of the raw value, and every URL
 // userinfo, hidden: for text that may quote the value, such as git's error
 // output or a command line.
 func (r Repo) RedactIn(s string) string {
-	if r.raw != "" {
-		s = strings.ReplaceAll(s, r.raw, r.String())
-		if t := strings.TrimSpace(r.raw); t != "" && t != r.raw {
+	if raw := r.Raw(); raw != "" {
+		s = strings.ReplaceAll(s, raw, r.String())
+		t := strings.TrimSpace(raw)
+		if t != "" && t != raw {
 			s = strings.ReplaceAll(s, t, r.String())
+		}
+		// A remote helper is handed the address alone, and may quote it.
+		if m := transportRe.FindStringSubmatch(t); len(m) == 3 && m[2] != "" {
+			s = strings.ReplaceAll(s, m[2], "***")
 		}
 	}
 	return RedactURL(s)

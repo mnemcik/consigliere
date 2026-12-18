@@ -256,7 +256,7 @@ func TestRelativeLocalRepoPathsDoNotShareAMirror(t *testing.T) {
 	if v := entryFor(t, ws2).Version; v != "9.0.0" {
 		t.Errorf("second ../ext installed v%s, want its own v9.0.0", v)
 	}
-	if r1, r2 := entryFor(t, ws1).Repo, entryFor(t, ws2).Repo; r1 == r2 || !filepath.IsAbs(r1.Raw()) {
+	if r1, r2 := entryFor(t, ws1).Repo, entryFor(t, ws2).Repo; r1.Raw() == r2.Raw() || !filepath.IsAbs(r1.Raw()) {
 		t.Errorf("recorded repos %q and %q: want two distinct absolute paths", r1, r2)
 	}
 }

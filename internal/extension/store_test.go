@@ -315,3 +315,22 @@ func TestEnsureTreeIgnoresAutocrlf(t *testing.T) {
 		t.Errorf("tree holds %q, want the repo's bytes %q", got, script)
 	}
 }
+
+// A store directory's readable name never carries a repo's credentials: cg
+// prints store paths, and a URL with no path would otherwise be named after
+// its userinfo.
+func TestRepoKeyHidesCredentials(t *testing.T) {
+	for _, repo := range []string{
+		"https://user:s3cr3t@git.example",
+		"https://user:s3cr3t@git.example/",
+		"x::user:s3cr3t@host",
+		"https://user:s3cr3t@git.example/r.git",
+	} {
+		if k := repoKey(repo); strings.Contains(strings.ToLower(k), "s3cr3t") {
+			t.Errorf("repoKey(%q) = %q", repo, k)
+		}
+	}
+	if repoKey("https://u:a@h") == repoKey("https://u:b@h") {
+		t.Error("repos differing only in credentials share a key")
+	}
+}

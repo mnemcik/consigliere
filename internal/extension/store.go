@@ -39,10 +39,14 @@ func ValidCommit(c string) bool {
 
 // repoKey names a repo in the store: its last path segment, made filename-safe,
 // plus 12 hex characters of the URL's SHA-256. The readable part is for people;
-// the hash makes keys collision-safe and free of path traversal.
+// the hash makes keys collision-safe and free of path traversal. The readable
+// part is taken from the value with its credentials hidden (gitx.RedactRepo),
+// since cg prints store paths: a URL with no path would otherwise name the
+// directory after its userinfo.
 func repoKey(repo string) string {
 	sum := sha256.Sum256([]byte(repo))
-	base := strings.TrimSuffix(path.Base(strings.TrimRight(filepath.ToSlash(repo), "/")), ".git")
+	shown := gitx.RedactRepo(repo)
+	base := strings.TrimSuffix(path.Base(strings.TrimRight(filepath.ToSlash(shown), "/")), ".git")
 	var b strings.Builder
 	for _, r := range strings.ToLower(base) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {

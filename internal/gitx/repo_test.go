@@ -85,3 +85,33 @@ func TestRepoRedactErr(t *testing.T) {
 		t.Errorf("RedactIn = %q", got)
 	}
 }
+
+// A remote helper quotes its address without the transport.
+func TestRepoRedactInHelperAddress(t *testing.T) {
+	err := NewRepo("foo::user:s3cr3t@host/r").RedactErr(errors.New("helper: cannot reach user:s3cr3t@host/r"))
+	if strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("RedactErr = %q", err)
+	}
+}
+
+// Where fmt can't call Format (an unexported field, a bad verb), it prints an
+// address, never the value.
+func TestRepoHiddenWhereFmtCantFormat(t *testing.T) {
+	r := NewRepo("https://u:s3cr3t@h/r")
+	type inner struct{ r Repo }
+	for _, out := range []string{
+		fmt.Sprintf("%v", inner{r}), fmt.Sprintf("%+v", inner{r}), fmt.Sprintf("%#v", inner{r}),
+		fmt.Sprintf("%p", r), fmt.Sprintf("%d", r), fmt.Sprintf("%v", []any{inner{r}}),
+	} {
+		if strings.Contains(out, "s3cr3t") {
+			t.Errorf("printed as %q", out)
+		}
+	}
+	var zero Repo
+	if zero.Raw() != "" || !zero.IsZero() || zero.String() != "" {
+		t.Error("zero Repo")
+	}
+	if js, _ := json.Marshal(zero); string(js) != `""` {
+		t.Errorf("zero Repo marshals %s", js)
+	}
+}

@@ -58,8 +58,6 @@ type ShareAck struct {
 const DefaultShareBranch = "main"
 
 // BranchOrDefault returns the audience's branch, defaulting to main.
-//
-//nolint:gocritic // by value on purpose: called on map values, which a pointer receiver can't take
 func (a ShareAudience) BranchOrDefault() string {
 	if a.Branch == "" {
 		return DefaultShareBranch
@@ -192,8 +190,6 @@ func (s *ShareConfig) AudienceNames() []string {
 }
 
 // ProjectSlugs returns the audience's project slugs, sorted.
-//
-//nolint:gocritic // by value on purpose: called on map values, which a pointer receiver can't take
 func (a ShareAudience) ProjectSlugs() []string {
 	slugs := make([]string, 0, len(a.Projects))
 	for s := range a.Projects {

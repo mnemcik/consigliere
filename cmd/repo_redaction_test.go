@@ -47,31 +47,39 @@ func TestNoCommandPrintsRepoCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runs := [][]string{
-		{"extension", "list"},
-		{"extension", "list", "--json"},
-		{"extension", "install", "https://user:" + secret + "@127.0.0.1:1/x.git"},
-		{"extension", "install", "x::user:" + secret + "@127.0.0.1:1/x"},
-		{"extension", "install", "raw/foo"},
-		{"extension", "install", "git/foo"},
-		{"extension", "update", "p"},
-		{"share", "status"},
+	// Each run, and the text that shows it reached the step that reads the
+	// value (so a command failing earlier can't pass).
+	runs := []struct {
+		args  []string
+		stage string
+	}{
+		{[]string{"extension", "list"}, "https://***@127.0.0.1:1/p.git"},
+		{[]string{"extension", "list", "--json"}, `"x::***"`},
+		{[]string{"extension", "install", "https://user:" + secret + "@127.0.0.1:1/x.git"}, "fetching https://***@"},
+		{[]string{"extension", "install", "x::https://user:" + secret + "@127.0.0.1:1/x"}, "fetching x::***"},
+		{[]string{"extension", "install", "raw/foo"}, "fetching registry https://***@"},
+		{[]string{"extension", "install", "git/foo"}, "cloning registry https://***@"},
+		{[]string{"extension", "update", "p"}, `fetching "p"`},
+		{[]string{"extension", "update", "q"}, `fetching "q"`},
+		{[]string{"share", "status"}, "reading share repo https://***@"},
 	}
-	for _, args := range runs {
+	for _, r := range runs {
 		var out string
 		var err error
-		if args[0] == "share" {
-			out, err = runShare(t, root, args[1:]...)
+		if r.args[0] == "share" {
+			out, err = runShare(t, root, r.args[1:]...)
 		} else {
-			out, err = runExtCfg(t, cfgHome, root, args[1:]...)
+			out, err = runExtCfg(t, cfgHome, root, r.args[1:]...)
 		}
 		text := out
 		if err != nil {
 			text += "\nerror: " + err.Error()
 		}
-
 		if strings.Contains(text, secret) {
-			t.Errorf("cg %s printed a credential:\n%s", strings.Join(args, " "), text)
+			t.Errorf("cg %s printed a credential:\n%s", strings.Join(r.args, " "), text)
+		}
+		if !strings.Contains(text, r.stage) {
+			t.Errorf("cg %s didn't reach %q:\n%s", strings.Join(r.args, " "), r.stage, text)
 		}
 	}
 }
