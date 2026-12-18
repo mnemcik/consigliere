@@ -26,7 +26,8 @@ Implements the recommendation in [analysis.md](analysis.md). Size **S**: this sp
     `cg init "$ARGUMENTS"`; a third shell fence (`cg init --wizard`); a missing `cg init --force` fence; a duplicated
     fence; both commands in one fence; the two commands in a `text` fence instead of a shell fence; an untagged fence
     holding `cg init $ARGUMENTS` next to the two correct fences; an untagged fence holding `echo $ARGUMENTS` (not a
-    `cg` line); an unclosed fence.
+    `cg` line); an unclosed fence; the `$ARGUMENTS` data line missing; `$ARGUMENTS` in an inline code span; `$0`,
+    `$1` or `$ARGUMENTS[0]` anywhere (prose, inline code or a fence); an untagged fence holding `echo $0`.
 
   The checker reports:
   - `$ARGUMENTS` inside any fence, whatever its info string;
@@ -34,7 +35,15 @@ Implements the recommendation in [analysis.md](analysis.md). Size **S**: this sp
   - a fence that is not a shell fence (untagged, `text` or other) with a line that, trimmed, starts with `cg` or
     `$ cg`;
   - either of the two bodies missing or appearing more than once among the shell fences;
-  - a file whose fences don't parse (the `bad` result of `splitFences`).
+  - a file whose fences don't parse (the `bad` result of `splitFences`);
+  - `$ARGUMENTS` not appearing exactly once outside the fences, on a line of its own (the data line), or appearing in
+    an inline code span;
+  - any of Claude Code's other argument placeholders anywhere in the file: `$ARGUMENTS[`, or `$` followed by a digit
+    (https://code.claude.com/docs/en/skills, "Available string substitutions");
+  - any untagged fence (the file needs none; a fence without an info string is not checked as a shell fence).
+
+  (Amendment 1, from the author's own security review of the implementation: the first five rules missed indexed
+  placeholders, inline code spans and non-`cg` lines in untagged fences.)
 
 Not changed: `cg init` (Go), `templates/commands/match-project.md`, and the shipped-text guard.
 
