@@ -52,15 +52,15 @@ var registryClient = &http.Client{Timeout: 15 * time.Second}
 
 // RegistryEntry is one extension in the catalogue.
 type RegistryEntry struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Repo        string `json:"repo"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Repo        gitx.Repo `json:"repo"`
 	// Path is the subdir within Repo holding cg-extension.json, for catalogue
 	// entries that co-locate several extensions in one repo (a monorepo). Absent
 	// means the repo root.
-	Path          string `json:"path,omitempty"`
-	LatestVersion string `json:"latestVersion"`
-	ManifestURL   string `json:"manifestUrl"`
+	Path          string    `json:"path,omitempty"`
+	LatestVersion string    `json:"latestVersion"`
+	ManifestURL   gitx.Repo `json:"manifestUrl"`
 }
 
 // Index is the registry catalogue (index.json).
@@ -71,11 +71,11 @@ type Index struct {
 }
 
 // RegistryURL resolves the catalogue URL, honoring the env override.
-func RegistryURL() string {
+func RegistryURL() gitx.Repo {
 	if u := strings.TrimSpace(os.Getenv("CONSIGLIERE_EXTENSIONS_REGISTRY")); u != "" {
-		return u
+		return gitx.NewRepo(u)
 	}
-	return DefaultRegistryURL
+	return gitx.NewRepo(DefaultRegistryURL)
 }
 
 // FetchIndex retrieves and decodes the built-in "cg" catalogue over anonymous
@@ -90,8 +90,8 @@ func FetchIndex(ctx context.Context) (*Index, error) {
 // other source is treated as a git repo, cloned (over whatever transport/auth
 // git is configured with — so a private repo works), and its root index.json
 // read. The git path is what lets a private repo serve as a registry.
-func FetchIndexFrom(ctx context.Context, source string) (*Index, error) {
-	if isRawIndexURL(source) {
+func FetchIndexFrom(ctx context.Context, source gitx.Repo) (*Index, error) {
+	if isRawIndexURL(source.Raw()) {
 		return fetchRawIndex(ctx, source)
 	}
 	return cloneAndReadIndex(ctx, source)
@@ -108,23 +108,23 @@ func isRawIndexURL(source string) bool {
 	return strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://")
 }
 
-func fetchRawIndex(ctx context.Context, url string) (*Index, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+func fetchRawIndex(ctx context.Context, url gitx.Repo) (*Index, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url.Raw(), http.NoBody)
 	if err != nil {
-		return nil, err
+		return nil, url.RedactErr(err)
 	}
 	resp, err := registryClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fetching registry %s: %w", session.Neutralise(url), err)
+		return nil, fmt.Errorf("fetching registry %s: %w", session.Neutralise(url.String()), url.RedactErr(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("fetching registry %s: status %d: %s", session.Neutralise(url), resp.StatusCode, session.Neutralise(strings.TrimSpace(string(body))))
+		return nil, fmt.Errorf("fetching registry %s: status %d: %s", session.Neutralise(url.String()), resp.StatusCode, session.Neutralise(url.RedactIn(strings.TrimSpace(string(body)))))
 	}
 	var idx Index
 	if err := json.NewDecoder(resp.Body).Decode(&idx); err != nil {
-		return nil, fmt.Errorf("decoding registry %s: %w", session.Neutralise(url), err)
+		return nil, fmt.Errorf("decoding registry %s: %w", session.Neutralise(url.String()), err)
 	}
 	return &idx, nil
 }
@@ -133,23 +133,23 @@ func fetchRawIndex(ctx context.Context, url string) (*Index, error) {
 // root index.json. The clone uses git's own auth, so a private registry repo is
 // reachable over SSH (the 1Password agent) the same way private extension
 // content is.
-func cloneAndReadIndex(ctx context.Context, repo string) (*Index, error) {
+func cloneAndReadIndex(ctx context.Context, repo gitx.Repo) (*Index, error) {
 	tmp, err := os.MkdirTemp("", "cg-registry-*")
 	if err != nil {
-		return nil, fmt.Errorf("creating temp dir for registry %s: %w", session.Neutralise(repo), err)
+		return nil, fmt.Errorf("creating temp dir for registry %s: %w", session.Neutralise(repo.String()), err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	if err := gitx.Clone(ctx, repo, tmp, ""); err != nil {
-		return nil, fmt.Errorf("cloning registry %s: %w", session.Neutralise(repo), err)
+	if err := gitx.Clone(ctx, repo.Raw(), tmp, ""); err != nil {
+		return nil, fmt.Errorf("cloning registry %s: %w", session.Neutralise(repo.String()), repo.RedactErr(err))
 	}
 	data, err := os.ReadFile(filepath.Join(tmp, "index.json"))
 	if err != nil {
-		return nil, fmt.Errorf("reading index.json from registry %s: %w", session.Neutralise(repo), err)
+		return nil, fmt.Errorf("reading index.json from registry %s: %w", session.Neutralise(repo.String()), err)
 	}
 	var idx Index
 	if err := json.Unmarshal(data, &idx); err != nil {
-		return nil, fmt.Errorf("decoding index.json from registry %s: %w", session.Neutralise(repo), err)
+		return nil, fmt.Errorf("decoding index.json from registry %s: %w", session.Neutralise(repo.String()), err)
 	}
 	return &idx, nil
 }

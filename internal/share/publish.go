@@ -21,7 +21,7 @@ const PublishTrailer = "Cg-Share-Publish: 1"
 // PublishOptions describes one audience's publish.
 type PublishOptions struct {
 	Audience  string
-	Repo      string
+	Repo      gitx.Repo
 	Branch    string
 	Owner     string
 	Generator string // e.g. "cg 1.19.0"
@@ -48,7 +48,7 @@ type ProjectChange struct {
 // written and staged, nothing committed or pushed. Close removes the clone.
 type PublishPlan struct {
 	Audience string
-	Repo     string
+	Repo     gitx.Repo
 	Branch   string
 	// Dir is the staged clone, for the owner to review before confirming.
 	Dir string
@@ -114,7 +114,7 @@ func (p *PublishPlan) Close() {
 // PreparePublish clones the audience's share branch, checks it is safe to
 // publish to, and stages the new tree. It never commits or pushes.
 func PreparePublish(ctx context.Context, opts *PublishOptions) (plan *PublishPlan, err error) {
-	if strings.HasPrefix(opts.Repo, "-") {
+	if strings.HasPrefix(opts.Repo.Raw(), "-") {
 		return nil, fmt.Errorf("share repo %q: a repo URL cannot start with '-'", opts.Repo)
 	}
 	for slug, res := range opts.Exports {
@@ -160,11 +160,11 @@ func PreparePublish(ctx context.Context, opts *PublishOptions) (plan *PublishPla
 // whole repo, then checks out branch, or prepares it as an unborn branch when
 // it does not exist yet (an empty repo, or a new branch). It returns the tip
 // of every branch and tag the remote advertises.
-func cloneForPublish(ctx context.Context, repo, branch, dest string) (branchExists bool, tips []string, err error) {
+func cloneForPublish(ctx context.Context, repo gitx.Repo, branch, dest string) (branchExists bool, tips []string, err error) {
 	env := readEnv(ctx)
-	refs, err := gitx.RunEnv(ctx, "", env, "ls-remote", "--heads", "--tags", repo)
+	refs, err := gitx.RunEnv(ctx, "", env, "ls-remote", "--heads", "--tags", repo.Raw())
 	if err != nil {
-		return false, nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo))
+		return false, nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(repo.String()), gitErrText(repo.RedactErr(err), repo.String()))
 	}
 	for _, line := range strings.Split(refs, "\n") {
 		sha, ref, ok := strings.Cut(strings.TrimSpace(line), "\t")
@@ -177,8 +177,8 @@ func cloneForPublish(ctx context.Context, repo, branch, dest string) (branchExis
 		}
 	}
 
-	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "--", repo, dest); err != nil {
-		return false, nil, fmt.Errorf("cloning share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, dest))
+	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "--", repo.Raw(), dest); err != nil {
+		return false, nil, fmt.Errorf("cloning share repo %s: %s", session.Neutralise(repo.String()), gitErrText(repo.RedactErr(err), repo.String(), dest))
 	}
 	if branchExists {
 		if _, err := gitx.RunEnv(ctx, dest, env, "checkout", "--quiet", "-B", branch, "origin/"+branch); err != nil {
@@ -472,11 +472,11 @@ func (p *PublishPlan) Commit(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if _, err := gitx.RunEnv(ctx, p.Dir, readEnv(ctx), "-c", "core.hooksPath="+noHooks, "push", "--quiet", "origin", "HEAD:refs/heads/"+p.Branch); err != nil {
-		msg := gitErrText(err, p.Repo, p.Branch)
+		msg := gitErrText(p.Repo.RedactErr(err), p.Repo.String(), p.Branch)
 		if strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") || strings.Contains(msg, "[rejected]") {
-			return "", fmt.Errorf("pushing to %s was rejected: the share repo changed since it was read (someone published meanwhile?); run cg share status and retry", session.Neutralise(RedactURL(p.Repo)))
+			return "", fmt.Errorf("pushing to %s was rejected: the share repo changed since it was read (someone published meanwhile?); run cg share status and retry", session.Neutralise(p.Repo.String()))
 		}
-		return "", fmt.Errorf("pushing to %s: %s", session.Neutralise(RedactURL(p.Repo)), msg)
+		return "", fmt.Errorf("pushing to %s: %s", session.Neutralise(p.Repo.String()), msg)
 	}
 	return sha, nil
 }

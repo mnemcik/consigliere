@@ -218,7 +218,7 @@ func TestLegacyEntryReadsCloneUntilUpdated(t *testing.T) {
 func TestTamperedCommitFallsBackToLegacyPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	for _, c := range []string{"../../../etc", "abc", "HEAD", "0123456789abcdef0123456789abcdef0123456/"} {
-		ref := workspace.ExtensionRef{Name: "demo", Repo: "https://example.com/x.git", Commit: c}
+		ref := workspace.ExtensionRef{Name: "demo", Repo: gitx.NewRepo("https://example.com/x.git"), Commit: c}
 		if got := extension.SourceRoot(&ref); got != extension.CloneDir("demo") {
 			t.Errorf("commit %q: SourceRoot = %s, want the legacy path", c, got)
 		}
@@ -256,7 +256,7 @@ func TestRelativeLocalRepoPathsDoNotShareAMirror(t *testing.T) {
 	if v := entryFor(t, ws2).Version; v != "9.0.0" {
 		t.Errorf("second ../ext installed v%s, want its own v9.0.0", v)
 	}
-	if r1, r2 := entryFor(t, ws1).Repo, entryFor(t, ws2).Repo; r1 == r2 || !filepath.IsAbs(r1) {
+	if r1, r2 := entryFor(t, ws1).Repo, entryFor(t, ws2).Repo; r1 == r2 || !filepath.IsAbs(r1.Raw()) {
 		t.Errorf("recorded repos %q and %q: want two distinct absolute paths", r1, r2)
 	}
 }

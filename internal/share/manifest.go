@@ -126,14 +126,14 @@ func readEnv(ctx context.Context) []string {
 // that does not exist, or a branch without a manifest. Reachability and auth
 // errors are returned as they are. Only the branch tip is fetched, and git
 // never prompts for credentials.
-func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) {
-	if strings.HasPrefix(repo, "-") {
+func ReadPublished(ctx context.Context, repo gitx.Repo, branch string) (*Manifest, error) {
+	if strings.HasPrefix(repo.Raw(), "-") {
 		return nil, fmt.Errorf("share repo %q: a repo URL cannot start with '-'", repo)
 	}
 	env := readEnv(ctx)
-	heads, err := gitx.RunEnv(ctx, "", env, "ls-remote", "--heads", repo, "refs/heads/"+branch)
+	heads, err := gitx.RunEnv(ctx, "", env, "ls-remote", "--heads", repo.Raw(), "refs/heads/"+branch)
 	if err != nil {
-		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, branch))
+		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(repo.String()), gitErrText(repo.RedactErr(err), repo.String(), branch))
 	}
 	if strings.TrimSpace(heads) == "" {
 		return nil, nil
@@ -145,8 +145,8 @@ func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) 
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	dest := filepath.Join(tmp, "repo")
-	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", branch, "--", repo, dest); err != nil {
-		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(RedactURL(repo)), gitErrText(err, repo, branch))
+	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", branch, "--", repo.Raw(), dest); err != nil {
+		return nil, fmt.Errorf("reading share repo %s: %s", session.Neutralise(repo.String()), gitErrText(repo.RedactErr(err), repo.String(), branch))
 	}
 	if _, err := gitx.Run(ctx, dest, "cat-file", "-e", "HEAD:"+ManifestFile); err != nil {
 		return nil, nil
@@ -157,13 +157,13 @@ func ReadPublished(ctx context.Context, repo, branch string) (*Manifest, error) 
 	}
 	var m Manifest
 	if err := json.Unmarshal([]byte(data), &m); err != nil {
-		return nil, fmt.Errorf("share repo %s: %s is not valid: %w", session.Neutralise(RedactURL(repo)), ManifestFile, err)
+		return nil, fmt.Errorf("share repo %s: %s is not valid: %w", session.Neutralise(repo.String()), ManifestFile, err)
 	}
 	switch {
 	case m.Version < 1:
-		return nil, fmt.Errorf("share repo %s: %s has no schema version; it was not written by cg", session.Neutralise(RedactURL(repo)), ManifestFile)
+		return nil, fmt.Errorf("share repo %s: %s has no schema version; it was not written by cg", session.Neutralise(repo.String()), ManifestFile)
 	case m.Version > ManifestVersion:
-		return nil, fmt.Errorf("share repo %s: manifest version %d is newer than this cg understands (%d); update cg", session.Neutralise(RedactURL(repo)), m.Version, ManifestVersion)
+		return nil, fmt.Errorf("share repo %s: manifest version %d is newer than this cg understands (%d); update cg", session.Neutralise(repo.String()), m.Version, ManifestVersion)
 	}
 	return &m, nil
 }

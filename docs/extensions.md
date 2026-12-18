@@ -389,7 +389,7 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 | `cg extension install <repo-url>` | Skip the registry: fetch the URL directly, read its manifest, take `name` from the manifest. Source recorded as `direct`. |
 | `cg extension install … --ref <tag\|branch\|commit>` | Install at that ref. Default: the default branch. |
 | `cg extension install <repo-url> --path <subdir>` | Install a co-located extension whose manifest lives in `<subdir>` of a monorepo. Direct installs only; registry entries carry their own `path`. See [Co-located extensions](#co-located-extensions-monorepo). |
-| `cg extension list [--json]` | List installed extensions for the current workspace: name, version, source, repo (credentials in it are hidden: a URL whose credentials cg can't locate is shown as `***`, and the address of git's `<transport>::<address>` form as `<transport>::***`), and the commands each declares. A command whose namespace is a built-in is flagged: it can't run, because the built-in wins. An extension that [needs a newer cg](#requiring-a-cg-version) is flagged too. |
+| `cg extension list [--json]` | List installed extensions for the current workspace: name, version, source, repo (with its credentials hidden; see [Credentials in repo and registry URLs](#credentials-in-repo-and-registry-urls)), and the commands each declares. A command whose namespace is a built-in is flagged: it can't run, because the built-in wins. An extension that [needs a newer cg](#requiring-a-cg-version) is flagged too. |
 | `cg extension remove <name> [--purge]` | Reverse every contribution recorded in the workspace ledger (delete the `ext:<name>:section` block, copied notes/templates that are still as cg wrote them, hook wrapper + settings entry, git-hook scripts and any dispatcher left with nothing to run, the notes index block), drop the `.cg.json` entry, delete the ledger. The store's trees are shared, so they stay; `--purge` deletes only a legacy name-keyed clone. For an entry whose name isn't a valid extension name, it drops only the `.cg.json` entry and reads and deletes nothing else. |
 | `cg extension update [<name>]` | Move a **single-repo** extension to its latest tag (or its default branch when untagged), record the new commit, then re-apply contributions (replace-in-place). A **co-located** (subdir) extension instead tracks the default branch and versions from its manifest — see [Co-located extensions](#co-located-extensions-monorepo). No `<name>` updates all installed extensions. Copied notes and templates you changed are kept: see [Files you change](#files-you-change). Every target's new version is fetched and its [commands checked](#extension-commands), with the extensions not being updated, before any target is applied; so are its [skills](#extension-skills), including uncommitted edits to managed skill files across all targets. |
 | `cg extension pending [--json]` | List copied files that both you and the extension changed, which update left as yours. |
@@ -397,6 +397,17 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 | `cg extension resolve <name> <file> --merge\|--keep\|--take` | Settle a pending file: merge the extension's change into yours (refused unless the merge is clean), keep yours, or take the extension's. Each makes the extension's version the new baseline. |
 
 **Every workspace file is written atomically.** Install, update, remove and rollback write each file (copied notes, templates, hook wrappers, git-hook scripts, `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger, `.cg.json`) to a temp file in the same directory and rename it into place. A hook or shim run by a parallel session therefore sees the old file or the new one, never a half-written one. A failed write leaves the previous file intact. Copied files get a fixed mode (`0644`, or `0755` for hook and git-hook scripts); `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger and `.cg.json` keep the mode they have, and a new one gets `0644` regardless of the umask. A file without its owner write bit is refused rather than replaced. This checks the mode bits, not access rights, so it also refuses root, and it doesn't catch a writable-looking file owned by someone else. A symlink is followed, so its target is replaced and the link survives. Hard links to a replaced file keep the old content.
+
+### Credentials in repo and registry URLs
+
+A repo or registry URL in `.cg.json` may carry credentials
+(`https://user:token@host/repo.git`). cg keeps them in `.cg.json` as written
+and hands them to git, but never prints them: `cg extension install`, `update`,
+`list` (text and `--json`), registry fetches and every error, git's error
+text included, show the URL with its userinfo hidden
+(`https://***@host/repo.git`). A URL whose credentials cg can't locate is shown
+as `***`, and a repo in git's remote-helper form `<transport>::<address>` as
+`<transport>::***`: a remote helper reads its address its own way.
 
 ### Notes index rows
 

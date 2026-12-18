@@ -1004,8 +1004,8 @@ func warnSkills(root string, sources []*skillSource, targets []string, old *Ledg
 		}
 		if len(bases) == 0 || !slices.Contains(bases, next) {
 			if out := CheckSkillLocalBlock(md); out != BlockOK {
-				repo := opts.Repo
-				if repo == "" {
+				repo := opts.Repo.String()
+				if opts.Repo.IsZero() {
 					repo = "its repository"
 				}
 				report.warn("skill %q of extension %q (%s): %s, so this workspace has no supported way to customise it; report it to the extension's maintainer",

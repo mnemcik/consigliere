@@ -33,7 +33,7 @@ func TestFetchIndexAndFind(t *testing.T) {
 		t.Fatalf("expected 2 entries, got %d", len(idx.Extensions))
 	}
 	e, ok := idx.Find("voice")
-	if !ok || e.Repo != "https://example.com/cg-ext-voice" || e.LatestVersion != "0.2.0" {
+	if !ok || e.Repo.Raw() != "https://example.com/cg-ext-voice" || e.LatestVersion != "0.2.0" {
 		t.Errorf("Find(voice) = %+v ok=%v", e, ok)
 	}
 	if _, ok := idx.Find("absent"); ok {
@@ -110,7 +110,7 @@ func TestFetchIndexFromGitRepo(t *testing.T) {
 	if isRawIndexURL(dir) {
 		t.Fatalf("local repo path should not be treated as a raw URL: %q", dir)
 	}
-	idx, err := FetchIndexFrom(ctx, dir)
+	idx, err := FetchIndexFrom(ctx, gitx.NewRepo(dir))
 	if err != nil {
 		t.Fatalf("FetchIndexFrom(git repo): %v", err)
 	}
@@ -147,11 +147,11 @@ func TestIsRawIndexURL(t *testing.T) {
 
 func TestRegistryURLOverride(t *testing.T) {
 	t.Setenv("CONSIGLIERE_EXTENSIONS_REGISTRY", "")
-	if RegistryURL() != DefaultRegistryURL {
+	if RegistryURL().Raw() != DefaultRegistryURL {
 		t.Errorf("empty override should yield default, got %q", RegistryURL())
 	}
 	t.Setenv("CONSIGLIERE_EXTENSIONS_REGISTRY", "https://x/y.json")
-	if RegistryURL() != "https://x/y.json" {
+	if RegistryURL().Raw() != "https://x/y.json" {
 		t.Errorf("override not honoured: %q", RegistryURL())
 	}
 }

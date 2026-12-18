@@ -13,6 +13,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -375,7 +376,7 @@ func TestLeadingVersionBeforeStartPrintsTheVersion(t *testing.T) {
 func installLauncher(t *testing.T, ws, name, ledgerBin, manifestBin string, args []string, withBinary bool) string {
 	t.Helper()
 	ref := &workspace.ExtensionRef{Name: name, Version: "0.1.0", Source: "direct",
-		Repo: "https://example.com/" + name, Commit: "0123456789abcdef0123456789abcdef01234567"}
+		Repo: gitx.NewRepo("https://example.com/" + name), Commit: "0123456789abcdef0123456789abcdef01234567"}
 	cfg, err := workspace.Detect(ws)
 	if err != nil {
 		t.Fatal(err)

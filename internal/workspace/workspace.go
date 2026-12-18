@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 const ConfigFile = ".cg.json"
@@ -60,7 +62,7 @@ type Config struct {
 	// fully qualified — `cg extension install <alias>/<name>` — so the source is
 	// unambiguous; there is no bare-name resolution and no first-match search.
 	// `cg init` seeds the public registry under the "cg" alias.
-	Registries map[string]string `json:"registries,omitempty"`
+	Registries map[string]gitx.Repo `json:"registries,omitempty"`
 
 	// v1.4 additive block: read-only project sharing. Nil means nothing is
 	// shared. See ShareConfig and docs/share.md.
@@ -102,8 +104,8 @@ type ExtensionRef struct {
 	// Registry is the alias the extension was resolved through (Source ==
 	// "registry"); empty for direct repo-URL installs. Recorded so `cg extension
 	// list` can show the fully-qualified name it was installed as.
-	Registry string `json:"registry,omitempty"`
-	Repo     string `json:"repo"`
+	Registry string    `json:"registry,omitempty"`
+	Repo     gitx.Repo `json:"repo"`
 	// Path is the subdir within Repo holding cg-extension.json (and its payload
 	// files) when an extension is co-located with others in one repo (a monorepo).
 	// Empty means the repo root — the single-extension-per-repo default.
@@ -153,7 +155,7 @@ func (c *Config) RemoveExtension(name string) bool {
 // through the typed Config, matching how `cg init` writes the file; any field
 // not modeled here is not preserved (the struct models the full schema).
 func (c *Config) Save(dir string) error {
-	data, err := json.MarshalIndent(c, "", "  ")
+	data, err := c.MarshalFile()
 	if err != nil {
 		return err
 	}
@@ -360,4 +362,43 @@ func HasStructuralMarkers(dir string) bool {
 		}
 	}
 	return true
+}
+
+// MarshalFile is c as .cg.json holds it: indented JSON with repo and registry
+// values written raw, credentials included. Use it only to write .cg.json;
+// marshalled any other way, those values hide their credentials (gitx.Repo).
+func (c *Config) MarshalFile() ([]byte, error) {
+	return json.MarshalIndent(c.forStorage(), "", "  ")
+}
+
+// forStorage returns a copy of c whose repo and registry values marshal raw,
+// for writing .cg.json: everywhere else they marshal with their credentials
+// hidden (gitx.Repo). c itself is not changed.
+func (c *Config) forStorage() *Config {
+	out := *c
+	if c.Extensions != nil {
+		out.Extensions = make([]ExtensionRef, len(c.Extensions))
+		for i := range c.Extensions {
+			out.Extensions[i] = c.Extensions[i]
+			out.Extensions[i].Repo = c.Extensions[i].Repo.ForStorage()
+		}
+	}
+	if c.Registries != nil {
+		out.Registries = make(map[string]gitx.Repo, len(c.Registries))
+		for k, v := range c.Registries {
+			out.Registries[k] = v.ForStorage()
+		}
+	}
+	if c.Share != nil {
+		sc := *c.Share
+		if c.Share.Audiences != nil {
+			sc.Audiences = make(map[string]ShareAudience, len(c.Share.Audiences))
+			for k, a := range c.Share.Audiences {
+				a.Repo = a.Repo.ForStorage()
+				sc.Audiences[k] = a
+			}
+		}
+		out.Share = &sc
+	}
+	return &out
 }

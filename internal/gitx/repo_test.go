@@ -1,0 +1,87 @@
+package gitx
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
+	"testing"
+)
+
+// A Repo prints, formats and marshals with its credentials hidden, and gives
+// its raw value only through Raw and ForStorage.
+func TestRepoNeverPrintsCredentials(t *testing.T) {
+	for _, raw := range []string{
+		"https://user:s3cr3t@example.com/r.git",
+		"x::user:s3cr3t@host/r",
+		"https:///user:s3cr3t@host/r",
+	} {
+		r := NewRepo(raw)
+		type holder struct {
+			Repo Repo `json:"repo"`
+			Ptr  *Repo
+		}
+		h := holder{Repo: r, Ptr: &r}
+		js, err := json.Marshal(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, out := range []string{
+			r.String(), fmt.Sprint(r, "|", &r), fmt.Sprintf("%s|%v|%+v|%q|%x|%X|%#v|%10s|%-10v", r, r, r, r, r, r, r, r, r),
+			fmt.Sprintf("%v %+v %#v", h, h, h), fmt.Sprintln(r, &r), fmt.Errorf("fetching %v: %w", r, errors.New("x")).Error(),
+			string(js),
+		} {
+			if strings.Contains(out, "s3cr3t") || strings.Contains(out, fmt.Sprintf("%x", "s3cr3t")) {
+				t.Errorf("%q printed as %q", raw, out)
+			}
+		}
+		if r.Raw() != raw {
+			t.Errorf("Raw() = %q, want %q", r.Raw(), raw)
+		}
+		stored, err := json.Marshal(r.ForStorage())
+		if err != nil || string(stored) != fmt.Sprintf("%q", raw) {
+			t.Errorf("ForStorage marshals %s (%v), want the raw value", stored, err)
+		}
+		// ForStorage doesn't change r itself.
+		if again, _ := json.Marshal(r); strings.Contains(string(again), "s3cr3t") {
+			t.Errorf("%q marshals raw after ForStorage", raw)
+		}
+	}
+}
+
+func TestRepoUnmarshalKeepsRaw(t *testing.T) {
+	var v struct {
+		Repo Repo `json:"repo"`
+	}
+	if err := json.Unmarshal([]byte(`{"repo":"https://u:s3cr3t@h/r"}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Repo.Raw() != "https://u:s3cr3t@h/r" || v.Repo.String() != "https://***@h/r" {
+		t.Errorf("got raw %q, string %q", v.Repo.Raw(), v.Repo.String())
+	}
+	if NewRepo("").IsZero() != true || v.Repo.IsZero() {
+		t.Error("IsZero")
+	}
+}
+
+// git and HTTP errors quote the value as given; RedactErr hides it and keeps
+// the error chain.
+func TestRepoRedactErr(t *testing.T) {
+	r := NewRepo("x::user:s3cr3t@host/r")
+	base := fmt.Errorf("git clone --quiet -- x::user:s3cr3t@host/r /tmp/d: %w; also https://a:s3cr3t@b/c", fs.ErrNotExist)
+	err := r.RedactErr(base)
+	if strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("RedactErr = %q", err)
+	}
+	if !strings.Contains(err.Error(), "x::***") || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("RedactErr = %q, Is(ErrNotExist) = %v", err, errors.Is(err, fs.ErrNotExist))
+	}
+	if r.RedactErr(nil) != nil {
+		t.Error("RedactErr(nil) != nil")
+	}
+	// A value with surrounding whitespace that git saw trimmed.
+	if got := NewRepo(" https://u:s3cr3t@h/r ").RedactIn("fatal: https://u:s3cr3t@h/r"); strings.Contains(got, "s3cr3t") {
+		t.Errorf("RedactIn = %q", got)
+	}
+}
