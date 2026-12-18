@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.6.1](https://github.com/mnemcik/consigliere/compare/v2.6.0...v2.6.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* hide userinfo credentials in printed repo and registry URLs ([#430](https://github.com/mnemcik/consigliere/issues/430)) ([d92a93c](https://github.com/mnemcik/consigliere/commit/d92a93c29e6fd38fdf0cef9102aba86aeb11b3ee))
+
 ## [2.6.0](https://github.com/mnemcik/consigliere/compare/v2.5.14...v2.6.0) (2026-12-18)
 
 
