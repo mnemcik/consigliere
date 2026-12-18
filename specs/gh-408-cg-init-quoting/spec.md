@@ -29,21 +29,26 @@ Implements the recommendation in [analysis.md](analysis.md). Size **S**: this sp
     `cg` line); an unclosed fence; the `$ARGUMENTS` data line missing; `$ARGUMENTS` in an inline code span; `$0`,
     `$1` or `$ARGUMENTS[0]` anywhere (prose, inline code or a fence); an untagged fence holding `echo $0`.
 
-  The checker reports:
-  - `$ARGUMENTS` inside any fence, whatever its info string;
-  - a shell fence whose trimmed body is not exactly `cg init` or `cg init --force`;
-  - a fence that is not a shell fence (untagged, `text` or other) with a line that, trimmed, starts with `cg` or
-    `$ cg`;
-  - either of the two bodies missing or appearing more than once among the shell fences;
+  The checker reports, as an allowlist of what the file may hold rather than a list of forms to refuse:
   - a file whose fences don't parse (the `bad` result of `splitFences`);
-  - `$ARGUMENTS` not appearing exactly once outside the fences, on a line of its own (the data line), or appearing in
-    an inline code span;
-  - any of Claude Code's other argument placeholders anywhere in the file: `$ARGUMENTS[`, or `$` followed by a digit
-    (https://code.claude.com/docs/en/skills, "Available string substitutions");
-  - any untagged fence (the file needs none; a fence without an info string is not checked as a shell fence).
+  - frontmatter keys other than `description`, `allowed-tools` and `argument-hint` (an `arguments` key would declare
+    named placeholders);
+  - any fence other than a `bash` fence whose trimmed body is exactly `cg init` or `cg init --force`, whatever its info
+    string (untagged, `text`, `{}`, `!` and the other shell tags included);
+  - either of the two command fences missing or appearing more than once;
+  - any `$` in the file except the one data line: a line that is exactly `$ARGUMENTS`, outside the fences, with a
+    blank line before and after it (this covers `$ARGUMENTS` anywhere else, `$ARGUMENTS[N]`, `$N`, named
+    placeholders and multi-line code spans);
+  - `` !` `` anywhere in the file (Claude Code's inline dynamic context, which runs a command before the agent sees the
+    file).
 
-  (Amendment 1, from the author's own security review of the implementation: the first five rules missed indexed
-  placeholders, inline code spans and non-`cg` lines in untagged fences.)
+  The table test has a case for each rule, including the old step, an untagged fence, a `!` fence, inline `` !` ``,
+  `$0`, `$ARGUMENTS[0]`, a named `$flag` with an `arguments:` key, `$ARGUMENTS` in inline code, a multi-line code
+  span around the data line, and the data line missing or doubled.
+
+  (Amendment 1 added rules for indexed placeholders, inline code and untagged fences. Amendment 2 replaces the rule
+  list with this allowlist: the author's review rounds kept finding further forms a refuse-list missed, named
+  placeholders and `!` injection among them.)
 
 Not changed: `cg init` (Go), `templates/commands/match-project.md`, and the shipped-text guard.
 
