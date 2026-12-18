@@ -25,7 +25,7 @@ var (
 	// by "::" as the name of a remote helper (a digit first, or an empty
 	// name, included) and hands it the rest. A '+' first, which git doesn't
 	// read as a helper, matches too: refusing more is safe.
-	transportRe = regexp.MustCompile(`^([A-Za-z0-9+.-]*::)(.*)$`)
+	transportRe = regexp.MustCompile(`(?s)^([A-Za-z0-9+.-]*::)(.*)$`)
 	// userinfoRe matches a scheme, "://" and the authority up to its last
 	// '@', so a password that itself contains '@' is hidden whole.
 	userinfoRe = regexp.MustCompile(`(` + urlScheme + `://)[^` + regexp.QuoteMeta(authorityStop) + `]+@`)
@@ -78,12 +78,15 @@ func TransportForm(v string) bool {
 // RedactRepo hides the credentials in one repo value cg prints. A URL has
 // its userinfo hidden, as RedactURL does; a URL whose userinfo RedactURL
 // can't find (URLRedactable is false) is hidden whole, as "***". In git's
-// <transport>::<address> form the transport is kept and the address is
-// treated the same way, and an address without "://" has its user part
-// before '@' hidden (transport::user:secret@host becomes transport::***@host).
+// <transport>::<address> form (read as TransportForm reads it, ignoring
+// surrounding whitespace) the transport is kept and the address is treated
+// the same way, and an address without "://" has everything up to its last
+// '@' hidden (transport::user:secret@host becomes transport::***@host): a
+// helper reads its address its own way, so this may hide part of a path,
+// never too little.
 func RedactRepo(v string) string {
 	prefix, addr := "", v
-	if m := transportRe.FindStringSubmatch(v); m != nil {
+	if m := transportRe.FindStringSubmatch(strings.TrimSpace(v)); m != nil {
 		prefix, addr = m[1], m[2]
 	}
 	if strings.Contains(addr, "://") {
@@ -93,8 +96,7 @@ func RedactRepo(v string) string {
 		return prefix + RedactURL(addr)
 	}
 	if prefix != "" {
-		host, _, _ := strings.Cut(addr, "/")
-		if i := strings.LastIndex(host, "@"); i >= 0 {
+		if i := strings.LastIndex(addr, "@"); i >= 0 {
 			addr = "***" + addr[i:]
 		}
 	}
