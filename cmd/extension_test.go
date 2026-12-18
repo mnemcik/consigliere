@@ -706,7 +706,9 @@ func TestExtListRedactsRepoCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Extensions = append(cfg.Extensions, workspace.ExtensionRef{Name: "p", Version: "0.1.0", Source: "direct",
-		Repo: "https://user:s3cr3t@example.com/p.git"})
+		Repo: "https://user:s3cr3t@example.com/p.git"},
+		workspace.ExtensionRef{Name: "q", Version: "0.1.0", Source: "direct", Repo: "x::user:s3cr3t@example.com/q"},
+		workspace.ExtensionRef{Name: "r", Version: "0.1.0", Source: "direct", Repo: "https:///user:s3cr3t@example.com/r"})
 	if err := cfg.Save(ws); err != nil {
 		t.Fatal(err)
 	}
@@ -715,7 +717,8 @@ func TestExtListRedactsRepoCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out, "s3cr3t") || !strings.Contains(out, "https://***@example.com/p.git") {
+		if strings.Contains(out, "s3cr3t") || !strings.Contains(out, "https://***@example.com/p.git") ||
+			!strings.Contains(out, "x::***@example.com/q") {
 			t.Errorf("%v output %q", args, out)
 		}
 	}

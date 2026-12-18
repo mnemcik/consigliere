@@ -37,6 +37,8 @@ func TestURLRedactable(t *testing.T) {
 		"git+ssh::user:tok@host/r":         false,
 		" persistent-https::u:tok@host/r ": false,
 		"C::r":                             false,
+		"1x::user:tok@host/r":              false,
+		"::user:tok@host/r":                false,
 		// Accepted.
 		"https://user:token@example.com/r.git": true,
 		"https://user:p@ss@host/x":             true,
@@ -94,12 +96,36 @@ func TestTransportForm(t *testing.T) {
 		"host:a::b":                  false,
 		"[::1]:r.git":                false,
 		"/srv/a::b":                  false,
-		"1x::u:tok@h":                false,
-		"::u:tok@h":                  false,
+		"1x::u:tok@h":                true,
+		"::u:tok@h":                  true,
 		`C:\Users\Jane Doe\share`:    false,
 	} {
 		if got := TransportForm(v); got != want {
 			t.Errorf("TransportForm(%q) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+// RedactRepo hides credentials in a URL and in the address of git's
+// <transport>::<address> form, and hides whole a URL it can't read.
+func TestRedactRepo(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://user:s3cr3t@host/r.git": "https://***@host/r.git",
+		"https:///user:s3cr3t@host/r":    "***",
+		"https://host#user:s3cr3t@x/r":   "***",
+		" https://user:s3cr3t@host/r":    "***",
+		"x::user:s3cr3t@host/r":          "x::***@host/r",
+		"x::s3cr3t@host":                 "x::***@host",
+		"1x::u:p@s3cr3t@host/r":          "1x::***@host/r",
+		"::u:s3cr3t@h":                   "::***@h",
+		"x::https://u:s3cr3t@host/r":     "x::https://***@host/r",
+		"x::https:///u:s3cr3t@host/r":    "x::***",
+		"x::/srv/a@b/r":                  "x::/srv/a@b/r",
+		"git@github.com:org/r.git":       "git@github.com:org/r.git",
+		"/srv/share.git":                 "/srv/share.git",
+	} {
+		if got := RedactRepo(in); got != want {
+			t.Errorf("RedactRepo(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

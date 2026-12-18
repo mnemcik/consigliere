@@ -21,9 +21,11 @@ const (
 var (
 	wholeSchemeRe = regexp.MustCompile(`^` + urlScheme + `$`)
 	// transportRe matches git's remote-helper form, <transport>::<address>:
-	// git reads the leading run of scheme characters followed by "::" as the
-	// name of a remote helper and hands it the rest.
-	transportRe = regexp.MustCompile(`^` + urlScheme + `::`)
+	// git reads the leading run of letters, digits, '+', '.' and '-' followed
+	// by "::" as the name of a remote helper (a digit first, or an empty
+	// name, included) and hands it the rest. A '+' first, which git doesn't
+	// read as a helper, matches too: refusing more is safe.
+	transportRe = regexp.MustCompile(`^([A-Za-z0-9+.-]*::)(.*)$`)
 	// userinfoRe matches a scheme, "://" and the authority up to its last
 	// '@', so a password that itself contains '@' is hidden whole.
 	userinfoRe = regexp.MustCompile(`(` + urlScheme + `://)[^` + regexp.QuoteMeta(authorityStop) + `]+@`)
@@ -64,10 +66,37 @@ func URLRedactable(v string) bool {
 	return !strings.ContainsAny(authority, authorityStop) && strings.IndexFunc(authority, unicode.IsSpace) < 0
 }
 
-// TransportForm reports whether git reads v in its remote-helper form,
-// <transport>::<address> (git-remote-helpers(7)): a scheme, as RedactURL
-// reads one, directly followed by "::". Leading or trailing whitespace is
-// ignored, so a value that differs only by it reads the same.
+// TransportForm reports whether git may read v in its remote-helper form,
+// <transport>::<address> (git-remote-helpers(7)): a run of letters, digits,
+// '+', '.' and '-', possibly empty, directly followed by "::". Leading or
+// trailing whitespace is ignored, so a value that differs only by it reads
+// the same.
 func TransportForm(v string) bool {
 	return transportRe.MatchString(strings.TrimSpace(v))
+}
+
+// RedactRepo hides the credentials in one repo value cg prints. A URL has
+// its userinfo hidden, as RedactURL does; a URL whose userinfo RedactURL
+// can't find (URLRedactable is false) is hidden whole, as "***". In git's
+// <transport>::<address> form the transport is kept and the address is
+// treated the same way, and an address without "://" has its user part
+// before '@' hidden (transport::user:secret@host becomes transport::***@host).
+func RedactRepo(v string) string {
+	prefix, addr := "", v
+	if m := transportRe.FindStringSubmatch(v); m != nil {
+		prefix, addr = m[1], m[2]
+	}
+	if strings.Contains(addr, "://") {
+		if !URLRedactable(addr) {
+			return prefix + "***"
+		}
+		return prefix + RedactURL(addr)
+	}
+	if prefix != "" {
+		host, _, _ := strings.Cut(addr, "/")
+		if i := strings.LastIndex(host, "@"); i >= 0 {
+			addr = "***" + addr[i:]
+		}
+	}
+	return prefix + addr
 }

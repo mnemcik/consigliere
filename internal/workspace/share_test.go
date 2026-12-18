@@ -171,6 +171,7 @@ func TestShareRepoAcceptedOnlyWhenRedacted(t *testing.T) {
 		// git's <transport>::<address> form, with and without a URL address.
 		"ext::user:s3cr3t@host/r", "x::user:s3cr3t@host/r", "x::https://user:s3cr3t@host/r",
 		"git+ssh::s3cr3t@host/r", " x::s3cr3t@host/r", "C::s3cr3t@host",
+		"1x::user:s3cr3t@host/r", "0::s3cr3t@host", "::user:s3cr3t@host/r", "+x::user:s3cr3t@host/r",
 		// Values that are not scheme URLs (#406 S2, #412 V3): nothing to redact, still accepted.
 		"/Users/me/My Drive/share.git", `C:\Users\Jane Doe\share`, "file:///Volumes/My Drive/s.git",
 		"git@github.com:org/r.git", "github-work:Org/Repo",
