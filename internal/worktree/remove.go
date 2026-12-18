@@ -36,13 +36,26 @@ func Remove(ctx context.Context, slug string, opt Options, logw io.Writer) error
 // error it returns on one line (the worktree path and the branch carry the
 // prefixes from .cg.json, which a cloned workspace can set).
 func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
-	if err := removeOn(ctx, slug, branch, opt, logw); err != nil {
+	return RemoveOnBefore(ctx, slug, branch, opt, nil, logw)
+}
+
+// Before is a step RemoveOnBefore runs right before it deletes the worktree at
+// path. An error stops the removal with the worktree and the branch kept.
+// When git then refuses to delete the worktree (a locked worktree, one with
+// submodules), RemoveOnBefore calls undo, when not nil, to reverse the step.
+type Before func(path string) (undo func() error, err error)
+
+// RemoveOnBefore is RemoveOn with before, when not nil, run after every check
+// that can refuse the removal has passed and right before the worktree is
+// deleted. It doesn't run when there is no worktree to delete.
+func RemoveOnBefore(ctx context.Context, slug, branch string, opt Options, before Before, logw io.Writer) error { //nolint:gocritic // Options by value, as RemoveOn
+	if err := removeOn(ctx, slug, branch, &opt, before, logw); err != nil {
 		return neutralError{err}
 	}
 	return nil
 }
 
-func removeOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
+func removeOn(ctx context.Context, slug, branch string, opt *Options, before Before, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
@@ -101,8 +114,31 @@ func removeOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
 			}
 		}
+		var undo func() error
+		if before != nil {
+			var err error
+			if undo, err = before(worktreePath); err != nil {
+				return err
+			}
+		}
 		logf("removing worktree %s\n", worktreePath)
 		if err := gitx.WorktreeRemove(ctx, opt.Root, worktreePath, opt.Force); err != nil {
+			// Undo only when git refused: one that failed partway through
+			// deleting has unregistered the worktree, and what it left is
+			// no worktree to move anything back into.
+			if undo != nil {
+				now, lerr := gitx.WorktreePaths(ctx, opt.Root)
+				switch {
+				case lerr != nil:
+					logf("could not tell whether git still has worktree %s (%v); not undoing the step before the removal\n", worktreePath, lerr)
+				case !containsPath(now, worktreePath):
+					logf("git failed partway through removing worktree %s (it is no longer registered); not undoing the step before the removal\n", worktreePath)
+				default:
+					if uerr := undo(); uerr != nil {
+						logf("could not undo the step before the removal: %v\n", uerr)
+					}
+				}
+			}
 			return err
 		}
 	} else {
