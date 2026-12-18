@@ -24,6 +24,13 @@ func TestURLRedactable(t *testing.T) {
 		"https://user:se cret@example.com/r": false,
 		"https://user:se\u00a0cret@host/r":   false,
 		"https://host?x":                     false,
+		// Refused: no authority, other than in a file:// URL (#412 A1).
+		"https:///user:tok@host/r": false,
+		"https:///host/r":          false,
+		"https://":                 false,
+		"ssh:///r.git":             false,
+		"FILE:///srv/share.git":    true,
+		"file://":                  true,
 		// Accepted.
 		"https://user:token@example.com/r.git": true,
 		"https://user:p@ss@host/x":             true,

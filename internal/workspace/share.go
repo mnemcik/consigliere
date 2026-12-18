@@ -138,7 +138,7 @@ func (s *ShareConfig) Validate() error {
 			return fmt.Errorf("share: audience %q: a repo URL cannot contain control characters, or whitespace before its path", name)
 		}
 		if !gitx.URLRedactable(a.Repo) {
-			return fmt.Errorf("share: audience %q: a repo URL needs a scheme (a letter, then letters, digits, '+', '.' or '-') directly before \"://\", and no whitespace, '?' or '#' before its path", name)
+			return fmt.Errorf("share: audience %q: a repo URL needs a scheme (a letter, then letters, digits, '+', '.' or '-') directly before \"://\", a host after it (only file:// may have none), and no whitespace, '?' or '#' before its path", name)
 		}
 		if a.Branch != "" && !usableBranch(a.Branch) {
 			return fmt.Errorf("share: audience %q: %q is not a usable branch name", name, a.Branch)

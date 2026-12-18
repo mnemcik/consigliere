@@ -35,8 +35,11 @@ func RedactURL(s string) string {
 // URLRedactable reports whether RedactURL reads a value holding "://" as one
 // URL from its start, so that any userinfo in it is hidden: the text before
 // the first "://" is a whole scheme, and the authority after it ends at the
-// first '/' or at the end, with no whitespace (any Unicode whitespace), '?'
-// or '#' before. A value without "://" is not a URL and reports true.
+// first '/' or at the end, with no whitespace (any Unicode whitespace, which
+// is stricter than authorityStop), '?' or '#' before. The authority may be
+// empty only in a file:// URL: git and curl read "https:///user:tok@host"
+// as userinfo before a host, which the redaction can't see. A value without
+// "://" is not a URL and reports true.
 func URLRedactable(v string) bool {
 	scheme, rest, ok := strings.Cut(v, "://")
 	if !ok {
@@ -46,5 +49,8 @@ func URLRedactable(v string) bool {
 		return false
 	}
 	authority, _, _ := strings.Cut(rest, "/")
+	if authority == "" {
+		return strings.EqualFold(scheme, "file")
+	}
 	return !strings.ContainsAny(authority, authorityStop) && strings.IndexFunc(authority, unicode.IsSpace) < 0
 }

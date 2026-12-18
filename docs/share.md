@@ -305,9 +305,10 @@ each read times out after 60 seconds: an unreachable or unauthorised repo
 reads as `unknown` with the error shown. Credentials embedded in a repo URL
 are redacted from all output. So that redaction finds them, a repo is refused
 when the share block is read if it holds a control character, or if it holds
-`://` and either the text before it is not a URL scheme (a letter, then
-letters, digits, `+`, `.` or `-`) or whitespace, `?` or `#` comes before its
-path (where credentials sit). Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
+`://` and the text before it is not a URL scheme (a letter, then letters,
+digits, `+`, `.` or `-`), no host follows it (only a `file://` URL may have
+none), or whitespace, `?` or `#` comes before its path (where credentials
+sit). Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
 not compared against.
 
 ## When a publish is refused

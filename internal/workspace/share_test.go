@@ -93,6 +93,7 @@ func TestShareConfigValidate(t *testing.T) {
 		"invisible scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "http\u200b://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
 		"query before creds": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host?user:tok@x/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
 		"hash before creds":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host#user:tok@x/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		"no host":            {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https:///user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "a host after it (only file:// may have none)"},
 		"path with scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/a://b", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
 		"query after path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host/r.git?x=1", Projects: map[string]ShareProject{"p": ok}}}}, ""},
 		"ssh url with port":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://git@host:22/r.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
@@ -154,6 +155,7 @@ func TestShareRepoAcceptedOnlyWhenRedacted(t *testing.T) {
 		// The forms of #412 (scheme not well-formed; '?' or '#' before the credentials).
 		"://user:s3cr3t@host/r", "1://user:s3cr3t@host/r", "1http://user:s3cr3t@host/r", "é://user:s3cr3t@host/r",
 		"http\u200b://user:s3cr3t@host/r", "+://user:s3cr3t@host/r", "-x://user:s3cr3t@host/r",
+		"https:///user:s3cr3t@host/r", "https:////user:s3cr3t@host/r", "ssh:///s3cr3t@host/r",
 		"https://host?user:s3cr3t@x/r", "https://host#user:s3cr3t@x/r", "https://user?x:s3cr3t@host/r",
 		"https://user#x:s3cr3t@host/r", "https://host?s3cr3t@x", "https://host#s3cr3t@x",
 		// Whitespace in the scheme or before the path (#406 S1).
