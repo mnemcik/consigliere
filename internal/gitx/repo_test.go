@@ -141,6 +141,7 @@ func TestRepoRedactInShortHelperAddress(t *testing.T) {
 		"fatal: 'h' not found":  "fatal: '***' not found",
 		"fatal: where is h?":    "fatal: where is ***?",
 		"h: the hosts":          "***: the hosts",
+		"fatal: ahh hh h":       "fatal: ahh hh ***",
 	} {
 		if got := r.RedactIn(in); got != want {
 			t.Errorf("RedactIn(%q) = %q, want %q", in, got, want)
@@ -148,5 +149,35 @@ func TestRepoRedactInShortHelperAddress(t *testing.T) {
 	}
 	if got := NewRepo("foo::user:s3cr3t@host/r").RedactIn("x user:s3cr3t@host/r y"); strings.Contains(got, "s3cr3t") {
 		t.Errorf("RedactIn = %q", got)
+	}
+}
+
+func TestReplaceStandalone(t *testing.T) {
+	for _, c := range []struct{ s, w, want string }{
+		{"ahh", "h", "ahh"},
+		{"xaaa", "aa", "xaaa"},
+		{"xéé", "é", "xéé"},
+		{"hhh", "hh", "hhh"},
+		{"éhé h", "h", "éhé ***"},
+		{"x.a.y", ".a.", "x***y"},
+		{"h h-h", "h", "*** ***-***"},
+		{"", "h", ""},
+	} {
+		if got := replaceStandalone(c.s, c.w, "***"); got != c.want {
+			t.Errorf("replaceStandalone(%q, %q) = %q, want %q", c.s, c.w, got, c.want)
+		}
+	}
+}
+
+// A longer helper address is hidden wherever it occurs, glued to other text
+// included.
+func TestRepoRedactInLongHelperAddressAnywhere(t *testing.T) {
+	r := NewRepo("x::tok123secret")
+	for _, in := range []string{
+		"errtok123secret", "\x1b[1mtok123secret\x1b[0m", "%20tok123secret", "tok123secrettok123secret", "étok123secret",
+	} {
+		if got := r.RedactIn(in); strings.Contains(got, "tok123secret") {
+			t.Errorf("RedactIn(%q) = %q", in, got)
+		}
 	}
 }

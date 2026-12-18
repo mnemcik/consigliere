@@ -94,13 +94,25 @@ func (r Repo) RedactIn(s string) string {
 		if t != "" && t != raw {
 			s = strings.ReplaceAll(s, t, r.String())
 		}
-		// A remote helper is handed the address alone, and may quote it.
+		// A remote helper is handed the address alone, and may quote it. A
+		// short address is replaced only where it stands alone, so letters
+		// inside other words of the message stay; a longer one, which is
+		// where a credential fits, is replaced wherever it occurs, glued to
+		// an ANSI colour code or a %-escape included.
 		if m := transportRe.FindStringSubmatch(t); len(m) == 3 && m[2] != "" {
-			s = replaceStandalone(s, m[2], "***")
+			if len(m[2]) < shortAddress {
+				s = replaceStandalone(s, m[2], "***")
+			} else {
+				s = strings.ReplaceAll(s, m[2], "***")
+			}
 		}
 	}
 	return RedactURL(s)
 }
+
+// shortAddress is the length below which a remote helper's address is
+// replaced only where it stands alone (see RedactIn).
+const shortAddress = 8
 
 // replaceStandalone replaces each occurrence of w in s that doesn't continue a
 // word: where w starts (ends) with a letter or digit, the character before
@@ -110,23 +122,24 @@ func replaceStandalone(s, w, repl string) string {
 	first, _ := utf8.DecodeRuneInString(w)
 	last, _ := utf8.DecodeLastRuneInString(w)
 	var b strings.Builder
-	for {
-		i := strings.Index(s, w)
-		if i < 0 {
-			b.WriteString(s)
+	done := 0 // s[:done] is written to b
+	for from := 0; ; {
+		k := strings.Index(s[from:], w)
+		if k < 0 {
+			b.WriteString(s[done:])
 			return b.String()
 		}
+		i, end := from+k, from+k+len(w)
 		before, _ := utf8.DecodeLastRuneInString(s[:i])
-		after, _ := utf8.DecodeRuneInString(s[i+len(w):])
+		after, _ := utf8.DecodeRuneInString(s[end:])
 		if (i > 0 && isWordRune(first) && isWordRune(before)) ||
-			(i+len(w) < len(s) && isWordRune(last) && isWordRune(after)) {
-			b.WriteString(s[:i+1])
-			s = s[i+1:]
+			(end < len(s) && isWordRune(last) && isWordRune(after)) {
+			from = i + 1
 			continue
 		}
-		b.WriteString(s[:i])
+		b.WriteString(s[done:i])
 		b.WriteString(repl)
-		s = s[i+len(w):]
+		done, from = end, end
 	}
 }
 
