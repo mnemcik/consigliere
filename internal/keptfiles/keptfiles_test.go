@@ -110,6 +110,9 @@ func TestKeepRenames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// On Windows the file ID is read from the path on first use: load
+		// it now, while the path still names the original.
+		_ = os.SameFile(fi, fi)
 		before[p] = fi
 	}
 	dst := filepath.Join(t.TempDir(), "kept", "f")
@@ -505,5 +508,33 @@ func TestInside(t *testing.T) {
 				t.Errorf("Inside with another letter case = %v, %v; want true", got, err)
 			}
 		}
+	}
+}
+
+// On Windows, renameAt takes a single path component only: a backslash in a
+// name (a valid file name character on Unix) never makes it walk a directory.
+func TestRenameAtRefusesMultiComponentName(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a backslash is an ordinary name character outside Windows")
+	}
+	a, b := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(a, "d", "n"), "x", 0o600)
+	fa, err := os.Open(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fa.Close() }()
+	fb, err := os.Open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fb.Close() }()
+	for _, name := range []string{`d\n`, "d/n", "..", "."} {
+		if err := renameAt(fa, fb, name); err == nil {
+			t.Errorf("renameAt(%q) succeeded", name)
+		}
+	}
+	if got := read(t, filepath.Join(a, "d", "n")); got != "x" {
+		t.Errorf("source = %q", got)
 	}
 }

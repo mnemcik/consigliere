@@ -4,6 +4,7 @@ package keptfiles
 
 import (
 	"os"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -26,6 +27,12 @@ type fileRenameInformation struct {
 // directory swapped for a junction after the handles were opened can't
 // redirect it. Another volume fails, and the caller copies then.
 func renameAt(fromDir, toDir *os.File, name string) error {
+	// The lookup relative to a handle walks every component of name, and a
+	// junction on the way would be followed: take only one component. (The
+	// copy fallback goes through os.Root, which splits on both separators.)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `\/`) {
+		return windows.ERROR_INVALID_NAME
+	}
 	objName, err := windows.NewNTUnicodeString(name)
 	if err != nil {
 		return err
