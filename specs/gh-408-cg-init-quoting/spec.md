@@ -25,12 +25,14 @@ Implements the recommendation in [analysis.md](analysis.md). Size **S**: this sp
   - a table test with one good case and bad cases for at least: the old fence `cg init $ARGUMENTS`;
     `cg init "$ARGUMENTS"`; a third shell fence (`cg init --wizard`); a missing `cg init --force` fence; a duplicated
     fence; both commands in one fence; the two commands in a `text` fence instead of a shell fence; an untagged fence
-    holding `cg init $ARGUMENTS` next to the two correct fences.
+    holding `cg init $ARGUMENTS` next to the two correct fences; an untagged fence holding `echo $ARGUMENTS` (not a
+    `cg` line); an unclosed fence.
 
   The checker reports:
   - `$ARGUMENTS` inside any fence, whatever its info string;
   - a shell fence whose trimmed body is not exactly `cg init` or `cg init --force`;
-  - a fence that is not a shell fence (untagged, `text` or other) whose body starts with `cg`;
+  - a fence that is not a shell fence (untagged, `text` or other) with a line that, trimmed, starts with `cg` or
+    `$ cg`;
   - either of the two bodies missing or appearing more than once among the shell fences;
   - a file whose fences don't parse (the `bad` result of `splitFences`).
 
