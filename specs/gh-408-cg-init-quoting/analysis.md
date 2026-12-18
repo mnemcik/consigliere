@@ -39,7 +39,10 @@ Replace the pasted `$ARGUMENTS` with a fixed choice:
 1. The user's text is shown as data, outside any shell fence, as `/match-project` does since #397.
 2. The step lists the two commands the agent may run, each in its own fence: `cg init` when the text is empty, and
    `cg init --force` when the text is exactly `--force` (surrounding whitespace ignored).
-3. For any other text, the agent runs nothing and tells the user that `/cg-init` accepts only `--force`.
+3. The agent runs exactly that one command. `cg init` on an existing workspace prints "Use `cg init --force` to
+   re-initialize."; the step says not to follow that hint, so `--force` runs only when the user typed it.
+4. For any other text, the agent runs nothing and tells the user that `/cg-init` accepts only `--force` (a user who
+   asked for the wizard can be pointed to `cg init --wizard` in their own terminal).
 
 No text from the user ever enters a command, so there is nothing left to quote. The input set is so small that an
 allowlist is both simpler and stricter than an escaping rule.
