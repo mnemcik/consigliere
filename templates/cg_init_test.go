@@ -2,6 +2,7 @@ package templates
 
 import (
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -23,19 +24,45 @@ func TestCgInitRunsOnlyFixedCommands(t *testing.T) {
 // cgInitCommands are the only shell fence bodies cg-init.md may hold.
 var cgInitCommands = []string{"cg init", "cg init --force"}
 
+// Claude Code's indexed argument placeholders, substituted as unquoted as
+// $ARGUMENTS: $ARGUMENTS[N] and $N.
+var otherPlaceholder = regexp.MustCompile(`\$ARGUMENTS\[|\$[0-9]`)
+
+// An inline code span holding $ARGUMENTS.
+var argumentsInCode = regexp.MustCompile("`[^`\n]*\\$ARGUMENTS[^`\n]*`")
+
 // checkCgInit returns what lets the user's text, or a command other than
 // the two fixed ones, reach the shell in cg-init.md.
 func checkCgInit(doc string) []string {
 	var found []string
-	fences, _, bad := splitFences(doc)
+	fences, rest, bad := splitFences(doc)
 	if bad {
 		found = append(found, "the fences don't parse")
+	}
+	if m := otherPlaceholder.FindString(doc); m != "" {
+		found = append(found, "the file holds another argument placeholder: "+m)
+	}
+	if argumentsInCode.MatchString(rest) {
+		found = append(found, "an inline code span holds $ARGUMENTS")
+	}
+	dataLines := 0
+	for _, line := range strings.Split(rest, "\n") {
+		if strings.TrimSpace(line) == "$ARGUMENTS" {
+			dataLines++
+		}
+	}
+	if strings.Count(rest, "$ARGUMENTS") != 1 || dataLines != 1 {
+		found = append(found, "$ARGUMENTS does not appear exactly once outside the fences, on a line of its own")
 	}
 	count := map[string]int{}
 	for _, f := range fences {
 		body := strings.TrimSpace(f.body)
 		if strings.Contains(f.body, "$ARGUMENTS") {
 			found = append(found, "a fence holds $ARGUMENTS: "+body)
+		}
+		if f.lang == "x" { // splitFences' name for a fence with no info string
+			found = append(found, "an untagged fence: "+body)
+			continue
 		}
 		if shellFences[f.lang] {
 			if body != cgInitCommands[0] && body != cgInitCommands[1] {
@@ -84,6 +111,14 @@ func TestCheckCgInit(t *testing.T) {
 		{"untagged fence, not a cg line", initFence + forceFence + "```\necho $ARGUMENTS\n```\n", "holds $ARGUMENTS"},
 		{"prompt-prefixed cg in a text fence", initFence + forceFence + "```text\n$ cg init --wizard\n```\n", "not a shell fence holds a cg command"},
 		{"unclosed fence", initFence + forceFence + "```bash\ncg init\n", "don't parse"},
+		{"no data line", initFence + forceFence, "does not appear exactly once"},
+		{"data line twice", "$ARGUMENTS\n\n$ARGUMENTS\n\n" + initFence + forceFence, "does not appear exactly once"},
+		{"data line not on its own", "Text: $ARGUMENTS\n\n" + initFence + forceFence, "does not appear exactly once"},
+		{"$ARGUMENTS in inline code", "$ARGUMENTS\n\nRun `cg init $ARGUMENTS` now.\n\n" + initFence + forceFence, "inline code span holds $ARGUMENTS"},
+		{"$0 in prose", "$ARGUMENTS\n\nThe flag is $0.\n\n" + initFence + forceFence, "another argument placeholder: $0"},
+		{"$1 in inline code", "$ARGUMENTS\n\nRun `cg init $1`.\n\n" + initFence + forceFence, "another argument placeholder: $1"},
+		{"$ARGUMENTS[0] in a fence", "$ARGUMENTS\n\n" + initFence + forceFence + "```text\nsh -c $ARGUMENTS[0]\n```\n", "another argument placeholder: $ARGUMENTS["},
+		{"untagged fence with $0", "$ARGUMENTS\n\n" + initFence + forceFence + "```\necho $0\n```\n", "an untagged fence"},
 	}
 	for _, c := range bad {
 		found := checkCgInit(c.doc)
