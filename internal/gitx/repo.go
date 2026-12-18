@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Repo is a repository or registry location cg loaded: a git URL, an
@@ -14,32 +16,29 @@ import (
 // request needs it, and written back to the file it came from only through
 // ForStorage.
 //
-// The value sits behind a pointer, so that where fmt can't call Format (a
-// Repo in an unexported struct field, or a bad verb such as %p) it prints an
-// address, never the value. Compare repos with Raw: a Repo isn't comparable
-// with ==, which would compare the pointers.
+// The value sits behind a *string, so that where fmt can't call Format (a
+// Repo in an unexported struct field, under any verb) it prints an address,
+// never the value: fmt shows a pointer's target only for a struct, array,
+// slice or map. reflect.DeepEqual still compares the values. A Repo isn't
+// comparable with ==, which would compare the pointers; compare repos with Raw.
 type Repo struct {
-	_ [0]func()
-	v *repoValue
-}
-
-type repoValue struct {
-	raw string
+	_   [0]func()
+	raw *string
 	// store makes MarshalJSON write the raw value; only ForStorage sets it.
 	store bool
 }
 
 // NewRepo wraps a repository or registry location.
-func NewRepo(raw string) Repo { return Repo{v: &repoValue{raw: raw}} }
+func NewRepo(raw string) Repo { return Repo{raw: &raw} }
 
 // Raw returns the value as written, credentials included. Use it only to hand
 // the value to git or an HTTP request, or to compare or key on it; never print
 // it, or put it into an error.
 func (r Repo) Raw() string {
-	if r.v == nil {
+	if r.raw == nil {
 		return ""
 	}
-	return r.v.raw
+	return *r.raw
 }
 
 // IsZero reports whether the value is empty.
@@ -64,8 +63,8 @@ func (r Repo) Format(f fmt.State, verb rune) {
 // MarshalJSON writes the value with its credentials hidden, so --json output
 // never carries them. A value from ForStorage writes the raw value.
 func (r Repo) MarshalJSON() ([]byte, error) {
-	if r.v != nil && r.v.store {
-		return json.Marshal(r.v.raw)
+	if r.store {
+		return json.Marshal(r.Raw())
 	}
 	return json.Marshal(r.String())
 }
@@ -83,7 +82,7 @@ func (r *Repo) UnmarshalJSON(b []byte) error {
 // ForStorage returns a copy whose MarshalJSON writes the raw value, for
 // writing the value back to the configuration file it was read from. Never
 // marshal such a copy for output.
-func (r Repo) ForStorage() Repo { return Repo{v: &repoValue{raw: r.Raw(), store: true}} }
+func (r Repo) ForStorage() Repo { return Repo{raw: r.raw, store: true} }
 
 // RedactIn returns s with every occurrence of the raw value, and every URL
 // userinfo, hidden: for text that may quote the value, such as git's error
@@ -97,11 +96,41 @@ func (r Repo) RedactIn(s string) string {
 		}
 		// A remote helper is handed the address alone, and may quote it.
 		if m := transportRe.FindStringSubmatch(t); len(m) == 3 && m[2] != "" {
-			s = strings.ReplaceAll(s, m[2], "***")
+			s = replaceStandalone(s, m[2], "***")
 		}
 	}
 	return RedactURL(s)
 }
+
+// replaceStandalone replaces each occurrence of w in s that doesn't continue a
+// word: where w starts (ends) with a letter or digit, the character before
+// (after) it must not be one. A short address then stays hidden where it is
+// quoted, without letters being replaced inside other words.
+func replaceStandalone(s, w, repl string) string {
+	first, _ := utf8.DecodeRuneInString(w)
+	last, _ := utf8.DecodeLastRuneInString(w)
+	var b strings.Builder
+	for {
+		i := strings.Index(s, w)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		before, _ := utf8.DecodeLastRuneInString(s[:i])
+		after, _ := utf8.DecodeRuneInString(s[i+len(w):])
+		if (i > 0 && isWordRune(first) && isWordRune(before)) ||
+			(i+len(w) < len(s) && isWordRune(last) && isWordRune(after)) {
+			b.WriteString(s[:i+1])
+			s = s[i+1:]
+			continue
+		}
+		b.WriteString(s[:i])
+		b.WriteString(repl)
+		s = s[i+len(w):]
+	}
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // RedactErr returns err with its message passed through RedactIn, for an error
 // from git or an HTTP request that may quote the value. errors.Is and

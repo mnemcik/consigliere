@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -102,10 +103,26 @@ func TestRepoHiddenWhereFmtCantFormat(t *testing.T) {
 	for _, out := range []string{
 		fmt.Sprintf("%v", inner{r}), fmt.Sprintf("%+v", inner{r}), fmt.Sprintf("%#v", inner{r}),
 		fmt.Sprintf("%p", r), fmt.Sprintf("%d", r), fmt.Sprintf("%v", []any{inner{r}}),
+		fmt.Sprintf("%v", &inner{r}),
 	} {
 		if strings.Contains(out, "s3cr3t") {
 			t.Errorf("printed as %q", out)
 		}
+	}
+	// Every verb on an unexported field, including the ones fmt treats as bad
+	// for a struct: there fmt prints the field's value by reflection.
+	for _, verb := range "svqxXdtpbcoeEfgGU" {
+		format := "%" + string(verb)
+		for _, v := range []any{inner{r}, inner{r.ForStorage()}, &inner{r}} {
+			if out := fmt.Sprintf(format, v); strings.Contains(out, "s3cr3t") {
+				t.Errorf("%s printed as %q", format, out)
+			}
+		}
+	}
+	type holder struct{ Repos []Repo }
+	if !reflect.DeepEqual(holder{[]Repo{NewRepo("a")}}, holder{[]Repo{NewRepo("a")}}) ||
+		reflect.DeepEqual(NewRepo("a"), NewRepo("b")) {
+		t.Error("reflect.DeepEqual doesn't compare Repo values")
 	}
 	var zero Repo
 	if zero.Raw() != "" || !zero.IsZero() || zero.String() != "" {
@@ -113,5 +130,23 @@ func TestRepoHiddenWhereFmtCantFormat(t *testing.T) {
 	}
 	if js, _ := json.Marshal(zero); string(js) != `""` {
 		t.Errorf("zero Repo marshals %s", js)
+	}
+}
+
+// A short helper address is hidden where it stands alone, not inside words.
+func TestRepoRedactInShortHelperAddress(t *testing.T) {
+	r := NewRepo("x::h")
+	for in, want := range map[string]string{
+		"fatal: cannot reach h": "fatal: cannot reach ***",
+		"fatal: 'h' not found":  "fatal: '***' not found",
+		"fatal: where is h?":    "fatal: where is ***?",
+		"h: the hosts":          "***: the hosts",
+	} {
+		if got := r.RedactIn(in); got != want {
+			t.Errorf("RedactIn(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := NewRepo("foo::user:s3cr3t@host/r").RedactIn("x user:s3cr3t@host/r y"); strings.Contains(got, "s3cr3t") {
+		t.Errorf("RedactIn = %q", got)
 	}
 }
