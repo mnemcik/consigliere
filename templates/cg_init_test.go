@@ -77,7 +77,7 @@ func TestCheckCgInit(t *testing.T) {
 		{"double quotes", "```bash\ncg init \"$ARGUMENTS\"\n```\n" + initFence + forceFence, "holds $ARGUMENTS"},
 		{"a third shell fence", initFence + forceFence + "```bash\ncg init --wizard\n```\n", "something other than"},
 		{"no --force fence", initFence, "no shell fence runs cg init --force"},
-		{"duplicated fence", initFence + initFence + forceFence, "more than one shell fence runs cg init"},
+		{"duplicated fence", initFence + initFence + forceFence, "more than one shell fence runs cg init\n"},
 		{"both commands in one fence", "```bash\ncg init\ncg init --force\n```\n", "something other than"},
 		{"text fences", "```text\ncg init\n```\n```text\ncg init --force\n```\n", "not a shell fence holds a cg command"},
 		{"untagged fence with the old step", initFence + forceFence + "```\ncg init $ARGUMENTS\n```\n", "holds $ARGUMENTS"},
@@ -87,7 +87,7 @@ func TestCheckCgInit(t *testing.T) {
 	}
 	for _, c := range bad {
 		found := checkCgInit(c.doc)
-		if !strings.Contains(strings.Join(found, "\n"), c.want) {
+		if !strings.Contains(strings.Join(found, "\n")+"\n", c.want) {
 			t.Errorf("%s: want a problem containing %q, got %v", c.name, c.want, found)
 		}
 	}
