@@ -79,26 +79,18 @@ func TransportForm(v string) bool {
 // its userinfo hidden, as RedactURL does; a URL whose userinfo RedactURL
 // can't find (URLRedactable is false) is hidden whole, as "***". In git's
 // <transport>::<address> form (read as TransportForm reads it, ignoring
-// surrounding whitespace) the transport is kept and the address is treated
-// the same way, and an address without "://" has everything up to its last
-// '@' hidden (transport::user:secret@host becomes transport::***@host): a
-// helper reads its address its own way, so this may hide part of a path,
-// never too little.
+// surrounding whitespace) the transport is kept and the whole address is
+// hidden (transport::***): a remote helper reads its address its own way,
+// so cg can't tell where a credential sits in it.
 func RedactRepo(v string) string {
-	prefix, addr := "", v
 	if m := transportRe.FindStringSubmatch(strings.TrimSpace(v)); m != nil {
-		prefix, addr = m[1], m[2]
-	}
-	if strings.Contains(addr, "://") {
-		if !URLRedactable(addr) {
-			return prefix + "***"
+		if m[2] == "" {
+			return m[1]
 		}
-		return prefix + RedactURL(addr)
+		return m[1] + "***"
 	}
-	if prefix != "" {
-		if i := strings.LastIndex(addr, "@"); i >= 0 {
-			addr = "***" + addr[i:]
-		}
+	if strings.Contains(v, "://") && !URLRedactable(v) {
+		return "***"
 	}
-	return prefix + addr
+	return RedactURL(v)
 }

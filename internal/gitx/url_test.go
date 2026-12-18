@@ -107,30 +107,28 @@ func TestTransportForm(t *testing.T) {
 	}
 }
 
-// RedactRepo hides credentials in a URL and in the address of git's
-// <transport>::<address> form, and hides whole a URL it can't read.
+// RedactRepo hides credentials in a URL, hides whole a URL it can't read,
+// and hides the whole address of git's <transport>::<address> form.
 func TestRedactRepo(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://user:s3cr3t@host/r.git": "https://***@host/r.git",
 		"https:///user:s3cr3t@host/r":    "***",
 		"https://host#user:s3cr3t@x/r":   "***",
 		"https://host?user:s3cr3t@x/r":   "***",
-		"x::user:s3cr3t@host/r":          "x::***@host/r",
-		"x::s3cr3t@host":                 "x::***@host",
-		"1x::u:p@s3cr3t@host/r":          "1x::***@host/r",
-		"::u:s3cr3t@h":                   "::***@h",
-		"x::https://u:s3cr3t@host/r":     "x::https://***@host/r",
-		"x::https:///u:s3cr3t@host/r":    "x::***",
-		"x::/srv/a@b/r":                  "x::***@b/r",
-		"x::/srv/r":                      "x::/srv/r",
-		"x::/a@b/u:s3cr3t@h/r":           "x::***@h/r",
-		"x::user:to/k@h/r":               "x::***@h/r",
-		" x::user:s3cr3t@h/r":            "x::***@h/r",
-		"x::user:s3cr3t@h/r\n":           "x::***@h/r",
-		"x::user:s3cr3t@h/r\nz":          "x::***@h/r\nz",
-		"ext::ssh u:s3cr3t@h %S /r":      "ext::***@h %S /r",
+		"x::user:s3cr3t@host/r":          "x::***",
+		"1x::u:p@s3cr3t@host/r":          "1x::***",
+		"::u:s3cr3t@h":                   "::***",
+		" x::user:s3cr3t@h/r":            "x::***",
+		"x::user:s3cr3t@h/r\nz":          "x::***",
+		"x::https://u:s3cr3t@host/r":     "x::***",
+		"x::https://h/r u:s3cr3t@h2":     "x::***",
+		"ext::ssh u:s3cr3t@h %S /r":      "ext::***",
+		"ext::sh -c TOKEN=s3cr3t":        "ext::***",
+		"x::h/r?token=s3cr3t":            "x::***",
+		"x::":                            "x::",
 		"git@github.com:org/r.git":       "git@github.com:org/r.git",
 		"/srv/share.git":                 "/srv/share.git",
+		"file:///srv/share.git":          "file:///srv/share.git",
 	} {
 		if got := RedactRepo(in); got != want {
 			t.Errorf("RedactRepo(%q) = %q, want %q", in, got, want)
