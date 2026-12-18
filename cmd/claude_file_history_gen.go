@@ -8,6 +8,7 @@ var claudeFileHistory = map[string][]string{
 	"commands/cg-init.md": {
 		"cd2f4620d5f9f651264823d5e6df53a9a6f9a07eb8bc6bddb64cc3fc99e4b431",
 		"e16866fe70743e0ac0dfb7735689d3e2a80c8c91ba39527695ccbc8e172b69f2",
+		"e6a47c0a9f9d2479f6efedbfa81aa4bbb67cb43291ec83492b351e9527ac4c68",
 	},
 	"commands/cg-sync.md": {
 		"5e49194cb37f6f18acba4d07171c39c6bab2d41bd84a628bc987e7409cfa3172",
