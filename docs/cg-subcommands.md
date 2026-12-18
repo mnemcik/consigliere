@@ -146,12 +146,21 @@ refuse the removal has passed and right before the worktree is deleted:
   only after that path's copy completed. When a path can't be kept (an error,
   or a file type cg can't copy, such as a socket), cg stops before deleting the
   worktree and exits **2** with an error naming the path; what it already kept
-  stays in the holding folder, which it prints.
+  stays in the holding folder, which it prints (with a partial copy of the
+  path it stopped at, whose original stays in the worktree). Read-only
+  directories are made writable by their owner where cg deletes them.
+- **When git refuses** to delete the worktree after the keep (a locked
+  worktree, or one with submodules without `--force`), cg moves the kept paths
+  back into the worktree and deletes the emptied holding folder; if it can't,
+  it says so on stderr and the files stay in the printed folder.
 - **Retention:** every `cg worktree create` and `cg worktree remove` run, in any
   repository, deletes the holding folders whose name's time is more than 14
   days old, judged by that name, not by file times (a move keeps the files'
   own times). Only folders whose name matches the pattern are touched. A
   failure there is a warning, never a refusal.
+- **Secrets:** kept files can include secrets (a local `.env`). They stay in
+  the holding folder until retention deletes them; mind that if you sync or
+  back up `~/.config`.
 
 `/wrap` uses it for an external worktree it removes without asking (clean and
 its pull request verified merged), and names the kept files in its summary.

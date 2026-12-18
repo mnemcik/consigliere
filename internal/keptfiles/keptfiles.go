@@ -101,8 +101,62 @@ func Keep(src, dst string, paths []string) (kept []string, err error) {
 	return kept, nil
 }
 
+// Restore moves the paths Keep kept (kept, as Keep returned them) from dst
+// back to the same relative paths under src, the reverse of Keep, for a
+// removal that failed after Keep. It never replaces a path that exists under
+// src again. Once every path is back, it deletes dst when only directories
+// are left in it. It goes on past a path it can't move back and returns the
+// errors joined, each naming its path.
+func Restore(dst, src string, kept []string) error {
+	from, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	to, err := os.OpenRoot(src)
+	if err != nil {
+		_ = from.Close()
+		return err
+	}
+	var errs []error
+	for _, p := range kept {
+		rel := strings.TrimSuffix(p, "/")
+		if _, err := to.Lstat(rel); !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("could not move %s back: it exists in the worktree again", p))
+			continue
+		}
+		if err := keepOne(from, to, dst, src, rel); err != nil {
+			errs = append(errs, fmt.Errorf("could not move %s back: %w", p, err))
+		}
+	}
+	_ = from.Close()
+	_ = to.Close()
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	if onlyDirs(dst) {
+		return os.RemoveAll(dst)
+	}
+	return nil
+}
+
+// onlyDirs reports whether the tree at dir holds nothing but directories.
+func onlyDirs(dir string) bool {
+	only := true
+	err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			only = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err == nil && only
+}
+
 // keepOne moves rel from the src tree to the dst tree, copying when a rename
-// fails.
+// fails. The rename uses the joined paths; the copy goes through the roots.
 func keepOne(from, to *os.Root, src, dst, rel string) error {
 	if dir := path.Dir(rel); dir != "." {
 		if err := to.MkdirAll(dir, 0o700); err != nil {
@@ -115,7 +169,34 @@ func keepOne(from, to *os.Root, src, dst, rel string) error {
 	if err := copyTree(from, to, rel); err != nil {
 		return err
 	}
+	if err := writable(from, rel); err != nil {
+		return err
+	}
 	return from.RemoveAll(rel)
+}
+
+// writable gives the owner write permission on every directory of the tree
+// at rel inside root that lacks it, so RemoveAll can delete what a read-only
+// directory (a Go module cache, for one) holds. It changes nothing when rel
+// isn't a directory.
+func writable(root *os.Root, rel string) error {
+	fi, err := root.Lstat(rel)
+	if err != nil || !fi.IsDir() {
+		return err
+	}
+	return fs.WalkDir(root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if perm := info.Mode().Perm(); perm&0o200 == 0 {
+			return root.Chmod(p, perm|0o200)
+		}
+		return nil
+	})
 }
 
 // copyTree copies the file, link or directory tree at rel from one root to
@@ -205,9 +286,24 @@ func Prune(root string, now time.Time) error {
 		if err != nil || now.Sub(at) <= Retention {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
+		if err := removeTree(filepath.Join(root, e.Name())); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// removeTree deletes the directory tree at dir, read-only directories in it
+// included.
+func removeTree(dir string) error {
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	err = writable(r, ".")
+	_ = r.Close()
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
 }

@@ -472,10 +472,10 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
 		Force:         worktreeRemoveForce,
 	}
-	var before func(path string) error
+	var before worktree.Before
 	if worktreeRemoveKeep {
-		before = func(path string) error {
-			return keepIgnored(ctx, cmd.OutOrStdout(), path, filepath.Base(root), args[0])
+		before = func(path string) (func() error, error) {
+			return keepIgnored(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), path, filepath.Base(root), args[0])
 		}
 	}
 	var branch string
@@ -524,27 +524,32 @@ func pruneKeptFiles(errw io.Writer) {
 	}
 }
 
+// keptNow is the time a holding folder is named for; tests fix it.
+var keptNow = time.Now
+
 // keepIgnored moves the ignored paths of the worktree at path into a new
 // holding folder named for repoName and slug, and prints the folder and the
 // paths it kept on w. With nothing ignored it does nothing. Any path it
 // can't keep, or no config root, refuses the removal (ExitDirty) after
-// printing what it already kept.
-func keepIgnored(ctx context.Context, w io.Writer, path, repoName, slug string) error {
+// printing what it already kept. The undo it returns moves the kept paths
+// back, for a removal git then refuses; it reports on errw.
+func keepIgnored(ctx context.Context, w, errw io.Writer, path, repoName, slug string) (undo func() error, err error) {
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil // a registered worktree whose directory is gone holds nothing
+		return nil, nil // a registered worktree whose directory is gone holds nothing
 	}
 	paths, err := gitx.IgnoredPaths(ctx, path)
 	if err != nil {
-		return cgerr.New(cgerr.ExitDirty, "could not list the ignored files of worktree %s, so they can't be kept: %v", path, err)
+		return nil, cgerr.New(cgerr.ExitDirty, "could not list the ignored files of worktree %s, so they can't be kept: %v", path, err)
 	}
 	if len(paths) == 0 {
-		return nil
+		return nil, nil
 	}
 	root, err := keptFilesRoot()
 	if err != nil {
-		return cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
+		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
 	}
-	dst := filepath.Join(root, keptfiles.FolderName(time.Now(), repoName, slug))
+	dst := filepath.Join(root, keptfiles.FolderName(keptNow(), repoName, slug))
+	_, existed := os.Lstat(dst)
 	kept, keepErr := keptfiles.Keep(path, dst, paths)
 	if len(kept) > 0 || keepErr == nil {
 		_, _ = fmt.Fprintf(w, "kept ignored files in %s:\n", session.Neutralise(dst))
@@ -553,12 +558,18 @@ func keepIgnored(ctx context.Context, w io.Writer, path, repoName, slug string) 
 		}
 	}
 	if keepErr != nil {
-		if _, err := os.Stat(dst); len(kept) == 0 && err == nil {
+		if _, err := os.Stat(dst); len(kept) == 0 && err == nil && existed != nil {
 			_, _ = fmt.Fprintf(w, "kept nothing; holding folder %s\n", session.Neutralise(dst))
 		}
-		return cgerr.New(cgerr.ExitDirty, "%v; the worktree was not removed", keepErr)
+		return nil, cgerr.New(cgerr.ExitDirty, "%v; the worktree was not removed", keepErr)
 	}
-	return nil
+	return func() error {
+		if err := keptfiles.Restore(dst, path, kept); err != nil {
+			return fmt.Errorf("the kept ignored files stay in %s: %w", dst, err)
+		}
+		_, _ = fmt.Fprintf(errw, "moved the kept ignored files back into %s\n", session.Neutralise(path))
+		return nil
+	}, nil
 }
 
 // uniqueRoots returns the non-empty roots, each directory once.

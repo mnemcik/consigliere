@@ -39,18 +39,23 @@ func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	return RemoveOnBefore(ctx, slug, branch, opt, nil, logw)
 }
 
+// Before is a step RemoveOnBefore runs right before it deletes the worktree at
+// path. An error stops the removal with the worktree and the branch kept.
+// When git then refuses to delete the worktree (a locked worktree, one with
+// submodules), RemoveOnBefore calls undo, when not nil, to reverse the step.
+type Before func(path string) (undo func() error, err error)
+
 // RemoveOnBefore is RemoveOn with before, when not nil, run after every check
-// that can refuse the removal has passed and right before the worktree at
-// path is deleted; an error from it stops the removal with the worktree and
-// the branch kept. It doesn't run when there is no worktree to delete.
-func RemoveOnBefore(ctx context.Context, slug, branch string, opt Options, before func(path string) error, logw io.Writer) error { //nolint:gocritic // Options by value, as RemoveOn
+// that can refuse the removal has passed and right before the worktree is
+// deleted. It doesn't run when there is no worktree to delete.
+func RemoveOnBefore(ctx context.Context, slug, branch string, opt Options, before Before, logw io.Writer) error { //nolint:gocritic // Options by value, as RemoveOn
 	if err := removeOn(ctx, slug, branch, &opt, before, logw); err != nil {
 		return neutralError{err}
 	}
 	return nil
 }
 
-func removeOn(ctx context.Context, slug, branch string, opt *Options, before func(path string) error, logw io.Writer) error {
+func removeOn(ctx context.Context, slug, branch string, opt *Options, before Before, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
@@ -109,13 +114,20 @@ func removeOn(ctx context.Context, slug, branch string, opt *Options, before fun
 				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
 			}
 		}
+		var undo func() error
 		if before != nil {
-			if err := before(worktreePath); err != nil {
+			var err error
+			if undo, err = before(worktreePath); err != nil {
 				return err
 			}
 		}
 		logf("removing worktree %s\n", worktreePath)
 		if err := gitx.WorktreeRemove(ctx, opt.Root, worktreePath, opt.Force); err != nil {
+			if undo != nil {
+				if uerr := undo(); uerr != nil {
+					logf("could not undo the step before the removal: %v\n", uerr)
+				}
+			}
 			return err
 		}
 	} else {

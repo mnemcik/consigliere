@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/keptfiles"
 )
 
@@ -205,5 +207,60 @@ func TestWorktreeKeptRetention(t *testing.T) {
 				t.Errorf("%v touched %s: %v", args[1], d, err)
 			}
 		}
+	}
+}
+
+// K10: when git refuses the removal after the keep (a locked worktree), the
+// kept paths move back into the worktree and the holding folder goes.
+func TestWorktreeRemoveKeepIgnoredGitRefuses(t *testing.T) {
+	repo, wt, kept := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, ".env"), "SECRET=1")
+	writeKeepFile(t, filepath.Join(wt, "build", "bin"), "binary")
+	if _, err := gitx.RunClean(context.Background(), repo, "worktree", "lock", wt); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+
+	out, err := runCg(t, t.TempDir(), "worktree", "remove", "--repo", repo, "--keep-ignored", "one")
+	if err == nil {
+		t.Fatalf("remove of a locked worktree succeeded:\n%s", out)
+	}
+	for rel, want := range map[string]string{".env": "SECRET=1", "build/bin": "binary"} {
+		got, err := os.ReadFile(filepath.Join(wt, filepath.FromSlash(rel)))
+		if err != nil || string(got) != want {
+			t.Errorf("%s after the refusal = %q, %v; want it back in the worktree", rel, got, err)
+		}
+	}
+	if !strings.Contains(out, "moved the kept ignored files back") {
+		t.Errorf("output doesn't say the files moved back:\n%s", out)
+	}
+	if got := holdingFolders(t, kept); len(got) != 0 {
+		t.Errorf("holding folders %v left after moving back", got)
+	}
+}
+
+// K7 through the command: a path that can't be kept (here: the holding
+// folder can't be created new) refuses with exit 2 before the worktree is
+// deleted, and names no folder this run didn't create.
+func TestWorktreeRemoveKeepIgnoredKeepFails(t *testing.T) {
+	repo, wt, kept := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, ".env"), "SECRET=1")
+	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	prev := keptNow
+	keptNow = func() time.Time { return at }
+	t.Cleanup(func() { keptNow = prev })
+	taken := filepath.Join(kept, keptfiles.FolderName(at, "repo", "one"))
+	if err := os.MkdirAll(taken, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runCg(t, t.TempDir(), "worktree", "remove", "--repo", repo, "--keep-ignored", "one")
+	if exitCode(err) != cgerr.ExitDirty {
+		t.Fatalf("remove: err %v (exit %d), want exit 2\n%s", err, exitCode(err), out)
+	}
+	if strings.Contains(out, "kept nothing") || strings.Contains(out, "kept ignored files in") {
+		t.Errorf("output names a folder this run didn't create:\n%s", out)
+	}
+	if got, err := os.ReadFile(filepath.Join(wt, ".env")); err != nil || string(got) != "SECRET=1" {
+		t.Errorf(".env after the refusal = %q, %v", got, err)
 	}
 }

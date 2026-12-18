@@ -32,6 +32,12 @@ Each maps to a test.
 - **K8** Every `cg worktree create` and `remove` run deletes the holding folders whose name's time is more than 14
   days old, judged by the name, touches no entry whose name doesn't match, and only warns on a failure.
   (`TestWorktreeKeptRetention`, `TestPrune`)
+- **K10** WHEN git refuses to delete the worktree after the keep (a locked worktree; one with submodules without
+  `--force`) THEN the kept paths move back into the worktree and the emptied holding folder is deleted; if that
+  fails, cg says so and the files stay in the printed folder. (`TestWorktreeRemoveKeepIgnoredGitRefuses`,
+  `TestRestore`)
+- **K7** through the command: (`TestWorktreeRemoveKeepIgnoredKeepFails`); read-only directories are kept and pruned
+  (`TestReadOnlyDirectories`).
 - **K9** `/wrap` Phase 8 step 2 checks clean with `git status --porcelain --untracked-files=all`, removes with
   `cg worktree remove --repo <repo> --keep-ignored -- <slug>` (and `--keep-ignored --force --` in the
   unlanded-commits case), names the kept files in its summary, and asks (step 3) when a path can't be kept. Step 3
@@ -49,3 +55,7 @@ Each maps to a test.
 - **No home** is checked only when there is something to keep; retention without a config root does nothing.
 - **Holding folder mode** `0700` (kept files can be secrets); the folder must be new.
 - **A registered worktree whose directory is gone** has nothing to keep; the removal goes on as without the flag.
+- **Git's own refusal after the keep** (K10): the agreed text keeps files only once no check can refuse; git can
+  still refuse (a locked worktree), so cg reverses the move rather than leave the worktree without its files.
+- **Read-only directories** get owner write permission where cg deletes them (the copy fallback's original, an
+  expired holding folder), so a kept module cache can be moved and pruned.

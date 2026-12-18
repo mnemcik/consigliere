@@ -248,3 +248,80 @@ func TestPrune(t *testing.T) {
 		t.Errorf("Prune of a missing root: %v", err)
 	}
 }
+
+// Restore moves kept paths back and deletes the emptied holding folder; a
+// path that exists in the worktree again is never replaced.
+func TestRestore(t *testing.T) {
+	src, paths := fixture(t)
+	dst := filepath.Join(t.TempDir(), "f")
+	kept, err := Keep(src, dst, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(dst, src, kept); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(src, "build", "out", "bin")); got != "binary" {
+		t.Errorf("build/out/bin back = %q", got)
+	}
+	if got := read(t, filepath.Join(src, "sub", "x.log")); got != "log" {
+		t.Errorf("sub/x.log back = %q", got)
+	}
+	gone(t, dst)
+
+	dst = filepath.Join(t.TempDir(), "g")
+	if _, err := Keep(src, dst, []string{".env", "sub/x.log"}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(src, ".env"), "new", 0o600)
+	err = Restore(dst, src, []string{".env", "sub/x.log"})
+	if err == nil || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("Restore over a new .env: err %v, want one naming .env", err)
+	}
+	if got := read(t, filepath.Join(src, ".env")); got != "new" {
+		t.Errorf(".env replaced: %q", got)
+	}
+	if got := read(t, filepath.Join(dst, ".env")); got != "SECRET=1" {
+		t.Errorf("kept .env lost: %q", got)
+	}
+	if got := read(t, filepath.Join(src, "sub", "x.log")); got != "log" {
+		t.Errorf("sub/x.log not moved back past the failure: %q", got)
+	}
+}
+
+// A read-only directory (a Go module cache) is kept through the copy
+// fallback, and its holding folder can still be pruned.
+func TestReadOnlyDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits: not on Windows")
+	}
+	rename = func(string, string) error { return errors.New("invalid cross-device link") }
+	t.Cleanup(func() { rename = os.Rename })
+	src := t.TempDir()
+	write(t, filepath.Join(src, "cache", "mod", "f"), "x", 0o444)
+	for _, d := range []string{"cache/mod", "cache"} {
+		if err := os.Chmod(filepath.Join(src, d), 0o555); err != nil { //nolint:gosec // a read-only directory is the case under test
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	dst := filepath.Join(root, FolderName(now.AddDate(0, 0, -15), "r", "s"))
+	if _, err := Keep(src, dst, []string{"cache/"}); err != nil {
+		t.Fatalf("Keep of a read-only directory: %v", err)
+	}
+	gone(t, filepath.Join(src, "cache"))
+	if got := read(t, filepath.Join(dst, "cache", "mod", "f")); got != "x" {
+		t.Errorf("kept f = %q", got)
+	}
+	// Make the kept tree read-only again, as a rename would have left it.
+	for _, d := range []string{"cache/mod", "cache"} {
+		if err := os.Chmod(filepath.Join(dst, d), 0o555); err != nil { //nolint:gosec // a read-only directory is the case under test
+			t.Fatal(err)
+		}
+	}
+	if err := Prune(root, now); err != nil {
+		t.Fatalf("Prune of a read-only tree: %v", err)
+	}
+	gone(t, dst)
+}

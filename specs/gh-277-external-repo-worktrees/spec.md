@@ -245,7 +245,8 @@ tables; `if` has no minimum-version note there.
   before the removal and before `--force`, is `git status --porcelain --ignored --untracked-files=all` (exits 0 and
   prints nothing): a `!!` line, an ignored file, makes the tree not clean, so `/wrap` asks as C1 says; and the
   command is `cg worktree remove --repo <repo> -- <slug>`, with `--` before the slug. Keeping ignored files instead
-  of asking is a later change (#360).
+  of asking is a later change (#360), which amends C2 again: see
+  [gh-360 spec](../gh-360-keep-ignored-files/spec.md).
 
 ## Unchanged
 
