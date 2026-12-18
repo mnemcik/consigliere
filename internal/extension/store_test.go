@@ -334,3 +334,21 @@ func TestRepoKeyHidesCredentials(t *testing.T) {
 		t.Error("repos differing only in credentials share a key")
 	}
 }
+
+// Values with no credential in their last segment keep the key they had
+// before credentials were hidden, so existing mirrors and trees are found.
+func TestRepoKeyUnchangedWithoutCredentials(t *testing.T) {
+	for repo, prefix := range map[string]string{
+		"https://github.com/o/r.git":             "r-",
+		"git@github.com:o/r.git":                 "r-",
+		"codecommit::us-east-1://myrepo":         "myrepo-",
+		"persistent-https::https://host/o/r.git": "r-",
+		"x::/local/path/r":                       "r-",
+		"https://user:tok@host/o/r.git":          "r-",
+		"/abs/path/ext":                          "ext-",
+	} {
+		if k := repoKey(repo); !strings.HasPrefix(k, prefix) {
+			t.Errorf("repoKey(%q) = %q, want prefix %q", repo, k, prefix)
+		}
+	}
+}

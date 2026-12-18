@@ -39,14 +39,18 @@ func ValidCommit(c string) bool {
 
 // repoKey names a repo in the store: its last path segment, made filename-safe,
 // plus 12 hex characters of the URL's SHA-256. The readable part is for people;
-// the hash makes keys collision-safe and free of path traversal. The readable
-// part is taken from the value with its credentials hidden (gitx.RedactRepo),
-// since cg prints store paths: a URL with no path would otherwise name the
-// directory after its userinfo.
+// the hash makes keys collision-safe and free of path traversal. cg prints
+// store paths, so when the last segment could carry a URL's userinfo (an '@')
+// or a remote helper's address (a '::', when the address has no '/'), the
+// readable part is taken from the value with its credentials hidden
+// (gitx.RedactRepo) instead. Every other value keeps the key it always had, so
+// existing mirrors and trees are still found.
 func repoKey(repo string) string {
 	sum := sha256.Sum256([]byte(repo))
-	shown := gitx.RedactRepo(repo)
-	base := strings.TrimSuffix(path.Base(strings.TrimRight(filepath.ToSlash(shown), "/")), ".git")
+	base := lastSegment(repo)
+	if strings.Contains(base, "@") || strings.Contains(base, "::") {
+		base = lastSegment(gitx.RedactRepo(repo))
+	}
 	var b strings.Builder
 	for _, r := range strings.ToLower(base) {
 		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
@@ -60,6 +64,11 @@ func repoKey(repo string) string {
 		name = "repo"
 	}
 	return name + "-" + hex.EncodeToString(sum[:6])
+}
+
+// lastSegment is a repo value's last path segment, without a ".git" suffix.
+func lastSegment(repo string) string {
+	return strings.TrimSuffix(path.Base(strings.TrimRight(filepath.ToSlash(repo), "/")), ".git")
 }
 
 // MirrorDir is the bare mirror of repo.
