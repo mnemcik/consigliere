@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -244,7 +245,7 @@ func TestWorktreeRemoveKeepIgnoredGitRefuses(t *testing.T) {
 func TestWorktreeRemoveKeepIgnoredKeepFails(t *testing.T) {
 	repo, wt, kept := keepFixture(t)
 	writeKeepFile(t, filepath.Join(wt, ".env"), "SECRET=1")
-	at := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	at := time.Now().UTC().Truncate(time.Second) // a fixed date would expire under the run's own prune
 	prev := keptNow
 	keptNow = func() time.Time { return at }
 	t.Cleanup(func() { keptNow = prev })
@@ -262,5 +263,56 @@ func TestWorktreeRemoveKeepIgnoredKeepFails(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(wt, ".env")); err != nil || string(got) != "SECRET=1" {
 		t.Errorf(".env after the refusal = %q, %v", got, err)
+	}
+}
+
+// K10, the other half: when git fails partway through deleting (here a
+// read-only tracked directory it can't empty), it has already unregistered
+// the worktree; the kept files stay in the holding folder rather than move
+// back into what is left.
+func TestWorktreeRemoveKeepIgnoredGitFailsPartway(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX directory permissions and a non-root user")
+	}
+	repo, _ := outsideRepo(t)
+	ctx := context.Background()
+	writeKeepFile(t, filepath.Join(repo, "sub", "f"), "tracked")
+	for _, args := range [][]string{{"add", "sub/f"}, {"commit", "--quiet", "-m", "sub"}, {"push", "--quiet", "origin", "master"}} {
+		if _, err := gitx.RunClean(ctx, repo, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "info", "exclude"), []byte("*.env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(t.TempDir(), "kept")
+	setKeptRoot(t, func() (string, error) { return kept, nil })
+	out, err := runCg(t, t.TempDir(), "worktree", "create", "--repo", repo, "one")
+	if err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	wt := strings.TrimSpace(lastLine(out))
+	writeKeepFile(t, filepath.Join(wt, "a.env"), "SECRET=1")
+	if err := os.Chmod(filepath.Join(wt, "sub"), 0o555); err != nil { //nolint:gosec // a read-only directory is the case under test
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(wt, "sub"), 0o755) }) //nolint:gosec // restore for cleanup
+
+	out, err = runCg(t, t.TempDir(), "worktree", "remove", "--repo", repo, "--keep-ignored", "one")
+	if err == nil {
+		t.Fatalf("remove succeeded:\n%s", out)
+	}
+	if !strings.Contains(out, "not undoing") {
+		t.Errorf("output doesn't say it left the files kept:\n%s", out)
+	}
+	folders := holdingFolders(t, kept)
+	if len(folders) != 1 {
+		t.Fatalf("holding folders %v, want one", folders)
+	}
+	if got, err := os.ReadFile(filepath.Join(kept, folders[0], "a.env")); err != nil || string(got) != "SECRET=1" {
+		t.Errorf("kept a.env = %q, %v; want it still in the holding folder", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(wt, "a.env")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a.env moved back into the half-deleted worktree: %v", err)
 	}
 }

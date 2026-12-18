@@ -123,8 +123,13 @@ func removeOn(ctx context.Context, slug, branch string, opt *Options, before Bef
 		}
 		logf("removing worktree %s\n", worktreePath)
 		if err := gitx.WorktreeRemove(ctx, opt.Root, worktreePath, opt.Force); err != nil {
+			// Undo only when git refused: one that failed partway through
+			// deleting has unregistered the worktree, and what it left is
+			// no worktree to move anything back into.
 			if undo != nil {
-				if uerr := undo(); uerr != nil {
+				if now, lerr := gitx.WorktreePaths(ctx, opt.Root); lerr != nil || !containsPath(now, worktreePath) {
+					logf("git failed partway through removing worktree %s (it is no longer registered); not undoing the step before the removal\n", worktreePath)
+				} else if uerr := undo(); uerr != nil {
 					logf("could not undo the step before the removal: %v\n", uerr)
 				}
 			}

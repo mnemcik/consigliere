@@ -104,7 +104,8 @@ func Keep(src, dst string, paths []string) (kept []string, err error) {
 // Restore moves the paths Keep kept (kept, as Keep returned them) from dst
 // back to the same relative paths under src, the reverse of Keep, for a
 // removal that failed after Keep. It never replaces a path that exists under
-// src again. Once every path is back, it deletes dst when only directories
+// src again (checked just before each move: a file another process creates
+// at that path after the check can still be replaced). Once every path is back, it deletes dst when only directories
 // are left in it. It goes on past a path it can't move back and returns the
 // errors joined, each naming its path.
 func Restore(dst, src string, kept []string) error {
@@ -286,24 +287,27 @@ func Prune(root string, now time.Time) error {
 		if err != nil || now.Sub(at) <= Retention {
 			continue
 		}
-		if err := removeTree(filepath.Join(root, e.Name())); err != nil {
+		if err := removeTree(root, e.Name()); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// removeTree deletes the directory tree at dir, read-only directories in it
-// included.
-func removeTree(dir string) error {
-	r, err := os.OpenRoot(dir)
+// removeTree deletes the directory tree name directly under root, read-only
+// directories in it included. It works through a root opened at root, so an
+// entry swapped for a link to somewhere else is refused, not followed.
+func removeTree(root, name string) error {
+	r, err := os.OpenRoot(root)
 	if err != nil {
 		return err
 	}
-	err = writable(r, ".")
-	_ = r.Close()
-	if err != nil {
+	defer func() { _ = r.Close() }()
+	if fi, err := r.Lstat(name); err != nil || !fi.IsDir() {
 		return err
 	}
-	return os.RemoveAll(dir)
+	if err := writable(r, name); err != nil {
+		return err
+	}
+	return r.RemoveAll(name)
 }

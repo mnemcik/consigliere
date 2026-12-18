@@ -548,7 +548,8 @@ func keepIgnored(ctx context.Context, w, errw io.Writer, path, repoName, slug st
 	if err != nil {
 		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
 	}
-	dst := filepath.Join(root, keptfiles.FolderName(keptNow(), repoName, slug))
+	at := keptNow()
+	dst := filepath.Join(root, keptfiles.FolderName(at, repoName, slug))
 	_, existed := os.Lstat(dst)
 	kept, keepErr := keptfiles.Keep(path, dst, paths)
 	if len(kept) > 0 || keepErr == nil {
@@ -565,7 +566,8 @@ func keepIgnored(ctx context.Context, w, errw io.Writer, path, repoName, slug st
 	}
 	return func() error {
 		if err := keptfiles.Restore(dst, path, kept); err != nil {
-			return fmt.Errorf("the kept ignored files stay in %s: %w", dst, err)
+			return fmt.Errorf("the kept ignored files not moved back stay in %s, which a cg worktree create or remove after %s deletes: %w",
+				dst, at.Add(keptfiles.Retention).UTC().Format(time.RFC3339), err)
 		}
 		_, _ = fmt.Fprintf(errw, "moved the kept ignored files back into %s\n", session.Neutralise(path))
 		return nil

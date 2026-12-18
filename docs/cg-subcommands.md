@@ -152,7 +152,11 @@ refuse the removal has passed and right before the worktree is deleted:
 - **When git refuses** to delete the worktree after the keep (a locked
   worktree, or one with submodules without `--force`), cg moves the kept paths
   back into the worktree and deletes the emptied holding folder; if it can't,
-  it says so on stderr and the files stay in the printed folder.
+  it says so on stderr, with the time after which retention deletes the
+  folder, and the files stay in it. When git
+  fails partway through deleting (a file it can't remove), it has already
+  unregistered the worktree: the files stay in the holding folder and cg says
+  so on stderr.
 - **Retention:** every `cg worktree create` and `cg worktree remove` run, in any
   repository, deletes the holding folders whose name's time is more than 14
   days old, judged by that name, not by file times (a move keeps the files'

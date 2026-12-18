@@ -34,8 +34,9 @@ Each maps to a test.
   (`TestWorktreeKeptRetention`, `TestPrune`)
 - **K10** WHEN git refuses to delete the worktree after the keep (a locked worktree; one with submodules without
   `--force`) THEN the kept paths move back into the worktree and the emptied holding folder is deleted; if that
-  fails, cg says so and the files stay in the printed folder. (`TestWorktreeRemoveKeepIgnoredGitRefuses`,
-  `TestRestore`)
+  fails, cg says so and the files stay in the printed folder. When git instead fails partway through deleting
+  (it has unregistered the worktree), the files stay in the holding folder and cg says so.
+  (`TestWorktreeRemoveKeepIgnoredGitRefuses`, `TestWorktreeRemoveKeepIgnoredGitFailsPartway`, `TestRestore`)
 - **K7** through the command: (`TestWorktreeRemoveKeepIgnoredKeepFails`); read-only directories are kept and pruned
   (`TestReadOnlyDirectories`).
 - **K9** `/wrap` Phase 8 step 2 checks clean with `git status --porcelain --untracked-files=all`, removes with
