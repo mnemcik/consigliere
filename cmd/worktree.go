@@ -436,7 +436,7 @@ prints the folder and the paths it kept:
 
 where the config root is $XDG_CONFIG_HOME/consigliere, else
 ~/.config/consigliere. With nothing ignored it creates no folder. When a
-path can't be renamed (another filesystem; always on Windows), it is copied
+path can't be renamed (another filesystem or volume), it is copied
 and the original deleted after the copy completed. When a path can't be
 kept, no home directory is found, or the folder would be inside the
 worktree, the removal stops (exit 2) before the worktree is deleted, naming

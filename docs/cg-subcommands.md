@@ -145,11 +145,12 @@ refuse the removal has passed and right before the worktree is deleted:
     build/
   ```
 
-- **How a path moves:** on Linux and macOS, by a rename between the parent
-  directories opened under the worktree and the holding folder, which never
-  replaces an existing entry and can't be redirected by a directory swapped
-  for a link. When that fails (another filesystem), and always on other
-  platforms (Windows), it is copied instead, through the same directory
+- **How a path moves:** by a rename between the parent directories opened
+  under the worktree and the holding folder, which never replaces an existing
+  entry. On Linux and macOS it renames through the directory handles, so a
+  directory swapped for a link can't redirect it; on Windows through the
+  paths the opened handles resolve to. When that fails (another filesystem or
+  volume), and always on other platforms, it is copied instead, through the same directory
   handles (directories, regular files with their mode bits, symbolic links as
   links), and the original deleted only after that path's copy completed.
   Directories lacking owner permissions are given them where cg deletes them.

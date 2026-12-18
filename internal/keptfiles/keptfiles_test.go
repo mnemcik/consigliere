@@ -361,8 +361,8 @@ func TestKeepAndRestoreDontFollowSwappedParent(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(src2, "sub")); err != nil {
 		t.Fatal(err)
 	}
-	if err := Restore(dst2, src2, []string{"sub/y.log"}); err == nil {
-		t.Error("Restore through a swapped parent: no error")
+	if err := Restore(dst2, src2, []string{"sub/y.log"}); err == nil || strings.Contains(err.Error(), "exists in the worktree again") {
+		t.Errorf("Restore through a swapped parent: err %v, want the move itself refused", err)
 	}
 	gone(t, filepath.Join(outside, "y.log"))
 	if got := read(t, filepath.Join(dst2, "sub", "y.log")); got != "kept" {
@@ -438,6 +438,15 @@ func TestInside(t *testing.T) {
 		}
 		if got, err := Inside(filepath.Join(link, "new", "kept"), wt); err != nil || !got {
 			t.Errorf("Inside through a link = %v, %v; want true", got, err)
+		}
+	} // Another letter case names the same directory on a case-insensitive
+	// filesystem (macOS, Windows by default).
+	upper := filepath.Join(base, "WT")
+	if fi, err := os.Stat(upper); err == nil {
+		if wfi, _ := os.Stat(wt); os.SameFile(fi, wfi) {
+			if got, err := Inside(filepath.Join(upper, "new", "kept"), wt); err != nil || !got {
+				t.Errorf("Inside with another letter case = %v, %v; want true", got, err)
+			}
 		}
 	}
 }

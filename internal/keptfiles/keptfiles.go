@@ -138,7 +138,7 @@ func Restore(dst, src string, kept []string) error {
 	var errs []error
 	for _, p := range kept {
 		rel := strings.TrimSuffix(p, "/")
-		if _, err := to.Lstat(rel); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := to.Lstat(rel); err == nil {
 			errs = append(errs, fmt.Errorf("could not move %s back: it exists in the worktree again", p))
 			continue
 		}
@@ -362,8 +362,11 @@ func removeTree(root, name string) error {
 }
 
 // Inside reports whether p, once the symbolic links in its longest existing
-// ancestor are resolved, is dir or lies under it (dir resolved the same way):
-// a holding folder there would be deleted with the worktree.
+// ancestor are resolved, is dir or lies under it: a holding folder there
+// would be deleted with the worktree. An existing ancestor of p that is the
+// same directory as dir (os.SameFile, so a different letter case on a
+// case-insensitive filesystem matches too) counts, as does a path under dir
+// resolved the same way.
 func Inside(p, dir string) (bool, error) {
 	rp, err := resolveExisting(p)
 	if err != nil {
@@ -373,11 +376,21 @@ func Inside(p, dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rel, err := filepath.Rel(rd, rp)
-	if err != nil {
-		return false, nil // another volume
+	if rel, err := filepath.Rel(rd, rp); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return true, nil
 	}
-	return rel == "." || filepath.IsLocal(rel), nil
+	dfi, err := os.Stat(rd)
+	if err != nil {
+		return false, nil //nolint:nilerr // no directory there: nothing for the removal to delete
+	}
+	for q := rp; ; q = filepath.Dir(q) {
+		if fi, err := os.Stat(q); err == nil && os.SameFile(fi, dfi) {
+			return true, nil
+		}
+		if filepath.Dir(q) == q {
+			return false, nil
+		}
+	}
 }
 
 // resolveExisting resolves the symbolic links in the longest existing
