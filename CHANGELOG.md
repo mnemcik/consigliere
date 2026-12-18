@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.5.14](https://github.com/mnemcik/consigliere/compare/v2.5.13...v2.5.14) (2026-12-18)
+
+
+### Bug Fixes
+
+* /cg-init runs only cg init or cg init --force, never the typed text ([#424](https://github.com/mnemcik/consigliere/issues/424)) ([a60ae9e](https://github.com/mnemcik/consigliere/commit/a60ae9ed35ffea559cdc05e430b4141146fc2a2f))
+* **share:** one URL rule for the repo check and the credential redaction ([#426](https://github.com/mnemcik/consigliere/issues/426)) ([ca8057c](https://github.com/mnemcik/consigliere/commit/ca8057c94596b3b1d5e83db8205134cacb43813c))
+
 ## [2.5.13](https://github.com/mnemcik/consigliere/compare/v2.5.12...v2.5.13) (2026-12-14)
 
 
