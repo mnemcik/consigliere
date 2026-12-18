@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.6.0](https://github.com/mnemcik/consigliere/compare/v2.5.14...v2.6.0) (2026-12-18)
+
+
+### Features
+
+* keep the ignored files of an external worktree /wrap removes without asking ([#429](https://github.com/mnemcik/consigliere/issues/429)) ([4870106](https://github.com/mnemcik/consigliere/commit/4870106c55663e41e0e5bcd9cccd289c23472229))
+
 ## [2.5.14](https://github.com/mnemcik/consigliere/compare/v2.5.13...v2.5.14) (2026-12-18)
 
 
