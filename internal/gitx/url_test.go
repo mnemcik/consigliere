@@ -113,7 +113,7 @@ func TestRedactRepo(t *testing.T) {
 		"https://user:s3cr3t@host/r.git": "https://***@host/r.git",
 		"https:///user:s3cr3t@host/r":    "***",
 		"https://host#user:s3cr3t@x/r":   "***",
-		" https://user:s3cr3t@host/r":    "***",
+		"https://host?user:s3cr3t@x/r":   "***",
 		"x::user:s3cr3t@host/r":          "x::***@host/r",
 		"x::s3cr3t@host":                 "x::***@host",
 		"1x::u:p@s3cr3t@host/r":          "1x::***@host/r",
