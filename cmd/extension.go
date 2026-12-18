@@ -716,6 +716,8 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 	listed := make([]listedExtension, len(exts))
 	for i := range exts {
 		listed[i] = listedExtension{ExtensionRef: exts[i], Commands: []listedCommand{}, Skills: []listedSkill{}}
+		// The repo is printed, in text and --json: hide credentials in it.
+		listed[i].Repo = gitx.RedactURL(listed[i].Repo)
 		// #212 S13c: read for every extension, with or without a ledger.
 		dir, m, verr := verifiedManifest(&exts[i])
 		if verr == nil {

@@ -95,6 +95,9 @@ func TestShareConfigValidate(t *testing.T) {
 		"hash before creds":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host#user:tok@x/r", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
 		"no host":            {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https:///user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "a host after it (only file:// may have none)"},
 		"path with scheme":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "/srv/a://b", Projects: map[string]ShareProject{"p": ok}}}}, "needs a scheme"},
+		// git's <transport>::<address> form, with and without a URL address.
+		"transport form":     {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ext::user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "<transport>::<address> form is not supported"},
+		"transport with url": {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "x::https://user:tok@host/r", Projects: map[string]ShareProject{"p": ok}}}}, "<transport>::<address> form is not supported"},
 		"query after path":   {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://host/r.git?x=1", Projects: map[string]ShareProject{"p": ok}}}}, ""},
 		"ssh url with port":  {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "ssh://git@host:22/r.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
 		"userinfo repo":      {&ShareConfig{Audiences: map[string]ShareAudience{"team": {Repo: "https://user:token@example.com/r.git", Projects: map[string]ShareProject{"p": ok}}}}, ""},
@@ -165,6 +168,9 @@ func TestShareRepoAcceptedOnlyWhenRedacted(t *testing.T) {
 		"https://user:s3cr3t@example.com/r.git", "https://s3cr3t@github.com/o/r", "https://user:p@s3cr3t@host/x",
 		"ssh://s3cr3t@host:22/r.git", "git+https://u:s3cr3t@host/r", "HTTPS://u:s3cr3t@host/r",
 		"https://u:s3cr3t@host", "https://u:s3cr3t@host?x", "https://u:s3cr3t@host/r?x=y#z",
+		// git's <transport>::<address> form, with and without a URL address.
+		"ext::user:s3cr3t@host/r", "x::user:s3cr3t@host/r", "x::https://user:s3cr3t@host/r",
+		"git+ssh::s3cr3t@host/r", " x::s3cr3t@host/r", "C::s3cr3t@host",
 		// Values that are not scheme URLs (#406 S2, #412 V3): nothing to redact, still accepted.
 		"/Users/me/My Drive/share.git", `C:\Users\Jane Doe\share`, "file:///Volumes/My Drive/s.git",
 		"git@github.com:org/r.git", "github-work:Org/Repo",

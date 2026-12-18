@@ -694,3 +694,29 @@ func TestInitReinstallsMissingExtensionClone(t *testing.T) {
 func jsonPath(p string) string {
 	return strings.ReplaceAll(p, `\`, `\\`)
 }
+
+// cg extension list hides credentials in a recorded repo, in text
+// and --json.
+func TestExtListRedactsRepoCredentials(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	ws := newWorkspace(t)
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Extensions = append(cfg.Extensions, workspace.ExtensionRef{Name: "p", Version: "0.1.0", Source: "direct",
+		Repo: "https://user:s3cr3t@example.com/p.git"})
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"list"}, {"list", "--json"}} {
+		out, err := runExtCfg(t, cfgHome, ws, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out, "s3cr3t") || !strings.Contains(out, "https://***@example.com/p.git") {
+			t.Errorf("%v output %q", args, out)
+		}
+	}
+}

@@ -31,6 +31,12 @@ func TestURLRedactable(t *testing.T) {
 		"ssh:///r.git":             false,
 		"FILE:///srv/share.git":    true,
 		"file://":                  true,
+		// Refused: git's <transport>::<address> form, whatever the address.
+		"ext::user:tok@host/r":             false,
+		"x::https://user:tok@host/r":       false,
+		"git+ssh::user:tok@host/r":         false,
+		" persistent-https::u:tok@host/r ": false,
+		"C::r":                             false,
 		// Accepted.
 		"https://user:token@example.com/r.git": true,
 		"https://user:p@ss@host/x":             true,
@@ -45,6 +51,9 @@ func TestURLRedactable(t *testing.T) {
 		`C:\Users\Jane Doe\share`:              true,
 		"git@github.com:org/r.git":             true,
 		"github-work:Org/Repo":                 true,
+		"[::1]:r.git":                          true,
+		"/srv/a::b":                            true,
+		"host:a::b":                            true,
 	} {
 		if got := URLRedactable(v); got != want {
 			t.Errorf("URLRedactable(%q) = %v, want %v", v, got, want)
@@ -65,6 +74,32 @@ func TestRedactURL(t *testing.T) {
 	} {
 		if got := RedactURL(in); got != want {
 			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// git reads a leading scheme followed by "::" as a remote helper's
+// name, with or without "://" in the address.
+func TestTransportForm(t *testing.T) {
+	for v, want := range map[string]bool{
+		"ext::user:tok@host/r":       true,
+		"x::https://user:tok@host/r": true,
+		"codecommit::eu-west-1://r":  true,
+		"git+ssh::u@h/r":             true,
+		"  ext::u:tok@h":             true,
+		"C::r":                       true,
+		"https://user:tok@host/r":    false,
+		"https://host/a::b":          false,
+		"git@github.com:org/r.git":   false,
+		"host:a::b":                  false,
+		"[::1]:r.git":                false,
+		"/srv/a::b":                  false,
+		"1x::u:tok@h":                false,
+		"::u:tok@h":                  false,
+		`C:\Users\Jane Doe\share`:    false,
+	} {
+		if got := TransportForm(v); got != want {
+			t.Errorf("TransportForm(%q) = %v, want %v", v, got, want)
 		}
 	}
 }
