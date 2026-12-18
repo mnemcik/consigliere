@@ -718,7 +718,7 @@ func TestExtListRedactsRepoCredentials(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(out, "s3cr3t") || !strings.Contains(out, "https://***@example.com/p.git") ||
-			!strings.Contains(out, "x::***") {
+			!strings.Contains(out, "x::***") || strings.Contains(out, "example.com/q") {
 			t.Errorf("%v output %q", args, out)
 		}
 	}
