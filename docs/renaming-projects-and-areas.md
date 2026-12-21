@@ -73,8 +73,10 @@ version.
    see [Only the case changes](#only-the-case-changes).
 
    Keep the single quotes around the old name in every command on this page: in double quotes, a shell would act on a
-   `$` or a backtick in it. Write a single quote in the name as `'\''` (in PowerShell, as `''`). In the listing, `\"`
-   stands for a double quote and `\\` for a backslash in the name.
+   `$` or a backtick in it. Write a single quote in the name as `'\''`. The commands also work in PowerShell, but not
+   in `cmd.exe`. PowerShell takes curly single quotes (`‘ ’ ‚ ‛`) for quotes as well: there, write each single quote in
+   the name twice, straight or curly. In the listing, `\"` stands for a double quote and `\\` for a backslash in the
+   name.
 
 4. **Fix the references** in the saved list, file by file. In a link, a space may be written `%20`. A file inside the
    renamed folder is now under the new name.
@@ -110,8 +112,8 @@ version.
 
 The commands on this page take the landed rename from your local `main`. It can lack it: when the workspace lands
 through a pull request that isn't merged yet, or when the main checkout had uncommitted changes, so that landing
-couldn't update it. Check with `git ls-tree --name-only main projects/ areas/`, run at the top of the workspace: it
-shows the names that `main` has. If the workspace lands by pushing, you can take the rename from the remote instead:
+couldn't update it. Check with `git ls-tree --name-only main projects/ areas/`, run at the top of the workspace, and
+look for the new name. If the workspace lands by pushing, you can take the rename from the remote instead:
 run `git fetch origin` and write `origin/main` for `main`. If its landing branch has another name, use that name.
 
 ## Only the case changes

@@ -534,18 +534,23 @@ func TestAreaIndexIsReserved(t *testing.T) {
 
 // linear fails the test when run takes far longer than four times as long for
 // 4n as for n. It compares times instead of limiting them, so that it holds
-// on a slow machine, and tries again to leave out a busy moment.
+// on a slow machine, and tries again to leave out a busy moment. It repeats
+// run until the time is far longer than a tick of the clock, which can be
+// 16 ms on Windows.
 func linear(t *testing.T, n int, run func(n int)) {
 	t.Helper()
-	took := func(n int) time.Duration {
-		best := time.Hour
-		for range 2 {
-			start := time.Now()
+	repeat := 1
+	once := func(n int) time.Duration {
+		start := time.Now()
+		for range repeat {
 			run(n)
-			best = min(best, time.Since(start))
 		}
-		return best
+		return time.Since(start)
 	}
+	for once(n) < 100*time.Millisecond {
+		repeat *= 2
+	}
+	took := func(n int) time.Duration { return min(once(n), once(n)) }
 	var small, large time.Duration
 	for range 3 {
 		if small, large = took(n), took(4*n); large < 8*small {
