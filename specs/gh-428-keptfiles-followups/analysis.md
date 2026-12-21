@@ -27,10 +27,11 @@ One PR, changes in `internal/keptfiles` and its caller:
 - **3: copy directory modes, both ways.** Create a directory `0700`, fill it, then give it the original's permission
   bits. A copy then leaves what a rename leaves. The holding folder itself stays `0700`, so nothing in it becomes
   readable to others.
-- **4: put the state in the folder's name.** `Keep` works in `incomplete-<final name>` and renames it to the final
-  name when it returns, whether it kept everything or stopped at a path. Only a killed run leaves the `incomplete-`
-  name. Retention never matches that name (in older cg versions either), so the files aren't deleted, and every
-  `cg worktree create` and `remove` warns about such a folder until the user has dealt with it.
+- **4: put the state in the folder's name.** The holding folder is called `incomplete-<final name>` from its creation
+  until the outcome is known: git removed the worktree, or files stay in the folder for another reason. Then cg renames
+  it to the final name and prints it. A killed run, at any point before that, leaves the `incomplete-` name (so does a
+  final rename that fails). Retention never matches that name (in older cg versions either), so the files aren't
+  deleted, and every `cg worktree create` and `remove` warns about such a folder until the user has dealt with it.
 - **5: check that it is the same worktree.** Remember the identity (file ID and modification time) of the worktree's
   `.git` link file, and move back only when it is unchanged. `git worktree add` writes a new one for a new worktree;
   probed with git 2.54, a refused removal leaves it alone. Otherwise the files stay in the holding folder and cg says so.
@@ -41,6 +42,8 @@ One PR, changes in `internal/keptfiles` and its caller:
 
 ### Alternatives considered
 
+- **4, use the final name as soon as the paths are moved:** a run killed while git deletes the worktree, or during the
+  move back, would still leave a live worktree's files in a folder that expires.
 - **4, print the folder before moving:** simplest, but the line is lost with the killed run's output, and retention
   still deletes the files.
 - **4, a record file next to the folder or in git's admin directory:** works, but adds a second thing that has to
@@ -56,8 +59,10 @@ One PR, changes in `internal/keptfiles` and its caller:
 
 ## Impact on workspaces
 
-Binary only; no template, skill or note changes, so nothing shows on `cg sync`. The normal output and folder name stay
-as they are. New for users: a warning on `cg worktree create` and `remove` while an `incomplete-` folder exists. Folders
+Binary only; no template, skill or note changes, so nothing shows on `cg sync`. The final folder name and the text of
+the kept list stay as they are. The list is printed once git is done instead of before it starts, and no longer when
+the files were all moved back. New for users: a warning on `cg worktree create` and `remove` while an `incomplete-`
+folder exists. Folders
 that an interrupted run left before this change have a normal name and still expire.
 
 ## Size
