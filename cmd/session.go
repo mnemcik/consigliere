@@ -563,6 +563,9 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	if err := session.WriteContext(root, id, session.Claim{Area: setContextArea, Project: setContextProject}); err != nil {
 		return err
 	}
+	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), w)
+	}
 	// Right after the claim, before the hand-over steps that may fail.
 	if err := recordWorktree(); err != nil {
 		return err

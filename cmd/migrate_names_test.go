@@ -1,0 +1,231 @@
+package cmd
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/session"
+)
+
+// uncoded is what exitCode gives an error without a code; main exits 1 for it.
+const uncoded = -1
+
+// namesWorkspace is a committed workspace with a project and an area whose
+// names break the rule, each used in the indexes and an idea.
+func namesWorkspace(t *testing.T) string {
+	t.Helper()
+	requireGit(t)
+	clearSessionEnv(t)
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", `{"type":"consigliere"}`)
+	writeFile(t, repo, "projects/My Project/README.md", "# P\n")
+	writeFile(t, repo, "projects/TODO.md", "# Projects\n\n| Project | Status | Areas | Folder |\n|---|---|---|---|\n"+
+		"| P | in-progress | `Ops`, `home` | [My Project](My%20Project/) |\n")
+	writeFile(t, repo, "areas/Ops.md", "# Ops\n")
+	writeFile(t, repo, "areas/INDEX.md", "| Area | Tags |\n|---|---|\n| [Ops](Ops.md) | x |\n")
+	writeFile(t, repo, "ideas/i.md", "---\nareas: [Ops]\n---\nSee [P](../projects/My%20Project/README.md).\n")
+	commitAll(t, repo)
+	return repo
+}
+
+func commitAll(t *testing.T, repo string) {
+	t.Helper()
+	ctx := context.Background()
+	mustGit(t, ctx, repo, "add", "-A")
+	mustGit(t, ctx, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "x")
+}
+
+func wantLines(t *testing.T, out string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("output lacks %q:\n%s", w, out)
+		}
+	}
+}
+
+func TestMigrateNames(t *testing.T) {
+	repo := namesWorkspace(t)
+	before := snapshotDir(t, repo)
+	out, errOut, err := runCgSplit(t, repo, "migrate", "names")
+	if err != nil || errOut != "" {
+		t.Fatalf("err %v, stderr %q", err, errOut)
+	}
+	wantLines(t, out,
+		"Names to change: 2\n",
+		"\nproject \"My Project\": rename to my-project\n  why: it has a character other than",
+		"\narea \"Ops\": rename to ops\n",
+		"  in: "+repo+"\n",
+		"    projects/TODO.md:5 (project index, Folder; link)\n",
+		"    projects/TODO.md:5 (project index, Areas)\n",
+		"    areas/INDEX.md:3 (link)\n",
+		"    ideas/i.md:2 (areas field)\n",
+		"    ideas/i.md:4 (link)\n",
+		"Not listed: names in plain text",
+		"Nothing was changed. How to rename: "+session.RenameDocs,
+	)
+	if strings.Contains(out, "Not searched") {
+		t.Errorf("reported something unread:\n%s", out)
+	}
+	after := snapshotDir(t, repo)
+	if len(after) != len(before) {
+		t.Errorf("files changed: %d, were %d", len(after), len(before))
+	}
+	for f, c := range before {
+		if after[f] != c {
+			t.Errorf("%s changed", f)
+		}
+	}
+}
+
+func TestMigrateNamesNothingFound(t *testing.T) {
+	requireGit(t)
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", `{"type":"consigliere"}`)
+	writeFile(t, repo, "projects/ok/README.md", "x")
+	out, errOut, err := runCgSplit(t, repo, "migrate", "names")
+	if err != nil || errOut != "" || out != "Every project folder and area file has a valid name.\n" {
+		t.Errorf("out %q, stderr %q, err %v", out, errOut, err)
+	}
+
+	// Something that wasn't searched takes the all-clear away.
+	writeFile(t, repo, "areas", "not a folder")
+	out, _, err = runCgSplit(t, repo, "migrate", "names")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out, "was found in what was checked", "Not searched:", filepath.Join(repo, "areas")+": it isn't")
+	if strings.Contains(out, "Every project") || strings.Contains(out, "Nothing was changed") {
+		t.Errorf("out = %s", out)
+	}
+}
+
+func TestMigrateNamesWorktrees(t *testing.T) {
+	repo := namesWorkspace(t)
+	wt := addWorktree(t, repo)
+	writeFile(t, wt, "projects/My Project/resume.md", "x")
+	writeFile(t, wt, "projects/Only Here/README.md", "x")
+	for _, dir := range []string{repo, wt} {
+		out, _, err := runCgSplit(t, dir, "migrate", "names")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(out, `project "My Project"`); n != 1 {
+			t.Errorf("My Project listed %d times:\n%s", n, out)
+		}
+		if n := strings.Count(out, "ideas/i.md:4"); n != 1 {
+			t.Errorf("one reference listed %d times:\n%s", n, out)
+		}
+		wantLines(t, out, "  in: "+repo+"\n", "  in: "+wt+" (paused there: rename it in this checkout as well",
+			"project \"Only Here\": rename to only-here\n  why: it has a character other than lower-case letters, digits, '.', '_' and '-'\n  in: "+wt+"\n  used by: nothing found\n")
+	}
+}
+
+func TestMigrateNamesUsageErrors(t *testing.T) {
+	repo := namesWorkspace(t)
+	before := snapshotDir(t, repo)
+	for _, args := range [][]string{{"names", "--apply"}, {"--apply", "names"}, {"names", "x"}} {
+		_, _, err := runCgSplit(t, repo, append([]string{"migrate"}, args...)...)
+		if err == nil || exitCode(err) != uncoded {
+			t.Errorf("%v: err %v", args, err)
+		}
+	}
+	after := snapshotDir(t, repo)
+	for f, c := range before {
+		if after[f] != c {
+			t.Errorf("%s changed", f)
+		}
+	}
+	plain := newGitRepo(t, filepath.Join(t.TempDir(), "plain"), "", "")
+	if _, _, err := runCgSplit(t, plain, "migrate", "names"); err == nil || exitCode(err) != uncoded {
+		t.Errorf("outside a workspace: %v", err)
+	}
+}
+
+// Worktrees that can't be listed are said to be unchecked, but only where
+// there is a repository.
+func TestMigrateNamesWithoutGit(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, ".cg.json", `{"type":"consigliere"}`)
+	writeFile(t, ws, "projects/ok/README.md", "x")
+	out, errOut, err := runCgSplit(t, ws, "migrate", "names")
+	if err != nil || errOut != "" || !strings.HasPrefix(out, "Every ") {
+		t.Errorf("no repository: out %q, stderr %q, err %v", out, errOut, err)
+	}
+	writeFile(t, ws, ".git", "gitdir: nowhere\n")
+	out, errOut, err = runCgSplit(t, ws, "migrate", "names")
+	if err != nil || !strings.Contains(errOut, "couldn't be listed") || strings.HasPrefix(out, "Every ") {
+		t.Errorf("broken repository: out %q, stderr %q, err %v", out, errOut, err)
+	}
+}
+
+func TestMigrateNamesNeutralisesOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder name can't hold control characters on Windows")
+	}
+	repo := namesWorkspace(t)
+	writeFile(t, repo, "projects/e\x1b[2J\nproject \"fake\"/README.md", "x")
+	out, _, err := runCgSplit(t, repo, "migrate", "names")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "\x1b") || strings.Contains(out, "\nproject \"fake\"") {
+		t.Errorf("raw name in the output: %q", out)
+	}
+	wantLines(t, out, `project "e?[2J?project "fake"": rename to e-2j-project-fake`)
+}
+
+func TestSetContextWarnsAboutNames(t *testing.T) {
+	repo := namesWorkspace(t)
+	set := func(area, project string, more ...string) (string, string, error) {
+		return runCgSplit(t, repo, append([]string{"session", "set-context", "--session-id", "s1", "--area", area, "--project", project}, more...)...)
+	}
+	out, errOut, err := set("Ops, home,Ops", "My Project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "Session badge set: [Ops, home,Ops/My Project]") || strings.Contains(out, "warning") {
+		t.Errorf("stdout = %q", out)
+	}
+	if n := strings.Count(errOut, "\n"); n != 2 {
+		t.Errorf("%d warnings, want 2:\n%s", n, errOut)
+	}
+	wantLines(t, errOut, `warning: --project "My Project"`, `warning: --area "Ops"`, "cg migrate names", session.RenameDocs)
+	if c, err := session.ReadContext(repo, "s1"); err != nil || c.Project != "My Project" || c.Area != "Ops, home,Ops" {
+		t.Errorf("badge = %+v, %v", c, err)
+	}
+
+	if _, errOut, err = set("home, platform", "my-project"); err != nil || errOut != "" {
+		t.Errorf("names warned about: %q, %v", errOut, err)
+	}
+	if _, errOut, _ = set("Ops", "  "); strings.Contains(errOut, "warning: --area") {
+		t.Errorf("refused claim warned: %q", errOut)
+	}
+}
+
+func TestGateMarksPausedNames(t *testing.T) {
+	repo := namesWorkspace(t)
+	marker := "next major version of cg refuses it"
+	writeFile(t, repo, "projects/fine/resume.md", "x")
+	gate := func() string {
+		out, err := runSession(t, repo, `{"prompt":"work","session_id":"s1","cwd":"`+filepath.ToSlash(repo)+`"}`, "start-gate")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := gate(); !strings.Contains(out, "fine: ") || strings.Contains(out, marker) {
+		t.Errorf("a valid name is marked:\n%s", out)
+	}
+	writeFile(t, repo, "projects/My Project/resume.md", "x")
+	out := gate()
+	if strings.Count(out, marker) != 1 || !strings.Contains(out, filepath.Join("My Project", "resume.md")+"\n    (not a valid name") ||
+		!strings.Contains(out, "cg migrate names") {
+		t.Errorf("gate:\n%s", out)
+	}
+	if err := os.Remove(filepath.Join(repo, "projects", "My Project", "resume.md")); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -41,23 +41,31 @@ type Checkout struct {
 // workspace nested below the git top level is mapped to the same subdirectory
 // of each worktree. Outside git, or when git fails, only wsRoot is returned.
 func Checkouts(wsRoot string) []Checkout {
+	cs, _ := CheckoutsWithin(wsRoot, resumeLookupTimeout)
+	return cs
+}
+
+// CheckoutsWithin is Checkouts with the caller's own time limit for git. When
+// the other worktrees couldn't be listed it returns wsRoot alone and an error,
+// also outside git, which it can't tell from a git that failed.
+func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	if wsRoot == "" {
-		return nil
+		return nil, nil
 	}
 	own := Checkout{Dir: wsRoot, Own: true}
-	ctx, cancel := context.WithTimeout(context.Background(), resumeLookupTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	top := gitx.ShowToplevel(ctx, wsRoot)
 	if top == "" {
-		return []Checkout{own}
+		return []Checkout{own}, errors.New("git found no repository here")
 	}
 	rel, err := filepath.Rel(canonical(top), canonical(wsRoot))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return []Checkout{own}
+		return []Checkout{own}, errors.New("the workspace isn't inside the repository git names")
 	}
 	list, err := gitx.WorktreeList(ctx, wsRoot)
 	if err != nil {
-		return []Checkout{own}
+		return []Checkout{own}, err
 	}
 	out := []Checkout{own}
 	seen := map[string]bool{canonical(wsRoot): true}
@@ -73,7 +81,14 @@ func Checkouts(wsRoot string) []Checkout {
 		seen[c] = true
 		out = append(out, Checkout{Dir: d, Branch: w.Branch})
 	}
-	return out
+	return out, nil
+}
+
+// HoldsPaused reports whether project's pause cursor is in checkout c, as
+// PausedProjects finds it.
+func HoldsPaused(c Checkout, project string) bool {
+	paused, _ := pausedIn([]Checkout{c}, project)
+	return paused
 }
 
 // canonical resolves symlinks so the same directory reached through two paths

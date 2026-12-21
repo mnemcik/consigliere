@@ -286,8 +286,24 @@ func parseProjectIndex(root, rel string) ([]project, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-
+	rows, err := readIndexRows(f)
 	var projects []project
+	for i := range rows {
+		projects = append(projects, rows[i].project)
+	}
+	return projects, err
+}
+
+// indexRow is a project row and the line of the index it is on, from 1.
+type indexRow struct {
+	project
+	Line int
+}
+
+// readIndexRows reads the project rows of an index, as parseProjectIndex
+// describes, each with its line.
+func readIndexRows(f io.Reader) ([]indexRow, error) {
+	var projects []indexRow
 	scanner := bufio.NewScanner(f)
 
 	// A table is read in one of two modes, chosen from its first line. A
@@ -309,7 +325,7 @@ func parseProjectIndex(root, rel string) ([]project, error) {
 	minCells := 0
 	section := ""
 
-	for scanner.Scan() {
+	for n := 1; scanner.Scan(); n++ {
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "|") {
 			inTable, headerFound, separatorFound, named = false, false, false, false
@@ -346,7 +362,7 @@ func parseProjectIndex(root, rel string) ([]project, error) {
 			if len(cells) < minCells {
 				continue
 			}
-			projects = append(projects, newProject(cells[cols[0]], cells[cols[1]], cells[cols[2]], cells[cols[3]], section))
+			projects = append(projects, indexRow{newProject(cells[cols[0]], cells[cols[1]], cells[cols[2]], cells[cols[3]], section), n})
 			continue
 		}
 
@@ -371,7 +387,7 @@ func parseProjectIndex(root, rel string) ([]project, error) {
 		}
 
 		// Positional data row: | # | Project | Status | Areas | Folder |
-		projects = append(projects, newProject(cells[1], cells[2], cells[3], cells[4], section))
+		projects = append(projects, indexRow{newProject(cells[1], cells[2], cells[3], cells[4], section), n})
 	}
 
 	return projects, scanner.Err()

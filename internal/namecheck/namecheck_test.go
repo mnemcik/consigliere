@@ -1,0 +1,424 @@
+package namecheck
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mnemcik/consigliere/internal/session"
+)
+
+func write(t *testing.T, root, rel, content string) {
+	t.Helper()
+	p := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("creating a link on Windows needs a privilege: %v", err)
+		}
+		t.Fatal(err)
+	}
+}
+
+// find runs Find on the checkouts at dirs, the first being the caller's own.
+func find(indexes map[string]string, dirs ...string) *Result {
+	o := &Options{Indexes: indexes, ParseIndex: func(io.Reader) ([]IndexRow, error) { return nil, nil }}
+	for i, d := range dirs {
+		o.Checkouts = append(o.Checkouts, session.Checkout{Dir: d, Own: i == 0})
+	}
+	return Find(o)
+}
+
+func item(t *testing.T, r *Result, k Kind, name string) *Item {
+	t.Helper()
+	for _, it := range r.Items {
+		if it.Kind == k && it.Name == name {
+			return it
+		}
+	}
+	t.Fatalf("no %s %q in %d items", k, name, len(r.Items))
+	return nil
+}
+
+func itemNames(r *Result) []string {
+	out := []string{}
+	for _, it := range r.Items {
+		out = append(out, it.Kind.String()+" "+it.Name)
+	}
+	return out
+}
+
+// refLines gives an item's references as "file:line form;form".
+func refLines(it *Item) []string {
+	out := []string{}
+	for _, r := range it.Refs {
+		out = append(out, r.File+":"+itoa(r.Line)+" "+strings.Join(r.Forms, ";"))
+	}
+	return out
+}
+
+func itoa(n int) string {
+	if n >= 10 {
+		return itoa(n/10) + itoa(n%10)
+	}
+	return string(rune('0' + n))
+}
+
+func reasons(r *Result) map[string]string {
+	out := map[string]string{}
+	for _, u := range r.Unread {
+		out[u.Path] = u.Reason
+	}
+	return out
+}
+
+func TestPropose(t *testing.T) {
+	for in, want := range map[string]string{
+		"My Project":                    "my-project",
+		"Ops":                           "ops",
+		"Foo  &  Bar!":                  "foo-bar",
+		"_archive":                      "archive",
+		"--x.-.":                        "x",
+		"a_b.c":                         "a_b.c",
+		"Café":                          "caf",
+		"###":                           "",
+		"CON":                           "con",
+		strings.Repeat("a", 63) + " bc": strings.Repeat("a", 63),
+		strings.Repeat("A", 70):         strings.Repeat("a", 64),
+	} {
+		if got := Propose(in); got != want {
+			t.Errorf("Propose(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFindItems(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	write(t, root, "projects/good/README.md", "x")
+	write(t, root, "projects/TODO.md", "x")
+	write(t, root, "projects/A File.md", "x")
+	write(t, root, "projects/.obsidian/app.json", "x")
+	write(t, root, "projects/.paused/resume.md", "x")
+	write(t, root, "areas/Ops.md", "x")
+	write(t, root, "areas/good.md", "x")
+	write(t, root, "areas/INDEX.md", "x")
+	write(t, root, "areas/._Ops.md", "x")
+	write(t, root, "areas/.md", "x")
+	write(t, root, "areas/.hidden.md", "x")
+	write(t, root, "areas/Notes.txt", "x")
+	write(t, root, "areas/Folder.md/x", "x")
+
+	r := find(nil, root)
+	want := []string{"project .paused", "project My Project", "area .hidden", "area Ops"}
+	if got := itemNames(r); !reflect.DeepEqual(got, want) {
+		t.Fatalf("items = %q, want %q", got, want)
+	}
+	if p := item(t, r, Project, "My Project"); p.Proposal != "my-project" || p.Holders[0].Paused {
+		t.Errorf("My Project: %+v", p)
+	}
+	if !item(t, r, Project, ".paused").Holders[0].Paused {
+		t.Error(".paused isn't marked paused")
+	}
+	if a := item(t, r, Area, "Ops"); a.Proposal != "ops" {
+		t.Errorf("Ops on this file system: %+v", a)
+	}
+}
+
+func TestFindSkipsConfiguredAreasIndex(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	write(t, root, "areas/All Areas.md", "x")
+	write(t, other, "areas/Overview.md", "x")
+	write(t, other, ".cg.json", `{"indexes":{"areas":"areas/Overview.md"}}`)
+	r := find(map[string]string{"areas": "./areas/All Areas.md"}, root, other)
+	if len(r.Items) != 0 {
+		t.Fatalf("items = %q", itemNames(r))
+	}
+}
+
+func TestProposalBlocked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		entries []string
+		item    string
+		kind    Kind
+		blocked string // "" when the proposal stands
+	}{
+		"same proposal":        {[]string{"projects/My Project/x", "projects/my+project/x"}, "My Project", Project, "would get"},
+		"existing folder":      {[]string{"projects/My Project/x", "projects/my-project/x"}, "My Project", Project, "is taken"},
+		"existing, other case": {[]string{"projects/My Project/x", "projects/My-Project"}, "My Project", Project, "is taken"},
+		"areas index":          {[]string{"areas/_index.md", "areas/INDEX.md"}, "_index", Area, "is taken"},
+		"existing area":        {[]string{"areas/My Ops.md", "areas/my-ops.md"}, "My Ops", Area, "is taken"},
+		"nothing left":         {[]string{"projects/###/x"}, "###", Project, "nothing in it"},
+		"longer name":          {[]string{"projects/My Project/x", "projects/my-project-2/x"}, "My Project", Project, ""},
+		"other kind":           {[]string{"projects/Ops/x", "areas/ops.md"}, "Ops", Project, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, e := range tc.entries {
+				write(t, root, e, "x")
+			}
+			it := item(t, find(nil, root), tc.kind, tc.item)
+			if (tc.blocked == "") != (it.Proposal != "") || !strings.Contains(it.Blocked, tc.blocked) {
+				t.Errorf("proposal %q, blocked %q, want blocked %q", it.Proposal, it.Blocked, tc.blocked)
+			}
+		})
+	}
+	if runtime.GOOS != "windows" { // which can't create the folder
+		root := t.TempDir()
+		write(t, root, "projects/CON/x", "x")
+		if it := item(t, find(nil, root), Project, "CON"); it.Proposal != "" || !strings.Contains(it.Blocked, "either") {
+			t.Errorf("CON: %+v", it)
+		}
+	}
+}
+
+func TestFindAcrossCheckouts(t *testing.T) {
+	a, b, c := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, d := range []string{a, b} {
+		write(t, d, "projects/My Project/README.md", "x")
+		write(t, d, "notes/n.md", "one\n[p](../projects/My%20Project/)\n")
+	}
+	write(t, b, "projects/My Project/resume.md", "x")
+	write(t, b, "notes/n.md", "\n\none\n[p](../projects/My%20Project/)\nonly here [q](../projects/My%20Project/)\n")
+	write(t, c, "projects/my-project/README.md", "x")
+	write(t, c, "projects/Only C/README.md", "x")
+	write(t, c, "notes/n.md", "stale [p](../projects/My%20Project/)\n")
+
+	r := find(nil, a, b, c, filepath.Join(c, "gone"))
+	it := item(t, r, Project, "My Project")
+	if want := []Holder{{Dir: a}, {Dir: b, Paused: true}}; !reflect.DeepEqual(it.Holders, want) {
+		t.Errorf("holders = %+v", it.Holders)
+	}
+	if it.Proposal != "my-project" || len(it.Notes) != 1 || !strings.Contains(it.Notes[0], c) {
+		t.Errorf("proposal %q, notes %q", it.Proposal, it.Notes)
+	}
+	want := []Reference{
+		{Dir: a, File: "notes/n.md", Line: 2, Forms: []string{"link"}},
+		{Dir: b, File: "notes/n.md", Line: 5, Forms: []string{"link"}},
+	}
+	if !reflect.DeepEqual(it.Refs, want) {
+		t.Errorf("refs = %+v", it.Refs)
+	}
+	if h := item(t, r, Project, "Only C").Holders; len(h) != 1 || h[0].Dir != c {
+		t.Errorf("Only C: %+v", h)
+	}
+	if len(r.Unread) != 0 {
+		t.Errorf("unread = %+v", r.Unread)
+	}
+
+	// A checkout that holds the item and can't take the name blocks it.
+	write(t, b, "projects/my-project/README.md", "x")
+	it = item(t, find(nil, a, b), Project, "My Project")
+	if it.Proposal != "" || !strings.Contains(it.Blocked, b) {
+		t.Errorf("proposal %q, blocked %q", it.Proposal, it.Blocked)
+	}
+}
+
+func TestLinkForms(t *testing.T) {
+	for line, want := range map[string]bool{
+		`[x](../projects/My%20Project/)`:                         true,
+		`[x](../projects/My%20Project)`:                          true,
+		`[x](../projects/My%20Project/README.md#part)`:           true,
+		`[x](<../projects/My Project/README.md>)`:                true,
+		`[x](../projects/My Project/README.md)`:                  true,
+		`[x](../projects/My Project/ "A title")`:                 true,
+		`[x](../projects/My%20Project/ 'It (is) one)')`:          true,
+		`![x](../projects/My%20Project/a.png)`:                   true,
+		`a [y](z) b [x](../projects/My%20Project/) c`:            true,
+		`[x](/projects/My%20Project/)`:                           true,
+		`[x](./.././projects//My%20Project/)`:                    true,
+		`[x]: ../projects/My%20Project/README.md "T"`:            true,
+		`> [x]: <../projects/My Project/>`:                       true,
+		`[^1]: ../projects/My%20Project/README.md`:               false,
+		`[x](../projects/My%20Project%202/)`:                     false,
+		`[x](../projects/my%20project/)`:                         false,
+		`[x](https://example.com/projects/My%20Project/)`:        false,
+		`[x](//example.com/projects/My%20Project/)`:              false,
+		`[x](../../projects/My%20Project/)`:                      false,
+		`[x](projects/My%20Project/)`:                            false,
+		`../projects/My Project/ in plain text`:                  false,
+		`[[My Project]]`:                                         false,
+		`[x](../projects/My%20Project/../good/)`:                 false,
+		`[x](../projects/My%20Project/` + strings.Repeat("a", 9): false,
+	} {
+		t.Run(line, func(t *testing.T) {
+			root := t.TempDir()
+			write(t, root, "projects/My Project/README.md", "x")
+			write(t, root, "notes/n.md", "first\r\n"+line+"\r\nlast\r\n")
+			got := refLines(item(t, find(nil, root), Project, "My Project"))
+			if want != reflect.DeepEqual(got, []string{"notes/n.md:2 link"}) || !want && len(got) > 0 {
+				t.Errorf("refs = %q, want listed %v", got, want)
+			}
+		})
+	}
+}
+
+func TestLinkParentheses(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/Foo (old)/README.md", "x")
+	write(t, root, "notes/n.md", "[x](../projects/Foo (old)/)\n[x](../projects/Foo (old))\n[x](../projects/Foo%20\\(old\\)/)\n"+
+		"[x](../projects/Foo%20%28old%29/ (title))\n[x](../projects/Foo/ (old))\n")
+	got := refLines(item(t, find(nil, root), Project, "Foo (old)"))
+	want := []string{"notes/n.md:1 link", "notes/n.md:2 link", "notes/n.md:3 link", "notes/n.md:4 link"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("refs = %q", got)
+	}
+}
+
+// A link that doesn't spell the project's name survives the rename.
+func TestLinksInsideTheProject(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/My Project/README.md", "[t](todo.md)\n[t](./sub/x.md)\n[t](../My%20Project/todo.md)\n[g](../good/)\n")
+	got := refLines(item(t, find(nil, root), Project, "My Project"))
+	if want := []string{"projects/My Project/README.md:3 link"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("refs = %q, want %q", got, want)
+	}
+}
+
+func TestAreaReferences(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "areas/Ops.md", "[self](Ops.md#top)\n")
+	write(t, root, "areas/INDEX.md", "| Ops | Tags |\n|---|---|\n| [x](Ops.md) | a |\n| `Ops` | b |\n| Ops | c |\n| Ops team | d |\nOps\n")
+	write(t, root, "ideas/flow.md", "---\ntitle: x\nareas: [home, Ops]\n---\n")
+	write(t, root, "ideas/block.md", "---\nareas:\n  - home\n  - \"Ops\"\n---\n")
+	write(t, root, "ideas/scalar.md", "\ufeff---\r\nareas: home, Ops\r\n---\r\n")
+	write(t, root, "ideas/case.md", "---\nareas: [ops]\n---\n")
+	write(t, root, "ideas/tags.md", "---\ntags: [Ops]\n---\n")
+	write(t, root, "ideas/rule.md", "---\nareas: Ops\n")
+	write(t, root, "ideas/meta.md", "# T\n\n## Meta\n\n- **Areas:** `home`, `Ops` (Ops)\n- **Tags:** Ops\n\n## Body\n\n- **Areas:** Ops\n")
+	write(t, root, "ideas/wrapped.md", "## Meta\n- **Areas:** home,\n  Ops <!-- Ops -->\n- **Tags:** x\n  Ops\n")
+	write(t, root, "ideas/broken.md", "---\nareas: [Ops\n---\n")
+	r := find(nil, root)
+	got := refLines(item(t, r, Area, "Ops"))
+	want := []string{
+		"areas/INDEX.md:3 link", "areas/INDEX.md:4 areas index", "areas/INDEX.md:5 areas index",
+		"areas/Ops.md:1 link",
+		"ideas/block.md:4 areas field", "ideas/flow.md:3 areas field", "ideas/meta.md:5 areas field",
+		"ideas/scalar.md:2 areas field", "ideas/wrapped.md:3 areas field",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("refs =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got := reasons(r); len(got) != 1 || !strings.Contains(got["ideas/broken.md"], "frontmatter") {
+		t.Errorf("unread = %q", got)
+	}
+}
+
+func TestShareKeys(t *testing.T) {
+	name := strings.Repeat("a", 65)
+	root := t.TempDir()
+	write(t, root, "projects/"+name+"/x", "x")
+	write(t, root, ".cg.json", "{\n \"other\": {\"audiences\": {\"a\": {\"projects\": {\""+name+"\": {}}}}},\n \"share\": {\"audiences\": {\"a\": {\n"+
+		"  \"projects\": {\n   \"b\": {\"include\": [\""+name+"\"]},\n   \""+name+"\": {}\n }}}}\n}\n")
+	if got := refLines(item(t, find(nil, root), Project, name)); !reflect.DeepEqual(got, []string{".cg.json:6 share key"}) {
+		t.Errorf("refs = %q", got)
+	}
+}
+
+func TestSearchLeavesOut(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	link := "[x](/projects/My%20Project/)\n"
+	for _, f := range []string{".git/a.md", "node_modules/a.md", "sub/node_modules/a.md", "nested/a.md", "a.txt", "sub/.hidden/yes.md", "YES.MD"} {
+		write(t, root, f, link)
+	}
+	write(t, root, "nested/.git", "gitdir: x\n")
+	got := refLines(item(t, find(nil, root), Project, "My Project"))
+	if want := []string{"YES.MD:1 link", "sub/.hidden/yes.md:1 link"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("refs = %q, want %q", got, want)
+	}
+}
+
+func TestNotSearchedIsReported(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	link := "[x](/projects/My%20Project/)\n"
+	write(t, root, "projects/My Project/README.md", "x")
+	write(t, outside, "secret.md", link)
+	write(t, root, "big.md", link+strings.Repeat("a", maxFileBytes))
+	write(t, root, "fits.md", link+strings.Repeat("a", maxFileBytes-len(link)))
+	symlink(t, filepath.Join(outside, "secret.md"), filepath.Join(root, "linked.md"))
+	symlink(t, outside, filepath.Join(root, "linkeddir"))
+	symlink(t, outside, filepath.Join(root, "areas"))
+	r := find(nil, root)
+	if got := refLines(item(t, r, Project, "My Project")); !reflect.DeepEqual(got, []string{"fits.md:1 link"}) {
+		t.Errorf("refs = %q", got)
+	}
+	got := reasons(r)
+	for p, want := range map[string]string{"big.md": "4 MiB", "linked.md": "link", "linkeddir": "link", "areas": "link"} {
+		if !strings.Contains(got[p], want) {
+			t.Errorf("%s: %q, want %q", p, got[p], want)
+		}
+	}
+	if len(r.Unread) != 4 {
+		t.Errorf("unread = %+v", r.Unread)
+	}
+}
+
+// A linked projects folder isn't read, so nothing in it is an item.
+func TestLinkedProjectsFolder(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	write(t, outside, "My Project/README.md", "x")
+	symlink(t, outside, filepath.Join(root, "projects"))
+	r := find(nil, root)
+	if len(r.Items) != 0 || reasons(r)["projects"] != "it is a link" {
+		t.Errorf("items %q, unread %+v", itemNames(r), r.Unread)
+	}
+}
+
+// A project folder that is a link counts by its name; its content isn't read.
+func TestLinkedProject(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	write(t, outside, "README.md", "[x](/projects/My%20Project/)\n")
+	write(t, root, "projects/good/README.md", "x")
+	symlink(t, outside, filepath.Join(root, "projects", "My Project"))
+	symlink(t, filepath.Join(root, "nowhere"), filepath.Join(root, "projects", "Dangling One"))
+	r := find(nil, root)
+	if got := itemNames(r); !reflect.DeepEqual(got, []string{"project My Project"}) || len(r.Items[0].Refs) != 0 {
+		t.Errorf("items = %q", got)
+	}
+}
+
+func TestOtherCheckoutConfig(t *testing.T) {
+	own, linked, broken := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, own, "cfg.json", `{"indexes":{"areas":"areas/Overview.md"}}`)
+	symlink(t, filepath.Join(own, "cfg.json"), filepath.Join(linked, ".cg.json"))
+	write(t, linked, "areas/Overview.md", "x")
+	write(t, broken, ".cg.json", "{")
+	r := find(nil, own, linked, broken)
+	if got := itemNames(r); !reflect.DeepEqual(got, []string{"area Overview"}) {
+		t.Errorf("items = %q: the linked .cg.json was read", got)
+	}
+	if len(r.Unread) != 2 || r.Unread[0].Dir != linked || r.Unread[1].Reason != "it can't be parsed" {
+		t.Errorf("unread = %+v", r.Unread)
+	}
+}
+
+// Files a cloned workspace can plant to slow the search down.
+func TestHostileContentIsFast(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	write(t, other, "projects/My Project/README.md", "x")
+	write(t, root, "links.md", strings.Repeat("](", 1<<19))
+	write(t, root, "quotes.md", strings.Repeat("]( \"", 1<<18))
+	write(t, root, "bars.md", strings.Repeat("|-", 1<<19))
+	write(t, other, ".cg.json", strings.Repeat("[", 1<<20))
+	start := time.Now()
+	find(nil, root, other)
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("took %s", d)
+	}
+}
