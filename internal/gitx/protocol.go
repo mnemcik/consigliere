@@ -158,7 +158,9 @@ func protocolHint(stderr string) string {
 			return refusedByUser(name)
 		}
 		if isAllowedProtocol(name) {
-			return "" // git can't use it here: no setting helps
+			// Either git can't use it here, or an older libcurl reports the
+			// user's own refusal of a redirect this way: the text doesn't say.
+			return ""
 		}
 		return "the remote redirects to a transport that isn't allowed: " + allowed
 	}
