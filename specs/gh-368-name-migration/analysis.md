@@ -249,10 +249,10 @@ nothing renames automatically). The runner-up is L.
 
 | # | Decision | Recommended answer | Status |
 |---|---|---|---|
-| 1 | Keep #343's rule for existing names, or let existing non-name folders stay claimable (amend #343)? | Keep the rule; migrate names | open |
-| 2 | Rename help: listing plus a documented procedure, or also an automated rename (`--apply`)? | Listing plus procedure (M) | open |
-| 3 | Order: a 2.x minor release ships this first and is out for at least 14 days before #367 merges, and #343 is amended so #367's refusal and `BREAKING CHANGE:` text name `cg migrate names` and the procedure? | Yes | open |
-| 4 | Channels: the listing as `cg migrate names` (a subcommand, so `cg migrate --apply` stays the frontmatter conversion), plus the claim-time warning and the paused-project marker; no gate line on every prompt? | Yes | open |
+| 1 | Keep #343's rule for existing names, or let existing non-name folders stay claimable (amend #343)? | Keep the rule; migrate names | agreed as proposed |
+| 2 | Rename help: listing plus a documented procedure, or also an automated rename (`--apply`)? | Listing plus procedure (M) | agreed as proposed |
+| 3 | Order: a 2.x minor release ships this first and is out for at least 14 days before #367 merges, and #343 is amended so #367's refusal and `BREAKING CHANGE:` text name `cg migrate names` and the procedure? | Yes | agreed as proposed |
+| 4 | Channels: the listing as `cg migrate names` (a subcommand, so `cg migrate --apply` stays the frontmatter conversion), plus the claim-time warning and the paused-project marker; no gate line on every prompt? | Yes | agreed as proposed |
 
 ## Review
 
@@ -285,4 +285,4 @@ M; the four open decisions are the owner's.
 
 ## Q→A log
 
-- (none yet; the owner's answers to the open decisions go here)
+- 1–4: agreed as proposed (https://github.com/mnemcik/consigliere/issues/368#issuecomment-7843676758).
