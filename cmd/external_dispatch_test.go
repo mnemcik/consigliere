@@ -12,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -635,7 +636,7 @@ func TestDispatchLegacyEntry(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	ws := newWorkspace(t)
 	cfg, _ := workspace.Detect(ws)
-	cfg.UpsertExtension(&workspace.ExtensionRef{Name: "demo", Version: "1.0.0", Source: workspace.ExtSourceDirect, Repo: "x"})
+	cfg.UpsertExtension(&workspace.ExtensionRef{Name: "demo", Version: "1.0.0", Source: workspace.ExtSourceDirect, Repo: gitx.NewRepo("x")})
 	if err := cfg.Save(ws); err != nil {
 		t.Fatal(err)
 	}

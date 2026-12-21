@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 // publishFixture is a committed workspace (pilot + sibling), an exported
@@ -37,7 +39,7 @@ func (f *publishFixture) exports(t *testing.T) map[string]*Result {
 func (f *publishFixture) opts(t *testing.T, exports map[string]*Result) *PublishOptions {
 	t.Helper()
 	return &PublishOptions{
-		Audience: "team", Repo: f.bare, Branch: "main", Owner: "Ada",
+		Audience: "team", Repo: gitx.NewRepo(f.bare), Branch: "main", Owner: "Ada",
 		Generator: "cg test", Exports: exports, WorkspaceRoot: f.root,
 		AuthorName: "Publisher", AuthorEmail: "pub@example.com",
 	}
@@ -80,7 +82,7 @@ func TestPublishFirstThenUnchanged(t *testing.T) {
 		t.Fatalf("first publish to an empty repo: %+v", plan)
 	}
 
-	m, err := ReadPublished(f.ctx, f.bare, "main")
+	m, err := ReadPublished(f.ctx, gitx.NewRepo(f.bare), "main")
 	if err != nil || m == nil {
 		t.Fatalf("ReadPublished after publish: %v %v", m, err)
 	}
@@ -154,7 +156,7 @@ func TestPublishRefusesWorkspaceHistory(t *testing.T) {
 	fork := filepath.Join(t.TempDir(), "fork.git")
 	git(t, f.ctx, "", "clone", "--quiet", "--bare", f.root, fork)
 	o := f.opts(t, f.exports(t))
-	o.Repo = fork
+	o.Repo = gitx.NewRepo(fork)
 	if _, err := PreparePublish(f.ctx, o); err == nil || !strings.Contains(err.Error(), "a separate repo") {
 		t.Fatalf("want a not-a-separate-repo refusal, got %v", err)
 	}
@@ -248,7 +250,7 @@ func TestPublishRefusesWorkspaceHiddenBehindOrphanBranch(t *testing.T) {
 	git(t, f.ctx, work, "push", "--quiet", "origin", "share")
 
 	o := f.opts(t, f.exports(t))
-	o.Repo, o.Branch = copyRepo, "share"
+	o.Repo, o.Branch = gitx.NewRepo(copyRepo), "share"
 	if _, err := PreparePublish(f.ctx, o); err == nil || !strings.Contains(err.Error(), "a separate repo") {
 		t.Fatalf("a share repo holding the workspace on another branch must be refused, got %v", err)
 	}

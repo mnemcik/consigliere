@@ -376,7 +376,7 @@ func rejectOwnRepo(cmd *cobra.Command, root string, sc *workspace.ShareConfig) e
 		return nil
 	}
 	for _, name := range sc.AudienceNames() {
-		if workspace.NormalizeRepo(sc.Audiences[name].Repo) == workspace.NormalizeRepo(origin) {
+		if workspace.NormalizeRepo(sc.Audiences[name].Repo.Raw()) == workspace.NormalizeRepo(origin) {
 			return fmt.Errorf("share: audience %q points at this workspace's own repo; a share repo must be a separate repo", name)
 		}
 	}
@@ -439,7 +439,7 @@ func runShareStatus(cmd *cobra.Command, args []string) error {
 func (e *shareEnv) printAudienceStatus(cmd *cobra.Command, w io.Writer, name string) {
 	a, _ := e.audience(name)
 	// The name passed Validate's charset; the repo URL and branch are config text.
-	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, session.Neutralise(share.RedactURL(a.Repo)), session.Neutralise(a.BranchOrDefault()))
+	_, _ = fmt.Fprintf(w, "%s → %s (%s)\n", name, session.Neutralise(a.Repo.String()), session.Neutralise(a.BranchOrDefault()))
 	ctx, cancel := context.WithTimeout(cmd.Context(), shareReadTimeout)
 	manifest, err := share.ReadPublished(ctx, a.Repo, a.BranchOrDefault())
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)

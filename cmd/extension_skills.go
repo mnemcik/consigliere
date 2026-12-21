@@ -13,6 +13,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -20,7 +21,7 @@ import (
 // skillRun is what a run passes down for an extension's skills.
 type skillRun struct {
 	ctx  context.Context
-	repo string
+	repo gitx.Repo
 	mode extension.SkillMode
 	// targets are the skill targets the run checked conflicts with; the
 	// same list is applied, so a .cg.json changed meanwhile can't slip an

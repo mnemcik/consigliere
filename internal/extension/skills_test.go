@@ -59,7 +59,7 @@ func runSkills(t *testing.T, root, clone string, m *Manifest, o skillRunOpts) (*
 	t.Helper()
 	r := &SkillReport{}
 	l, err := ApplyWith(root, clone, m, ApplyOptions{Old: o.old, SkillTargets: o.targets, SkillMode: o.mode,
-		Force: o.force, Context: context.Background(), Repo: "https://example.com/demo", SkillReport: r})
+		Force: o.force, Context: context.Background(), Repo: gitx.NewRepo("https://example.com/demo"), SkillReport: r})
 	return l, r, err
 }
 

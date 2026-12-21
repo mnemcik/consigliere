@@ -3,6 +3,8 @@ package extension
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 func TestCleanSubdir(t *testing.T) {
@@ -48,7 +50,7 @@ func TestExtensionsDirHonorsXDG(t *testing.T) {
 	if got := CloneDir("foo"); got != filepath.Join(want, "foo") {
 		t.Errorf("CloneDir = %q", got)
 	}
-	if got := MirrorDir("https://example.com/o/r.git"); filepath.Dir(got) != filepath.Join(want, "mirrors") {
+	if got := MirrorDir(gitx.NewRepo("https://example.com/o/r.git")); filepath.Dir(got) != filepath.Join(want, "mirrors") {
 		t.Errorf("MirrorDir = %q", got)
 	}
 }

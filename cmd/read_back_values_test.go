@@ -32,7 +32,7 @@ func plantEntry(t *testing.T, ws string) (ledgerFile, cloneDir string) {
 		t.Fatal(err)
 	}
 	cfg.Extensions = append(cfg.Extensions, workspace.ExtensionRef{Name: name, Version: "0.1.0", Source: "direct",
-		Repo: "https://example.com/p"})
+		Repo: gitx.NewRepo("https://example.com/p")})
 	if err := cfg.Save(ws); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestStartSkipsEntryWithInvalidName(t *testing.T) {
 func TestStartIgnoresManifestOfAnotherName(t *testing.T) {
 	ws, exe := launcherWorkspace(t)
 	installLauncher(t, ws, "tmux", "cg-tmux", "cg-tmux", nil, true)
-	ref := &workspace.ExtensionRef{Name: "tmux", Repo: "https://example.com/tmux", Commit: "0123456789abcdef0123456789abcdef01234567"}
+	ref := &workspace.ExtensionRef{Name: "tmux", Repo: gitx.NewRepo("https://example.com/tmux"), Commit: "0123456789abcdef0123456789abcdef01234567"}
 	mf := filepath.Join(extension.SourceRoot(ref), extension.ManifestFile)
 	data, err := os.ReadFile(mf)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestDispatchRefusesEntryWithInvalidName(t *testing.T) {
 func TestInitRestoreRefusesEntryWithInvalidName(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ws := newWorkspace(t)
-	_, _, err := reinstallMissingExtensions(&cobra.Command{}, ws, []workspace.ExtensionRef{{Name: badEntryName, Repo: "https://example.com/p"}})
+	_, _, err := reinstallMissingExtensions(&cobra.Command{}, ws, []workspace.ExtensionRef{{Name: badEntryName, Repo: gitx.NewRepo("https://example.com/p")}})
 	if err == nil || !strings.Contains(err.Error(), "isn't a valid extension name") {
 		t.Errorf("err = %v, want the refusal", err)
 	}
@@ -202,7 +202,7 @@ func TestExtRemoveRefusesLedgerPathOutsideWorkspace(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(victim) })
 	cfg, _ := workspace.Detect(ws)
-	cfg.UpsertExtension(&workspace.ExtensionRef{Name: "p", Version: "0.1.0", Source: "direct", Repo: "https://example.com/p"})
+	cfg.UpsertExtension(&workspace.ExtensionRef{Name: "p", Version: "0.1.0", Source: "direct", Repo: gitx.NewRepo("https://example.com/p")})
 	if err := cfg.Save(ws); err != nil {
 		t.Fatal(err)
 	}

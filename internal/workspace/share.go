@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 // ShareConfig is the `share` block of .cg.json: which projects are shared
@@ -26,7 +28,7 @@ type ShareConfig struct {
 // published to it.
 type ShareAudience struct {
 	// Repo is the git URL of the share repo, which cg owns entirely.
-	Repo string `json:"repo"`
+	Repo gitx.Repo `json:"repo"`
 	// Branch is the branch published to; empty means "main".
 	Branch string `json:"branch,omitempty"`
 	// AuthorName and AuthorEmail override the publish commit's author, for
@@ -126,19 +128,25 @@ func (s *ShareConfig) Validate() error {
 		if !shareNameRe.MatchString(name) {
 			return fmt.Errorf("share: audience %q: names are lowercase letters, digits, '.', '_' and '-'", name)
 		}
-		if strings.TrimSpace(a.Repo) == "" {
+		if strings.TrimSpace(a.Repo.Raw()) == "" {
 			return fmt.Errorf("share: audience %q has no repo", name)
 		}
-		if strings.HasPrefix(strings.TrimSpace(a.Repo), "-") {
+		if strings.HasPrefix(strings.TrimSpace(a.Repo.Raw()), "-") {
 			return fmt.Errorf("share: audience %q: a repo URL cannot start with '-'", name)
 		}
-		if !safeRepoText(a.Repo) {
+		if strings.IndexFunc(a.Repo.Raw(), unicode.IsControl) >= 0 {
 			return fmt.Errorf("share: audience %q: a repo URL cannot contain control characters, or whitespace before its path", name)
+		}
+		if gitx.TransportForm(a.Repo.Raw()) {
+			return fmt.Errorf("share: audience %q: a repo in git's <transport>::<address> form is not supported; use a URL, an scp-like address or a local path", name)
+		}
+		if !gitx.URLRedactable(a.Repo.Raw()) {
+			return fmt.Errorf("share: audience %q: a repo URL needs a scheme (a letter, then letters, digits, '+', '.' or '-') directly before \"://\", a host after it (only file:// may have none), and no whitespace, '?' or '#' before its path", name)
 		}
 		if a.Branch != "" && !usableBranch(a.Branch) {
 			return fmt.Errorf("share: audience %q: %q is not a usable branch name", name, a.Branch)
 		}
-		target := NormalizeRepo(a.Repo) + "#" + a.BranchOrDefault()
+		target := NormalizeRepo(a.Repo.Raw()) + "#" + a.BranchOrDefault()
 		if other, dup := targets[target]; dup {
 			return fmt.Errorf("share: audiences %q and %q publish to the same repo and branch; each audience needs its own", other, name)
 		}
@@ -189,22 +197,4 @@ func (a ShareAudience) ProjectSlugs() []string {
 	}
 	sort.Strings(slugs)
 	return slugs
-}
-
-// safeRepoText reports whether repo holds no control character, and no
-// whitespace before the path of a "scheme://" URL: in the scheme or in the
-// part up to the next "/", where a URL's userinfo is. Credential redaction
-// (share.RedactURL) needs a scheme directly before "://" and stops at
-// whitespace after it. A local path or a file:// URL may hold spaces
-// ("My Drive").
-func safeRepoText(repo string) bool {
-	if strings.IndexFunc(repo, unicode.IsControl) >= 0 {
-		return false
-	}
-	scheme, rest, ok := strings.Cut(repo, "://")
-	if !ok {
-		return true
-	}
-	authority, _, _ := strings.Cut(rest, "/")
-	return strings.IndexFunc(scheme+authority, unicode.IsSpace) < 0
 }

@@ -303,9 +303,14 @@ prompts (credential prompts are disabled, and ssh runs in batch mode unless
 you have set your own `GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), and
 each read times out after 60 seconds: an unreachable or unauthorised repo
 reads as `unknown` with the error shown. Credentials embedded in a repo URL
-are redacted from all output; a repo that holds a control character, or a URL
-with whitespace before its path (where credentials sit), is refused when the
-share block is read. Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
+are redacted from all output. So that redaction finds them, a repo is refused
+when the share block is read if it holds a control character, or if it holds
+`://` and the text before it is not a URL scheme (a letter, then letters,
+digits, `+`, `.` or `-`), no host follows it (only a `file://` URL may have
+none), or whitespace, `?` or `#` comes before its path (where credentials
+sit). A repo in git's remote-helper form, `<transport>::<address>` (a
+run of letters, digits, `+`, `.` or `-`, possibly empty, directly followed
+by `::` at its start, as in `ext::…`), is refused too, whatever the address. Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
 not compared against.
 
 ## When a publish is refused

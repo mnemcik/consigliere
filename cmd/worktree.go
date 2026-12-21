@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/keptfiles"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
@@ -25,6 +28,7 @@ var (
 	worktreeCreateBranch string
 	worktreeLandStrategy string
 	worktreeRemoveForce  bool
+	worktreeRemoveKeep   bool
 	worktreeRepo         string
 	worktreeListSession  bool
 )
@@ -38,6 +42,8 @@ func init() {
 		"landing strategy: direct-to-main, pr or local (default: from .cg.json, else local when there is no origin remote, else direct-to-main in a workspace and pr outside one); cannot switch into or out of local")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveForce, "force", false,
 		"remove despite unlanded commits or a dirty working tree (discards both)")
+	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveKeep, "keep-ignored", false,
+		"move the worktree's ignored files into a holding folder before removing it, instead of deleting them")
 	for _, c := range []*cobra.Command{worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd} {
 		c.Flags().StringVar(&worktreeRepo, "repo", "",
 			"act on the repository containing this path instead of the current directory's")
@@ -168,6 +174,7 @@ func runWorktreeCreate(cmd *cobra.Command, args []string) error {
 	// not usage mistakes — report them without dumping the command's help. Arg
 	// validation runs before RunE, so `cobra.ExactArgs` errors still print usage.
 	cmd.SilenceUsage = true
+	pruneKeptFiles(cmd.ErrOrStderr())
 
 	ctx := cmd.Context()
 	t, err := worktreeRootConfig(ctx, cmd.ErrOrStderr(), worktreeRepo)
@@ -419,6 +426,27 @@ A successful unforced removal is therefore positive evidence that the
 worktree was both landed and clean. "Landed" alone is not sufficient
 grounds to remove a worktree, and this command does not treat it as such.
 
+Ignored files (git's ignore rules) don't make a worktree dirty, and the
+removal deletes them. With --keep-ignored it moves them first, after every
+check above has passed, into a new holding folder, keeping their paths
+relative to the worktree root (an ignored directory moves as a whole), and
+prints the folder and the paths it kept:
+
+  <config root>/kept-worktree-files/<UTC time>-<repo folder name>--<slug>/
+
+where the config root is $XDG_CONFIG_HOME/consigliere, else
+~/.config/consigliere. With nothing ignored it creates no folder. When a
+path can't be renamed (another filesystem or volume), it is copied
+and the original deleted after the copy completed. When a path can't be
+kept, no home directory is found, or the folder would be inside the
+worktree, the removal stops (exit 2) before the worktree is deleted, naming
+the path; what was already kept stays in the folder. Ignored files inside
+submodules aren't kept. When git then refuses to delete the worktree (a
+locked one), the kept paths move back.
+
+Every cg worktree create and remove run deletes the holding folders whose
+name's time is more than 14 days old. A failure there is a warning.
+
 Will not run from inside the worktree being removed.
 
 Exits 7 when origin cannot be reached or refuses the credentials: remove
@@ -430,6 +458,7 @@ fetches the landing branch to judge what is landed, with or without --force
 
 func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
+	pruneKeptFiles(cmd.ErrOrStderr())
 
 	ctx := cmd.Context()
 	t, err := worktreeRootConfig(ctx, cmd.ErrOrStderr(), worktreeRepo)
@@ -446,6 +475,12 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
 		Force:         worktreeRemoveForce,
 	}
+	var before worktree.Before
+	if worktreeRemoveKeep {
+		before = func(path string) (func() error, error) {
+			return keepIgnored(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), path, filepath.Base(root), args[0])
+		}
+	}
 	var branch string
 	if t.outside && worktree.ValidSlug(args[0]) {
 		// The branch is the one checked out at <repo>--<slug>, whatever its
@@ -455,7 +490,7 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		}
 	}
 	path := recordPath(opts.Path(args[0]))
-	if err := worktree.RemoveOn(ctx, args[0], branch, opts, cmd.ErrOrStderr()); err != nil {
+	if err := worktree.RemoveOnBefore(ctx, args[0], branch, opts, before, cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 	// Every session's record of this worktree goes with it (S37), so a
@@ -473,6 +508,79 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		}
 	}
 	return nil
+}
+
+// keptFilesRoot is keptfiles.Root; tests point it at a temporary directory so
+// they never touch the developer's own config root.
+var keptFilesRoot = keptfiles.Root
+
+// pruneKeptFiles deletes the holding folders of --keep-ignored past their
+// retention. It is best effort: with no config root it does nothing, and a
+// failure is a warning.
+func pruneKeptFiles(errw io.Writer) {
+	root, err := keptFilesRoot()
+	if err != nil {
+		return
+	}
+	if err := keptfiles.Prune(root, time.Now()); err != nil {
+		_, _ = fmt.Fprintf(errw, "warning: could not delete expired kept worktree files: %s\n", session.Neutralise(err.Error()))
+	}
+}
+
+// keptNow is the time a holding folder is named for; tests fix it.
+var keptNow = time.Now
+
+// keepIgnored moves the ignored paths of the worktree at path into a new
+// holding folder named for repoName and slug, and prints the folder and the
+// paths it kept on w. With nothing ignored it does nothing. Any path it
+// can't keep, or no config root, refuses the removal (ExitDirty) after
+// printing what it already kept. The undo it returns moves the kept paths
+// back, for a removal git then refuses; it reports on errw.
+func keepIgnored(ctx context.Context, w, errw io.Writer, path, repoName, slug string) (undo func() error, err error) {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil // a registered worktree whose directory is gone holds nothing
+	}
+	paths, err := gitx.IgnoredPaths(ctx, path)
+	if err != nil {
+		return nil, cgerr.New(cgerr.ExitDirty, "could not list the ignored files of worktree %s, so they can't be kept: %v", path, err)
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	root, err := keptFilesRoot()
+	if err != nil {
+		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
+	}
+	if inside, err := keptfiles.Inside(root, path); err != nil || inside {
+		if err == nil {
+			err = fmt.Errorf("the holding folder root %s is inside the worktree, which the removal deletes", root)
+		}
+		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
+	}
+	at := keptNow()
+	dst := filepath.Join(root, keptfiles.FolderName(at, repoName, slug))
+	_, existed := os.Lstat(dst)
+	kept, keepErr := keptfiles.Keep(path, dst, paths)
+	if len(kept) > 0 || keepErr == nil {
+		_, _ = fmt.Fprintf(w, "kept ignored files in %s:\n", session.Neutralise(dst))
+		for _, p := range kept {
+			_, _ = fmt.Fprintf(w, "  %s\n", session.Neutralise(p))
+		}
+	}
+	if keepErr != nil {
+		if _, err := os.Stat(dst); len(kept) == 0 && err == nil && existed != nil {
+			_, _ = fmt.Fprintf(w, "kept nothing; holding folder %s\n", session.Neutralise(dst))
+		}
+		return nil, cgerr.New(cgerr.ExitDirty, "%v; the worktree was not removed", keepErr)
+	}
+	return func() error {
+		if err := keptfiles.Restore(dst, path, kept); err != nil {
+			return fmt.Errorf("the kept ignored files not moved back stay in %s, which a cg worktree create or remove after %s deletes: %w",
+				dst, at.Add(keptfiles.Retention).UTC().Format(time.RFC3339), err)
+		}
+		_, _ = fmt.Fprintf(errw, "moved the kept ignored files back into %s\n", session.Neutralise(path))
+		return nil
+	}, nil
 }
 
 // uniqueRoots returns the non-empty roots, each directory once.
