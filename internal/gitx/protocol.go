@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -32,6 +33,8 @@ const protocolAllow = "protocol.allow"
 //
 // A push is left out on purpose: options given with -c reach every process git
 // starts, so a workspace's own pre-push hook would run under cg's policy too.
+// The limited commands have the same effect on a hook git runs during them (a
+// post-checkout one from a global core.hooksPath), which can't be avoided.
 func readsRemote(args []string) bool {
 	switch subcommand(args) {
 	case gitClone, "fetch", "ls-remote", "pull":
@@ -51,15 +54,28 @@ func readsRemote(args []string) bool {
 // protocol.allow, if any, still decides cg's transports. It never decides
 // other transports: those need a protocol.<name>.allow of their own.
 //
-// A setting in a file git includes only for the new repository of a clone (an
-// includeIf on its path or its remote's URL) can't be seen before the clone
-// exists, so it isn't kept.
-func protocolArgs(ctx context.Context, dir string, args []string) ([]string, error) {
-	user, err := userProtocolConfig(ctx, dir, subcommand(args) == gitClone)
+// Two kinds of setting that only the new repository of a clone gets aren't
+// kept, because they can't be seen before it exists: one in a file git includes
+// just for it (an includeIf on its path or its remote's URL), and one in the
+// config of the git template directory it starts from.
+//
+// env is the environment the command runs in, nil for the process's own. A -c,
+// -C or --git-dir in args isn't followed; no remote read in cg passes one that
+// matters here.
+func protocolArgs(ctx context.Context, dir string, env, args []string) ([]string, error) {
+	user, err := userProtocolConfig(ctx, dir, env, subcommand(args) == gitClone)
 	if err != nil {
 		return nil, err
 	}
 	fallback, hasFallback := user[protocolAllow]
+	if hasFallback {
+		// Passed on under other keys below, so git would blame one of those.
+		switch strings.ToLower(fallback) {
+		case policyAlways, "never", "user":
+		default:
+			return nil, fmt.Errorf("your git config sets %s to %q; git accepts always, never or user", protocolAllow, fallback)
+		}
+	}
 	opts := []string{"-c", protocolAllow + "=never"}
 	for _, p := range allowedProtocols {
 		key := "protocol." + p.name + ".allow"
@@ -81,14 +97,17 @@ func protocolArgs(ctx context.Context, dir string, args []string) ([]string, err
 //
 // Only "nothing matched" (exit 1) means none are set. Any other failure is an
 // error: going on without the user's settings could override a stricter one.
-func userProtocolConfig(ctx context.Context, dir string, clone bool) (map[string]string, error) {
+func userProtocolConfig(ctx context.Context, dir string, env []string, clone bool) (map[string]string, error) {
+	if env == nil {
+		env = os.Environ()
+	}
 	cmd := command(ctx, dir, "config", "-z", "--get-regexp", `^protocol\.(.*\.)?allow$`)
 	// GIT_CONFIG names a file only git config reads, instead of the usual ones.
 	drop := []string{"GIT_CONFIG"}
 	if clone {
 		drop = append(drop, "GIT_DIR")
 	}
-	cmd.Env = withoutVars(os.Environ(), drop)
+	cmd.Env = withoutVars(env, drop)
 	if clone {
 		// Nothing can exist below the null device, so git finds no repository.
 		cmd.Env = append(cmd.Env, "GIT_DIR="+filepath.Join(os.DevNull, "none"))
@@ -112,9 +131,21 @@ func userProtocolConfig(ctx context.Context, dir string, clone bool) (map[string
 	return set, nil
 }
 
+// redirectRefused matches libcurl's message for a redirect to a transport git
+// doesn't allow, such as `Protocol "http" disabled (in redirect)`. The wording
+// differs between versions, so only its fixed parts are matched.
+var redirectRefused = regexp.MustCompile(`(?i)protocol "?([a-z0-9+.-]+)"? .*disabled`)
+
 // protocolHint explains git's refusal of a transport, or is "" when stderr
 // shows none.
 func protocolHint(stderr string) string {
+	const allowed = "cg clones and fetches only over https, ssh, git and file (in lower case), unless your git config sets protocol.<name>.allow for another transport"
+	if m := redirectRefused.FindStringSubmatch(stderr); m != nil {
+		if isAllowedProtocol(strings.ToLower(m[1])) {
+			return "" // git was built without it: no setting helps
+		}
+		return "the remote redirects to a transport that isn't allowed: " + allowed
+	}
 	_, rest, ok := strings.Cut(stderr, "transport '")
 	if !ok {
 		return ""
@@ -123,10 +154,17 @@ func protocolHint(stderr string) string {
 	if !ok || strings.ContainsAny(name, "'\n") {
 		return ""
 	}
+	if isAllowedProtocol(name) {
+		return "cg allows this transport, but your git config (protocol.allow or protocol." + name + ".allow) or GIT_ALLOW_PROTOCOL refuses it"
+	}
+	return allowed
+}
+
+func isAllowedProtocol(name string) bool {
 	for _, p := range allowedProtocols {
 		if p.name == name {
-			return "cg allows this transport, but your git config (protocol.allow or protocol." + name + ".allow) or GIT_ALLOW_PROTOCOL refuses it"
+			return true
 		}
 	}
-	return "cg clones and fetches only over https, ssh, git and file (in lower case), unless your git config sets protocol.<name>.allow for another transport"
+	return false
 }

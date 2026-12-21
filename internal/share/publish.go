@@ -181,7 +181,8 @@ func cloneForPublish(ctx context.Context, repo gitx.Repo, branch, dest string) (
 		return false, nil, fmt.Errorf("cloning share repo %s: %s", session.Neutralise(repo.String()), gitErrText(repo.RedactErr(err), repo.String(), dest))
 	}
 	// The clone left file contents out, so either checkout below fetches some
-	// from the share repo. The later commands in this clone fetch nothing.
+	// from the share repo. The later commands in this clone need nothing it left
+	// out, given a server that honours the filter.
 	if branchExists {
 		if _, err := gitx.RunLimited(ctx, dest, env, "checkout", "--quiet", "-B", branch, "origin/"+branch); err != nil {
 			return false, nil, fmt.Errorf("checking out %s: %s", session.Neutralise(branch), gitErrText(repo.RedactErr(err), repo.String(), branch))

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -220,8 +222,8 @@ func TestRunLimitedCoversLazyFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := RunLimited(ctx, dest, nil, "checkout", "--quiet", "HEAD")
-	if err == nil || !strings.Contains(err.Error(), "'cgtest' not allowed") {
-		t.Errorf("checkout: err = %v, want the transport refused", err)
+	if err == nil || !strings.Contains(err.Error(), "'cgtest' not allowed") || !strings.Contains(err.Error(), "cg clones and fetches only over") {
+		t.Errorf("checkout: err = %v, want the transport refused, with the hint", err)
 	}
 	if exists(ran) {
 		t.Error("git ran the remote helper")
@@ -237,12 +239,61 @@ func fileURLPath(path string) string {
 	return p
 }
 
+// The redirect goes to ftp from a plain http server that the user's config
+// allows, which needs no TLS; https to http takes the same path in git.
+func TestRemoteReadsRefuseRedirect(t *testing.T) {
+	gitConfig(t, "[protocol \"http\"]\n\tallow = always\n")
+	t.Chdir(t.TempDir())
+	for _, k := range []string{"no_proxy", "NO_PROXY"} {
+		t.Setenv(k, "*")
+	}
+	srv := httptest.NewServer(http.RedirectHandler("ftp://127.0.0.1/r.git/info/refs?service=git-upload-pack", http.StatusMovedPermanently))
+	defer srv.Close()
+	_, err := Run(context.Background(), "", "ls-remote", srv.URL+"/r.git")
+	if err == nil || !strings.Contains(err.Error(), "the remote redirects to a transport that isn't allowed") {
+		t.Errorf("err = %v, want the redirect refused, with the hint", err)
+	}
+}
+
+// The settings come from the environment the command itself runs in.
+func TestRemoteReadsUseTheCommandsEnvironment(t *testing.T) {
+	ctx := context.Background()
+	gitConfig(t, "")
+	src := newTestRepo(t, ctx, "--bare")
+	t.Chdir(t.TempDir())
+	refuse := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=protocol.file.allow", "GIT_CONFIG_VALUE_0=never"}
+	if _, err := RunEnv(ctx, "", refuse, "ls-remote", src); err == nil {
+		t.Error("RunEnv: the read went ahead against protocol.file.allow=never in its environment")
+	}
+	for _, kv := range refuse {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	if _, err := RunClean(ctx, "", "ls-remote", src); err != nil {
+		t.Errorf("RunClean: %v, want the setting it removes ignored", err)
+	}
+}
+
+func TestInvalidProtocolAllowNamesTheUsersKey(t *testing.T) {
+	for _, config := range []string{"[protocol]\n\tallow = sometimes\n", "[protocol]\n\tallow\n"} {
+		gitConfig(t, config)
+		_, err := Run(context.Background(), t.TempDir(), "ls-remote", "https://127.0.0.1:1/r.git")
+		if err == nil || !strings.Contains(err.Error(), "your git config sets protocol.allow to") {
+			t.Errorf("%q: err = %v, want it to name protocol.allow", config, err)
+		}
+	}
+}
+
 func TestProtocolHint(t *testing.T) {
 	for stderr, want := range map[string]string{
-		"fatal: transport 'http' not allowed": "cg clones and fetches only over",
-		"fatal: transport 'file' not allowed": "protocol.file.allow) or GIT_ALLOW_PROTOCOL refuses it",
-		"fatal: repository not found":         "",
-		"":                                    "",
+		"fatal: transport 'http' not allowed":                                                             "cg clones and fetches only over",
+		"fatal: transport 'file' not allowed":                                                             "protocol.file.allow) or GIT_ALLOW_PROTOCOL refuses it",
+		"fatal: repository not found":                                                                     "",
+		"fatal: unable to access 'https://h/r/': Protocol \"http\" disabled (in redirect)":                "the remote redirects",
+		"fatal: unable to access 'https://h/r/': Protocol \"http\" not supported or disabled in libcurl":  "the remote redirects",
+		"fatal: unable to access 'https://h/r/': Protocol http not supported or disabled in libcurl":      "the remote redirects",
+		"fatal: unable to access 'https://h/r/': Protocol \"https\" not supported or disabled in libcurl": "",
+		"": "",
 	} {
 		if got := protocolHint(stderr); (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("protocolHint(%q) = %q, want %q in it", stderr, got, want)
@@ -252,7 +303,7 @@ func TestProtocolHint(t *testing.T) {
 
 func TestProtocolArgs(t *testing.T) {
 	gitConfig(t, "[protocol]\n\tallow = user\n[protocol \"git\"]\n\tallow = never\n")
-	got, err := protocolArgs(context.Background(), t.TempDir(), []string{"fetch", "origin"})
+	got, err := protocolArgs(context.Background(), t.TempDir(), nil, []string{"fetch", "origin"})
 	if err != nil {
 		t.Fatal(err)
 	}

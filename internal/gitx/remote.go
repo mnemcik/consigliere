@@ -115,21 +115,32 @@ func IsRemote(err error) bool {
 // never classified: a hook they run can print "connection refused" about
 // something else entirely.
 func runError(args []string, err error, stderr string) error {
+	if touchesRemote(args) {
+		return remoteError(args, err, stderr)
+	}
+	return plainError(args, err, strings.TrimSpace(stderr))
+}
+
+func plainError(args []string, err error, stderr string) error {
 	what := "git " + strings.Join(args, " ")
-	stderr = strings.TrimSpace(stderr)
 	if stderr == "" {
 		return fmt.Errorf("%s: %w", what, err)
 	}
-	if !touchesRemote(args) {
-		return fmt.Errorf("%s: %w: %s", what, err, stderr)
-	}
+	return fmt.Errorf("%s: %w: %s", what, err, stderr)
+}
+
+// remoteError is runError for a command known to talk to a remote, whatever
+// its name (RunLimited).
+func remoteError(args []string, err error, stderr string) error {
+	stderr = strings.TrimSpace(stderr)
+	plain := plainError(args, err, stderr)
 	if c := matchRemote(stderr); c != nil {
-		return fmt.Errorf("%s: %w: %s\n%w: %s", what, err, stderr, c.err, c.hint)
+		return fmt.Errorf("%w\n%w: %s", plain, c.err, c.hint)
 	}
 	if hint := protocolHint(stderr); hint != "" {
-		return fmt.Errorf("%s: %w: %s\n%s", what, err, stderr, hint)
+		return fmt.Errorf("%w\n%s", plain, hint)
 	}
-	return fmt.Errorf("%s: %w: %s", what, err, stderr)
+	return plain
 }
 
 // touchesRemote reports whether a git command line talks to a remote, so its

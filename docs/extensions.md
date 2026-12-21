@@ -420,6 +420,11 @@ before git starts it: plain `http`, and every
 `<transport>::<address>` or as a URL with the helper's name as its scheme.
 Otherwise a registry entry could choose which installed helper runs.
 
+The limit also applies where a remote redirects: an `https` repo whose server
+redirects to plain `http` is refused. A git hook of yours that runs during a
+clone, fetch or checkout by cg (a `post-checkout` in a global `core.hooksPath`,
+say) inherits the limit for its own git commands.
+
 To use another transport you trust, allow it by name in your git config:
 
 ```bash
@@ -429,9 +434,10 @@ git config --global protocol.http.allow always
 `protocol.<name>.allow` settings you already have are kept, stricter ones
 included (`protocol.file.allow never` still refuses local paths), and your
 `protocol.allow` still applies to the four transports above, but it doesn't
-allow others. One exception: a setting in a file your git config includes only
-for the new clone itself (an `includeIf` on its path or remote URL) isn't seen
-before the clone exists. Git's `GIT_ALLOW_PROTOCOL` environment variable overrides all of
+allow others. Two exceptions, both settings that only a new clone itself gets
+and cg can't see before it exists: one in a file your git config includes just
+for that clone (an `includeIf` on its path or remote URL), and one in the
+`config` of your git template directory (`init.templateDir`). Git's `GIT_ALLOW_PROTOCOL` environment variable overrides all of
 this, as it does for git itself.
 
 ### Notes index rows
