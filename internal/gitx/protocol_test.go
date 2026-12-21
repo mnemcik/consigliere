@@ -197,7 +197,7 @@ func TestRemoteReadsIgnoreGitConfigVariable(t *testing.T) {
 }
 
 // A checkout in a partial clone fetches the missing file contents.
-func TestLimitTransportsCoversLazyFetch(t *testing.T) {
+func TestRunLimitedCoversLazyFetch(t *testing.T) {
 	ctx := context.Background()
 	gitConfig(t, "[user]\n\tname = t\n\temail = t@example.com\n")
 	ran := remoteHelper(t)
@@ -216,13 +216,10 @@ func TestLimitTransportsCoversLazyFetch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := LimitTransports(ctx, dest); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := Run(ctx, dest, "config", "remote.origin.url", "cgtest::address"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Run(ctx, dest, "checkout", "--quiet", "HEAD")
+	_, err := RunLimited(ctx, dest, nil, "checkout", "--quiet", "HEAD")
 	if err == nil || !strings.Contains(err.Error(), "'cgtest' not allowed") {
 		t.Errorf("checkout: err = %v, want the transport refused", err)
 	}

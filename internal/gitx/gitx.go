@@ -38,8 +38,14 @@ var waitDelay = 5 * time.Second
 // cg's transport allow-list (protocolArgs) here, so no caller has to add it; if
 // that can't be worked out, the command fails to start with the reason.
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	return newCommand(ctx, dir, readsRemote(args), args)
+}
+
+// newCommand is command with the caller saying whether the transport
+// allow-list applies.
+func newCommand(ctx context.Context, dir string, limited bool, args []string) *exec.Cmd {
 	var limitErr error
-	if readsRemote(args) {
+	if limited {
 		limit, err := protocolArgs(ctx, dir, args)
 		args, limitErr = append(limit, args...), err
 	}
@@ -84,7 +90,17 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 // process environment, e.g. GIT_TERMINAL_PROMPT=0 so a read against a remote
 // without credentials fails instead of waiting on an interactive prompt.
 func RunEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := command(ctx, dir, args...)
+	return runEnv(command(ctx, dir, args...), env, args)
+}
+
+// RunLimited is RunEnv for a command that isn't a remote read by name but can
+// fetch: in a partial clone, any command that needs an object the clone left
+// out, such as a checkout. It gets the transport allow-list a fetch gets.
+func RunLimited(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return runEnv(newCommand(ctx, dir, true, args), env, args)
+}
+
+func runEnv(cmd *exec.Cmd, env, args []string) (string, error) {
 	if touchesRemote(args) {
 		// Git translates its own messages under LANG, and classifyRemote
 		// matches some of them; LC_ALL=C keeps them in English. The caller's

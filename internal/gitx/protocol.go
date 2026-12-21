@@ -25,12 +25,9 @@ var allowedProtocols = []struct{ name, policy string }{
 // protocolAllow is git's policy for the transports with no setting of their own.
 const protocolAllow = "protocol.allow"
 
-// protocolSetting is one of git's protocol.* settings.
-type protocolSetting struct{ key, value string }
-
 // readsRemote reports whether a git command line is one that reads from a
 // remote. In a partial clone other commands can too, by fetching a missing
-// object: LimitTransports covers the partial clones cg makes.
+// object: RunLimited is for those.
 //
 // A push is left out on purpose: options given with -c reach every process git
 // starts, so a workspace's own pre-push hook would run under cg's policy too.
@@ -46,52 +43,23 @@ func readsRemote(args []string) bool {
 // allowedProtocols. A repo value can come from a registry or an argument, and
 // git runs the program git-remote-<x> for `<x>::<address>` and for a URL whose
 // scheme it doesn't know, so without the limit the value picks the program.
-func protocolArgs(ctx context.Context, dir string, args []string) ([]string, error) {
-	settings, err := protocolSettings(ctx, dir, subcommand(args) == gitClone)
-	if err != nil {
-		return nil, err
-	}
-	opts := make([]string, 0, 2*len(settings))
-	for _, s := range settings {
-		opts = append(opts, "-c", s.key+"="+s.value)
-	}
-	return opts, nil
-}
-
-// LimitTransports writes the limit that remote reads get (protocolArgs) into
-// the config of the repository at dir. A partial clone needs it: there any
-// command, a checkout for one, can fetch missing objects from the remote.
-func LimitTransports(ctx context.Context, dir string) error {
-	settings, err := protocolSettings(ctx, dir, false)
-	if err != nil {
-		return err
-	}
-	for _, s := range settings {
-		if _, err := Run(ctx, dir, "config", "--local", s.key, s.value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// protocolSettings returns the settings that limit git to allowedProtocols.
 //
-// They outrank the user's config files, so the user's own protocol settings
-// are read first and kept: a protocol.<name>.allow they set is left to git,
-// whether it refuses one of cg's transports or allows another one, and their
+// -c outranks every config file, so the user's own protocol settings are read
+// first and kept: a protocol.<name>.allow they set is left to git, whether it
+// refuses one of cg's transports or allows another one, and their
 // protocol.allow, if any, still decides cg's transports. It never decides
 // other transports: those need a protocol.<name>.allow of their own.
 //
 // A setting in a file git includes only for the new repository of a clone (an
 // includeIf on its path or its remote's URL) can't be seen before the clone
 // exists, so it isn't kept.
-func protocolSettings(ctx context.Context, dir string, clone bool) ([]protocolSetting, error) {
-	user, err := userProtocolConfig(ctx, dir, clone)
+func protocolArgs(ctx context.Context, dir string, args []string) ([]string, error) {
+	user, err := userProtocolConfig(ctx, dir, subcommand(args) == gitClone)
 	if err != nil {
 		return nil, err
 	}
 	fallback, hasFallback := user[protocolAllow]
-	settings := []protocolSetting{{protocolAllow, "never"}}
+	opts := []string{"-c", protocolAllow + "=never"}
 	for _, p := range allowedProtocols {
 		key := "protocol." + p.name + ".allow"
 		if _, set := user[key]; set {
@@ -101,9 +69,9 @@ func protocolSettings(ctx context.Context, dir string, clone bool) ([]protocolSe
 		if hasFallback {
 			policy = fallback
 		}
-		settings = append(settings, protocolSetting{key, policy})
+		opts = append(opts, "-c", key+"="+policy)
 	}
-	return settings, nil
+	return opts, nil
 }
 
 // userProtocolConfig returns the protocol.allow and protocol.<name>.allow

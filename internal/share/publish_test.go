@@ -60,17 +60,43 @@ func (f *publishFixture) publish(t *testing.T, exports map[string]*Result) *Publ
 	return plan
 }
 
-// The staged clone leaves file contents out, so git fetches them later, during
-// commands that aren't remote reads by name: its own config must limit those.
-func TestPublishCloneLimitsLaterFetches(t *testing.T) {
+// The staged clone leaves file contents out, so its checkout fetches them: it
+// must carry the transport allow-list, and leave nothing for a later command to
+// fetch without it.
+func TestPublishCheckoutFetchIsLimited(t *testing.T) {
 	f := newPublishFixture(t)
 	f.publish(t, f.exports(t))
+	git(t, f.ctx, f.bare, "config", "uploadpack.allowFilter", "true")
+	url := "file://" + filepath.ToSlash(f.bare)
+	if !strings.HasPrefix(filepath.ToSlash(f.bare), "/") {
+		url = "file:///" + filepath.ToSlash(f.bare)
+	}
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
 	dest := filepath.Join(t.TempDir(), "clone")
-	if _, _, err := cloneForPublish(f.ctx, gitx.NewRepo(f.bare), "main", dest); err != nil {
+	if _, _, err := cloneForPublish(f.ctx, gitx.NewRepo(url), "main", dest); err != nil {
 		t.Fatal(err)
 	}
-	if got := git(t, f.ctx, dest, "config", "--local", "protocol.allow"); strings.TrimSpace(got) != "never" {
-		t.Errorf("protocol.allow in the staged clone = %q, want never", got)
+	t.Setenv("GIT_TRACE2_EVENT", "")
+	events, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkouts := 0
+	for _, line := range strings.Split(string(events), "\n") {
+		if strings.Contains(line, `"event":"start"`) && strings.Contains(line, `"checkout"`) {
+			checkouts++
+			if !strings.Contains(line, `"protocol.allow=never"`) {
+				t.Errorf("a checkout ran without the transport allow-list: %s", line)
+			}
+		}
+	}
+	if checkouts == 0 {
+		t.Errorf("no checkout in git's trace:\n%s", events)
+	}
+	missing := git(t, f.ctx, dest, "rev-list", "--objects", "--missing=print", "HEAD")
+	if strings.Contains(missing, "?") {
+		t.Errorf("the checkout left objects of HEAD out; a later command would fetch them unlimited:\n%s", missing)
 	}
 }
 
