@@ -119,18 +119,30 @@ mv projects/ops-tmp projects/ops
 A project paused with `/wrap pause` has its `resume.md` in its own worktree, on a branch that hasn't landed.
 `cg migrate names` marks that worktree with "paused there". Rename the project there as well, before you resume it:
 
-1. If the list also shows the project in the main checkout, rename and land it first, as above. If the paused
-   worktree is the only place, skip this step.
-2. Go to the paused worktree (the list gives its path) and make the same rename there, with the same fixes to the
-   references. Commit all of it, but don't land this branch: it still holds paused work.
+**The project's folder is in the main checkout too** (the list names it as well):
+
+1. Rename the project in a session worktree and land it, as above.
+2. In the paused worktree (the list gives its path), commit what is left and rebase onto the landed rename. That
+   renames the folder there too, `resume.md` included, and brings in the fixed references.
 
    ```bash
-   git mv "projects/My Project" projects/my-project
-   git commit -a -m "Rename project My Project to my-project"
+   git commit -a -m "Pause notes"
+   git -c merge.directoryRenames=true rebase main
    ```
 
-3. Resume the project under its new name, as usual. When the branch lands later, git sees the same rename on both
-   sides.
+   Don't repeat the rename by hand instead: git would then stop on `resume.md` when the branch lands. References in
+   lines that only this branch has still need the fix; run `cg migrate names` before the rebase to see them.
+
+**The paused worktree is the only place that has the folder:** rename it there, fix the references the list shows and
+commit. There is nothing to land first.
+
+```bash
+git mv "projects/My Project" projects/my-project
+git commit -a -m "Rename project My Project to my-project"
+```
+
+In both cases, don't land the paused branch itself: it still holds paused work. Then resume the project under its new
+name, as usual.
 
 ## Data kept by extensions
 
