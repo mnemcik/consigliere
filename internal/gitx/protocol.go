@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -54,10 +55,10 @@ func readsRemote(args []string) bool {
 // protocol.allow, if any, still decides cg's transports. It never decides
 // other transports: those need a protocol.<name>.allow of their own.
 //
-// Two kinds of setting that only the new repository of a clone gets aren't
-// kept, because they can't be seen before it exists: one in a file git includes
-// just for it (an includeIf on its path or its remote's URL), and one in the
-// config of the git template directory it starts from.
+// Only the settings that apply in dir are read. One that only another
+// repository gets isn't kept: a new clone's (from an includeIf on its path or
+// its remote's URL, or from the git template directory), which can't be seen
+// before it exists, or a submodule's own, when a fetch goes on into submodules.
 //
 // env is the environment the command runs in, nil for the process's own. A -c,
 // -C or --git-dir in args isn't followed; no remote read in cg passes one that
@@ -68,8 +69,9 @@ func protocolArgs(ctx context.Context, dir string, env, args []string) ([]string
 		return nil, err
 	}
 	fallback, hasFallback := user[protocolAllow]
-	if hasFallback {
+	if hasFallback && !hasVar(env, "GIT_ALLOW_PROTOCOL") {
 		// Passed on under other keys below, so git would blame one of those.
+		// With GIT_ALLOW_PROTOCOL set, git doesn't look at the value.
 		switch strings.ToLower(fallback) {
 		case policyAlways, "never", "user":
 		default:
@@ -89,6 +91,15 @@ func protocolArgs(ctx context.Context, dir string, env, args []string) ([]string
 		opts = append(opts, "-c", key+"="+policy)
 	}
 	return opts, nil
+}
+
+// hasVar reports whether env, or the process environment if env is nil, has a
+// variable called name, even an empty one.
+func hasVar(env []string, name string) bool {
+	if env == nil {
+		env = os.Environ()
+	}
+	return slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
 }
 
 // userProtocolConfig returns the protocol.allow and protocol.<name>.allow
@@ -133,16 +144,21 @@ func userProtocolConfig(ctx context.Context, dir string, env []string, clone boo
 
 // redirectRefused matches libcurl's message for a redirect to a transport git
 // doesn't allow, such as `Protocol "http" disabled (in redirect)`. The wording
-// differs between versions, so only its fixed parts are matched.
-var redirectRefused = regexp.MustCompile(`(?i)protocol "?([a-z0-9+.-]+)"? .*disabled`)
+// differs between versions, so only its fixed parts are matched; the end keeps
+// out a server's own "protocol is disabled" text.
+var redirectRefused = regexp.MustCompile(`(?i)protocol "?([a-z0-9+.-]+)"? .*disabled.* \(?in (redirect|libcurl)`)
 
 // protocolHint explains git's refusal of a transport, or is "" when stderr
 // shows none.
 func protocolHint(stderr string) string {
 	const allowed = "cg clones and fetches only over https, ssh, git and file (in lower case), unless your git config sets protocol.<name>.allow for another transport"
 	if m := redirectRefused.FindStringSubmatch(stderr); m != nil {
-		if isAllowedProtocol(strings.ToLower(m[1])) {
-			return "" // git was built without it: no setting helps
+		name := strings.ToLower(m[1])
+		if name == "https" && strings.EqualFold(m[2], "redirect") {
+			return refusedByUser(name)
+		}
+		if isAllowedProtocol(name) {
+			return "" // git can't use it here: no setting helps
 		}
 		return "the remote redirects to a transport that isn't allowed: " + allowed
 	}
@@ -155,9 +171,13 @@ func protocolHint(stderr string) string {
 		return ""
 	}
 	if isAllowedProtocol(name) {
-		return "cg allows this transport, but your git config (protocol.allow or protocol." + name + ".allow) or GIT_ALLOW_PROTOCOL refuses it"
+		return refusedByUser(name)
 	}
 	return allowed
+}
+
+func refusedByUser(name string) string {
+	return "cg allows this transport, but your git config (protocol.allow or protocol." + name + ".allow) or GIT_ALLOW_PROTOCOL refuses it"
 }
 
 func isAllowedProtocol(name string) bool {

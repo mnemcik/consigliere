@@ -130,7 +130,8 @@ func plainError(args []string, err error, stderr string) error {
 }
 
 // remoteError is runError for a command known to talk to a remote, whatever
-// its name (RunLimited).
+// its name (RunLimited). A hook's own output in such a command is classified
+// too, so the hint can then be about the hook's failure.
 func remoteError(args []string, err error, stderr string) error {
 	stderr = strings.TrimSpace(stderr)
 	plain := plainError(args, err, stderr)

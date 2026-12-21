@@ -284,10 +284,22 @@ func TestInvalidProtocolAllowNamesTheUsersKey(t *testing.T) {
 	}
 }
 
+func TestGitAllowProtocolOverridesInvalidProtocolAllow(t *testing.T) {
+	ctx := context.Background()
+	gitConfig(t, "[protocol]\n\tallow = sometimes\n")
+	src := newTestRepo(t, ctx, "--bare")
+	if _, err := RunEnv(ctx, t.TempDir(), []string{"GIT_ALLOW_PROTOCOL=file"}, "ls-remote", src); err != nil {
+		t.Errorf("err = %v, want the read to go ahead", err)
+	}
+}
+
 func TestProtocolHint(t *testing.T) {
 	for stderr, want := range map[string]string{
 		"fatal: transport 'http' not allowed":                                                             "cg clones and fetches only over",
 		"fatal: transport 'file' not allowed":                                                             "protocol.file.allow) or GIT_ALLOW_PROTOCOL refuses it",
+		"fatal: unable to access 'http://h/r/': Protocol \"https\" disabled (in redirect)":                "protocol.https.allow",
+		"remote: Git over HTTP protocol is disabled on this server":                                       "",
+		"remote: SSH protocol has been disabled":                                                          "",
 		"fatal: repository not found":                                                                     "",
 		"fatal: unable to access 'https://h/r/': Protocol \"http\" disabled (in redirect)":                "the remote redirects",
 		"fatal: unable to access 'https://h/r/': Protocol \"http\" not supported or disabled in libcurl":  "the remote redirects",

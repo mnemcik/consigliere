@@ -434,10 +434,11 @@ git config --global protocol.http.allow always
 `protocol.<name>.allow` settings you already have are kept, stricter ones
 included (`protocol.file.allow never` still refuses local paths), and your
 `protocol.allow` still applies to the four transports above, but it doesn't
-allow others. Two exceptions, both settings that only a new clone itself gets
-and cg can't see before it exists: one in a file your git config includes just
-for that clone (an `includeIf` on its path or remote URL), and one in the
-`config` of your git template directory (`init.templateDir`). Git's `GIT_ALLOW_PROTOCOL` environment variable overrides all of
+allow others. cg reads the settings that apply where it runs git, so one that
+only another repository gets isn't kept for the four transports: a new clone's
+own (an `includeIf` on its path or remote URL, or the `config` in your git
+template directory), or a submodule's, when a fetch goes on into submodules.
+Git's `GIT_ALLOW_PROTOCOL` environment variable overrides all of
 this, as it does for git itself.
 
 ### Notes index rows
