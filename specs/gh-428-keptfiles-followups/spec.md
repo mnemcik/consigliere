@@ -38,9 +38,9 @@ maps to at least one test. Written against `main` at `3f4815a`. Plan: [plan.md](
   anything (exit 2), and leaves that folder alone.
 - **I6** The rename to the final name never replaces an existing entry. WHERE the platform or the filesystem has no such
   rename, cg checks that the name is free and then renames; an entry created between the two is the one case not
-  covered. WHEN the rename fails (on Windows, after a few retries
-  within about a second, since an open file in the folder blocks it) THEN the files stay under the incomplete name, cg
-  prints that name in place of the final one, and the exit code is what it would have been.
+  covered. WHEN the rename fails (on Windows, after a few retries within about a second, since an open file in the
+  folder blocks it) THEN the files stay under the incomplete name, cg prints that name in place of the final one, and
+  the exit code is what it would have been.
 - **I7** A message that gives the time after which retention deletes the folder (K10, S2) gives it only for a final
   name; for an incomplete name it says that cg won't delete the folder.
 
@@ -64,8 +64,8 @@ maps to at least one test. Written against `main` at `3f4815a`. Plan: [plan.md](
 ## The holding root (item 7)
 
 - **H1** cg opens the holding root once per keep. After opening it, cg resolves the holding root's path, checks that the
-  result isn't inside the worktree, and checks that it is the same directory as the opened one (`os.SameFile`). From then on
-  the holding folder is created, filled, renamed, moved back from and deleted through the opened directory, without
+  result isn't inside the worktree, and checks that it is the same directory as the opened one (`os.SameFile`). From
+  then on the holding folder is created, filled, renamed, moved back from and deleted through the opened directory, without
   looking up the holding root's path again.
 - **H2** WHEN they aren't the same directory THEN cg refuses the removal (exit 2) with nothing moved.
 - **H3** WHEN the holding root's path is inside the worktree THEN cg refuses before creating anything there, as today.
