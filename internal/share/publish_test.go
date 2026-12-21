@@ -60,6 +60,20 @@ func (f *publishFixture) publish(t *testing.T, exports map[string]*Result) *Publ
 	return plan
 }
 
+// The staged clone leaves file contents out, so git fetches them later, during
+// commands that aren't remote reads by name: its own config must limit those.
+func TestPublishCloneLimitsLaterFetches(t *testing.T) {
+	f := newPublishFixture(t)
+	f.publish(t, f.exports(t))
+	dest := filepath.Join(t.TempDir(), "clone")
+	if _, _, err := cloneForPublish(f.ctx, gitx.NewRepo(f.bare), "main", dest); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, f.ctx, dest, "config", "--local", "protocol.allow"); strings.TrimSpace(got) != "never" {
+		t.Errorf("protocol.allow in the staged clone = %q, want never", got)
+	}
+}
+
 // pushForeign adds a commit cg did not make to the share repo's main.
 func (f *publishFixture) pushForeign(t *testing.T, file string) {
 	t.Helper()

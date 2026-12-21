@@ -2,6 +2,7 @@ package gitx
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -46,14 +47,21 @@ func exists(path string) bool {
 	return err == nil
 }
 
+func newTestRepo(t *testing.T, ctx context.Context, args ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if _, err := Run(ctx, dir, append([]string{"init", "--quiet"}, args...)...); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestRemoteReadsRefuseOtherTransports(t *testing.T) {
 	gitConfig(t, "")
 	ran := remoteHelper(t)
 	ctx := context.Background()
-	repo := t.TempDir()
-	if _, err := Run(ctx, repo, "init", "--quiet"); err != nil {
-		t.Fatal(err)
-	}
+	repo := newTestRepo(t, ctx)
+	t.Chdir(repo) // not this checkout, whose own config calls without a dir would read
 	for _, url := range []string{"cgtest::address", "cgtest://host/repo", "ext::true", "http://127.0.0.1:1/repo.git"} {
 		if _, err := Run(ctx, repo, "config", "remote.origin.url", url); err != nil {
 			t.Fatal(err)
@@ -90,10 +98,8 @@ func TestRemoteReadsRefuseOtherTransports(t *testing.T) {
 func TestRemoteReadsKeepUserProtocolConfig(t *testing.T) {
 	ctx := context.Background()
 	gitConfig(t, "")
-	src := filepath.Join(t.TempDir(), "src.git")
-	if _, err := Run(ctx, "", "init", "--quiet", "--bare", src); err != nil {
-		t.Fatal(err)
-	}
+	src := newTestRepo(t, ctx, "--bare")
+	t.Chdir(t.TempDir())
 	refused := func(err error) bool { return err != nil && strings.Contains(err.Error(), "not allowed") }
 	tests := []struct {
 		name, config            string
@@ -127,9 +133,132 @@ func TestRemoteReadsKeepUserProtocolConfig(t *testing.T) {
 	}
 }
 
+// git clone ignores the config of the repository it is started in, so cg must
+// not take settings from there either, nor trip over a broken one.
+func TestCloneIgnoresSurroundingRepoConfig(t *testing.T) {
+	ctx := context.Background()
+	for name, local := range map[string]string{
+		"allows file":        "[protocol \"file\"]\n\tallow = always\n",
+		"refuses by default": "[protocol]\n\tallow = never\n",
+		"broken":             "[broken\n",
+	} {
+		for _, userRefuses := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, user refuses file %v", name, userRefuses), func(t *testing.T) {
+				gitConfig(t, "")
+				src := newTestRepo(t, ctx, "--bare")
+				around := newTestRepo(t, ctx)
+				if err := os.WriteFile(filepath.Join(around, ".git", "config"), []byte(local), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Chdir(around)
+				if userRefuses {
+					gitConfig(t, "[protocol \"file\"]\n\tallow = never\n")
+				}
+				err := Clone(ctx, src, filepath.Join(t.TempDir(), "dest"), "")
+				if userRefuses && (err == nil || !strings.Contains(err.Error(), "your git config")) {
+					t.Errorf("err = %v, want the user's refusal kept", err)
+				}
+				if !userRefuses && err != nil {
+					t.Errorf("err = %v, want a clone", err)
+				}
+			})
+		}
+	}
+}
+
+func TestRemoteReadsFailWhenProtocolConfigUnreadable(t *testing.T) {
+	ctx := context.Background()
+	gitConfig(t, "")
+	src := newTestRepo(t, ctx, "--bare")
+	t.Chdir(t.TempDir())
+	gitConfig(t, "[broken\n")
+	err := Clone(ctx, src, filepath.Join(t.TempDir(), "dest"), "")
+	if err == nil || !strings.Contains(err.Error(), "reading git's protocol settings") {
+		t.Errorf("err = %v, want the failed read reported", err)
+	}
+}
+
+// GIT_CONFIG redirects git config alone, so it must not hide the settings the
+// clone itself would see.
+func TestRemoteReadsIgnoreGitConfigVariable(t *testing.T) {
+	ctx := context.Background()
+	gitConfig(t, "")
+	src := newTestRepo(t, ctx, "--bare")
+	t.Chdir(t.TempDir())
+	gitConfig(t, "[protocol \"file\"]\n\tallow = never\n")
+	empty := filepath.Join(t.TempDir(), "empty")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG", empty)
+	if err := Clone(ctx, src, filepath.Join(t.TempDir(), "dest"), ""); err == nil {
+		t.Error("the clone went ahead against the user's protocol.file.allow=never")
+	}
+}
+
+// A checkout in a partial clone fetches the missing file contents.
+func TestLimitTransportsCoversLazyFetch(t *testing.T) {
+	ctx := context.Background()
+	gitConfig(t, "[user]\n\tname = t\n\temail = t@example.com\n")
+	ran := remoteHelper(t)
+	src := newTestRepo(t, ctx)
+	if err := os.WriteFile(filepath.Join(src, "f"), []byte("content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "dest")
+	for _, args := range [][]string{
+		{"-C", src, "config", "uploadpack.allowFilter", "true"},
+		{"-C", src, "add", "f"},
+		{"-C", src, "commit", "--quiet", "-m", "c"},
+		{"clone", "--quiet", "--no-checkout", "--filter=blob:none", "--", "file://" + fileURLPath(src), dest},
+	} {
+		if _, err := Run(ctx, "", args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := LimitTransports(ctx, dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, dest, "config", "remote.origin.url", "cgtest::address"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Run(ctx, dest, "checkout", "--quiet", "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "'cgtest' not allowed") {
+		t.Errorf("checkout: err = %v, want the transport refused", err)
+	}
+	if exists(ran) {
+		t.Error("git ran the remote helper")
+	}
+}
+
+// fileURLPath is path as it follows file:// (a drive letter needs a slash).
+func fileURLPath(path string) string {
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return p
+}
+
+func TestProtocolHint(t *testing.T) {
+	for stderr, want := range map[string]string{
+		"fatal: transport 'http' not allowed": "cg clones and fetches only over",
+		"fatal: transport 'file' not allowed": "protocol.file.allow) or GIT_ALLOW_PROTOCOL refuses it",
+		"fatal: repository not found":         "",
+		"":                                    "",
+	} {
+		if got := protocolHint(stderr); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("protocolHint(%q) = %q, want %q in it", stderr, got, want)
+		}
+	}
+}
+
 func TestProtocolArgs(t *testing.T) {
 	gitConfig(t, "[protocol]\n\tallow = user\n[protocol \"git\"]\n\tallow = never\n")
-	got := protocolArgs(context.Background(), t.TempDir())
+	got, err := protocolArgs(context.Background(), t.TempDir(), []string{"fetch", "origin"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		"-c", "protocol.allow=never", "-c", "protocol.https.allow=user",
 		"-c", "protocol.ssh.allow=user", "-c", "protocol.file.allow=user",
@@ -157,8 +286,9 @@ func TestReadsRemote(t *testing.T) {
 	}
 }
 
-// Every git command goes through this package, so the transport allow-list
-// can't be missed. The exceptions compare local files only.
+// cg starts git only through this package, where remote reads get the transport
+// allow-list. This catches a direct exec.Command("git", …) on one line; the
+// exceptions compare local files only.
 func TestGitRunsOnlyThroughGitx(t *testing.T) {
 	local := regexp.MustCompile(`"git", "(merge-file|diff)"`)
 	root := filepath.Join("..", "..")

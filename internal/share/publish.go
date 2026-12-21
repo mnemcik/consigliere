@@ -180,6 +180,11 @@ func cloneForPublish(ctx context.Context, repo gitx.Repo, branch, dest string) (
 	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "--", repo.Raw(), dest); err != nil {
 		return false, nil, fmt.Errorf("cloning share repo %s: %s", session.Neutralise(repo.String()), gitErrText(repo.RedactErr(err), repo.String(), dest))
 	}
+	// The clone left file contents out, so the checkout and later commands
+	// fetch them: keep those fetches to the same transports.
+	if err := gitx.LimitTransports(ctx, dest); err != nil {
+		return false, nil, err
+	}
 	if branchExists {
 		if _, err := gitx.RunEnv(ctx, dest, env, "checkout", "--quiet", "-B", branch, "origin/"+branch); err != nil {
 			return false, nil, fmt.Errorf("checking out %s: %s", session.Neutralise(branch), gitErrText(err, branch))

@@ -429,7 +429,9 @@ git config --global protocol.http.allow always
 `protocol.<name>.allow` settings you already have are kept, stricter ones
 included (`protocol.file.allow never` still refuses local paths), and your
 `protocol.allow` still applies to the four transports above, but it doesn't
-allow others. Git's `GIT_ALLOW_PROTOCOL` environment variable overrides all of
+allow others. One exception: a setting in a file your git config includes only
+for the new clone itself (an `includeIf` on its path or remote URL) isn't seen
+before the clone exists. Git's `GIT_ALLOW_PROTOCOL` environment variable overrides all of
 this, as it does for git itself.
 
 ### Notes index rows

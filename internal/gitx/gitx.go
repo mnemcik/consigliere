@@ -19,6 +19,10 @@ import (
 	"time"
 )
 
+// gitClone is the clone subcommand, which reads git config differently from
+// the others (userProtocolConfig).
+const gitClone = "clone"
+
 // waitDelay bounds how long a git command's I/O is waited on once git is gone,
 // whether its context ended and it was killed or it exited normally: Go starts
 // the WaitDelay timer on either. A process git started, such as ssh stuck
@@ -30,11 +34,14 @@ var waitDelay = 5 * time.Second
 // command builds the exec.Cmd for `git <args...>` in dir. exec.CommandContext
 // kills git when ctx ends, and WaitDelay stops Wait from blocking on the pipes
 // a lingering child of git still holds, after a kill or a normal exit alike;
-// run decides what the result means. A command that reads from a remote gets
-// cg's transport allow-list (protocolArgs) here, so no caller can miss it.
+// run decides what the result means. A clone, fetch, pull or ls-remote gets
+// cg's transport allow-list (protocolArgs) here, so no caller has to add it; if
+// that can't be worked out, the command fails to start with the reason.
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	var limitErr error
 	if readsRemote(args) {
-		args = append(protocolArgs(ctx, dir), args...)
+		limit, err := protocolArgs(ctx, dir, args)
+		args, limitErr = append(limit, args...), err
 	}
 	// #nosec G204 -- "git" is a fixed binary; args originate internally (never
 	// from a shell string), and this is the single controlled choke point for
@@ -44,6 +51,9 @@ func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		cmd.Dir = dir
 	}
 	cmd.WaitDelay = waitDelay
+	if limitErr != nil {
+		cmd.Err = limitErr
+	}
 	return cmd
 }
 
@@ -278,7 +288,7 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 // filesystem path is a valid url, which the extension installer relies on for
 // fixture-based tests.
 func Clone(ctx context.Context, url, dest, ref string) error {
-	if _, err := Run(ctx, "", "clone", "--quiet", "--", url, dest); err != nil {
+	if _, err := Run(ctx, "", gitClone, "--quiet", "--", url, dest); err != nil {
 		return err
 	}
 	if ref != "" {
