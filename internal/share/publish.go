@@ -180,16 +180,16 @@ func cloneForPublish(ctx context.Context, repo gitx.Repo, branch, dest string) (
 	if _, err := gitx.RunEnv(ctx, "", env, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "--", repo.Raw(), dest); err != nil {
 		return false, nil, fmt.Errorf("cloning share repo %s: %s", session.Neutralise(repo.String()), gitErrText(repo.RedactErr(err), repo.String(), dest))
 	}
-	// The clone left file contents out, so either checkout below fetches some.
-	// The commands after them, up to the push, fetch nothing.
+	// The clone left file contents out, so either checkout below fetches some
+	// from the share repo. The later commands in this clone fetch nothing.
 	if branchExists {
 		if _, err := gitx.RunLimited(ctx, dest, env, "checkout", "--quiet", "-B", branch, "origin/"+branch); err != nil {
-			return false, nil, fmt.Errorf("checking out %s: %s", session.Neutralise(branch), gitErrText(err, branch))
+			return false, nil, fmt.Errorf("checking out %s: %s", session.Neutralise(branch), gitErrText(repo.RedactErr(err), repo.String(), branch))
 		}
 		return true, tips, nil
 	}
 	if _, err := gitx.RunLimited(ctx, dest, env, "checkout", "--quiet", "--orphan", branch); err != nil {
-		return false, nil, err
+		return false, nil, fmt.Errorf("starting %s: %s", session.Neutralise(branch), gitErrText(repo.RedactErr(err), repo.String(), branch))
 	}
 	// Start from nothing: an orphan branch may inherit the previous HEAD's
 	// index. On an empty repo there is nothing to remove.

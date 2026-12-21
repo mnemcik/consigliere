@@ -27,7 +27,8 @@ const protocolAllow = "protocol.allow"
 
 // readsRemote reports whether a git command line is one that reads from a
 // remote. In a partial clone other commands can too, by fetching a missing
-// object: RunLimited is for those.
+// object: RunLimited is for those in a clone cg makes. A workspace that is
+// itself a partial clone fetches from its own remote, which its owner chose.
 //
 // A push is left out on purpose: options given with -c reach every process git
 // starts, so a workspace's own pre-push hook would run under cg's policy too.

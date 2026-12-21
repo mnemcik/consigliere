@@ -64,7 +64,7 @@ func (f *publishFixture) publish(t *testing.T, exports map[string]*Result) *Publ
 
 // The staged clone leaves file contents out, so later commands can make git
 // fetch them. Over a whole publish, every fetch git starts must come from a
-// command that carries the transport allow-list.
+// command that carries the transport allow-list and never prompts.
 func TestPublishFetchesAreLimited(t *testing.T) {
 	for _, branch := range []string{"main", "new-branch"} {
 		t.Run(branch, func(t *testing.T) {
@@ -81,6 +81,10 @@ func TestPublishFetchesAreLimited(t *testing.T) {
 
 			trace := filepath.Join(t.TempDir(), "trace")
 			t.Setenv("GIT_TRACE2_EVENT", trace)
+			t.Setenv("GIT_TRACE2_ENV_VARS", "GIT_TERMINAL_PROMPT") // recorded per process
+			// Set when a traced git runs the tests; it would head every sid.
+			t.Setenv("GIT_TRACE2_PARENT_SID", "")
+			_ = os.Unsetenv("GIT_TRACE2_PARENT_SID")
 			plan, err := PreparePublish(f.ctx, o)
 			if err != nil {
 				t.Fatal(err)
@@ -107,13 +111,20 @@ func checkFetchesLimited(t *testing.T, trace string) {
 		t.Fatal(err)
 	}
 	started := map[string][]string{} // sid -> command line
+	noPrompt := map[string]bool{}    // sid -> ran with GIT_TERMINAL_PROMPT=0
 	for _, line := range strings.Split(string(data), "\n") {
 		var e struct {
-			Event, SID string
-			Argv       []string
+			Event, SID, Param, Value string
+			Argv                     []string
 		}
-		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "start" {
+		if json.Unmarshal([]byte(line), &e) != nil {
+			continue
+		}
+		switch {
+		case e.Event == "start":
 			started[e.SID] = e.Argv
+		case e.Event == "def_param" && e.Param == "GIT_TERMINAL_PROMPT":
+			noPrompt[e.SID] = e.Value == "0"
 		}
 	}
 	lazy := 0
@@ -125,6 +136,9 @@ func checkFetchesLimited(t *testing.T, trace string) {
 		lazy++
 		if !slices.Contains(started[root], "protocol.allow=never") {
 			t.Errorf("%q fetched without the transport allow-list", started[root])
+		}
+		if !noPrompt[root] {
+			t.Errorf("%q fetched without GIT_TERMINAL_PROMPT=0", started[root])
 		}
 	}
 	if lazy == 0 {
