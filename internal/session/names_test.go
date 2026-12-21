@@ -98,6 +98,7 @@ func TestQuote(t *testing.T) {
 		"a b/c.md":      `"a b/c.md"`,
 		`a": b`:         `"a\": b"`,
 		"a\x1b":         `"a?"`,
+		"a\u3164":       `"a?"`, // a letter to Unicode, but invisible
 		"":              `""`,
 	} {
 		if got := QuotePath(in); got != want {

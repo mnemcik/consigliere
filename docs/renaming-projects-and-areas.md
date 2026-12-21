@@ -69,12 +69,12 @@ version.
    git mv 'projects/My Project' projects/my-project
    ```
 
-   For an area, `git mv areas/Ops.md areas/ops.md`. When only upper and lower case change in the name of a *folder*,
+   For an area, `git mv 'areas/Ops.md' areas/ops.md`. When only upper and lower case change in the name of a *folder*,
    see [Only the case changes](#only-the-case-changes).
 
-   Keep the single quotes around the old name: in double quotes, a shell would act on a `$` or a backtick in it. For
-   a name that holds a single quote, let the shell complete the path with the Tab key. In the listing, `\"` stands for
-   a quote and `\\` for a backslash in the name.
+   Keep the single quotes around the old name in every command on this page: in double quotes, a shell would act on a
+   `$` or a backtick in it. Write a single quote in the name as `'\''` (in PowerShell, as `''`). In the listing, `\"`
+   stands for a double quote and `\\` for a backslash in the name.
 
 4. **Fix the references** in the saved list, file by file. In a link, a space may be written `%20`. A file inside the
    renamed folder is now under the new name.
@@ -90,7 +90,7 @@ version.
 
    ```bash
    git add -A
-   git commit -m "Rename project My Project to my-project"
+   git commit -m 'Rename project My Project to my-project'
    cg worktree land
    ```
 
@@ -100,7 +100,8 @@ version.
 
    Git leaves a folder behind when it holds files git doesn't track, such as `.DS_Store`. The list then still shows the
    old name there, and says that the new one is taken. Look at what is in the folder
-   (`ls -A 'projects/My Project'`), move what you need to the new folder and delete the old one.
+   (`ls -A 'projects/My Project'`, or `Get-ChildItem -Force 'projects/My Project'` in PowerShell), move what you need to
+   the new folder and delete the old one.
 
 8. **Check.** `cg migrate names` no longer lists the item. Look again after branches that were open during the rename
    have landed: a file they added can bring the old folder back. Move such a file to the new folder.
@@ -109,9 +110,9 @@ version.
 
 The commands on this page take the landed rename from your local `main`. It can lack it: when the workspace lands
 through a pull request that isn't merged yet, or when the main checkout had uncommitted changes, so that landing
-couldn't update it. Check with `git log --oneline -3 main`. If the workspace lands by pushing, you can take it from
-the remote instead: run `git fetch origin` and write `origin/main` for `main`. If its landing branch has another name,
-use that name.
+couldn't update it. Check with `git ls-tree --name-only main projects/ areas/`, run at the top of the workspace: it
+shows the names that `main` has. If the workspace lands by pushing, you can take the rename from the remote instead:
+run `git fetch origin` and write `origin/main` for `main`. If its landing branch has another name, use that name.
 
 ## Only the case changes
 
@@ -123,7 +124,7 @@ git mv projects/Ops projects/ops-tmp
 git mv projects/ops-tmp projects/ops
 ```
 
-A file (`git mv areas/Ops.md areas/ops.md`) needs only one step.
+A file (`git mv 'areas/Ops.md' areas/ops.md`) needs only one step.
 
 When you merge or pull such a rename, a folder that holds files git doesn't track can keep its old spelling on disk.
 `cg migrate names` then still lists it there. Rename it on disk, again through a temporary name:
@@ -146,7 +147,7 @@ A project paused with `/wrap pause` has its `resume.md` in its own worktree, on 
    renames the folder there too, `resume.md` included, and brings in the fixed references.
 
    ```bash
-   git commit -a -m "Pause notes"
+   git commit -a -m 'Pause notes'
    git -c merge.directoryRenames=true rebase main
    ```
 
@@ -158,7 +159,7 @@ commit. There is nothing to land first.
 
 ```bash
 git mv 'projects/My Project' projects/my-project
-git commit -a -m "Rename project My Project to my-project"
+git commit -a -m 'Rename project My Project to my-project'
 ```
 
 In both cases, don't land the paused branch itself: it still holds paused work. Then resume the project under its new

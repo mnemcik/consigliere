@@ -532,19 +532,59 @@ func TestAreaIndexIsReserved(t *testing.T) {
 	}
 }
 
-// Counting the lines from the start of the file for each key takes far longer
-// than the limit.
-func TestManyShareKeysAreFast(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "projects/My Project/README.md", "x")
-	const n = 550_000
-	write(t, root, ".cg.json", `{"share":{"audiences":{"a":{"projects":{`+strings.Repeat("\"k\":0,\n", n)+`"My Project":0}}}}}`)
-	start := time.Now()
-	r := find(nil, root)
-	if d := time.Since(start); d > 8*time.Second {
-		t.Errorf("took %s", d)
+// linear fails the test when run takes far longer than four times as long for
+// 4n as for n. It compares times instead of limiting them, so that it holds
+// on a slow machine, and tries again to leave out a busy moment.
+func linear(t *testing.T, n int, run func(n int)) {
+	t.Helper()
+	took := func(n int) time.Duration {
+		best := time.Hour
+		for range 2 {
+			start := time.Now()
+			run(n)
+			best = min(best, time.Since(start))
+		}
+		return best
 	}
-	if got := refLines(item(t, r, Project, "My Project")); !reflect.DeepEqual(got, []string{".cg.json:" + strconv.Itoa(n+1) + " share key"}) {
-		t.Errorf("references = %q", got)
+	var small, large time.Duration
+	for range 3 {
+		if small, large = took(n), took(4*n); large < 8*small {
+			return
+		}
 	}
+	t.Errorf("%s for %d, %s for %d", small, n, large, 4*n)
+}
+
+// The lines up to each share key aren't counted from the start of the file.
+func TestManyShareKeysAreLinear(t *testing.T) {
+	c := &checkout{items: map[Kind]map[string]*Item{Project: {"My Project": {}}}}
+	linear(t, 100_000, func(n int) {
+		data := []byte(`{"share":{"audiences":{"a":{"projects":{` + strings.Repeat("\"k\":0,\n", n) + `"My Project":0}}}}}`)
+		s := newScan(c, configFile, data)
+		if err := s.shareKeys(data); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.found[c.items[Project]["My Project"]][n]; len(got) != 1 {
+			t.Fatalf("no key on line %d", n+1)
+		}
+	})
+}
+
+// A long line that uses many items isn't hashed again for each.
+func TestManyItemsOnOneLineAreLinear(t *testing.T) {
+	linear(t, 2_000, func(n int) {
+		c := &checkout{items: map[Kind]map[string]*Item{Area: {}}}
+		var line strings.Builder
+		for i := range n {
+			name := "P " + strconv.Itoa(i)
+			c.items[Area][name] = &Item{Kind: Area, Name: name}
+			line.WriteString("[x](areas/P%20" + strconv.Itoa(i) + ".md) and some more text ")
+		}
+		s := newScan(c, "a.md", []byte(line.String()))
+		s.links()
+		s.record()
+		if got := len(c.items[Area]["P 0"].Refs); got != 1 {
+			t.Fatalf("%d references", got)
+		}
+	})
 }

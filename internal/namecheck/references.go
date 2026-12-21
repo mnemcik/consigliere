@@ -149,6 +149,8 @@ func (s *scan) add(k Kind, name string, n int, form string) {
 // file already gave in an earlier checkout is left out: every checkout of a
 // workspace repeats most of its files.
 func (s *scan) record() {
+	// Hashed once each: a long line can use many items.
+	keys := map[int]lineKey{}
 	for it, byLine := range s.found {
 		if it.known == nil {
 			it.known = map[lineKey]string{}
@@ -159,7 +161,11 @@ func (s *scan) record() {
 		}
 		slices.Sort(lines)
 		for _, n := range lines {
-			key := lineKey{s.rel, sha256.Sum256([]byte(strings.TrimSpace(s.lines[n])))}
+			key, ok := keys[n]
+			if !ok {
+				key = lineKey{s.rel, sha256.Sum256([]byte(strings.TrimSpace(s.lines[n])))}
+				keys[n] = key
+			}
 			if dir, ok := it.known[key]; ok && dir != s.c.Dir {
 				continue
 			}

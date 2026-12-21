@@ -164,7 +164,7 @@ func Quote(s string) string {
 // separates folders isn't escaped.
 func QuotePath(p string) string {
 	special := func(r rune) bool {
-		return r == utf8.RuneError || !unicode.IsLetter(r) && !unicode.IsDigit(r) &&
+		return r == utf8.RuneError || neutralised(r) || !unicode.IsLetter(r) && !unicode.IsDigit(r) &&
 			!strings.ContainsRune("/._-+~@:", r) && r != filepath.Separator
 	}
 	switch {
