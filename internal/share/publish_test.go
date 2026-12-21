@@ -2,9 +2,11 @@ package share
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,43 +62,73 @@ func (f *publishFixture) publish(t *testing.T, exports map[string]*Result) *Publ
 	return plan
 }
 
-// The staged clone leaves file contents out, so its checkout fetches them: it
-// must carry the transport allow-list, and leave nothing for a later command to
-// fetch without it.
-func TestPublishCheckoutFetchIsLimited(t *testing.T) {
-	f := newPublishFixture(t)
-	f.publish(t, f.exports(t))
-	git(t, f.ctx, f.bare, "config", "uploadpack.allowFilter", "true")
-	url := "file://" + filepath.ToSlash(f.bare)
-	if !strings.HasPrefix(filepath.ToSlash(f.bare), "/") {
-		url = "file:///" + filepath.ToSlash(f.bare)
+// The staged clone leaves file contents out, so later commands can make git
+// fetch them. Over a whole publish, every fetch git starts must come from a
+// command that carries the transport allow-list.
+func TestPublishFetchesAreLimited(t *testing.T) {
+	for _, branch := range []string{"main", "new-branch"} {
+		t.Run(branch, func(t *testing.T) {
+			f := newPublishFixture(t)
+			f.pushForeign(t, "unrelated.md")
+			f.publish(t, f.exports(t)) // main now has two commits
+			git(t, f.ctx, f.bare, "config", "uploadpack.allowFilter", "true")
+			write(t, f.root, "projects/pilot/README.md", "# Pilot\n\n## Meta\n\n- **Started:** 2026-01-01\n\nchanged\n")
+			git(t, f.ctx, f.root, "commit", "--quiet", "-am", "change")
+			o := f.opts(t, f.exports(t))
+			o.Branch = branch
+			// A plain path would clone without the filter.
+			o.Repo = gitx.NewRepo("file:///" + strings.TrimPrefix(filepath.ToSlash(f.bare), "/"))
+
+			trace := filepath.Join(t.TempDir(), "trace")
+			t.Setenv("GIT_TRACE2_EVENT", trace)
+			plan, err := PreparePublish(f.ctx, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer plan.Close()
+			if !plan.Changed {
+				t.Fatal("nothing to publish: the commit and push would not be traced")
+			}
+			if _, err := plan.Commit(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_TRACE2_EVENT", "")
+			checkFetchesLimited(t, trace)
+		})
 	}
-	trace := filepath.Join(t.TempDir(), "trace")
-	t.Setenv("GIT_TRACE2_EVENT", trace)
-	dest := filepath.Join(t.TempDir(), "clone")
-	if _, _, err := cloneForPublish(f.ctx, gitx.NewRepo(url), "main", dest); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_TRACE2_EVENT", "")
-	events, err := os.ReadFile(trace)
+}
+
+// checkFetchesLimited reads a git trace2 event file. A process's sid is its
+// parent's, a slash, and its own, so the first part names the command cg ran.
+func checkFetchesLimited(t *testing.T, trace string) {
+	t.Helper()
+	data, err := os.ReadFile(trace) //nolint:gosec // the test's own trace file
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkouts := 0
-	for _, line := range strings.Split(string(events), "\n") {
-		if strings.Contains(line, `"event":"start"`) && strings.Contains(line, `"checkout"`) {
-			checkouts++
-			if !strings.Contains(line, `"protocol.allow=never"`) {
-				t.Errorf("a checkout ran without the transport allow-list: %s", line)
-			}
+	started := map[string][]string{} // sid -> command line
+	for _, line := range strings.Split(string(data), "\n") {
+		var e struct {
+			Event, SID string
+			Argv       []string
+		}
+		if json.Unmarshal([]byte(line), &e) == nil && e.Event == "start" {
+			started[e.SID] = e.Argv
 		}
 	}
-	if checkouts == 0 {
-		t.Errorf("no checkout in git's trace:\n%s", events)
+	lazy := 0
+	for sid, argv := range started {
+		root, _, child := strings.Cut(sid, "/")
+		if !child || !slices.Contains(argv, "fetch") {
+			continue
+		}
+		lazy++
+		if !slices.Contains(started[root], "protocol.allow=never") {
+			t.Errorf("%q fetched without the transport allow-list", started[root])
+		}
 	}
-	missing := git(t, f.ctx, dest, "rev-list", "--objects", "--missing=print", "HEAD")
-	if strings.Contains(missing, "?") {
-		t.Errorf("the checkout left objects of HEAD out; a later command would fetch them unlimited:\n%s", missing)
+	if lazy == 0 {
+		t.Errorf("no fetch started by another command in git's trace:\n%s", data)
 	}
 }
 
