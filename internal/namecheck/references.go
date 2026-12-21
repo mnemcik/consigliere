@@ -2,7 +2,10 @@ package namecheck
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/url"
 	"os"
 	"path"
@@ -85,8 +88,11 @@ func (f *finder) walk(c *checkout, rel string, files *[]string) {
 		case strings.EqualFold(path.Ext(e.Name()), mdExt):
 			*files = append(*files, p)
 		case !e.Type().IsRegular():
-			if info, err := os.Stat(full); err == nil && info.IsDir() {
+			switch info, err := os.Stat(full); {
+			case err == nil && info.IsDir():
 				f.unread(c, p, "it is a link")
+			case err != nil && !errors.Is(err, fs.ErrNotExist):
+				f.unread(c, p, cantRead(err))
 			}
 		}
 	}
@@ -145,7 +151,7 @@ func (s *scan) add(k Kind, name string, n int, form string) {
 func (s *scan) record() {
 	for it, byLine := range s.found {
 		if it.known == nil {
-			it.known = map[[2]string]string{}
+			it.known = map[lineKey]string{}
 		}
 		lines := make([]int, 0, len(byLine))
 		for n := range byLine {
@@ -153,7 +159,7 @@ func (s *scan) record() {
 		}
 		slices.Sort(lines)
 		for _, n := range lines {
-			key := [2]string{s.rel, strings.TrimSpace(s.lines[n])}
+			key := lineKey{s.rel, sha256.Sum256([]byte(strings.TrimSpace(s.lines[n])))}
 			if dir, ok := it.known[key]; ok && dir != s.c.Dir {
 				continue
 			}
@@ -178,12 +184,16 @@ func (s *scan) indexRows(rows []IndexRow) {
 var separatorRe = regexp.MustCompile(`^\|?[\s:|-]*-[\s:|-]*$`)
 
 // areaTable notes the table rows of the areas index with a cell that is an
-// area's name. A header row isn't one.
+// area's name. The header, a table's first row when a separator follows it,
+// isn't one.
 func (s *scan) areaTable() {
+	inTable := false
 	for n, line := range s.lines {
 		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "|") ||
-			n+1 < len(s.lines) && separatorRe.MatchString(strings.TrimSpace(s.lines[n+1])) {
+		first := !inTable
+		inTable = strings.HasPrefix(line, "|")
+		if !inTable ||
+			first && n+1 < len(s.lines) && separatorRe.MatchString(strings.TrimSpace(s.lines[n+1])) {
 			continue
 		}
 		for _, cell := range strings.Split(line, "|") {
@@ -232,15 +242,12 @@ func (s *scan) areasField() error {
 	return err
 }
 
-// areaValues notes the areas a field's text lists: its values in backticks,
-// or, without any, the comma-separated ones.
+// areaValues notes the areas a field's text lists: its values in backticks
+// and its comma-separated ones.
 func (s *scan) areaValues(text string, n int) {
 	text = commentRe.ReplaceAllString(text, "")
-	if ticked := backtickedRe.FindAllStringSubmatch(text, -1); len(ticked) > 0 {
-		for _, t := range ticked {
-			s.add(Area, strings.TrimSpace(t[1]), n, formField)
-		}
-		return
+	for _, t := range backtickedRe.FindAllStringSubmatch(text, -1) {
+		s.add(Area, strings.TrimSpace(t[1]), n, formField)
 	}
 	for _, v := range strings.Split(text, ",") {
 		s.add(Area, unquote(v), n, formField)
@@ -440,6 +447,7 @@ func (s *scan) shareKeys(data []byte) error {
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	var at []string // the keys that lead to the current value; "" in an array
+	line, counted := 0, 0
 	var walk func() error
 	walk = func() error {
 		tok, err := dec.Token()
@@ -459,7 +467,10 @@ func (s *scan) shareKeys(data []byte) error {
 				}
 				key, _ = t.(string)
 				if len(at) == 4 && at[0] == "share" && at[1] == "audiences" && at[3] == "projects" {
-					s.add(Project, key, bytes.Count(data[:dec.InputOffset()], []byte("\n")), formShare)
+					end := int(dec.InputOffset())
+					line += bytes.Count(data[counted:end], []byte("\n"))
+					counted = end
+					s.add(Project, key, line, formShare)
 				}
 			}
 			at = append(at, key)

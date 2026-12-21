@@ -1,6 +1,7 @@
 package session
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,5 +79,32 @@ func TestClaimWarnings(t *testing.T) {
 	}
 	if strings.Contains(got[2], "migrate") {
 		t.Errorf("empty element points at a rename: %q", got[2])
+	}
+}
+
+func TestQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"My Project": `"My Project"`,
+		`a": b\`:     `"a\": b\\"`,
+		"e\x1b\n":    `"e??"`,
+	} {
+		if got := Quote(in); got != want {
+			t.Errorf("Quote(%q) = %s, want %s", in, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"/a/b-1/c_d.md": "/a/b-1/c_d.md",
+		"notes/Café.md": "notes/Café.md",
+		"a b/c.md":      `"a b/c.md"`,
+		`a": b`:         `"a\": b"`,
+		"a\x1b":         `"a?"`,
+		"":              `""`,
+	} {
+		if got := QuotePath(in); got != want {
+			t.Errorf("QuotePath(%q) = %s, want %s", in, got, want)
+		}
+	}
+	if p := filepath.Join("a", "b"); QuotePath(p) != p {
+		t.Errorf("QuotePath(%q) = %s", p, QuotePath(p))
 	}
 }

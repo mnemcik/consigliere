@@ -32,10 +32,12 @@ Change:
 - for an area, the areas index (`areas/INDEX.md`) and every `areas:` field, in frontmatter or a `## Meta` section;
 - Markdown links to the folder, to a file in it, or to the area file;
 - project keys in the `share` block of `.cg.json`;
+- the `Areas` column of the ideas backlog (`ideas/BACKLOG.md`), and any other table that names an area;
 - data that extensions keep ([below](#data-kept-by-extensions)).
 
-`cg migrate names` lists all of these except the last. It doesn't list the name in plain text or in wiki links
-(`[[name]]`), so search for the old name as well.
+`cg migrate names` lists all of these except the last two. It doesn't list the name in plain text or in wiki links
+(`[[name]]`) either, nor a link whose target is on the next line or written with HTML entities (`R&amp;D`). So search
+for the old name as well.
 
 Leave alone:
 
@@ -64,11 +66,15 @@ version.
 
    ```bash
    cg worktree create rename-my-project
-   git mv "projects/My Project" projects/my-project
+   git mv 'projects/My Project' projects/my-project
    ```
 
    For an area, `git mv areas/Ops.md areas/ops.md`. When only upper and lower case change in the name of a *folder*,
    see [Only the case changes](#only-the-case-changes).
+
+   Keep the single quotes around the old name: in double quotes, a shell would act on a `$` or a backtick in it. For
+   a name that holds a single quote, let the shell complete the path with the Tab key. In the listing, `\"` stands for
+   a quote and `\\` for a backslash in the name.
 
 4. **Fix the references** in the saved list, file by file. In a link, a space may be written `%20`. A file inside the
    renamed folder is now under the new name.
@@ -76,7 +82,7 @@ version.
 5. **Search for what the list doesn't cover,** and fix what should change:
 
    ```bash
-   git grep -n -i -e "My Project" -e "My%20Project"
+   git grep -n -i -F -e 'My Project' -e 'My%20Project'
    ```
 
 6. **Commit the rename and the references together, and land them.** The worktree was created for this rename, so
@@ -89,10 +95,23 @@ version.
    ```
 
 7. **Bring the rename everywhere else.** Pull it in every other clone. In each other worktree that still has the old
-   folder, merge the landing branch (`git merge main`), or remove the worktree if you are done with it.
+   folder, merge the landing branch (`git merge main`), or remove the worktree if you are done with it. First check
+   that your [local `main` has the rename](#when-your-local-main-is-behind).
+
+   Git leaves a folder behind when it holds files git doesn't track, such as `.DS_Store`. The list then still shows the
+   old name there, and says that the new one is taken. Look at what is in the folder
+   (`ls -A 'projects/My Project'`), move what you need to the new folder and delete the old one.
 
 8. **Check.** `cg migrate names` no longer lists the item. Look again after branches that were open during the rename
    have landed: a file they added can bring the old folder back. Move such a file to the new folder.
+
+### When your local `main` is behind
+
+The commands on this page take the landed rename from your local `main`. It can lack it: when the workspace lands
+through a pull request that isn't merged yet, or when the main checkout had uncommitted changes, so that landing
+couldn't update it. Check with `git log --oneline -3 main`. If the workspace lands by pushing, you can take it from
+the remote instead: run `git fetch origin` and write `origin/main` for `main`. If its landing branch has another name,
+use that name.
 
 ## Only the case changes
 
@@ -121,7 +140,8 @@ A project paused with `/wrap pause` has its `resume.md` in its own worktree, on 
 
 **The project's folder is in the main checkout too** (the list names it as well):
 
-1. Rename the project in a session worktree and land it, as above.
+1. Rename the project in a session worktree and land it, as above. Check that your
+   [local `main` has the rename](#when-your-local-main-is-behind).
 2. In the paused worktree (the list gives its path), commit what is left and rebase onto the landed rename. That
    renames the folder there too, `resume.md` included, and brings in the fixed references.
 
@@ -137,7 +157,7 @@ A project paused with `/wrap pause` has its `resume.md` in its own worktree, on 
 commit. There is nothing to land first.
 
 ```bash
-git mv "projects/My Project" projects/my-project
+git mv 'projects/My Project' projects/my-project
 git commit -a -m "Rename project My Project to my-project"
 ```
 
@@ -155,3 +175,7 @@ how to change them.
 `cg migrate names` proposes nothing when the name leaves nothing usable (`###`), when the proposed name is taken, or
 when two names would become the same one (`My Project` and `my project`). It says which. Pick any valid name that is
 still free.
+
+Names are compared exactly as they are stored. An accented letter can be stored in two ways, so on macOS a name such
+as `Café` can appear as two items, or without the lines that use it. Give both the same new name, and rely on the
+search in step 5.

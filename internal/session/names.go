@@ -28,8 +28,6 @@ func ValidName(s string) bool {
 	return len(s) <= MaxNameLen && nameRe.MatchString(s) && !strings.HasSuffix(s, ".") && !isDeviceName(s)
 }
 
-// ValidAreaList reports whether s is one or more names joined by "," with
-
 // RenameDocs is the address of the procedure for renaming a project or area
 // whose name isn't a name.
 const RenameDocs = "https://github.com/mnemcik/consigliere/blob/main/docs/renaming-projects-and-areas.md"
@@ -67,14 +65,14 @@ func nameRune(r rune) bool {
 // ClaimWarnings returns one warning line for each value of a claim that isn't
 // a name: the project, and each element of the comma-separated area list with
 // the spaces around it removed (a repeated element once). The next major
-// version of cg refuses such a claim. The values are neutralised, and whether
+// version of cg refuses such a claim. The values are quoted (Quote), and whether
 // a folder or file has the name isn't looked up.
 func ClaimWarnings(c Claim) []string {
 	var out []string
 	warn := func(flag, v string) {
-		out = append(out, fmt.Sprintf("warning: %s \"%s\" isn't a valid name (%s); the next major version of cg refuses it. "+
+		out = append(out, fmt.Sprintf("warning: %s %s isn't a valid name (%s); the next major version of cg refuses it. "+
 			"If a folder or file has this name, run cg migrate names to see where it is used, and rename it: %s",
-			flag, Neutralise(v), strings.Join(NameProblems(v), "; "), RenameDocs))
+			flag, Quote(v), strings.Join(NameProblems(v), "; "), RenameDocs))
 	}
 	if !ValidName(c.Project) {
 		warn("--project", c.Project)
@@ -87,7 +85,7 @@ func ClaimWarnings(c Claim) []string {
 		}
 		seen[a] = true
 		if a == "" {
-			out = append(out, "warning: --area \""+Neutralise(c.Area)+"\" has an empty element; the next major version of cg refuses it")
+			out = append(out, "warning: --area "+Quote(c.Area)+" has an empty element; the next major version of cg refuses it")
 			continue
 		}
 		warn("--area", a)

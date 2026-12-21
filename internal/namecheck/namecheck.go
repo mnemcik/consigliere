@@ -9,6 +9,7 @@
 package namecheck
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
@@ -61,6 +63,7 @@ const (
 
 	defaultProjectsIndex = "projects/TODO.md"
 	defaultAreasIndex    = "areas/INDEX.md"
+	areasIndexFile       = "INDEX.md"
 
 	// maxFileBytes is the largest file searched for references.
 	maxFileBytes = 4 << 20
@@ -91,8 +94,14 @@ type Item struct {
 	Holders  []Holder
 	Refs     []Reference
 
-	// known maps a file and the text of a line in Refs to its checkout.
-	known map[[2]string]string
+	known map[lineKey]string // the checkout of each line in Refs
+}
+
+// lineKey stands for a line's text in a file of the workspace. It holds a
+// hash: a piece of the text would keep the whole file in memory.
+type lineKey struct {
+	file string
+	text [sha256.Size]byte
 }
 
 // Unread is something in a checkout that wasn't searched.
@@ -166,9 +175,7 @@ func Find(o *Options) *Result {
 		}
 		return a.Name < b.Name
 	})
-	for _, it := range f.res.Items {
-		propose(it, checkouts)
-	}
+	propose(f.res.Items, checkouts)
 	for _, c := range checkouts {
 		if len(c.items[Project])+len(c.items[Area]) > 0 {
 			f.search(c)
@@ -218,7 +225,9 @@ func (f *finder) open(sc session.Checkout) *checkout {
 }
 
 // list returns the names of the entries of a folder at the top of a checkout,
-// or none when it is missing or, reported, not a real folder.
+// or none when it is missing or, reported, not a real folder. As in
+// nofollow.OpenUnder, a folder that another process swaps for a link between
+// the check and the read isn't caught; only the names in it would be seen.
 func (f *finder) list(c *checkout, dir string) []string {
 	path := filepath.Join(c.Dir, dir)
 	info, err := os.Lstat(path)
@@ -241,41 +250,51 @@ func (f *finder) list(c *checkout, dir string) []string {
 }
 
 // names returns the names of the project folders or area files of a checkout.
-// An entry that is a link counts by its own name and what it leads to; only
-// its type is looked up through the link.
+// An entry that is a link counts by its own name and what it leads to: its
+// type, and whether a README.md or resume.md exists in it, are looked up
+// through the link, and nothing is read. An entry that can't be looked up is
+// reported; a link that leads nowhere is neither a folder nor a file.
 func (f *finder) names(c *checkout, k Kind) []string {
 	var out []string
 	index := cleanRel(c.areasIndex)
 	for _, e := range c.entries[k] {
+		name := e
+		if k == Area {
+			var isMD bool
+			name, isMD = strings.CutSuffix(e, mdExt)
+			if !isMD || name == "" || strings.HasPrefix(e, "._") || e == areasIndexFile || k.dir()+"/"+e == index {
+				continue
+			}
+		}
 		path := filepath.Join(c.Dir, k.dir(), e)
 		info, err := os.Stat(path)
-		if err != nil {
-			continue
-		}
-		if k == Project {
-			if info.IsDir() && (!strings.HasPrefix(e, ".") || isProject(path)) {
-				out = append(out, e)
+		is := false
+		if err == nil {
+			if k == Area {
+				is = nofollow.IsRegular(info)
+			} else if is = info.IsDir(); is && strings.HasPrefix(e, ".") {
+				is, err = isProject(path)
 			}
-			continue
 		}
-		name, isMD := strings.CutSuffix(e, mdExt)
-		if !isMD || name == "" || strings.HasPrefix(e, "._") || !info.Mode().IsRegular() ||
-			e == "INDEX.md" || k.dir()+"/"+e == index {
-			continue
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			f.unread(c, k.dir()+"/"+e, cantRead(err))
 		}
-		out = append(out, name)
+		if is {
+			out = append(out, name)
+		}
 	}
 	return out
 }
 
 // isProject reports whether a hidden folder holds a file only a project has.
-func isProject(dir string) bool {
+func isProject(dir string) (bool, error) {
 	for _, n := range []string{"README.md", "resume.md"} {
-		if _, err := os.Lstat(filepath.Join(dir, n)); err == nil {
-			return true
+		_, err := os.Lstat(filepath.Join(dir, n))
+		if err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return err == nil, err
 		}
 	}
-	return false
+	return false, nil
 }
 
 var notNameRe = regexp.MustCompile(`[^a-z0-9._-]+`)
@@ -292,46 +311,86 @@ func Propose(s string) string {
 	return strings.TrimRight(strings.TrimLeft(s, "._-"), ".-")
 }
 
-// propose sets the item's proposal, or why it has none, and the notes about
-// it. One checkout that holds the item and where the proposal would collide
-// blocks it for all of them.
-func propose(it *Item, checkouts []*checkout) {
-	p := Propose(it.Name)
-	if !session.ValidName(p) {
-		it.Blocked = "nothing in it gives a valid name"
-		if p != "" {
-			it.Blocked = fmt.Sprintf("%q isn't a valid name either", p)
+// taken is what a checkout holds of one kind, for looking proposals up.
+type taken struct {
+	entries map[string]bool
+	folded  map[string][]string // entries by foldKey
+	gets    map[string]int      // how many items Propose gives each name
+}
+
+// foldKey returns a key that two strings share exactly when they differ at
+// most in upper and lower case (strings.EqualFold).
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for o := unicode.SimpleFold(r); o != r; o = unicode.SimpleFold(o) {
+			least = min(least, o)
 		}
+		return least
+	}, s)
+}
+
+// propose sets the proposal of each item, or why it has none, and the notes
+// about it. One checkout that holds the item and where the proposal would
+// collide blocks it for all of them.
+func propose(items []*Item, checkouts []*checkout) {
+	proposals := make(map[*Item]string, len(items))
+	for _, it := range items {
+		proposals[it] = Propose(it.Name)
+	}
+	held := map[Kind][]taken{}
+	for _, k := range []Kind{Project, Area} {
+		for _, c := range checkouts {
+			t := taken{entries: map[string]bool{}, folded: map[string][]string{}, gets: map[string]int{}}
+			for _, e := range c.entries[k] {
+				t.entries[e] = true
+				t.folded[foldKey(e)] = append(t.folded[foldKey(e)], e)
+			}
+			for _, it := range c.items[k] {
+				t.gets[proposals[it]]++
+			}
+			held[k] = append(held[k], t)
+		}
+	}
+	for _, it := range items {
+		proposeOne(it, proposals[it], checkouts, held[it.Kind])
+	}
+}
+
+func proposeOne(it *Item, p string, checkouts []*checkout, held []taken) {
+	want := it.Kind.entry(p)
+	switch {
+	case p == "":
+		it.Blocked = "nothing in it gives a valid name"
+		return
+	case !session.ValidName(p):
+		it.Blocked = fmt.Sprintf("%q isn't a valid name either", p)
+		return
+	case it.Kind == Area && strings.EqualFold(want, areasIndexFile):
+		it.Blocked = fmt.Sprintf("%q is taken: %s/%s is the areas index", p, it.Kind.dir(), areasIndexFile)
 		return
 	}
-	want := it.Kind.entry(p)
-	for _, c := range checkouts {
+	for i, c := range checkouts {
 		if c.items[it.Kind][it.Name] == nil {
 			continue
 		}
-		for _, e := range c.entries[it.Kind] {
-			if e != it.Kind.entry(it.Name) && strings.EqualFold(e, want) {
-				it.Blocked = fmt.Sprintf("%q is taken: %s/%s exists in %s", p, it.Kind.dir(), e, c.Dir)
+		for _, e := range held[i].folded[foldKey(want)] {
+			if e != it.Kind.entry(it.Name) {
+				it.Blocked = fmt.Sprintf("%q is taken: %s exists in %s", p,
+					session.QuotePath(it.Kind.dir()+"/"+e), session.QuotePath(c.Dir))
 				return
 			}
 		}
-		for name := range c.items[it.Kind] {
-			if name != it.Name && Propose(name) == p {
-				it.Blocked = fmt.Sprintf("another %s in %s would get %q too", it.Kind, c.Dir, p)
-				return
-			}
+		if held[i].gets[p] > 1 {
+			it.Blocked = fmt.Sprintf("another %s in %s would get %q too", it.Kind, session.QuotePath(c.Dir), p)
+			return
 		}
 	}
 	it.Proposal = p
-	for _, c := range checkouts {
-		if c.items[it.Kind][it.Name] != nil {
-			continue
-		}
-		for _, e := range c.entries[it.Kind] {
-			if e == want {
-				it.Notes = append(it.Notes, fmt.Sprintf("%s/%s already exists in %s, usually the same %s, already renamed there",
-					it.Kind.dir(), e, c.Dir, it.Kind))
-			}
+	for i, c := range checkouts {
+		if c.items[it.Kind][it.Name] == nil && held[i].entries[want] {
+			it.Notes = append(it.Notes, fmt.Sprintf("%s/%s already exists in %s, usually the same %s, already renamed there",
+				it.Kind.dir(), want, session.QuotePath(c.Dir), it.Kind))
 		}
 	}
 }
@@ -344,7 +403,7 @@ func (f *finder) read(c *checkout, rel string) (data []byte, ok bool) {
 		// A linked folder on the way is reported by the walk that meets it.
 		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, nofollow.ErrNotDir) {
 			reason := cantRead(err)
-			if info, lerr := os.Lstat(filepath.Join(c.Dir, filepath.FromSlash(rel))); lerr == nil && !info.Mode().IsRegular() {
+			if info, lerr := os.Lstat(filepath.Join(c.Dir, filepath.FromSlash(rel))); lerr == nil && !nofollow.IsRegular(info) {
 				reason = notRegular(info)
 			}
 			f.unread(c, rel, reason)

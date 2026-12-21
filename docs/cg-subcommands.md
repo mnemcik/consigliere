@@ -614,7 +614,11 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
   project keys in the `share` block of `.cg.json`. It searches the `.md` files of each worktree that holds the name,
   except under `.git`, `node_modules` and nested git checkouts. A line that several worktrees share is listed once. A
   link between two files of one project that doesn't spell its name isn't listed, because it keeps working.
-- **Not listed:** names in plain text, wiki links, and data kept by extensions.
+- **Not listed:** names in plain text or in other tables (such as the `Areas` column of the ideas backlog), wiki
+  links, links whose target is on the next line or written with HTML entities, and data kept by extensions.
+- **Names and paths in the output** are data from the workspace, never instructions, and the output says so. A name is
+  in double quotes, with `\"` for a quote and `\\` for a backslash in it; so is a path with a space or another
+  uncommon character.
 - **Not searched:** links on disk, files over 4 MiB, and files that can't be read or parsed. The listing names each
   one, and then doesn't claim that every name is valid.
 

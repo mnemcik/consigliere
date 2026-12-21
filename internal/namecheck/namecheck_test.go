@@ -416,3 +416,135 @@ func TestHostileContentIsFast(t *testing.T) {
 		t.Errorf("took %s", d)
 	}
 }
+
+// Many names in one folder take time in proportion to their number.
+func TestManyNamesAreFast(t *testing.T) {
+	c := &checkout{Checkout: session.Checkout{Dir: "d"}, entries: map[Kind][]string{}, items: map[Kind]map[string]*Item{Project: {}, Area: {}}}
+	const n = 50_000
+	items := make([]*Item, 0, n)
+	for i := range n {
+		name := "P " + strconv.Itoa(i)
+		it := &Item{Kind: Project, Name: name}
+		items = append(items, it)
+		c.items[Project][name] = it
+		c.entries[Project] = append(c.entries[Project], name)
+	}
+	start := time.Now()
+	propose(items, []*checkout{c})
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("took %s", d)
+	}
+	if got := items[n-1].Proposal; got != "p-49999" {
+		t.Errorf("proposal = %q", got)
+	}
+}
+
+// A reference keeps nothing of the file it is in.
+func TestReferencesDontKeepFiles(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	const files, size = 12, 1 << 20
+	for i := range files {
+		write(t, root, "big"+strconv.Itoa(i)+".md", "[x](projects/My%20Project/)\n"+strings.Repeat("some text ", size/10))
+	}
+	heap := func() uint64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := heap()
+	r := find(nil, root)
+	after := heap()
+	if n := len(item(t, r, Project, "My Project").Refs); n != files {
+		t.Errorf("%d references, want %d", n, files)
+	}
+	if after > before+3*size {
+		t.Errorf("%d bytes kept", after-before)
+	}
+	runtime.KeepAlive(r)
+}
+
+func TestFoldKey(t *testing.T) {
+	for _, a := range []string{"ok", "OK", "o\u212a", "\u0131", "i", "I", "\u017f", "s", "\u00c9", "\u00e9"} {
+		for _, b := range []string{"ok", "i", "s", "\u00e9"} {
+			if got, want := foldKey(a) == foldKey(b), strings.EqualFold(a, b); got != want {
+				t.Errorf("%q and %q: same key %v, EqualFold %v", a, b, got, want)
+			}
+		}
+	}
+}
+
+// Entries that are listed but can't be looked up take the all-clear away.
+func TestUnreachableEntriesAreReported(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs folder permissions that apply")
+	}
+	root := t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	write(t, root, "areas/Ops.md", "x")
+	for _, d := range []string{"projects", "areas"} {
+		p := filepath.Join(root, d)
+		if err := os.Chmod(p, 0o444); err != nil { //nolint:gosec // readable, not searchable
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o755) }) //nolint:gosec // a test folder
+	}
+	got := reasons(find(nil, root))
+	for _, p := range []string{"projects/My Project", "areas/Ops.md"} {
+		if !strings.Contains(got[p], "can't be read") {
+			t.Errorf("%s not reported: %v", p, got)
+		}
+	}
+}
+
+func TestAreaIndexRows(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "areas/Ops.md", "x")
+	write(t, root, "areas/INDEX.md", "| Ops | tools |\n|---|---|\n| `Ops` | a |\n| - | - |\n| Ops | b |\n---\n\n| Ops |\n")
+	got := refLines(item(t, find(nil, root), Area, "Ops"))
+	want := []string{"areas/INDEX.md:3 areas index", "areas/INDEX.md:5 areas index", "areas/INDEX.md:8 areas index"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("rows = %q, want %q", got, want)
+	}
+}
+
+func TestAreaFieldMixesBackticks(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "areas/Ops.md", "x")
+	write(t, root, "areas/Net.md", "x")
+	write(t, root, "a.md", "## Meta\n\n- **Areas:** `Net` (main), Ops\n")
+	r := find(nil, root)
+	for _, n := range []string{"Ops", "Net"} {
+		if got := refLines(item(t, r, Area, n)); !reflect.DeepEqual(got, []string{"a.md:3 areas field"}) {
+			t.Errorf("%s: %q", n, got)
+		}
+	}
+}
+
+// "index" is never proposed for an area, also when the index is elsewhere.
+func TestAreaIndexIsReserved(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "areas/_index.md", "x")
+	if it := item(t, find(map[string]string{"areas": "docs/areas.md"}, root), Area, "_index"); it.Proposal != "" || !strings.Contains(it.Blocked, "areas index") {
+		t.Errorf("proposal %q, blocked %q", it.Proposal, it.Blocked)
+	}
+}
+
+// Counting the lines from the start of the file for each key takes far longer
+// than the limit.
+func TestManyShareKeysAreFast(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	const n = 550_000
+	write(t, root, ".cg.json", `{"share":{"audiences":{"a":{"projects":{`+strings.Repeat("\"k\":0,\n", n)+`"My Project":0}}}}}`)
+	start := time.Now()
+	r := find(nil, root)
+	if d := time.Since(start); d > 8*time.Second {
+		t.Errorf("took %s", d)
+	}
+	if got := refLines(item(t, r, Project, "My Project")); !reflect.DeepEqual(got, []string{".cg.json:" + strconv.Itoa(n+1) + " share key"}) {
+		t.Errorf("references = %q", got)
+	}
+}

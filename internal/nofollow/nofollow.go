@@ -8,6 +8,7 @@ package nofollow
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,4 +104,10 @@ func OpenUnder(root, rel string) (*os.File, error) {
 		}
 	}
 	return Open(filepath.Join(root, rel))
+}
+
+// IsRegular reports whether info describes a regular file as Open accepts
+// one: on Windows also a file that a sync client keeps on demand.
+func IsRegular(info fs.FileInfo) bool {
+	return isRegular(info)
 }
