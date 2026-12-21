@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func item(t *testing.T, r *Result, k Kind, name string) *Item {
 }
 
 func itemNames(r *Result) []string {
-	out := []string{}
+	out := make([]string, 0, len(r.Items))
 	for _, it := range r.Items {
 		out = append(out, it.Kind.String()+" "+it.Name)
 	}
@@ -64,18 +65,11 @@ func itemNames(r *Result) []string {
 
 // refLines gives an item's references as "file:line form;form".
 func refLines(it *Item) []string {
-	out := []string{}
+	out := make([]string, 0, len(it.Refs))
 	for _, r := range it.Refs {
-		out = append(out, r.File+":"+itoa(r.Line)+" "+strings.Join(r.Forms, ";"))
+		out = append(out, r.File+":"+strconv.Itoa(r.Line)+" "+strings.Join(r.Forms, ";"))
 	}
 	return out
-}
-
-func itoa(n int) string {
-	if n >= 10 {
-		return itoa(n/10) + itoa(n%10)
-	}
-	return string(rune('0' + n))
 }
 
 func reasons(r *Result) map[string]string {

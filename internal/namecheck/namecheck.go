@@ -139,7 +139,7 @@ type checkout struct {
 func Find(o *Options) *Result {
 	f := &finder{opts: o, seen: map[Unread]bool{}}
 	byName := map[Kind]map[string]*Item{Project: {}, Area: {}}
-	var checkouts []*checkout
+	checkouts := make([]*checkout, 0, len(o.Checkouts))
 	for _, sc := range o.Checkouts {
 		c := f.open(sc)
 		checkouts = append(checkouts, c)

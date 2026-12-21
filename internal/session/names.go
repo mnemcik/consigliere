@@ -87,8 +87,7 @@ func ClaimWarnings(c Claim) []string {
 		}
 		seen[a] = true
 		if a == "" {
-			out = append(out, fmt.Sprintf("warning: --area \"%s\" has an empty element; the next major version of cg refuses it",
-				Neutralise(c.Area)))
+			out = append(out, "warning: --area \""+Neutralise(c.Area)+"\" has an empty element; the next major version of cg refuses it")
 			continue
 		}
 		warn("--area", a)

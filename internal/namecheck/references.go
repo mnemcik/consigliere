@@ -286,21 +286,14 @@ func (s *scan) frontmatterAreas() error {
 // refDefRe matches a link reference definition, not a footnote's.
 var refDefRe = regexp.MustCompile(`^\s{0,3}(?:>\s*)*\[[^\]^][^\]]*\]:\s*(\S.*)$`)
 
-// maxTarget is how much of a line is read for one link target: more than a
-// path needs, so a crafted line of "](" can't make the search quadratic.
-const maxTarget = 1024
-
 // links notes the Markdown links to a project folder, anything in it, or an
 // area file.
 func (s *scan) links() {
 	for n, line := range s.lines {
-		for rest := line; ; {
-			i := strings.Index(rest, "](")
-			if i < 0 {
-				break
-			}
-			rest = rest[i+2:]
-			s.link(inlineTarget(rest[:min(len(rest), maxTarget)]), n)
+		// Each target is read only up to the next "](", which starts another
+		// link, so a crafted line can't make the search quadratic.
+		for _, target := range strings.Split(line, "](")[1:] {
+			s.link(inlineTarget(target), n)
 		}
 		if m := refDefRe.FindStringSubmatch(line); m != nil {
 			s.link(m[1], n)
@@ -350,7 +343,7 @@ func inlineTarget(s string) string {
 var (
 	titleRe  = regexp.MustCompile(`[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\))[ \t]*$`)
 	schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
-	escapeRe = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
+	escapeRe = regexp.MustCompile(`\\([[:punct:]])`)
 )
 
 // link notes the item the link target text leads to, on line n.
