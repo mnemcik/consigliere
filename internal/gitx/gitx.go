@@ -30,8 +30,12 @@ var waitDelay = 5 * time.Second
 // command builds the exec.Cmd for `git <args...>` in dir. exec.CommandContext
 // kills git when ctx ends, and WaitDelay stops Wait from blocking on the pipes
 // a lingering child of git still holds, after a kill or a normal exit alike;
-// run decides what the result means.
+// run decides what the result means. A command that reads from a remote gets
+// cg's transport allow-list (protocolArgs) here, so no caller can miss it.
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	if readsRemote(args) {
+		args = append(protocolArgs(ctx, dir), args...)
+	}
 	// #nosec G204 -- "git" is a fixed binary; args originate internally (never
 	// from a shell string), and this is the single controlled choke point for
 	// every git invocation in cg.

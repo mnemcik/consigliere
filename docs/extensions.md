@@ -409,6 +409,29 @@ text included, show the URL with its userinfo hidden
 as `***`, and a repo in git's remote-helper form `<transport>::<address>` as
 `<transport>::***`: a remote helper reads its address its own way.
 
+### Git transports
+
+cg clones and fetches only over `https`, `ssh`, `git` and `file` (a local path
+included). This holds for every git repository cg reads: extension repos, git
+registries, [share repos](share.md) and the workspace's own remote (`cg worktree
+create` and `land`, and the session-start pull). Any other transport is refused
+before git starts it: plain `http`, and every
+[remote helper](https://git-scm.com/docs/gitremote-helpers), whether written
+`<transport>::<address>` or as a URL with the helper's name as its scheme.
+Otherwise a registry entry could choose which installed helper runs.
+
+To use another transport you trust, allow it by name in your git config:
+
+```bash
+git config --global protocol.http.allow always
+```
+
+`protocol.<name>.allow` settings you already have are kept, stricter ones
+included (`protocol.file.allow never` still refuses local paths), and your
+`protocol.allow` still applies to the four transports above, but it doesn't
+allow others. Git's `GIT_ALLOW_PROTOCOL` environment variable overrides all of
+this, as it does for git itself.
+
 ### Notes index rows
 
 When the workspace has a notes index, install lists the extension's notes in

@@ -126,14 +126,22 @@ func runError(args []string, err error, stderr string) error {
 	if c := matchRemote(stderr); c != nil {
 		return fmt.Errorf("%s: %w: %s\n%w: %s", what, err, stderr, c.err, c.hint)
 	}
+	if hint := protocolHint(stderr); hint != "" {
+		return fmt.Errorf("%s: %w: %s\n%s", what, err, stderr, hint)
+	}
 	return fmt.Errorf("%s: %w: %s", what, err, stderr)
 }
 
 // touchesRemote reports whether a git command line talks to a remote, so its
-// messages need LC_ALL=C and its failures are classified. Leading global
-// options (-c k=v, -C dir, --git-dir dir, --attr-source tree, --flag=value,
-// --flag) are skipped to find the subcommand.
+// messages need LC_ALL=C and its failures are classified.
 func touchesRemote(args []string) bool {
+	return readsRemote(args) || subcommand(args) == "push"
+}
+
+// subcommand returns the git subcommand of a command line, or "". Leading
+// global options (-c k=v, -C dir, --git-dir dir, --attr-source tree,
+// --flag=value, --flag) are skipped to find it.
+func subcommand(args []string) string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -142,12 +150,8 @@ func touchesRemote(args []string) bool {
 			i++ // skip the option's value
 		case strings.HasPrefix(a, "-"):
 		default:
-			switch a {
-			case "fetch", "pull", "push", "clone", "ls-remote":
-				return true
-			}
-			return false
+			return a
 		}
 	}
-	return false
+	return ""
 }
