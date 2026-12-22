@@ -263,16 +263,18 @@ func (f *finder) reachable(c *checkout) bool {
 	_, err := os.Stat(c.Top)
 	gone := errors.Is(err, fs.ErrNotExist)
 	switch {
-	case err != nil && !gone: // git calls this prunable too
+	case err != nil && !gone:
 		f.unread(c, "", cantRead(err))
 		return false
-	case c.Prunable:
-		return false // deleted; a folder left there is no worktree
 	case c.Misread:
-		f.unread(c, "", "git lists a worktree whose path starts like this, and then has a space at its end or a line break")
+		if !c.Prunable {
+			f.unread(c, "", "git lists a worktree whose path starts like this, and then has a space at its end or a line break")
+		}
 		return false
 	case gone:
-		if !c.Locked { // its names would be missed
+		// Prunable explains a missing folder, no more: git also says it of one
+		// that it can't look into.
+		if !c.Prunable && !c.Locked {
 			f.unread(c, "", "git lists this worktree, but there is no such folder")
 		}
 		return false

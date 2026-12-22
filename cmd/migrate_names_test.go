@@ -421,8 +421,8 @@ func TestMigrateNamesSeparateGitDir(t *testing.T) {
 	}
 }
 
-// A bare repository has no main checkout to report, and a folder left where a
-// worktree was isn't one.
+// A bare repository has no main checkout to report, and neither is a folder
+// left where a worktree was.
 func TestMigrateNamesNoMainCheckout(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
@@ -436,7 +436,7 @@ func TestMigrateNamesNoMainCheckout(t *testing.T) {
 	if err := os.RemoveAll(left); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, left, "projects/Left Over/README.md", "x")
+	writeFile(t, left, "stray.txt", "x")
 	if out, _, err := runCgSplit(t, wt, "migrate", "names"); err != nil || out != "Every project folder and area file has a valid name.\n" {
 		t.Errorf("%v\n%s", err, out)
 	}

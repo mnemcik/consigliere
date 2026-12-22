@@ -672,6 +672,19 @@ func TestMissingWorktree(t *testing.T) {
 	if len(r.Unread) != 1 || !strings.HasPrefix(r.Unread[0].Reason, "it can't be read") {
 		t.Errorf("out of reach: unread = %+v", r.Unread)
 	}
+	shut := filepath.Join(t.TempDir(), "shut")
+	write(t, shut, "projects/My Project/README.md", "x")
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o700) }) //nolint:gosec // a test folder
+	if _, err := os.ReadDir(shut); err == nil {
+		t.Skip("root can read any folder")
+	}
+	r = Find(&Options{Checkouts: []session.Checkout{{Dir: own, Own: true}, {Dir: shut, Top: shut, Prunable: true}}})
+	if len(r.Unread) == 0 || !strings.HasPrefix(r.Unread[0].Reason, "it can't be read") {
+		t.Errorf("a folder that can't be looked into: unread = %+v", r.Unread)
+	}
 }
 
 // Large frontmatter isn't given to the YAML parser, and that is reported; the
