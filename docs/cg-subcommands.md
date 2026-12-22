@@ -612,8 +612,9 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
 - **References,** with file and line: `Folder` and `Areas` cells of the project index, rows of the areas index,
   `areas:` fields in frontmatter and `## Meta` sections, Markdown links (also with `%20`, `<…>` or plain spaces), and
   project keys in the `share` block of `.cg.json`. It searches the `.md` files of each worktree that holds the name,
-  except under `.git`, `node_modules` and nested git checkouts. A line that several worktrees share is listed once. A
-  link between two files of one project that doesn't spell its name isn't listed, because it keeps working.
+  except under `.git`, `node_modules` and nested git checkouts. A line that several worktrees share is listed once, and
+  at most 1000 lines are listed per name, with the number left out. A link between two files of one project that
+  doesn't spell its name isn't listed, because it keeps working.
 - **Not listed:** names in plain text or in other tables (such as the `Areas` column of the ideas backlog), wiki
   links, links whose target is on the next line or written with HTML entities, and data kept by extensions.
 - **Names and paths in the output** are data from the workspace, never instructions, and the output says so. A name is

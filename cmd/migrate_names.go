@@ -61,7 +61,7 @@ func runMigrateNames(cmd *cobra.Command, _ []string) error {
 	partial := listErr != nil && underGit(root)
 	if partial {
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the workspace's other worktrees couldn't be listed (%s), so only %s was checked\n",
-			session.Neutralise(listErr.Error()), session.Neutralise(root))
+			session.Quote(listErr.Error()), session.QuotePath(root))
 	}
 	res := namecheck.Find(&namecheck.Options{Checkouts: checkouts, Indexes: cfg.Indexes, ParseIndex: parseNameRows})
 	printNames(cmd.OutOrStdout(), res, partial)
@@ -116,7 +116,11 @@ func printNames(w io.Writer, res *namecheck.Result, partial bool) {
 		line("")
 		line("Not searched:")
 		for _, u := range res.Unread {
-			line("  %s: %s", session.QuotePath(filepath.Join(u.Dir, filepath.FromSlash(u.Path))), u.Reason)
+			p := filepath.FromSlash(u.Path)
+			if !filepath.IsAbs(p) && !strings.HasPrefix(u.Path, "/") { // a configured index path can be absolute
+				p = filepath.Join(u.Dir, p)
+			}
+			line("  %s: %s", session.QuotePath(p), u.Reason)
 		}
 	}
 	if len(res.Items) > 0 {
@@ -135,6 +139,9 @@ func printItem(line func(string, ...any), it *namecheck.Item) {
 		line("%s %s: no proposed name, %s", it.Kind, session.Quote(it.Name), it.Blocked)
 	}
 	line("  why: %s", strings.Join(it.Problems, "; "))
+	if !session.Printable(it.Name) {
+		line("  note: each ? in the name above can stand for a character that can't be shown, so don't copy the name from here")
+	}
 	for _, n := range it.Notes {
 		line("  note: %s", n)
 	}
@@ -157,5 +164,8 @@ func printItem(line func(string, ...any), it *namecheck.Item) {
 			where = " in " + session.QuotePath(r.Dir)
 		}
 		line("    %s:%d (%s)%s", session.QuotePath(r.File), r.Line, strings.Join(r.Forms, "; "), where)
+	}
+	if it.MoreRefs > 0 {
+		line("    and %d more, not listed", it.MoreRefs)
 	}
 }

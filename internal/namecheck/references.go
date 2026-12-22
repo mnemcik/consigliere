@@ -33,8 +33,18 @@ const (
 // files.
 func (f *finder) search(c *checkout) {
 	projectsIndex, areasIndex := cleanRel(c.projectsIndex), cleanRel(c.areasIndex)
-	files := []string{projectsIndex, areasIndex}
+	files := make([]string, 0, 2)
 	f.walk(c, "", &files)
+	// An index can be configured in another case than the file has.
+	for _, rel := range files {
+		if sameFile(c, rel, projectsIndex) {
+			projectsIndex = rel
+		}
+		if sameFile(c, rel, areasIndex) {
+			areasIndex = rel
+		}
+	}
+	files = append(files, projectsIndex, areasIndex)
 	slices.Sort(files)
 	for _, rel := range slices.Compact(files) {
 		data, ok := f.read(c, rel)
@@ -53,7 +63,7 @@ func (f *finder) search(c *checkout) {
 			s.areaTable()
 		}
 		if err := s.areasField(); err != nil {
-			f.unread(c, rel, "its frontmatter can't be parsed")
+			f.unread(c, rel, "only its frontmatter wasn't searched: it can't be parsed")
 		}
 		s.links()
 		s.record()
@@ -118,6 +128,7 @@ func (f *finder) otherIndexes(c *checkout) map[string]string {
 type scan struct {
 	c     *checkout
 	rel   string
+	dir   []string // the folders rel is in, from the top
 	lines []string
 	found map[*Item]map[int][]string // line (from 0) → forms
 }
@@ -128,7 +139,11 @@ func newScan(c *checkout, rel string, data []byte) *scan {
 	for i := range lines {
 		lines[i] = strings.TrimSuffix(lines[i], "\r")
 	}
-	return &scan{c: c, rel: rel, lines: lines, found: map[*Item]map[int][]string{}}
+	s := &scan{c: c, rel: rel, lines: lines, found: map[*Item]map[int][]string{}}
+	if dir := path.Dir(rel); dir != "." {
+		s.dir = strings.Split(dir, "/")
+	}
+	return s
 }
 
 // add notes that line n (from 0) uses the item called name in the given form.
@@ -170,6 +185,10 @@ func (s *scan) record() {
 				continue
 			}
 			it.known[key] = s.c.Dir
+			if len(it.Refs) == maxRefs {
+				it.MoreRefs++
+				continue
+			}
 			it.Refs = append(it.Refs, Reference{Dir: s.c.Dir, File: s.rel, Line: n + 1, Forms: byLine[n]})
 		}
 	}
@@ -215,7 +234,7 @@ func unquote(v string) string {
 
 var (
 	metaAreasRe  = regexp.MustCompile(`^\s*(?:[-*+]\s+)?\*\*Areas?:\*\*(.*)$`)
-	bulletRe     = regexp.MustCompile(`^\s*(?:[-*+]|\d+\.)\s`)
+	bulletRe     = regexp.MustCompile(`^\s*(?:[-*+]|\d+\.)\s+`)
 	backtickedRe = regexp.MustCompile("`([^`]+)`")
 	commentRe    = regexp.MustCompile(`<!--.*?-->`)
 )
@@ -239,10 +258,13 @@ func (s *scan) areasField() error {
 			s.areaValues(m[1], n)
 			continue
 		}
-		// A bullet can wrap onto indented lines.
-		inField = inField && strings.TrimSpace(line) != "" && strings.TrimLeft(line, " \t") != line && !bulletRe.MatchString(line)
+		// A bullet can wrap onto indented lines, or have its values as
+		// bullets below it, up to one that starts another field.
+		value := bulletRe.ReplaceAllString(line, "")
+		inField = inField && strings.TrimSpace(line) != "" && strings.TrimLeft(line, " \t") != line &&
+			(value == line || !strings.HasPrefix(value, "**"))
 		if inField {
-			s.areaValues(line, n)
+			s.areaValues(value, n)
 		}
 	}
 	return err
@@ -268,8 +290,14 @@ func (s *scan) frontmatterAreas() error {
 	if end < 0 {
 		return nil // a horizontal rule, not frontmatter
 	}
+	front := s.lines[1 : end+1]
+	// After the opening "---" a line can't start with "%". Without that line,
+	// yaml reads it as a directive, and many of them in quadratic time.
+	if slices.ContainsFunc(front, func(l string) bool { return strings.HasPrefix(l, "%") }) {
+		return errors.New("a line starts with %")
+	}
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(strings.Join(s.lines[1:end+1], "\n")), &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(strings.Join(front, "\n")), &doc); err != nil {
 		return err
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
@@ -280,7 +308,7 @@ func (s *scan) frontmatterAreas() error {
 		if m[i].Value != "areas" {
 			continue
 		}
-		v := m[i+1]
+		v := aliased(m[i+1])
 		if v.Kind == yaml.ScalarNode {
 			// yaml counts lines from 1 after the opening "---", which is
 			// line 0 here.
@@ -288,7 +316,7 @@ func (s *scan) frontmatterAreas() error {
 			continue
 		}
 		for _, e := range v.Content {
-			if e.Kind == yaml.ScalarNode {
+			if e = aliased(e); e.Kind == yaml.ScalarNode {
 				s.add(Area, unquote(e.Value), e.Line, formField)
 			}
 		}
@@ -296,8 +324,17 @@ func (s *scan) frontmatterAreas() error {
 	return nil
 }
 
-// refDefRe matches a link reference definition, not a footnote's.
-var refDefRe = regexp.MustCompile(`^\s{0,3}(?:>\s*)*\[[^\]^][^\]]*\]:\s*(\S.*)$`)
+// aliased returns the node a YAML alias stands for, and any other node itself.
+func aliased(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
+// refDefRe matches a link reference definition, also in a quote or a list, not
+// a footnote's.
+var refDefRe = regexp.MustCompile(`^\s*(?:(?:>|(?:[-*+]|\d+[.)])\s)\s*)*\[[^\]^][^\]]*\]:\s*(\S.*)$`)
 
 // links notes the Markdown links to a project folder, anything in it, or an
 // area file.
@@ -316,8 +353,9 @@ func (s *scan) links() {
 
 // inlineTarget returns the text of an inline link's target from s, which
 // starts after its "(": up to the ")" that closes it, counting parentheses
-// inside. A ")" inside a quoted title that ends the target doesn't close it.
-// When none does, the target ends at the first ")", or there is none.
+// inside. A ")" inside a quoted title that ends the target doesn't close it;
+// the title is part of the text returned. When none does, the target ends at
+// the first ")", or there is none.
 func inlineTarget(s string) string {
 	if t := strings.TrimLeft(s, " \t"); strings.HasPrefix(t, "<") {
 		if end := strings.Index(t, ">"); end > 0 {
@@ -342,7 +380,7 @@ func inlineTarget(s string) string {
 			}
 			if end := strings.IndexByte(s[i+1:], s[i]); end >= 0 &&
 				strings.HasPrefix(strings.TrimLeft(s[i+end+2:], " \t"), ")") {
-				return s[:i]
+				return s[:i+end+2]
 			}
 		}
 	}
@@ -371,7 +409,8 @@ func (s *scan) link(target string, n int) {
 	}
 	s.dest(target, n)
 	// What looks like a title can be the end of a name written with its
-	// spaces, "(../projects/Foo (old))", so both readings count.
+	// spaces, "(../projects/Foo (old))" or "(../projects/Foo 'x')", so both
+	// readings count.
 	if loc := titleRe.FindStringIndex(target); loc != nil {
 		s.dest(target[:loc[0]], n)
 	}
@@ -387,64 +426,74 @@ func (s *scan) dest(dest string, n int) {
 		return
 	}
 	for _, d := range spellings(dest) {
-		if k, name, ok := resolve(s.rel, d); ok {
+		if k, name, ok := resolve(s.dir, d); ok {
 			s.add(k, name, n, formLink)
 		}
 	}
 }
 
-// resolve returns the project or area a link destination in the file rel
-// leads to, when the destination itself spells the name: a link between two
-// files of a project that doesn't keeps working when the folder is renamed.
-func resolve(rel, dest string) (k Kind, name string, ok bool) {
-	type segment struct {
-		name     string
-		fromLink bool
+// resolve returns the project or area a link destination leads to from a file
+// in the folders dir, when the destination itself spells the name: a link
+// between two files of a project that doesn't keeps working when the folder is
+// renamed.
+//
+// It takes time in proportion to dest alone: a planted file can have many
+// links and be many folders deep.
+func resolve(dir []string, dest string) (k Kind, name string, ok bool) {
+	if strings.HasPrefix(dest, "/") {
+		dir = nil
 	}
-	var at []segment
-	if !strings.HasPrefix(dest, "/") {
-		if dir := path.Dir(rel); dir != "." {
-			for _, d := range strings.Split(dir, "/") {
-				at = append(at, segment{name: d})
-			}
-		}
-	}
+	var own []string // what dest adds below dir
 	for _, d := range strings.Split(dest, "/") {
-		switch d {
-		case "", ".":
-		case "..":
-			if len(at) == 0 {
-				return 0, "", false
-			}
-			at = at[:len(at)-1]
+		switch {
+		case d == "" || d == ".":
+		case d != "..":
+			own = append(own, d)
+		case len(own) > 0:
+			own = own[:len(own)-1]
+		case len(dir) > 0:
+			dir = dir[:len(dir)-1]
 		default:
-			at = append(at, segment{name: d, fromLink: true})
+			return 0, "", false
 		}
 	}
-	if len(at) < 2 || !at[1].fromLink {
-		return 0, "", false
+	top := ""
+	switch {
+	case len(dir) == 1 && len(own) > 0:
+		top = dir[0]
+	case len(dir) == 0 && len(own) > 1:
+		top, own = own[0], own[1:]
 	}
-	switch at[0].name {
+	switch top {
 	case Project.dir():
-		return Project, at[1].name, true
+		return Project, own[0], true
 	case Area.dir():
-		if area, isMD := strings.CutSuffix(at[1].name, mdExt); isMD && len(at) == 2 {
+		if area, isMD := strings.CutSuffix(own[0], mdExt); isMD && len(own) == 1 {
 			return Area, area, true
 		}
 	}
 	return 0, "", false
 }
 
-// spellings returns v as it is and, when that differs, percent-decoded.
+// spellings returns v as it is and, when that differs, percent-decoded. Each
+// part of the path is decoded on its own, so a "%" that stands for itself in
+// one doesn't keep the others from being read.
 func spellings(v string) []string {
-	if d, err := url.PathUnescape(v); err == nil && d != v {
+	parts := strings.Split(v, "/")
+	for i, p := range parts {
+		if d, err := url.PathUnescape(p); err == nil {
+			parts[i] = d
+		}
+	}
+	if d := strings.Join(parts, "/"); d != v {
 		return []string{v, d}
 	}
 	return []string{v}
 }
 
-// shareKeys notes the project keys of the share block of .cg.json. It returns
-// an error when the JSON can't be parsed.
+// shareKeys notes the project keys of the share block of .cg.json, whose own
+// keys can be in any case, as when cg loads it. It returns an error when the
+// JSON can't be parsed.
 func (s *scan) shareKeys(data []byte) error {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var doc json.RawMessage // refuses invalid and too deeply nested JSON
@@ -452,6 +501,7 @@ func (s *scan) shareKeys(data []byte) error {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber() // a number too large for a float64 is no error
 	var at []string // the keys that lead to the current value; "" in an array
 	line, counted := 0, 0
 	var walk func() error
@@ -472,7 +522,8 @@ func (s *scan) shareKeys(data []byte) error {
 					return err
 				}
 				key, _ = t.(string)
-				if len(at) == 4 && at[0] == "share" && at[1] == "audiences" && at[3] == "projects" {
+				if len(at) == 4 && strings.EqualFold(at[0], "share") &&
+					strings.EqualFold(at[1], "audiences") && strings.EqualFold(at[3], "projects") {
 					end := int(dec.InputOffset())
 					line += bytes.Count(data[counted:end], []byte("\n"))
 					counted = end

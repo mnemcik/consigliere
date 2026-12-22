@@ -237,6 +237,9 @@ func TestLinkForms(t *testing.T) {
 		`[x](./.././projects//My%20Project/)`:                    true,
 		`[x]: ../projects/My%20Project/README.md "T"`:            true,
 		`> [x]: <../projects/My Project/>`:                       true,
+		`- [x]: ../projects/My%20Project/`:                       true,
+		`      [x]: ../projects/My%20Project/`:                   true,
+		`[x](../projects/My%20Project/100% done.md)`:             true,
 		`[^1]: ../projects/My%20Project/README.md`:               false,
 		`[x](../projects/My%20Project%202/)`:                     false,
 		`[x](../projects/my%20project/)`:                         false,
@@ -295,19 +298,25 @@ func TestAreaReferences(t *testing.T) {
 	write(t, root, "ideas/rule.md", "---\nareas: Ops\n")
 	write(t, root, "ideas/meta.md", "# T\n\n## Meta\n\n- **Areas:** `home`, `Ops` (Ops)\n- **Tags:** Ops\n\n## Body\n\n- **Areas:** Ops\n")
 	write(t, root, "ideas/wrapped.md", "## Meta\n- **Areas:** home,\n  Ops <!-- Ops -->\n- **Tags:** x\n  Ops\n")
+	write(t, root, "ideas/nested.md", "## Meta\n- **Areas:**\n  - home\n  - `Ops`\n  - **Tags:** x\n  - Ops\n")
+	write(t, root, "ideas/alias.md", "---\nx: &a [Ops]\nareas: *a\n---\n")
+	write(t, root, "ideas/alias2.md", "---\nx: &a Ops\nareas: [home, *a]\n---\n")
+	write(t, root, "ideas/directive.md", "---\n%TAG ! x\nareas: Ops\n---\n")
 	write(t, root, "ideas/broken.md", "---\nareas: [Ops\n---\n")
 	r := find(nil, root)
 	got := refLines(item(t, r, Area, "Ops"))
 	want := []string{
 		"areas/INDEX.md:3 link", "areas/INDEX.md:4 areas index", "areas/INDEX.md:5 areas index",
 		"areas/Ops.md:1 link",
-		"ideas/block.md:4 areas field", "ideas/flow.md:3 areas field", "ideas/meta.md:5 areas field",
+		"ideas/alias.md:2 areas field", "ideas/alias2.md:2 areas field", "ideas/block.md:4 areas field", "ideas/flow.md:3 areas field", "ideas/meta.md:5 areas field",
+		"ideas/nested.md:4 areas field",
 		"ideas/scalar.md:2 areas field", "ideas/wrapped.md:3 areas field",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("refs =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got := reasons(r); len(got) != 1 || !strings.Contains(got["ideas/broken.md"], "frontmatter") {
+	if got := reasons(r); len(got) != 2 || !strings.Contains(got["ideas/broken.md"], "frontmatter") ||
+		!strings.Contains(got["ideas/directive.md"], "frontmatter") {
 		t.Errorf("unread = %q", got)
 	}
 }
@@ -592,4 +601,121 @@ func TestManyItemsOnOneLineAreLinear(t *testing.T) {
 			t.Fatalf("%d references", got)
 		}
 	})
+}
+
+// The time for a link doesn't depend on how deep its file is.
+func TestLinksInADeepFolderAreLinear(t *testing.T) {
+	c := &checkout{items: map[Kind]map[string]*Item{Project: {}, Area: {}}}
+	linear(t, 4_000, func(n int) {
+		newScan(c, strings.Repeat("d/", n)+"a.md", []byte(strings.Repeat("[x](a) ", n))).links()
+	})
+}
+
+// Frontmatter made of YAML directives isn't given to the YAML parser.
+func TestDirectivesAreLinear(t *testing.T) {
+	c := &checkout{items: map[Kind]map[string]*Item{Project: {}, Area: {}}}
+	linear(t, 5_000, func(n int) {
+		var b strings.Builder
+		b.WriteString("---\n")
+		for i := range n {
+			b.WriteString("%TAG !a" + strconv.Itoa(i) + "! tag:x\n")
+		}
+		b.WriteString("---\n")
+		if err := newScan(c, "a.md", []byte(b.String())).areasField(); err == nil {
+			t.Fatal("no error")
+		}
+	})
+}
+
+// A folder name can end in what looks like a link title.
+func TestLinkToANameEndingInQuotes(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/The 'Old'/README.md", "x")
+	write(t, root, "projects/The X/README.md", "x")
+	write(t, root, "notes/n.md", "[x](../projects/The 'Old')\n[x](../projects/The X 'Old')\n")
+	r := find(nil, root)
+	for name, want := range map[string]string{"The 'Old'": "notes/n.md:1 link", "The X": "notes/n.md:2 link"} {
+		if got := refLines(item(t, r, Project, name)); !reflect.DeepEqual(got, []string{want}) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestShareKeysInAnyCase(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/My Project/x", "x")
+	write(t, root, ".cg.json", `{"n":1e999,"Share":{"Audiences":{"a":{"Projects":{"My Project":{}}}}}}`)
+	if got := refLines(item(t, find(nil, root), Project, "My Project")); !reflect.DeepEqual(got, []string{".cg.json:1 share key"}) {
+		t.Errorf("refs = %q", got)
+	}
+}
+
+func TestReferencesAreCapped(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	var b strings.Builder
+	for i := range maxRefs + 7 {
+		b.WriteString("[x](projects/My%20Project/) " + strconv.Itoa(i) + "\n")
+	}
+	write(t, root, "n.md", b.String())
+	if it := item(t, find(nil, root), Project, "My Project"); len(it.Refs) != maxRefs || it.MoreRefs != 7 {
+		t.Errorf("%d references and %d more", len(it.Refs), it.MoreRefs)
+	}
+}
+
+// A configured index that can't be reached is reported, also in a folder that
+// the walk leaves out, and once.
+func TestUnreachableIndexIsReported(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	write(t, root, "projects/My Project/README.md", "x")
+	write(t, outside, "p.md", "x")
+	symlink(t, outside, filepath.Join(root, "linked"))
+	write(t, root, "node_modules/x", "x")
+	symlink(t, outside, filepath.Join(root, "node_modules", "l"))
+	for index, want := range map[string]string{
+		"node_modules/l/p.md": "node_modules/l/p.md",
+		"linked/p.md":         "linked",
+		"../p.md":             "../p.md",
+		"/abs/p.md":           "/abs/p.md",
+	} {
+		got := reasons(find(map[string]string{"projects": index}, root))
+		delete(got, "linked")
+		if want == "linked" {
+			if len(got) != 0 {
+				t.Errorf("%s: %q", index, got)
+			}
+		} else if len(got) != 1 || got[want] == "" {
+			t.Errorf("%s: %q", index, got)
+		}
+	}
+}
+
+// On a file system that ignores case, an index configured in another case is
+// still the index.
+func TestIndexInAnotherCase(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "areas/Overview.md", "| a |\n|---|\n| Ops |\n")
+	write(t, root, "areas/Ops.md", "x")
+	if _, err := os.Stat(filepath.Join(root, "areas", "overview.md")); err != nil {
+		t.Skip("the file system tells upper from lower case")
+	}
+	r := find(map[string]string{"areas": "areas/overview.md"}, root)
+	if got := itemNames(r); !reflect.DeepEqual(got, []string{"area Ops"}) {
+		t.Fatalf("items = %q", got)
+	}
+	if got := refLines(r.Items[0]); !reflect.DeepEqual(got, []string{"areas/Overview.md:3 areas index"}) {
+		t.Errorf("refs = %q", got)
+	}
+}
+
+// The pause mark follows the start gate, which lists such a name too.
+func TestPausedNameWithControlCharacter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder name can't hold control characters on Windows")
+	}
+	root := t.TempDir()
+	write(t, root, "projects/a\tb/resume.md", "x")
+	if h := item(t, find(nil, root), Project, "a\tb").Holders; len(h) != 1 || !h[0].Paused {
+		t.Errorf("holders = %+v", h)
+	}
 }

@@ -67,6 +67,10 @@ const (
 
 	// maxFileBytes is the largest file searched for references.
 	maxFileBytes = 4 << 20
+
+	// maxRefs is how many references of one item are kept; the others are
+	// counted.
+	maxRefs = 1000
 )
 
 // Holder is a checkout that holds an item.
@@ -93,6 +97,7 @@ type Item struct {
 	Notes    []string // about the proposal
 	Holders  []Holder
 	Refs     []Reference
+	MoreRefs int // references left out of Refs
 
 	known map[lineKey]string // the checkout of each line in Refs
 }
@@ -208,6 +213,9 @@ func (f *finder) open(sc session.Checkout) *checkout {
 		entries:       map[Kind][]string{},
 		items:         map[Kind]map[string]*Item{Project: {}, Area: {}},
 	}
+	if !f.reachable(c) {
+		return c
+	}
 	indexes := f.opts.Indexes
 	if !sc.Own {
 		indexes = f.otherIndexes(c)
@@ -222,6 +230,46 @@ func (f *finder) open(sc session.Checkout) *checkout {
 		c.entries[k] = f.list(c, k.dir())
 	}
 	return c
+}
+
+// reachable reports whether the workspace folder of another worktree is there
+// and is reached from the worktree's top through real folders. A workspace
+// nested in its repository is a folder of the branch checked out there, so it
+// can be a link to anywhere; that is reported.
+func (f *finder) reachable(c *checkout) bool {
+	if c.Top == "" {
+		return true
+	}
+	if _, err := os.Stat(c.Top); err != nil {
+		if gone := errors.Is(err, fs.ErrNotExist); !gone {
+			f.unread(c, "", cantRead(err))
+		} else if !c.MayBeGone {
+			// Not one that was deleted. git lists a path with a line break or a
+			// space at its end in a way gitx.WorktreeList reads as another one.
+			f.unread(c, "", "git lists this worktree, but there is no such folder")
+		}
+		return false
+	}
+	rel, err := filepath.Rel(c.Top, c.Dir)
+	if err != nil || rel == "." {
+		return err == nil
+	}
+	dir := c.Top
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		dir = filepath.Join(dir, part)
+		info, err := os.Lstat(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return false
+		case err != nil:
+			f.unread(c, "", cantRead(err))
+			return false
+		case !info.IsDir():
+			f.unread(c, "", notRegular(info))
+			return false
+		}
+	}
+	return true
 }
 
 // list returns the names of the entries of a folder at the top of a checkout,
@@ -262,7 +310,7 @@ func (f *finder) names(c *checkout, k Kind) []string {
 		if k == Area {
 			var isMD bool
 			name, isMD = strings.CutSuffix(e, mdExt)
-			if !isMD || name == "" || strings.HasPrefix(e, "._") || e == areasIndexFile || k.dir()+"/"+e == index {
+			if !isMD || name == "" || strings.HasPrefix(e, "._") || e == areasIndexFile || sameFile(c, k.dir()+"/"+e, index) {
 				continue
 			}
 		}
@@ -284,6 +332,17 @@ func (f *finder) names(c *checkout, k Kind) []string {
 		}
 	}
 	return out
+}
+
+// sameFile reports whether two paths of a checkout are one file: spelled the
+// same, or apart from upper and lower case on a file system that ignores it.
+func sameFile(c *checkout, a, b string) bool {
+	if a == b || !strings.EqualFold(a, b) {
+		return a == b
+	}
+	ia, errA := os.Lstat(filepath.Join(c.Dir, filepath.FromSlash(a)))
+	ib, errB := os.Lstat(filepath.Join(c.Dir, filepath.FromSlash(b)))
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
 // isProject reports whether a hidden folder holds a file only a project has.
@@ -400,8 +459,9 @@ func proposeOne(it *Item, p string, checkouts []*checkout, held []taken) {
 func (f *finder) read(c *checkout, rel string) (data []byte, ok bool) {
 	file, err := nofollow.OpenUnder(c.Dir, rel)
 	if err != nil {
-		// A linked folder on the way is reported by the walk that meets it.
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, nofollow.ErrNotDir) {
+		if errors.Is(err, nofollow.ErrNotDir) {
+			f.unreadBehind(c, rel)
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			reason := cantRead(err)
 			if info, lerr := os.Lstat(filepath.Join(c.Dir, filepath.FromSlash(rel))); lerr == nil && !nofollow.IsRegular(info) {
 				reason = notRegular(info)
@@ -421,6 +481,18 @@ func (f *finder) read(c *checkout, rel string) (data []byte, ok bool) {
 		return nil, false
 	}
 	return data, true
+}
+
+// unreadBehind reports a configured index behind a folder that is a link or a
+// file, unless the walk has already reported that folder. It doesn't enter
+// every folder: node_modules, for one, is left out.
+func (f *finder) unreadBehind(c *checkout, rel string) {
+	for _, u := range f.res.Unread {
+		if u.Dir == c.Dir && strings.HasPrefix(rel, u.Path+"/") {
+			return
+		}
+	}
+	f.unread(c, rel, "a folder on its path is a link or a file")
 }
 
 func notRegular(info fs.FileInfo) string {

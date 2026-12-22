@@ -31,6 +31,10 @@ type Checkout struct {
 	Dir    string // the workspace root in that worktree
 	Branch string // the branch checked out there; "" when detached or unknown
 	Own    bool   // the caller's own checkout
+	Top    string // the worktree's top folder, which Dir is in or equal to; "" for the caller's own
+
+	// MayBeGone is gitx.Worktree's: a missing Top is no surprise.
+	MayBeGone bool
 }
 
 // Checkouts returns the workspace in every worktree of its repository: the
@@ -79,16 +83,18 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 			continue
 		}
 		seen[c] = true
-		out = append(out, Checkout{Dir: d, Branch: w.Branch})
+		out = append(out, Checkout{Dir: d, Branch: w.Branch, Top: w.Path, MayBeGone: w.MayBeGone})
 	}
 	return out, nil
 }
 
-// HoldsPaused reports whether project's pause cursor is in checkout c, as
-// PausedProjects finds it.
-func HoldsPaused(c Checkout, project string) bool {
-	paused, _ := pausedIn([]Checkout{c}, project)
-	return paused
+// HoldsPaused reports whether the pause cursor of the project folder called
+// name is in checkout c, as PausedProjects finds it. The name has to come from
+// the folder's directory entry: unlike a badge value it can be one that isn't
+// PathSafe, such as a name with a control character.
+func HoldsPaused(c Checkout, name string) bool {
+	fi, err := os.Stat(ResumeFile(c.Dir, name))
+	return err == nil && !fi.IsDir()
 }
 
 // canonical resolves symlinks so the same directory reached through two paths

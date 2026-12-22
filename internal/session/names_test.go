@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidNameAndProblems(t *testing.T) {
@@ -107,5 +108,15 @@ func TestQuote(t *testing.T) {
 	}
 	if p := filepath.Join("a", "b"); QuotePath(p) != p {
 		t.Errorf("QuotePath(%q) = %s", p, QuotePath(p))
+	}
+}
+
+// A git that doesn't answer in time leaves the caller's own checkout and an
+// error.
+func TestCheckoutsWithinTimeout(t *testing.T) {
+	ws := t.TempDir()
+	got, err := CheckoutsWithin(ws, time.Nanosecond)
+	if err == nil || len(got) != 1 || got[0].Dir != ws || !got[0].Own {
+		t.Errorf("checkouts %+v, err %v", got, err)
 	}
 }

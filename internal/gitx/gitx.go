@@ -371,6 +371,9 @@ type Worktree struct {
 	Branch   string // short branch name; empty when detached
 	Head     string // commit object id
 	Detached bool
+	// MayBeGone is set when git marks the worktree as prunable (its folder is
+	// missing) or as locked (it can be on a drive that isn't mounted).
+	MayBeGone bool
 }
 
 // WorktreeList returns every worktree registered for the repository containing
@@ -405,6 +408,8 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
 		case line == "detached":
 			cur.Detached = true
+		case line == "prunable", strings.HasPrefix(line, "prunable "), line == "locked", strings.HasPrefix(line, "locked "):
+			cur.MayBeGone = true
 		}
 	}
 	flush()

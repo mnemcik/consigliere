@@ -62,10 +62,15 @@ version.
    first.
 
 3. **Rename it in a session worktree.** `cg worktree create` prints the worktree's path; change to it before the
-   rename.
+   rename. If a worktree of that name was left from earlier, the command reuses it, so check that `git status --short`
+   prints nothing.
+
+   A new worktree starts from the landing branch. If the list names the item only in another worktree, whose branch
+   hasn't landed, rename it in that worktree instead, or land that branch first.
 
    ```bash
    cg worktree create rename-my-project
+   git status --short
    git mv 'projects/My Project' projects/my-project
    ```
 
@@ -76,7 +81,8 @@ version.
    `$` or a backtick in it. Write a single quote in the name as `'\''`. The commands also work in PowerShell, but not
    in `cmd.exe`. PowerShell takes curly single quotes (`‘ ’ ‚ ‛`) for quotes as well: there, write each single quote in
    the name twice, straight or curly. In the listing, `\"` stands for a double quote and `\\` for a backslash in the
-   name.
+   name. When the listing notes that a `?` in a name can stand for a character that can't be shown, don't copy the name
+   from it: let the shell complete the name in the command instead (type its first letters, then Tab).
 
 4. **Fix the references** in the saved list, file by file. In a link, a space may be written `%20`. A file inside the
    renamed folder is now under the new name.
@@ -87,7 +93,7 @@ version.
    git grep -n -i -F -e 'My Project' -e 'My%20Project'
    ```
 
-6. **Commit the rename and the references together, and land them.** The worktree was created for this rename, so
+6. **Commit the rename and the references together, and land them.** The worktree had no other changes (step 3), so
    `git add -A` adds nothing else.
 
    ```bash
@@ -153,6 +159,17 @@ A project paused with `/wrap pause` has its `resume.md` in its own worktree, on 
    git -c merge.directoryRenames=true rebase main
    ```
 
+   If the first command says that there is nothing to commit, go on. If the rebase stops with a conflict in the
+   project index, both branches changed the project's row: keep the new folder name and the paused branch's other
+   values (its status, for example), then run `git add projects/TODO.md` and `git rebase --continue`.
+
+   If the branch is also on `origin` (`/wrap pause` pushes it when the workspace lands by pushing), replace the copy
+   there, or the next pause can't push:
+
+   ```bash
+   git push --force-with-lease origin HEAD
+   ```
+
    Don't repeat the rename by hand instead: git would then stop on `resume.md` when the branch lands. References in
    lines that only this branch has still need the fix; run `cg migrate names` before the rebase to see them.
 
@@ -166,6 +183,10 @@ git commit -a -m 'Rename project My Project to my-project'
 
 In both cases, don't land the paused branch itself: it still holds paused work. Then resume the project under its new
 name, as usual.
+
+The session that paused the project keeps its claim on the old name, because resuming under the new name doesn't release
+it. `cg active` can go on listing it for a while. To remove it, take the session's ID from `cg active --json` and run
+`cg session release --session-id '<id>'`.
 
 ## Data kept by extensions
 
