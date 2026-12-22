@@ -102,8 +102,8 @@ version.
 
    Git leaves a folder behind when it holds files git doesn't track, such as `.DS_Store`. The list then still shows the
    old name there, and says that the new one is taken. Look at what is in the folder
-   (`ls -A 'projects/My Project'`, or `Get-ChildItem -Force 'projects/My Project'` in PowerShell), move what you need to
-   the new folder and delete the old one.
+   (`ls -A 'projects/My Project'`, or in PowerShell `Get-ChildItem -Force -LiteralPath 'projects/My Project'`), move
+   what you need to the new folder and delete the old one.
 
 8. **Check.** `cg migrate names` no longer lists the item. Look again after branches that were open during the rename
    have landed: a file they added can bring the old folder back. Move such a file to the new folder.

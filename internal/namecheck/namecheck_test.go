@@ -547,10 +547,10 @@ func linear(t *testing.T, n int, run func(n int)) {
 		}
 		return time.Since(start)
 	}
-	for once(n) < 100*time.Millisecond {
+	took := func(n int) time.Duration { return min(once(n), once(n)) }
+	for took(n) < 100*time.Millisecond {
 		repeat *= 2
 	}
-	took := func(n int) time.Duration { return min(once(n), once(n)) }
 	var small, large time.Duration
 	for range 3 {
 		if small, large = took(n), took(4*n); large < 8*small {
