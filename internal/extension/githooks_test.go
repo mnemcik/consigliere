@@ -59,16 +59,17 @@ func TestTrustedGitHookScriptsMissingSource(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	const dir = ".cg/git-hooks/pre-commit.d/"
-	// a-b's older path for "y.sh " is a's install path for "b-y.sh ".
+	// a-b's older path for " y.sh" is a's install path for "b- y.sh". The space
+	// leads: Git for Windows refuses a file name that ends in one.
 	clone := CloneDir("a-b")
 	if err := os.MkdirAll(clone, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	const script = "y.sh "
+	const script = " y.sh"
 	if err := os.WriteFile(filepath.Join(clone, script), []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // test script
-		t.Skipf("no such file name here: %v", err)
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(clone, ManifestFile), []byte(`{"manifest":1,"name":"a-b","version":"1.0.0","description":"d","contributes":{"git-hooks":[{"hook":"pre-commit","script":"y.sh "}]}}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(clone, ManifestFile), []byte(`{"manifest":1,"name":"a-b","version":"1.0.0","description":"d","contributes":{"git-hooks":[{"hook":"pre-commit","script":" y.sh"}]}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -77,7 +78,7 @@ func TestTrustedGitHookScriptsMissingSource(t *testing.T) {
 	}{
 		{"no ledger", "", true},
 		{"other path recorded", `{"name":"a","gitHooks":[".cg/git-hooks/pre-commit.d/a-own.sh"]}`, true},
-		{"path recorded", `{"name":"a","gitHooks":[".cg/git-hooks/pre-commit.d/a-b-y.sh "]}`, false},
+		{"path recorded", `{"name":"a","gitHooks":[".cg/git-hooks/pre-commit.d/a-b- y.sh"]}`, false},
 		{"unreadable ledger", "{", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,7 +87,7 @@ func TestTrustedGitHookScriptsMissingSource(t *testing.T) {
 				t.Fatal(err)
 			}
 			// a-b's own ledger still records the older path.
-			ledgers := map[string]string{"a-b": `{"name":"a-b","gitHooks":[".cg/git-hooks/pre-commit.d/a-b-y.sh "]}`}
+			ledgers := map[string]string{"a-b": `{"name":"a-b","gitHooks":[".cg/git-hooks/pre-commit.d/a-b- y.sh"]}`}
 			if tc.ledger != "" {
 				ledgers["a"] = tc.ledger
 			}
@@ -102,7 +103,7 @@ func TestTrustedGitHookScriptsMissingSource(t *testing.T) {
 			if got[dir+"a-b-y.sh"] == "" {
 				t.Errorf("a-b's current path isn't trusted: %v", got)
 			}
-			if _, ok := got[dir+"a-b-y.sh "]; ok != tc.want {
+			if _, ok := got[dir+"a-b- y.sh"]; ok != tc.want {
 				t.Errorf("older path trusted = %v, want %v: %v", ok, tc.want, got)
 			}
 		})
