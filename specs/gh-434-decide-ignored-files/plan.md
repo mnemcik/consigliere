@@ -6,9 +6,9 @@ after the other, in either order.
 | # | Branch | Title | Scenarios | Description says | Size | Needs |
 |---|---|---|---|---|---|---|
 | 1 | `gh-434-decide-ignored-files` (with this folder) | `feat: cg worktree remove recognises squash-merged branches` | A1–A11 | `Fixes #339`, part of #434 | M | – |
-| 2 | `gh-434-ignored-guard` | `feat: list a worktree's ignored files and refuse to delete unclear ones` | B1–B13 | Part of #434 | M | – |
+| 2 | `gh-434-ignored-guard` | `feat: list a worktree's ignored files and refuse to delete unclear ones` | B1–B14 | Part of #434 | M | – |
 | 3 | `gh-434-wrap-rule` | `feat: the wrap cleans up what is safe and asks once about the rest` | C1–C16, H1–H14 | `Fixes #434`, `Fixes #261`, `Fixes #428` | M | 1, 2 |
-| 4 | `gh-113-backup-branch` | `fix: delete a pause's backup branch once its work has landed` | D1–D5 | `Fixes #113` | S | 1 |
+| 4 | `gh-113-backup-branch` | `fix: delete a pause's backup branch once its work has landed` | D1–D6 | `Fixes #113` | S | 1 |
 
 **Every pull request:** each new test fails before its change; each refusal also gets a mutation check (remove the guard,
 see the test fail, restore). `make check` passes; CI runs on the pushed branch before the pull request opens, because
@@ -20,14 +20,16 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
 - `internal/worktree/landed.go` (new): says how the branch landed (ancestor, commit, merged head) or that it didn't. It
   reads `git rev-list --first-parent --parents` for the candidates and
   `git diff-tree --stdin -r -z --raw --no-renames --no-abbrev --ignore-submodules=none` for the branch's commits, the net
-  change and the candidates, and follows the state of the branch's paths from *F* forward. Commits go in on stdin and
+  change and the candidates, and follows the versions of the branch's paths from *F* forward. Commits go in on stdin and
   paths are compared in Go, so no command line grows with the branch.
 - `internal/gitx`: a `Run` variant with stdin.
 - `internal/worktree/remove.go`: uses it in place of `IsAncestor`; `Options` gets `MergedHead`.
 - `cmd/worktree.go`: `--merged-head`, help text.
 - `templates/skills/wrap/SKILL.md`: the squash-merge case only; `go generate ./cmd`.
 - `docs/cg-subcommands.md`: the check and the flag.
-- Tests: A1–A11 in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. File-mode cases set the mode in
+- The deciding part is a pure function over versions, so a test can run it over random histories and compare it with what
+  really landed, as the prototype did.
+- Tests: A1–A11 and that one in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. File-mode cases set the mode in
   git's index, so they run on Windows too.
 
 ## Pull request 2
@@ -36,12 +38,12 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
   and checks each parent directory in the main checkout for links. It compares sizes first, and reads only files that
   exist in both.
 - `internal/gitx`: the lock state in `WorktreeList`; whether a worktree has a submodule that B6 refuses; ignored paths
-  listed without taking git's optional locks.
+  listed without taking git's optional locks, and grouped as the spec's Terms say.
 - `internal/worktree/remove.go`: the check runs in the existing step right before the deletion.
 - `cmd/worktree.go`: `worktree ignored`, `--check-ignored`, `--discard` (repeatable, no comma splitting; on Windows `\`
   is accepted), the lists.
 - `docs/cg-subcommands.md`: the command, the flags and the classes.
-- Tests: B1–B13; links and special files are skipped on Windows where they can't be created, with the reason.
+- Tests: B1–B14; links and special files are skipped on Windows where they can't be created, with the reason.
 
 ## Pull request 3
 
@@ -64,9 +66,9 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
 - `internal/worktree/backup.go` (new): the conditions and the deletion of part D. The tip and the reflog are read before
   the branch is deleted; `git ls-remote origin refs/heads/session/<slug>` runs after it, then a push that deletes the ref
   with `--force-with-lease=<ref>:<commit>`.
-- `cmd/worktree.go`: passes whether the repository is the workspace, and the prefix; help text.
+- `cmd/worktree.go`: passes whether the repository is the session's own workspace, and the prefix; help text.
 - `docs/cg-subcommands.md`; one line in the skill's summary about a deleted backup branch; `go generate ./cmd`.
-- Tests: D1–D5 with a bare `origin` in a temporary directory; the "just before" case of D2 calls the deletion with an
+- Tests: D1–D6 with a bare `origin` in a temporary directory; the "just before" case of D2 calls the deletion with an
   outdated commit.
 - **Impact:** the first remote deletion cg does. It is limited to `session/<slug>`, to commits the local branch had, and
   to workspaces that land through `origin`. The push runs the user's git hooks, as cg's landing push does.
