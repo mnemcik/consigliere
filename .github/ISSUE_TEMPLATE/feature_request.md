@@ -3,7 +3,6 @@ name: Feature request
 about: Suggest a new command or improvement
 title: ""
 type: Feature
-labels: needs-triage
 ---
 
 ## Problem
