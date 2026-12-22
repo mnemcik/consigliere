@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -323,25 +324,36 @@ func TestMigrateNamesNestedWorkspaceLink(t *testing.T) {
 	}
 }
 
-// A worktree that git lists at another path than it has isn't taken for a
-// deleted one.
+// A worktree whose path is cut short in what git prints is reported, and never
+// passes for the workspace or for another worktree. A deleted one isn't.
 func TestMigrateNamesMisreadWorktreePath(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("a folder name can't end in a space on Windows")
+		t.Skip("a folder name can't end in a space or have a line break on Windows")
 	}
-	repo := namesWorkspace(t)
-	mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "odd", repo+"--odd ")
-	gone := addWorktree(t, repo)
-	if err := os.RemoveAll(gone); err != nil {
-		t.Fatal(err)
-	}
-	out, _, err := runCgSplit(t, repo, "migrate", "names")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantLines(t, out, session.QuotePath(repo+"--odd")+": git lists this worktree, but there is no such folder")
-	if strings.Contains(out, gone) {
-		t.Errorf("a deleted worktree is reported:\n%s", out)
+	for _, end := range []string{" ", "\nx", "\n\nx", "\nbare", "\nHEAD x", "\nHEAD x\n\ny"} {
+		for _, base := range []string{"", "--wt", "--none"} { // the workspace, another worktree, nothing
+			t.Run(fmt.Sprintf("%s%q", base, end), func(t *testing.T) {
+				repo := namesWorkspace(t)
+				odd := repo + base + end
+				mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "odd", odd)
+				gone := repo + "--gone"
+				mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "gone", gone)
+				if err := os.RemoveAll(gone); err != nil {
+					t.Fatal(err)
+				}
+				mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "wt", repo+"--wt")
+				writeFile(t, repo, "../"+filepath.Base(repo)+"--wt/projects/Only Here/README.md", "x")
+				out, _, err := runCgSplit(t, repo, "migrate", "names")
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantLines(t, out, session.QuotePath(repo+base)+": git lists a worktree whose path starts like this",
+					"project \"Only Here\"")
+				if strings.Contains(out, gone) {
+					t.Errorf("a deleted worktree is reported:\n%s", out)
+				}
+			})
+		}
 	}
 }
 

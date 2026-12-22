@@ -374,6 +374,10 @@ type Worktree struct {
 	// MayBeGone is set when git marks the worktree as prunable (its folder is
 	// missing) or as locked (it can be on a drive that isn't mounted).
 	MayBeGone bool
+	// Misread is set when Path isn't all of the worktree's path, and so can be
+	// another folder's: git prints a path as it is, and this one has a line
+	// break or ends in a space.
+	Misread bool
 }
 
 // WorktreeList returns every worktree registered for the repository containing
@@ -387,18 +391,32 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 	var (
 		list []Worktree
 		cur  *Worktree
+		// What git prints after a path: HEAD or bare comes first, once, and
+		// an empty line ends the entry.
+		started, ended bool
 	)
 	flush := func() {
 		if cur != nil {
+			cur.Misread = cur.Misread || !started
 			list = append(list, *cur)
 			cur = nil
 		}
 	}
 	for _, line := range strings.Split(out, "\n") {
-		switch {
-		case strings.HasPrefix(line, "worktree "):
+		if path, found := strings.CutPrefix(line, "worktree "); found {
 			flush()
-			cur = &Worktree{Path: OSPath(strings.TrimSpace(strings.TrimPrefix(line, "worktree ")))}
+			cur = &Worktree{Path: OSPath(strings.TrimSpace(path)), Misread: strings.TrimSpace(path) != path}
+			started, ended = false, false
+			continue
+		}
+		if cur != nil {
+			first := line == "bare" || strings.HasPrefix(line, "HEAD ")
+			if first == started || ended && line != "" {
+				cur.Misread = true
+			}
+			started, ended = started || first, ended || line == ""
+		}
+		switch {
 		case cur == nil:
 			// ignore lines before the first worktree block
 		case strings.HasPrefix(line, "HEAD "):

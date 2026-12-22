@@ -62,15 +62,15 @@ version.
    first.
 
 3. **Rename it in a session worktree.** `cg worktree create` prints the worktree's path; change to it before the
-   rename. If a worktree of that name was left from earlier, the command reuses it, so check that `git status --short`
-   prints nothing.
+   rename. If a worktree of that name was left from earlier, the command reuses it, so check that the
+   `git status` command below prints nothing.
 
    A new worktree starts from the landing branch. If the list names the item only in another worktree, whose branch
    hasn't landed, rename it in that worktree instead, or land that branch first.
 
    ```bash
    cg worktree create rename-my-project
-   git status --short
+   git status --porcelain --untracked-files=all
    git mv 'projects/My Project' projects/my-project
    ```
 

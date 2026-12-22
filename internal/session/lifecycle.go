@@ -35,6 +35,8 @@ type Checkout struct {
 
 	// MayBeGone is gitx.Worktree's: a missing Top is no surprise.
 	MayBeGone bool
+	// Misread is gitx.Worktree's: Top can be another folder than the worktree's.
+	Misread bool
 }
 
 // Checkouts returns the workspace in every worktree of its repository: the
@@ -64,7 +66,8 @@ func Checkouts(wsRoot string) []Checkout {
 // Each worktree is returned, also when the workspace folder in it is a link to
 // the one in another worktree; Checkouts keeps only the first of the two that
 // git lists, and always the caller's own. Worktrees whose own
-// paths lead to one folder count as one, the first that git lists.
+// paths lead to one folder count as one, the first that git lists, except one
+// that is Misread: it is another worktree than its path says.
 func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	if wsRoot == "" {
 		return nil, nil
@@ -88,6 +91,10 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	ownTop := canonical(top)
 	seen := map[string]bool{ownTop: true}
 	for _, w := range list {
+		if w.Misread {
+			out = append(out, Checkout{Dir: filepath.Join(w.Path, rel), Branch: w.Branch, Top: w.Path, MayBeGone: w.MayBeGone, Misread: true})
+			continue
+		}
 		c := canonical(w.Path)
 		if c == ownTop {
 			out[0].Branch = w.Branch

@@ -245,12 +245,15 @@ func (f *finder) reachable(c *checkout) bool {
 	if c.Top == "" {
 		return true
 	}
+	if c.Misread {
+		f.unread(c, "", "git lists a worktree whose path starts like this, and then has a space at its end or a line break")
+		return false
+	}
 	if _, err := os.Stat(c.Top); err != nil {
 		if gone := errors.Is(err, fs.ErrNotExist); !gone {
 			f.unread(c, "", cantRead(err))
 		} else if !c.MayBeGone {
-			// Not one that was deleted. git lists a path with a line break or a
-			// space at its end in a way gitx.WorktreeList reads as another one.
+			// Not one that was deleted, so its names would be missed.
 			f.unread(c, "", "git lists this worktree, but there is no such folder")
 		}
 		return false
