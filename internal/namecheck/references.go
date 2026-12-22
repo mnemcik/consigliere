@@ -302,10 +302,16 @@ func (s *scan) frontmatterAreas() error {
 		return nil
 	}
 	m := doc.Content[0].Content
+	field := false
 	for i := 0; i+1 < len(m); i += 2 {
 		if m[i].Value != "areas" {
 			continue
 		}
+		if field {
+			// Not valid in YAML. Each could be an alias for one large value.
+			return errors.New("it has more than one areas field")
+		}
+		field = true
 		v := aliased(m[i+1])
 		if v.Kind == yaml.ScalarNode {
 			// yaml counts lines from 1 after the opening "---", which is

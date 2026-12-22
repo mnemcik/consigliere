@@ -301,6 +301,7 @@ func TestAreaReferences(t *testing.T) {
 	write(t, root, "ideas/nested.md", "## Meta\n- **Areas:**\n  - home\n  - `Ops`\n  - **Tags:** x\n  - Ops\n")
 	write(t, root, "ideas/alias.md", "---\nx: &a [Ops]\nareas: *a\n---\n")
 	write(t, root, "ideas/alias2.md", "---\nx: &a Ops\nareas: [home, *a]\n---\n")
+	write(t, root, "ideas/twice.md", "---\nareas: Ops\nareas: Ops\n---\n")
 	write(t, root, "ideas/directive.md", "---\n%TAG ! x\nareas: Ops\n---\n")
 	write(t, root, "ideas/broken.md", "---\nareas: [Ops\n---\n")
 	r := find(nil, root)
@@ -310,12 +311,13 @@ func TestAreaReferences(t *testing.T) {
 		"areas/Ops.md:1 link",
 		"ideas/alias.md:2 areas field", "ideas/alias2.md:2 areas field", "ideas/block.md:4 areas field", "ideas/flow.md:3 areas field", "ideas/meta.md:5 areas field",
 		"ideas/nested.md:4 areas field",
-		"ideas/scalar.md:2 areas field", "ideas/wrapped.md:3 areas field",
+		"ideas/scalar.md:2 areas field", "ideas/twice.md:2 areas field",
+		"ideas/wrapped.md:3 areas field",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("refs =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if got := reasons(r); len(got) != 2 || !strings.Contains(got["ideas/broken.md"], "frontmatter") ||
+	if got := reasons(r); len(got) != 3 || !strings.Contains(got["ideas/twice.md"], "more than one") || !strings.Contains(got["ideas/broken.md"], "frontmatter") ||
 		!strings.Contains(got["ideas/directive.md"], "frontmatter") {
 		t.Errorf("unread = %q", got)
 	}

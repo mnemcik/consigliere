@@ -62,7 +62,9 @@ func Checkouts(wsRoot string) []Checkout {
 // also outside git, which it can't tell from a git that failed.
 //
 // Each worktree is returned, also when the workspace folder in it is a link to
-// the one in another worktree, which Checkouts leaves out.
+// the one in another worktree; Checkouts keeps only the first of the two that
+// git lists, and always the caller's own. Worktrees whose own
+// paths lead to one folder count as one, the first that git lists.
 func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	if wsRoot == "" {
 		return nil, nil
