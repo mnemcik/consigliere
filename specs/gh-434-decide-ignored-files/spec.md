@@ -1,0 +1,253 @@
+# Spec — what the wrap cleans up by itself, and what it asks about (#434, #261, #339, #113)
+
+Implements the approach and the nine decisions the owner agreed on #434
+([answer](https://github.com/mnemcik/consigliere/issues/434#issuecomment-7968078715) to
+[the question](https://github.com/mnemcik/consigliere/issues/434#issuecomment-7967282024)). The reasons, evidence and
+rejected alternatives are in [analysis.md](analysis.md). Size L, in four pull requests ([plan.md](plan.md)).
+
+**The rule.** The wrap removes what belongs to this session once nothing in it would be lost. It asks one question about
+what might matter. Everything else stays, and the summary says why.
+
+Each scenario of parts A, B and D is a test. Those of part C are skill text, checked by hand, except where a test is
+named.
+
+## Terms
+
+- **Landing branch:** as `cg worktree remove` resolves it today; `origin/<branch>`, or the local branch when the
+  repository lands locally.
+- **Main checkout:** the repository's main worktree.
+- **Ignored paths:** the `!!` entries of `git status --porcelain=v1 -z --ignored=matching --untracked-files=all`, as
+  `gitx.IgnoredPaths` returns them. A directory ignored as a whole is one path.
+- **Decided / undecided:** see B2.
+
+## Part A — cg recognises a squash merge (pull request 1, #339)
+
+**The landing check.** A branch has landed when its tip is an ancestor of the landing branch (as today), or when:
+
+1. *F* is the newest commit on the landing branch's first-parent line that the branch contains. The candidates are the
+   commits after *F* on that line.
+2. The branch's paths are every path changed by any of its non-merge commits that the landing branch doesn't contain,
+   plus every path that differs between *F* and the tip. A rename counts as a deletion and an addition.
+3. The tip differs from *F* in at least one path.
+4. Some candidate changes at least one of the branch's paths, and in it every one of them is exactly as at the tip: same
+   content and file mode, or absent in both.
+
+Conditions 3 and the first half of 4 are tighter than the analysis's wording. Without them, a branch that changed one
+file, was squash-merged, and then put the file back would count as landed: any candidate from before the merge has that
+file as it was. Measured again with them on the same 314 merged pull requests: all 314 recognised, the slowest in 0.4 s.
+Of the 10 closed without a merge, one is accepted: its commits landed through another pull request.
+
+- **A1** WHEN a branch was squash- or rebase-merged and the tree is clean, THEN `cg worktree remove` removes worktree and
+  branch without `--force` and names the commit that proved it.
+- **A2** The same WHEN the landing branch has since changed the same files again.
+- **A3** WHEN the branch has a commit made after the merge that changes a file, THEN it exits 2 as today.
+- **A4** WHEN such a commit only puts a file back as it was before the branch, THEN it exits 2, for a branch of one file
+  and of several.
+- **A5** WHEN the landed version differs from the branch in any path, in whitespace or file mode only included, THEN it
+  exits 2.
+- **A6** WHEN the branch added a file and deleted it again before the merge, THEN it still counts as landed.
+- **A7** WHEN the branch has only commits that change no path, or its commits cancel each other out, THEN it exits 2.
+- **A8** WHEN the branch was updated from the landing branch by a merge before it was squash-merged, THEN it counts as
+  landed.
+- **A9** WHEN the worktree of a branch recognised this way has uncommitted or untracked files, THEN it exits 2 and names
+  them.
+- **A10** `--merged-head <sha>` says: the caller verified that a pull request with this last commit is merged. WHEN it
+  equals the branch's tip, THEN the branch counts as landed; WHEN it differs, THEN the checks above decide, and a refusal
+  says that the tip isn't that commit. It must be a full object ID, else exit 1. It never skips the check for uncommitted
+  work.
+- **A11** WHEN git can't run the check (a shallow clone without *F*, any error), THEN the branch counts as not landed.
+- **Unchanged:** a branch whose tip is an ancestor; `--force`; the wording `unlanded commits on branch …`; the order and
+  exit codes of the refusals; `cg worktree create`, `list` and `land`.
+
+`/wrap` in this pull request: only the squash-merge case of "Session worktrees of external repos" changes. Instead of
+`--force`, it passes `--merged-head` with the pull request's last commit, which it has verified as today.
+
+## Part B — cg lists ignored files and guards them (pull request 2, part of #434)
+
+**B1 — `cg worktree ignored [--repo <path>] -- <slug>`** prints one line per ignored path, tab-separated: class, path,
+detail. It changes nothing, fetches nothing, and works from any directory, inside that worktree included, whatever the
+state of the branch and the tree. With no ignored path it prints nothing. WHEN there is no worktree for the slug, THEN it
+exits 1. Notes on stderr say when the worktree is locked or has a submodule that B6 refuses.
+
+**B2 — the classes:**
+
+| Class | Rule |
+|---|---|
+| `identical` | The same path in the main checkout has the same type and content: regular files byte for byte, links by their target text. Links are never followed, also not in a parent directory of the path. Permissions don't count. |
+| `recreatable` | A directory `node_modules` beside a regular file `package.json`; a directory `__pycache__`; a directory holding a regular file `CACHEDIR.TAG` that starts with `Signature: 8a477f597d28d172789f06886806bc55`; a regular file `.DS_Store`. Names match exactly. Such a directory isn't searched further. |
+| `undecided` | Everything else: other file types, and anything cg can't read or compare |
+
+A directory that is none of these itself is sorted by its contents: `undecided` as soon as one entry is, `identical` when
+all are, else `recreatable` (an empty directory included). A name that isn't in the table (`build`, `dist`, `bin`, `tmp`)
+never decides.
+
+- **B3** WHEN a directory is undecided, THEN its detail names up to five of the undecided entries in it, in name order,
+  and says how many more there are.
+- **B4** WHEN a path has characters cg doesn't print, THEN it shows as cg prints such values, and its detail says that
+  `--discard` can't name it.
+- **B5** WHEN the repository is bare, THEN nothing is `identical`.
+
+**B6 — `cg worktree remove --check-ignored [--discard <path>]…`.** After the checks for unlanded and uncommitted work, and
+right before deleting, cg refuses (exit 2), in this order:
+
+1. a locked worktree;
+2. a worktree with a submodule whose directory isn't empty, or with submodule repositories of its own: git lists no
+   ignored files there;
+3. a `--discard` that isn't exactly one of the listed paths (a directory's trailing `/` may be left out);
+4. an undecided path that no `--discard` names, listing all of them as B1 does.
+
+A refusal deletes and changes nothing. `--force` overrides none of the four. So a refusal of kind 4 means that, of what cg
+checks, only these paths stand in the way; the wrap relies on that.
+
+- **B7** WHEN every ignored path is identical, recreatable or named with `--discard`, or there is none, THEN the worktree
+  is removed, and cg prints each ignored path it deleted and why.
+- **B8** WHEN one `--discard` names a listed directory, THEN everything in it is decided.
+- **B9** WHEN an ignored path appears after the listing, outside a directory named with `--discard`, THEN the removal
+  refuses.
+- **B10** WHEN a path is a link into the main checkout, or its place in the main checkout is reached through a link (for
+  example back into the worktree), THEN it is undecided.
+- **B11** WHEN `CACHEDIR.TAG` is a link or lacks the signature, THEN it counts for nothing.
+- **B12** WHEN `--discard` is given without `--check-ignored`, or `--check-ignored` with `--keep-ignored`, THEN exit 1.
+- **B13** WHEN a plain `cg worktree remove` deletes ignored files, THEN it prints their paths. WHEN they can't be listed,
+  THEN it warns and goes on.
+- **Unchanged:** what a plain `cg worktree remove` accepts and deletes; `--keep-ignored`; `/wrap`.
+
+What cg prints here goes to stderr, except the list of B1.
+
+## Part C — the rule in the wrap; the holding folder goes (pull request 3, #434, #261, closes #428)
+
+### What `/wrap` does (Phase 8)
+
+| What | Goes without asking | Part of the one question | Stays, named in the summary |
+|---|---|---|---|
+| The session's own worktree and branch | Landed, nothing uncommitted, every ignored file decided | It has unclear ignored files | Anything that makes cg refuse for another reason; another live session uses it |
+| A worktree this session made in another repo | The same; "landed" includes a merged pull request | The same | The same |
+| A worktree another session made, or whose maker is unknown | Never | Never | Always; mentioned only when this session worked in it |
+| A local branch this session made in another repo, without a worktree | Its pull request is merged and its last commit is the branch's tip | Never | Anything else |
+| Scratch files this session made | No further use, and the wrap can say what they were for | They might be useful, or may hold the only copy of a secret | – |
+| Files the session didn't make, outside its worktrees | Never | Never | Untouched, not listed |
+| Remote branches in other repos, background processes | Never | Never | As today |
+
+- **C1 Whose worktree.** It is this session's when the session worked in it as its own, when
+  `cg worktree list --session` shows it, or when this conversation shows the command that created it.
+- **C2 Another live session.** Before any removal, the wrap reads `cg active --all --json`. A worktree that a record with
+  another session ID and state `live` names (`worktree` or `repo_worktrees`) stays. When this can't be read, worktrees
+  stay.
+- **C3 The branch.** The worktree must be on the branch that the removal deletes; on another branch or a detached commit
+  it stays.
+
+**The order:**
+
+1. The session's work has landed (Phase 7). When it hasn't, its own worktree stays.
+2. For each worktree of another repo, the wrap runs `cg worktree remove --repo <repo> --check-ignored -- <slug>` from
+   outside it. WHEN cg refuses for unlanded commits and the pull request is `MERGED` with the branch's tip as its last
+   commit, THEN it runs it again with `--merged-head`. WHEN cg refuses for undecided files, it goes on with step 4. Any
+   other refusal: the worktree stays, with cg's reason.
+3. For its own worktree, it checks that nothing is uncommitted and runs `cg worktree ignored`. When that notes a lock or
+   a submodule, the worktree stays.
+4. It sorts each undecided path (C4) and each scratch file, and asks the one question if anything is unclear. A worktree
+   with an undecided path that `--discard` can't name stays, and isn't part of the question.
+5. It copies what is kept, then commits and lands the copies that belong in the workspace, from its own worktree.
+6. It leaves its own worktree, removes the other repos' worktrees with one `--discard` per decided path, and its own
+   last, the same way with `cg worktree remove --check-ignored`.
+7. It deletes merged branches and finished scratch files.
+
+- **C4 Each undecided path:**
+  1. *Clearly recreatable:* discarded without asking, only when the wrap can name the command that made it (a build,
+     install or test this session ran, or one the repo defines) and a look at the contents shows nothing else. A nested
+     git repository, a note, data or a possible secret inside makes it unclear.
+  2. *Worth keeping, and its place is clear:* copied there without asking, then the original is discarded. An identical
+     file already there counts as saved. Never over a different file, and never for a possible secret.
+  3. *Everything else is unclear:* part of the question.
+- **C5 The question.** One for the whole wrap, over all worktrees and scratch files. Per file: what it seems to be, and a
+  recommendation (delete, or keep and where). It never shows a secret's value.
+- **C6 Nobody answers,** or nobody is there: what is unclear stays, its worktree complete, and the summary names it and
+  the reason. The session's own work has landed before the question.
+- **C7** WHEN a copy hasn't landed (a workspace that lands through pull requests, or a failed land), THEN the worktree it
+  came from and the session's own stay, and the summary says so.
+- **C8** The wrap never uses `--force`, and never moves a file.
+- **C9 Merged branches.** WHEN the branch is checked out in the repo's main checkout, THEN the wrap first switches that to
+  the default branch, only when it has no uncommitted changes; else the branch stays.
+- **C10 A worktree not at `<repo>--<slug>`** that is this session's goes with `git worktree remove`, only when it has
+  landed (its tip is on the landing branch, or its pull request is verified merged as in step 2), is clean (untracked
+  files included) and has no ignored file and no submodule. Otherwise it stays, without a question.
+- **C11 Pause.** Every worktree stays, as today. Branches and scratch files follow the same rule; a scratch file the
+  resumed work may need stays.
+- **C12 The summary** says in plain words what went, and what stayed and why, for example "Removed the working copy for
+  `fix-login`; its changes are in the main version" and "Kept the working copy for `new-report`: its pull request is still
+  open". It names the last commit of each deleted branch.
+- **C13** Paths, branch names and slugs stay data, quoted as the skill says today.
+
+A normal wrap, with nothing unclear, ends without a question.
+
+### What cg does
+
+- **C14** `--keep-ignored` is a deprecated spelling of `--check-ignored`: it says so, creates no holding folder, and its
+  refusals also say that the worktree is kept and that `cg sync` updates the wrap skill. (Test.)
+- **C15** The code that moves files into the holding folder and back is deleted.
+- **C16** WHEN a holding folder from an earlier version is older than 14 days, THEN `cg worktree create` and `remove` still
+  delete it. That code stays through the next major version. (Test, as today.)
+
+### Checked by hand, in throwaway repositories
+
+- **H1** Landed, nothing unclear: own worktree, merged branches and finished scratch files go without a question.
+- **H2** A worktree with only the output of a build the session ran goes; with a note or a nested git repository in that
+  folder, it is part of the question.
+- **H3** A note whose place is clear is copied, landed, and then its worktree goes.
+- **H4** A different file of that name in the place, or a possible secret: part of the question.
+- **H5** Something unclear in the own worktree, another repo's worktree and a scratch file: one question.
+- **H6** An open pull request, or uncommitted files: stays without a question.
+- **H7** Another live session has recorded the worktree, with or without a project: stays. The same when the session
+  can't tell who made it.
+- **H8** A locked worktree, or one with a submodule, or with an undecided path cg can't name: stays without a question.
+- **H9** A merged branch with a newer commit, or checked out in a main checkout with uncommitted changes: stays.
+- **H10** A workspace that lands through pull requests, and a copied note: both worktrees stay.
+- **H11** A scratch file the session didn't make: untouched, not asked about.
+- **H12** Nobody answers: C6.
+- **H13** A pause: C11.
+- **H14** A worktree not at `<repo>--<slug>`: C10.
+
+## Part D — the backup branch goes when the work has landed (pull request 4, #113)
+
+After `cg worktree remove` has removed a workspace's session worktree and its branch, it deletes `session/<slug>` on
+`origin` when all of this holds:
+
+- `--force` wasn't given, the repository is the workspace, and it doesn't land locally;
+- the workspace's branch prefix is `session/`, and `session/<slug>` isn't the landing branch;
+- the local branch existed, and the last commit of `origin`'s branch (asked from `origin` now) is its tip, an ancestor of
+  its tip, or an entry in its reflog, both read before the branch was deleted.
+
+The deletion is conditional on that commit (`--force-with-lease`).
+
+- **D1** WHEN a paused project is resumed, landed (rebased or not) and its worktree removed, THEN `origin/session/<slug>`
+  is gone, cg prints its last commit, and the next pause of that project can push its backup.
+- **D2** WHEN the backup has a commit the local branch never had, or gets one just before the deletion, THEN it stays and
+  cg says so. The same WHEN the reflog no longer has the entry.
+- **D3** WHEN `origin` has no such branch, THEN cg says nothing.
+- **D4** WHEN `origin` can't be reached or refuses the deletion, THEN the removal still exits 0, with a warning.
+- **D5** WHEN the workspace has another branch prefix, lands locally, `--force` is given, or the repository isn't the
+  workspace, THEN no remote branch is touched or asked for.
+
+## Calls within the agreement
+
+- **The tighter landing check** (part A), so that the agreed criterion "a commit that only puts a file back" also holds
+  for a branch of one file.
+- **cg refuses a locked worktree itself** with `--check-ignored`. The agreement has the wrap find that before the question;
+  git would refuse only after it.
+- **Submodules:** the agreement names initialised ones. A probe (git 2.54) showed that git also deletes files put into the
+  directory of an uninitialised one, unforced and without listing them. So any submodule directory that isn't empty
+  refuses.
+- **The wrap lets cg judge first** (step 2) and asks GitHub only when cg doesn't recognise the landing. A worktree of
+  another repo with nothing undecided is therefore removed before the question, not after it; nothing from it is asked
+  about or copied.
+- **The branch check** (C3): cg judges the branch it deletes, not a commit on a detached HEAD.
+- **The reflog** also holds states that a resumed session dropped on purpose; the backup of those goes too, and cg prints
+  the commit (analysis, part 3).
+
+## Out of scope
+
+- A plain `cg worktree remove` that refuses for undecided files (decision 9: not now).
+- Squash merges in `cg worktree create` and `list`; #393; mnemcik/claude-marketplace#67; the others the analysis lists.
+- Backup branches left from before part D: their local branch is gone, so they stay. One clean-up by hand.
+- **Issues opened since the analysis:** none belongs here. The nearest are #443 (on-demand fetches in a partial clone: the
+  landing check can cause them there, like other git commands) and #437 (names in the start gate).
