@@ -164,6 +164,9 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Before anything else can fail: the new ledger no longer records these
+	// paths, so no later run would report them.
+	newKeptHooksReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptHooks)
 	cfg.UpsertExtension(&workspace.ExtensionRef{
 		Name:      m.Name,
 		Version:   m.Version,
@@ -180,7 +183,6 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 
 	printInstallSummary(cmd, m, dest, source, regAlias, repo, path)
 	printFileOutcomes(cmd.OutOrStdout(), m.Name, &res)
-	newKeptHooksReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptHooks)
 	printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &res.Skills)
 	printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))
 	return nil

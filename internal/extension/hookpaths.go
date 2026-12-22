@@ -2,6 +2,7 @@ package extension
 
 import (
 	"maps"
+	"os"
 	"slices"
 	"sort"
 
@@ -68,7 +69,7 @@ func RecordedHooks(root string, installed []workspace.ExtensionRef) map[string]H
 		h := HookPaths{name: name}
 		l, err := LoadLedger(root, name)
 		switch {
-		case err != nil:
+		case err != nil, l == nil && ledgerEntryExists(root, name):
 			h.Unreadable = true
 		case l != nil:
 			for _, w := range l.Hooks {
@@ -79,6 +80,14 @@ func RecordedHooks(root string, installed []workspace.ExtensionRef) map[string]H
 		out[name] = h
 	}
 	return out
+}
+
+// ledgerEntryExists reports whether name's ledger has a directory entry, also
+// when that entry leads to no file, as a dangling symlink does. LoadLedger
+// can't tell that from an extension with no ledger.
+func ledgerEntryExists(root, name string) bool {
+	_, err := os.Lstat(LedgerPath(root, name))
+	return err == nil
 }
 
 // HookConflict is one hook install path two extensions would both have.

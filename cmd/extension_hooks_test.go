@@ -470,6 +470,16 @@ func releaseConflictingNote(t *testing.T, ws, repo string) {
 	}
 }
 
+// failConfigSave makes ws's .cg.json read-only, so saving it fails.
+func failConfigSave(t *testing.T, ws string) {
+	t.Helper()
+	cfgFile := filepath.Join(ws, workspace.ConfigFile)
+	if err := os.Chmod(cfgFile, 0o444); err != nil { //nolint:gosec // read-only on purpose
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cfgFile, 0o644) }) //nolint:gosec // a test's own file
+}
+
 func assertKeptReported(t *testing.T, out string, err error) {
 	t.Helper()
 	if err == nil {
@@ -496,12 +506,16 @@ func TestStoppedRunReportsAKeptHook(t *testing.T) {
 		cfgHome := t.TempDir()
 		ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
 		updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
-		cfgFile := filepath.Join(ws, workspace.ConfigFile)
-		if err := os.Chmod(cfgFile, 0o444); err != nil { //nolint:gosec // read-only on purpose, so the save fails
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(cfgFile, 0o644) }) //nolint:gosec // a test's own file
+		failConfigSave(t, ws)
 		out, err := runExtCfg(t, cfgHome, ws, "update")
+		assertKeptReported(t, out, err)
+	})
+	t.Run("install, saving .cg.json fails", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
+		updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
+		failConfigSave(t, ws)
+		out, err := runExtCfg(t, cfgHome, ws, "install", repos["a"])
 		assertKeptReported(t, out, err)
 	})
 	t.Run("init", func(t *testing.T) {

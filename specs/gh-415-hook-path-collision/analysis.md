@@ -65,7 +65,7 @@ that moves between two extensions in one update, and for legacy paths.
 None for a workspace without a shared path: no file, path, ledger or template changes. Two extensions that collide can
 no longer be installed together; the author of one has to rename a file. In a workspace where two already collide,
 `update` of either, `update` of all, and a `cg init` that restores either are refused until one of them is removed. That
-is how conflicting commands and skills behave today. `remove` always works.
+is how conflicting commands and skills behave today. The check never blocks `remove`.
 
 ## Acceptance criteria
 

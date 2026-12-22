@@ -105,6 +105,21 @@ func TestRecordedHooks(t *testing.T) {
 	}
 }
 
+// #415: a ledger entry that leads to no file is one that can't be read, not an
+// extension with no ledger.
+func TestRecordedHooksDanglingLedger(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Dir(LedgerPath(root, "p")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere.json", LedgerPath(root, "p")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if h := RecordedHooks(root, []workspace.ExtensionRef{{Name: "p"}})["p"]; !h.Unreadable {
+		t.Errorf("recorded = %+v, want unreadable", h)
+	}
+}
+
 // #415 K1: the kept paths leave the ledger that is reversed; the original
 // isn't changed.
 func TestKeepOthersHooks(t *testing.T) {
@@ -178,23 +193,23 @@ func TestGitHookTrustKeysAcrossExtensions(t *testing.T) {
 	current, legacy := src("a", "d/b- y.sh", "a1"), src("a-b", " y.sh", "ab1")
 	for _, srcs := range [][]gitHookSource{{current, legacy}, {legacy, current}} {
 		want := map[string]string{dir + "a-b- y.sh": "a1", dir + "a-b-y.sh": "ab1"}
-		if got := gitHookTrustKeys(srcs); !reflect.DeepEqual(got, want) {
+		if got := gitHookTrustKeys(srcs, nil); !reflect.DeepEqual(got, want) {
 			t.Errorf("keys = %v, want %v", got, want)
 		}
 	}
 	unknown := src("a", "d/b- y.sh", "")
 	for _, srcs := range [][]gitHookSource{{unknown, legacy}, {legacy, unknown}} {
-		if got, want := gitHookTrustKeys(srcs), map[string]string{dir + "a-b-y.sh": "ab1"}; !reflect.DeepEqual(got, want) {
+		if got, want := gitHookTrustKeys(srcs, nil), map[string]string{dir + "a-b-y.sh": "ab1"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("unknown blob: keys = %v, want %v", got, want)
 		}
 	}
 	// Two legacy paths: the earlier entry's counts.
 	first, second := src("a", "b-z.sh ", "a1"), src("a-b", "z.sh ", "ab1")
-	if got := gitHookTrustKeys([]gitHookSource{first, second})[dir+"a-b-z.sh "]; got != "a1" {
+	if got := gitHookTrustKeys([]gitHookSource{first, second}, nil)[dir+"a-b-z.sh "]; got != "a1" {
 		t.Errorf("shared legacy path trusted for %q, want a1", got)
 	}
 	// T2: two current paths, the later entry's counts.
-	if got := gitHookTrustKeys([]gitHookSource{first, second})[dir+"a-b-z.sh"]; got != "ab1" {
+	if got := gitHookTrustKeys([]gitHookSource{first, second}, nil)[dir+"a-b-z.sh"]; got != "ab1" {
 		t.Errorf("shared current path trusted for %q, want ab1", got)
 	}
 }
