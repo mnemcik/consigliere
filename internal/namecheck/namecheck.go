@@ -68,6 +68,10 @@ const (
 	// maxFileBytes is the largest file searched for references.
 	maxFileBytes = 4 << 20
 
+	// maxFrontmatterBytes is the largest frontmatter given to the YAML parser,
+	// whose time can grow with the square of what a planted file holds.
+	maxFrontmatterBytes = 64 << 10
+
 	// maxRefs is how many references of one item are kept; the others are
 	// counted.
 	maxRefs = 1000
@@ -235,7 +239,8 @@ func (f *finder) open(sc session.Checkout) *checkout {
 // reachable reports whether the workspace folder of another worktree is there
 // and is reached from the worktree's top through real folders. A workspace
 // nested in its repository is a folder of the branch checked out there, so it
-// can be a link to anywhere; that is reported.
+// can be a link to anywhere; that is reported. As for list, a folder that
+// another process swaps for a link after the check isn't caught.
 func (f *finder) reachable(c *checkout) bool {
 	if c.Top == "" {
 		return true

@@ -418,6 +418,12 @@ func TestHostileContentIsFast(t *testing.T) {
 	write(t, root, "links.md", strings.Repeat("](", 1<<19))
 	write(t, root, "quotes.md", strings.Repeat("]( \"", 1<<18))
 	write(t, root, "bars.md", strings.Repeat("|-", 1<<19))
+	// yaml takes any of its line breaks before a directive, a CR too.
+	var tags strings.Builder
+	for i := range maxFileBytes / 20 {
+		tags.WriteString("%TAG !a" + strconv.Itoa(i) + "! x\r")
+	}
+	write(t, root, "directives.md", "---\n"+tags.String()+"\n---\n")
 	write(t, other, ".cg.json", strings.Repeat("[", 1<<20))
 	start := time.Now()
 	find(nil, root, other)
@@ -611,20 +617,25 @@ func TestLinksInADeepFolderAreLinear(t *testing.T) {
 	})
 }
 
-// Frontmatter made of YAML directives isn't given to the YAML parser.
-func TestDirectivesAreLinear(t *testing.T) {
-	c := &checkout{items: map[Kind]map[string]*Item{Project: {}, Area: {}}}
-	linear(t, 5_000, func(n int) {
-		var b strings.Builder
-		b.WriteString("---\n")
-		for i := range n {
-			b.WriteString("%TAG !a" + strconv.Itoa(i) + "! tag:x\n")
-		}
-		b.WriteString("---\n")
-		if err := newScan(c, "a.md", []byte(b.String())).areasField(); err == nil {
-			t.Fatal("no error")
-		}
-	})
+// Large frontmatter isn't given to the YAML parser, and that is reported; the
+// rest of the file is searched.
+func TestFrontmatterLimit(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "areas/Ops.md", "x")
+	front := func(n int) string {
+		head := "areas: Ops\nx: "
+		return "---\n" + head + strings.Repeat("a", n-len(head)) + "\n---\n[x](areas/Ops.md)\n"
+	}
+	write(t, root, "fits.md", front(maxFrontmatterBytes))
+	write(t, root, "large.md", front(maxFrontmatterBytes+1))
+	r := find(nil, root)
+	want := []string{"fits.md:2 areas field", "fits.md:5 link", "large.md:5 link"}
+	if got := refLines(item(t, r, Area, "Ops")); !reflect.DeepEqual(got, want) {
+		t.Errorf("refs = %q, want %q", got, want)
+	}
+	if got := reasons(r); len(got) != 1 || !strings.Contains(got["large.md"], "only its frontmatter wasn't searched: it is larger than 64 KiB") {
+		t.Errorf("unread = %q", got)
+	}
 }
 
 // A folder name can end in what looks like a link title.

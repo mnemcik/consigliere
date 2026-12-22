@@ -102,6 +102,9 @@ version.
    cg worktree land
    ```
 
+   If you renamed the item in another worktree, with work of its own that isn't finished, stage only the rename and the
+   references, by name, and don't land yet: the rename lands with that work.
+
 7. **Bring the rename everywhere else.** Pull it in every other clone. In each other worktree that still has the old
    folder, merge the landing branch (`git merge main`), or remove the worktree if you are done with it. First check
    that your [local `main` has the rename](#when-your-local-main-is-behind).
@@ -161,7 +164,12 @@ A project paused with `/wrap pause` has its `resume.md` in its own worktree, on 
 
    If the first command says that there is nothing to commit, go on. If the rebase stops with a conflict in the
    project index, both branches changed the project's row: keep the new folder name and the paused branch's other
-   values (its status, for example), then run `git add projects/TODO.md` and `git rebase --continue`.
+   values (its status, for example), then go on with the rebase, with the same option as before:
+
+   ```bash
+   git add projects/TODO.md
+   git -c merge.directoryRenames=true rebase --continue
+   ```
 
    If the branch is also on `origin` (`/wrap pause` pushes it when the workspace lands by pushing), replace the copy
    there, or the next pause can't push:

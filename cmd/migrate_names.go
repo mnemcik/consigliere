@@ -55,7 +55,7 @@ func runMigrateNames(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if cfg == nil {
-		return fmt.Errorf("%s is not a Consigliere workspace (no .cg.json)", session.Neutralise(root))
+		return fmt.Errorf("%s is not a Consigliere workspace (no .cg.json)", session.QuotePath(root))
 	}
 	checkouts, listErr := session.CheckoutsWithin(root, worktreeListTimeout)
 	partial := listErr != nil && underGit(root)

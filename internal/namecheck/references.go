@@ -63,7 +63,7 @@ func (f *finder) search(c *checkout) {
 			s.areaTable()
 		}
 		if err := s.areasField(); err != nil {
-			f.unread(c, rel, "only its frontmatter wasn't searched: it can't be parsed")
+			f.unread(c, rel, "only its frontmatter wasn't searched: "+err.Error())
 		}
 		s.links()
 		s.record()
@@ -240,8 +240,8 @@ var (
 )
 
 // areasField notes the lines of an `areas:` field, in frontmatter or a
-// `## Meta` section, that list an area. It returns an error when the file has
-// frontmatter that can't be parsed.
+// `## Meta` section, that list an area. It returns an error that says why when
+// the file has frontmatter that wasn't searched.
 func (s *scan) areasField() error {
 	err := s.frontmatterAreas()
 	inMeta, inField := false, false
@@ -290,15 +290,13 @@ func (s *scan) frontmatterAreas() error {
 	if end < 0 {
 		return nil // a horizontal rule, not frontmatter
 	}
-	front := s.lines[1 : end+1]
-	// After the opening "---" a line can't start with "%". Without that line,
-	// yaml reads it as a directive, and many of them in quadratic time.
-	if slices.ContainsFunc(front, func(l string) bool { return strings.HasPrefix(l, "%") }) {
-		return errors.New("a line starts with %")
+	front := strings.Join(s.lines[1:end+1], "\n")
+	if len(front) > maxFrontmatterBytes {
+		return errors.New("it is larger than 64 KiB")
 	}
 	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(strings.Join(front, "\n")), &doc); err != nil {
-		return err
+	if yaml.Unmarshal([]byte(front), &doc) != nil {
+		return errors.New("it can't be parsed") // yaml's own error can quote the file
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil

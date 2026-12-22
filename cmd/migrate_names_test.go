@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mnemcik/consigliere/internal/namecheck"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -341,4 +343,52 @@ func TestMigrateNamesMisreadWorktreePath(t *testing.T) {
 	if strings.Contains(out, gone) {
 		t.Errorf("a deleted worktree is reported:\n%s", out)
 	}
+}
+
+// A workspace folder that is a link to the one in another worktree is
+// reported, and doesn't stand in for that worktree or the caller's own.
+func TestMigrateNamesLinkBetweenWorktrees(t *testing.T) {
+	requireGit(t)
+	for _, target := range []string{"own", "later"} {
+		t.Run(target, func(t *testing.T) {
+			repo := newGitRepo(t, filepath.Join(t.TempDir(), "repo"), "ws", `{"type":"consigliere"}`)
+			first := addWorktree(t, repo)
+			later := repo + "--later"
+			mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "later", later)
+			writeFile(t, later, "ws/projects/In Later/README.md", "x")
+			if err := os.RemoveAll(filepath.Join(first, "ws")); err != nil {
+				t.Fatal(err)
+			}
+			to := map[string]string{"own": repo, "later": later}[target]
+			if err := os.Symlink(filepath.Join(to, "ws"), filepath.Join(first, "ws")); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("creating a link on Windows needs a privilege: %v", err)
+				}
+				t.Fatal(err)
+			}
+			out, _, err := runCgSplit(t, filepath.Join(repo, "ws"), "migrate", "names")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantLines(t, out, "project \"In Later\"", "  in: "+session.QuotePath(filepath.Join(later, "ws"))+"\n",
+				session.QuotePath(filepath.Join(first, "ws"))+": it is a link")
+			cs := session.Checkouts(filepath.Join(repo, "ws"))
+			if len(cs) != 2 || cs[0].Branch == "session/wt" {
+				t.Errorf("checkouts = %+v", cs)
+			}
+		})
+	}
+}
+
+// What was left out is counted, and an absolute index path isn't shown as one
+// inside the workspace.
+func TestPrintNamesLeftOut(t *testing.T) {
+	var out bytes.Buffer
+	printNames(&out, &namecheck.Result{
+		Items: []*namecheck.Item{{Name: "X", Holders: []namecheck.Holder{{Dir: "ws"}}, MoreRefs: 7,
+			Refs: []namecheck.Reference{{Dir: "ws", File: "a.md", Line: 1, Forms: []string{"link"}}}}},
+		Unread: []namecheck.Unread{{Dir: "ws", Path: "/abs/p.md", Reason: "r"}, {Dir: "ws", Path: "p.md", Reason: "r"}},
+	}, false)
+	wantLines(t, out.String(), "    a.md:1 (link)\n    and 7 more, not listed\n",
+		"\n  "+session.QuotePath(filepath.FromSlash("/abs/p.md"))+": r\n", "\n  "+session.QuotePath(filepath.Join("ws", "p.md"))+": r\n")
 }

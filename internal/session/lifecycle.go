@@ -46,12 +46,23 @@ type Checkout struct {
 // of each worktree. Outside git, or when git fails, only wsRoot is returned.
 func Checkouts(wsRoot string) []Checkout {
 	cs, _ := CheckoutsWithin(wsRoot, resumeLookupTimeout)
-	return cs
+	var out []Checkout
+	seen := map[string]bool{}
+	for _, c := range cs {
+		if dir := canonical(c.Dir); !seen[dir] {
+			seen[dir] = true
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // CheckoutsWithin is Checkouts with the caller's own time limit for git. When
 // the other worktrees couldn't be listed it returns wsRoot alone and an error,
 // also outside git, which it can't tell from a git that failed.
+//
+// Each worktree is returned, also when the workspace folder in it is a link to
+// the one in another worktree, which Checkouts leaves out.
 func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	if wsRoot == "" {
 		return nil, nil
@@ -72,17 +83,18 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 		return []Checkout{own}, err
 	}
 	out := []Checkout{own}
-	seen := map[string]bool{canonical(wsRoot): true}
+	ownTop := canonical(top)
+	seen := map[string]bool{ownTop: true}
 	for _, w := range list {
-		d := filepath.Join(w.Path, rel)
-		c := canonical(d)
-		if c == canonical(wsRoot) {
+		c := canonical(w.Path)
+		if c == ownTop {
 			out[0].Branch = w.Branch
 		}
 		if seen[c] {
 			continue
 		}
 		seen[c] = true
+		d := filepath.Join(w.Path, rel)
 		out = append(out, Checkout{Dir: d, Branch: w.Branch, Top: w.Path, MayBeGone: w.MayBeGone})
 	}
 	return out, nil
