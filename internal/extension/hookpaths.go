@@ -38,18 +38,20 @@ func (h *HookPaths) hasExactly(p string) bool {
 	return containsStr(h.paths, p)
 }
 
-// manifestHookPaths returns the hook paths an install of m writes.
-func manifestHookPaths(m *Manifest) HookPaths {
-	h := HookPaths{name: m.Name}
-	for _, w := range m.Contributes.Hooks {
-		if p := hookDestRel(m.Name, w.Wrapper); !containsStr(h.paths, p) {
-			h.paths = append(h.paths, p) // one wrapper may serve several entries
+// addManifest adds the hook paths an install of m writes, each once: one
+// wrapper may serve several entries.
+func (h *HookPaths) addManifest(m *Manifest) {
+	add := func(p string) {
+		if !containsStr(h.paths, p) {
+			h.paths = append(h.paths, p)
 		}
 	}
-	for _, g := range m.Contributes.GitHooks {
-		h.paths = append(h.paths, gitHookDestRel(m.Name, g))
+	for _, w := range m.Contributes.Hooks {
+		add(hookDestRel(m.Name, w.Wrapper))
 	}
-	return h
+	for _, g := range m.Contributes.GitHooks {
+		add(gitHookDestRel(m.Name, g))
+	}
 }
 
 // RecordedHooks returns, by extension name, the hook paths the installed
@@ -92,23 +94,31 @@ type HookConflict struct {
 	Unreadable bool
 }
 
-// CheckHooks returns the hook paths an incoming extension (keyed by name)
-// would share with another incoming one or with an installed one (recorded, see
-// RecordedHooks), each pair once, in a stable order. An incoming extension's
-// recorded paths don't count: its new manifest replaces them.
-func CheckHooks(recorded map[string]HookPaths, incoming map[string]*Manifest) []HookConflict {
+// CheckHooks returns the hook paths an incoming extension would share with
+// another incoming one or with an installed one (recorded, see RecordedHooks),
+// each pair once, in a stable order. An incoming extension's recorded paths
+// don't count: its new manifest replaces them. A hand-edited .cg.json can list
+// one name twice, from two repos; the run applies both manifests, so the paths
+// of both count.
+func CheckHooks(recorded map[string]HookPaths, manifests []*Manifest) []HookConflict {
 	final := maps.Clone(recorded)
 	if final == nil {
 		final = map[string]HookPaths{}
 	}
-	for name, m := range incoming {
-		final[name] = manifestHookPaths(m)
+	incoming := map[string]bool{}
+	for _, m := range manifests {
+		h := HookPaths{name: m.Name}
+		if incoming[m.Name] {
+			h = final[m.Name]
+		}
+		h.addManifest(m)
+		final[m.Name], incoming[m.Name] = h, true
 	}
 	var out []HookConflict
 	for name := range incoming {
 		for _, p := range final[name].paths {
 			for other, h := range final {
-				_, both := incoming[other]
+				both := incoming[other]
 				if other == name || (both && other < name) || !h.has(p) {
 					continue // itself, or reported from other's side
 				}

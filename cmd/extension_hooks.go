@@ -12,12 +12,11 @@ import (
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
-// checkHooks refuses, before anything is applied, incoming extensions (keyed by
-// name) with a hook install path that another extension of the resulting set
+// checkHooks refuses, before anything is applied, incoming extensions with a hook install path that another extension of the resulting set
 // has too (#415). --force doesn't skip it, and neither does identical content:
 // the path would still have two owners. update adds the hint for an extension
 // the update leaves alone.
-func checkHooks(root string, installed []workspace.ExtensionRef, incoming map[string]*extension.Manifest, update bool) error {
+func checkHooks(root string, installed []workspace.ExtensionRef, incoming []*extension.Manifest, update bool) error {
 	conflicts := extension.CheckHooks(extension.RecordedHooks(root, installed), incoming)
 	if len(conflicts) == 0 {
 		return nil
@@ -48,27 +47,65 @@ func ledgerRel(root, name string) string {
 	return session.Neutralise(filepath.ToSlash(p))
 }
 
-// printKeptHooks tells the user which hook files of extension name cg left in
-// place because another extension has them too, and how to get that one's
-// version back. An extension applying reports true for is applied by the same
-// run, which writes its version, so there is nothing to say.
-func printKeptHooks(w io.Writer, root, name string, kept []extension.KeptHook, applying func(string) bool) {
+// keptHooksReport tells the user which hook files a run left in place because
+// another extension has them too. For an extension the same run applies there
+// is nothing to say, since that writes its version, unless the run stops first.
+type keptHooksReport struct {
+	w       io.Writer
+	root    string
+	inRun   map[string]bool // extensions the run applies
+	applied map[string]bool // of them, the ones applied so far
+	waiting []keptFrom
+}
+
+type keptFrom struct {
+	name string // the extension that dropped the file or was removed
+	extension.KeptHook
+}
+
+func newKeptHooksReport(w io.Writer, root string, applying []*extension.Manifest) *keptHooksReport {
+	r := &keptHooksReport{w: w, root: root, inRun: map[string]bool{}, applied: map[string]bool{}}
+	for _, m := range applying {
+		r.inRun[m.Name] = true
+	}
+	return r
+}
+
+// add reports what applying or removing extension name kept.
+func (r *keptHooksReport) add(name string, kept []extension.KeptHook) {
+	r.applied[name] = true
 	for _, k := range kept {
-		if applying(k.Other) {
+		if r.inRun[k.Other] {
+			r.waiting = append(r.waiting, keptFrom{name, k})
 			continue
 		}
-		fix := "run `cg extension update " + session.ShellWord(k.Other) + "`"
-		if !session.CommandArg(k.Other) {
-			fix = "update that extension with cg extension update (its name starts with -, so no command is given)"
-		}
-		if k.Unreadable {
-			fix = "restore " + ledgerRel(root, k.Other) + ", which can't be read (for example from git), then " + fix
-		}
-		verb := "has"
-		if k.Unreadable {
-			verb = "may have"
-		}
-		_, _ = fmt.Fprintf(w, "  kept %s: extension %q %s it too, and it may hold %q's version; %s\n",
-			session.Neutralise(k.Path), k.Other, verb, name, fix)
+		r.print(keptFrom{name, k})
 	}
+}
+
+// stopped reports the files still waiting for an extension the run, which
+// failed, didn't get to apply.
+func (r *keptHooksReport) stopped() {
+	for _, k := range r.waiting {
+		if !r.applied[k.Other] {
+			r.print(k)
+		}
+	}
+}
+
+func (r *keptHooksReport) print(k keptFrom) {
+	fix := "run `cg extension update " + session.ShellWord(k.Other) + "`"
+	if !session.CommandArg(k.Other) {
+		fix = "update that extension with cg extension update (its name starts with -, so no command is given)"
+	}
+	verb := "has"
+	if k.Unreadable {
+		// The other extension may turn out not to have the file, and then
+		// nothing records it any more.
+		verb = "may have"
+		fix = fmt.Sprintf("restore %s, which can't be read (for example from git), then %s; if %q doesn't ship the file, delete it and any entry for it in .claude/settings.json, or it stays active",
+			ledgerRel(r.root, k.Other), fix, k.Other)
+	}
+	_, _ = fmt.Fprintf(r.w, "  kept %s: extension %q %s it too, and it may hold %q's version; %s\n",
+		session.Neutralise(k.Path), k.Other, verb, k.name, fix)
 }

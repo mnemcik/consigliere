@@ -152,7 +152,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkHooks(root, cfg.Extensions, map[string]*extension.Manifest{m.Name: m}, false); err != nil {
+	if err := checkHooks(root, cfg.Extensions, []*extension.Manifest{m}, false); err != nil {
 		return err
 	}
 	run := skillRun{ctx: cmd.Context(), repo: repo, targets: targets}
@@ -180,7 +180,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 
 	printInstallSummary(cmd, m, dest, source, regAlias, repo, path)
 	printFileOutcomes(cmd.OutOrStdout(), m.Name, &res)
-	printKeptHooks(cmd.OutOrStdout(), root, m.Name, res.KeptHooks, func(string) bool { return false })
+	newKeptHooksReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptHooks)
 	printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &res.Skills)
 	printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))
 	return nil
@@ -569,20 +569,22 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 	if err != nil {
 		return out, nil, err
 	}
-	if err := checkHooks(root, present, manifests, false); err != nil {
+	if err := checkHooks(root, present, ms, false); err != nil {
 		return out, nil, err
 	}
 	if err := preflightSkills(root, items); err != nil {
 		return out, nil, err
 	}
 	printCommandWarnings(commandErr(cmd), append(warnings, skillWarnings...))
+	keptHooks := newKeptHooksReport(commandOut(cmd), root, ms)
 	var done []string
 	for i, r := range todo {
 		res, err := reapply(root, r.manifestDir, r.m, out, r.prev, r.prev != "", false, items[i].run)
 		if err != nil {
+			keptHooks.stopped()
 			return out, done, err
 		}
-		printKeptHooks(commandOut(cmd), root, r.m.Name, res.KeptHooks, func(n string) bool { return manifests[n] != nil })
+		keptHooks.add(r.m.Name, res.KeptHooks)
 		printSkillReport(commandOut(cmd), commandErr(cmd), &res.Skills)
 		applied[r.tree]++
 		r.e.Commit = r.commit
@@ -979,7 +981,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		for _, k := range kept {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  kept %s: you changed it since install; delete it yourself if it's not needed\n", session.Neutralise(k))
 		}
-		printKeptHooks(cmd.OutOrStdout(), root, name, keptHooks, func(string) bool { return false })
+		newKeptHooksReport(cmd.OutOrStdout(), root, nil).add(name, keptHooks)
 		if rmErr := os.Remove(extension.LedgerPath(root, name)); rmErr != nil && !os.IsNotExist(rmErr) {
 			return fmt.Errorf("removing ledger for %q: %w", name, rmErr)
 		}
@@ -1081,7 +1083,7 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkHooks(root, cfg.Extensions, manifests, true); err != nil {
+	if err := checkHooks(root, cfg.Extensions, ms, true); err != nil {
 		return err
 	}
 	if err := preflightSkills(root, items); err != nil {
@@ -1090,10 +1092,12 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
 
 	out := cmd.OutOrStdout()
+	keptHooks := newKeptHooksReport(out, root, ms)
 	for i := range updates {
 		u := &updates[i]
 		old := u.ref.Version
-		if err := applyUpdate(cmd, root, u, cfg.Extensions, manifests); err != nil {
+		if err := applyUpdate(cmd, root, u, cfg.Extensions, keptHooks); err != nil {
+			keptHooks.stopped()
 			return err
 		}
 		ref := u.ref
@@ -1166,14 +1170,14 @@ func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpd
 
 // applyUpdate re-applies the new version's contributions (new manifest first,
 // then reverse what it dropped). installed are the workspace's entries, and
-// manifests the new versions the run applies, by name.
-func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate, installed []workspace.ExtensionRef, manifests map[string]*extension.Manifest) error {
+// keptHooks the run's report of the hook files it kept.
+func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate, installed []workspace.ExtensionRef, keptHooks *keptHooksReport) error {
 	res, err := reapply(root, u.manifestDir, u.m, installed, previousSource(&u.ref), extension.ValidCommit(u.ref.Commit), false, u.run)
 	if err != nil {
 		return err
 	}
 	printFileOutcomes(cmd.OutOrStdout(), u.ref.Name, &res)
-	printKeptHooks(cmd.OutOrStdout(), root, u.ref.Name, res.KeptHooks, func(n string) bool { return manifests[n] != nil })
+	keptHooks.add(u.ref.Name, res.KeptHooks)
 	printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &res.Skills)
 	return nil
 }

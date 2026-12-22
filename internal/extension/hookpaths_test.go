@@ -20,10 +20,10 @@ func stopHooksManifest(name string, wrappers ...string) *Manifest {
 // #415 C1, C2: every pair sharing a path is reported once, in a stable order,
 // also when three extensions share it or one wrapper serves several entries.
 func TestCheckHooksReportsEachPairOnce(t *testing.T) {
-	incoming := map[string]*Manifest{
-		"a":     stopHooksManifest("a", "b-c-x.sh", "b-c-x.sh", "b-a.sh"),
-		"a-b":   stopHooksManifest("a-b", "c-x.sh", "a.sh"),
-		"a-b-c": stopHooksManifest("a-b-c", "x.sh"),
+	incoming := []*Manifest{
+		stopHooksManifest("a", "b-c-x.sh", "b-c-x.sh", "b-a.sh"),
+		stopHooksManifest("a-b", "c-x.sh", "a.sh"),
+		stopHooksManifest("a-b-c", "x.sh"),
 	}
 	const shared = hooksDirRel + "/a-b-c-x.sh"
 	want := []HookConflict{
@@ -48,15 +48,29 @@ func TestCheckHooksAgainstInstalled(t *testing.T) {
 		"a":   {name: "a", paths: []string{path}},
 		"a-b": {name: "a-b", paths: []string{path}},
 	}
-	if got := CheckHooks(recorded, map[string]*Manifest{"c": stopHooksManifest("c", "x.sh")}); len(got) != 0 {
+	if got := CheckHooks(recorded, []*Manifest{stopHooksManifest("c", "x.sh")}); len(got) != 0 {
 		t.Errorf("unrelated install: conflicts = %+v", got)
 	}
-	if got := CheckHooks(recorded, map[string]*Manifest{"a": stopHooksManifest("a", "other.sh")}); len(got) != 0 {
+	if got := CheckHooks(recorded, []*Manifest{stopHooksManifest("a", "other.sh")}); len(got) != 0 {
 		t.Errorf("a drops the file: conflicts = %+v", got)
 	}
 	want := []HookConflict{{Path: path, First: "a", Second: "a-b", NotApplied: "a"}}
-	if got := CheckHooks(recorded, map[string]*Manifest{"a-b": stopHooksManifest("a-b", "x.sh")}); !reflect.DeepEqual(got, want) {
+	if got := CheckHooks(recorded, []*Manifest{stopHooksManifest("a-b", "x.sh")}); !reflect.DeepEqual(got, want) {
 		t.Errorf("conflicts = %+v, want %+v", got, want)
+	}
+}
+
+// #415 C1: a name listed twice brings two manifests; the paths of both count,
+// whichever comes first.
+func TestCheckHooksCountsBothManifestsOfOneName(t *testing.T) {
+	path := hooksDirRel + "/a-b-x.sh"
+	recorded := map[string]HookPaths{"a-b": {name: "a-b", paths: []string{path}}}
+	bad, good := stopHooksManifest("a", "b-x.sh"), stopHooksManifest("a", "own.sh")
+	want := []HookConflict{{Path: path, First: "a", Second: "a-b", NotApplied: "a-b"}}
+	for _, ms := range [][]*Manifest{{bad, good}, {good, bad}, {bad, bad}} {
+		if got := CheckHooks(recorded, ms); !reflect.DeepEqual(got, want) {
+			t.Errorf("conflicts = %+v, want %+v", got, want)
+		}
 	}
 }
 

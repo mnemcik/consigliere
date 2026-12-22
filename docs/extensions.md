@@ -282,7 +282,11 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      extension also has (from a workspace an older cg set up) is kept when an
      extension is removed or drops the file: cg leaves the file and its
      registration, and says to run `cg extension update <other>`, because the
-     file may hold the wrong extension's version.
+     file may hold the wrong extension's version. When that other extension
+     may not have the path, because its ledger can't be read, cg also says how
+     to delete the file if it turns out not to. Paths that differ only by case
+     are not compared
+     ([#321](https://github.com/mnemcik/consigliere/issues/321)).
 
 4. **`commands`** — `[{ command, binary }]` (manifest v2). Each entry declares
    that `cg <command> …` runs the extension's `bin/<binary>`. A command is one

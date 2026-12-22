@@ -369,3 +369,110 @@ func TestRemoveKeepsHookPathsOfAnUnreadableLedger(t *testing.T) {
 	}
 	assertOwnedByAB(t, ws)
 }
+
+// #415 K2: when the extension with the unreadable ledger never had the path,
+// the message says how to get rid of the file, which nothing records any more.
+func TestRemoveSaysHowToDeleteAHookNobodyRecords(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a", "Stop", "own.sh"))
+	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a-b", "SessionStart", "x.sh"))
+	breakLedger(t, ws, "a")
+	out := mustRunExt(t, cfgHome, ws, "remove", "a-b")
+	if !strings.Contains(out, "kept "+sharedWrapper) ||
+		!strings.Contains(out, `if "a" doesn't ship the file, delete it and any entry for it in .claude/settings.json`) {
+		t.Errorf("output = %s", out)
+	}
+}
+
+// #415 C1: .cg.json lists one name twice, from two repos. An update applies
+// both, so a conflict of either refuses it.
+func TestUpdateChecksBothEntriesOfOneName(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a-b", "SessionStart", "x.sh"))
+	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a", "Stop", "own.sh"))
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newWorkspace(t)
+	mustRunExt(t, cfgHome, other, "install", hooksRepo(t, "a", "Stop", "b-x.sh"))
+	otherCfg, err := workspace.Detect(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Extensions = append([]workspace.ExtensionRef{otherCfg.Extensions[0]}, cfg.Extensions...)
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotDir(t, ws)
+	out, err := runExtCfg(t, cfgHome, ws, "update")
+	wantConflict(t, err, out, sharedWrapper, `"a" and "a-b"`)
+	assertUnchanged(t, ws, before)
+}
+
+// #415 K1, K2: cg init restoring a version that no longer ships a path its
+// ledger records keeps the path for the other extension, and says so.
+func TestInitKeepsADroppedSharedHookPath(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
+	updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
+	commit, err := gitx.Run(context.Background(), repos["a"], "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findRef(cfg.Extensions, "a").Commit = strings.TrimSpace(commit) // a pulled .cg.json
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runInitForce(t, cfgHome, ws)
+	if err != nil {
+		t.Fatalf("init: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "kept "+sharedWrapper) {
+		t.Errorf("init doesn't report the kept file:\n%s", out)
+	}
+	assertOwnedByAB(t, ws)
+}
+
+// #415 K2: an update that keeps a file for an extension it was to apply next,
+// and then fails before that, reports the file after all.
+func TestStoppedUpdateReportsAKeptHook(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
+	updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
+	// a-b's next version ships a note where the workspace has its own.
+	manifest := strings.Replace(hooksManifest("a-b", "1.1.0", "SessionStart", "x.sh"), `"contributes": {`,
+		`"contributes": { "notes": [{ "src": "notes/n.md", "dest": "notes/n.md" }],`, 1)
+	commitFile(t, repos["a-b"], "notes/n.md", "a-b's note\n")
+	updateExtRepo(t, repos["a-b"], manifest, "")
+	if err := os.MkdirAll(filepath.Join(ws, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "notes", "n.md"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runExtCfg(t, cfgHome, ws, "update")
+	if err == nil {
+		t.Fatalf("update succeeded:\n%s", out)
+	}
+	if !strings.Contains(out, "kept "+sharedWrapper) || !strings.Contains(out, "run `cg extension update a-b`") {
+		t.Errorf("the kept file isn't reported:\n%s", out)
+	}
+}
+
+// A name starting with "-" would be read as an option, so no command is given.
+func TestKeptHooksReportGivesNoCommandForADashName(t *testing.T) {
+	var b strings.Builder
+	newKeptHooksReport(&b, t.TempDir(), nil).add("a", []extension.KeptHook{{Path: ".claude/hooks/-b-x.sh", Other: "-b"}})
+	if got := b.String(); strings.Contains(got, "`") || !strings.Contains(got, "no command is given") {
+		t.Errorf("report = %s", got)
+	}
+}
