@@ -126,7 +126,7 @@ convention `dest` lives under `notes/`. If the workspace has a `notes/INDEX.md`,
 ### `hooks` — wire Claude Code hooks
 
 Each `{ event, wrapper, command }` installs your bash `wrapper` into
-`.claude/hooks/` and registers it for `event` (e.g. `SessionStart`,
+`.claude/hooks/` as `<name>-<file>` and registers it for `event` (e.g. `SessionStart`,
 `UserPromptSubmit`) in `.claude/settings.json`. The registration is an additive
 merge — existing hooks and user customizations survive. Your wrapper should
 `exec` one of your binaries and degrade to a no-op when the binary is
