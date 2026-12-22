@@ -85,7 +85,9 @@ func (r *keptHooksReport) add(name string, kept []extension.KeptHook) {
 
 // finish ends the report with the run's result: when the run failed, it reports
 // the files still waiting for an extension that wasn't applied. Callers defer
-// it, so that no way out of the run skips it.
+// it, so that no way out of the run skips what add was given. An extension whose
+// own apply fails is never added: its error is the report, and its old ledger,
+// not replaced, makes the next run find the file again.
 func (r *keptHooksReport) finish(err error) {
 	if err == nil {
 		return
