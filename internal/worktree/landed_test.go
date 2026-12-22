@@ -308,6 +308,55 @@ func TestRemoveMergedHead(t *testing.T) {
 	}
 }
 
+// A3: a commit made while the removal runs is judged by nobody, so it stops the
+// removal: before the worktree goes, with the earlier step undone, or before
+// the branch goes.
+func TestRemoveBranchMoves(t *testing.T) {
+	for _, landed := range []string{"squash", "ancestor"} {
+		t.Run(landed, func(t *testing.T) {
+			var ctx context.Context
+			var root, wt string
+			if landed == "squash" {
+				ctx, root, wt = squashFixture(t, "mv")
+			} else {
+				ctx, root = setupWorkspace(t)
+				var err error
+				if wt, err = Create(ctx, "mv", defaultOpts(root), &bytes.Buffer{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			undone := false
+			opt := RemoveOptions{Options: defaultOpts(root), Before: func(path string) (func() error, error) {
+				commitFile(t, ctx, path, "late.txt", "late\n", "late")
+				return func() error { undone = true; return nil }, nil
+			}}
+			wantKept(t, RemoveWith(ctx, "mv", &opt, &bytes.Buffer{}), wt)
+			if !undone {
+				t.Error("the step before the removal wasn't undone")
+			}
+			if !gitx.RefExists(ctx, root, "refs/heads/session/mv") {
+				t.Error("the branch is gone")
+			}
+		})
+	}
+}
+
+// A branch that appears only after the check was judged by nobody either: the
+// removal keeps it.
+func TestRemoveBranchAppears(t *testing.T) {
+	ctx, root, wt := squashFixture(t, "ap")
+	mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+	mustGit(t, ctx, root, "branch", "-D", "session/ap")
+	opt := RemoveOptions{Options: defaultOpts(root), Before: func(string) (func() error, error) {
+		mustGit(t, ctx, root, "branch", "session/ap", "main")
+		return nil, nil
+	}}
+	wantKept(t, RemoveWith(ctx, "ap", &opt, &bytes.Buffer{}), wt)
+	if !gitx.RefExists(ctx, root, "refs/heads/session/ap") {
+		t.Error("the branch is gone")
+	}
+}
+
 // TestProvedByRandom runs provedBy over random histories and compares it with
 // what really landed: it must never accept a branch whose removal would
 // lose something (world.lost). Every new version is unique, as a real edit's

@@ -123,8 +123,8 @@ haven't landed. A branch has landed when one of these holds:
   landing branch, but its changes are. cg looks for a commit on the landing
   branch, made since the branch split off, in which every path the branch's
   commits changed is exactly as at the branch's last commit: same content, same
-  file mode, or absent. It follows the landing branch's first parents, works
-  offline and with any host, and prints the commit it found. Later changes to
+  file mode, or absent. It follows the landing branch's first parents, needs only
+  git, whatever the host, and prints the commit it found. Later changes to
   the same files on the landing branch don't matter, except to a file the
   branch had changed and then put back: that one must not have changed again.
 - **`--merged-head <commit>` names its last commit.** You say with it that you
@@ -139,9 +139,12 @@ cg can't recognise a squash merge by itself, and needs `--merged-head`, when:
   own changes put back;
 - the merge combined the branch's change to a file with someone else's, so the
   landed file differs from the branch's;
+- a file the branch had changed and then put back has changed again on the
+  landing branch since;
 - the history both share isn't in the clone (a shallow one).
 
-A commit made after the merge refuses, also one that only puts a file back.
+A commit made after the merge that changes a file refuses, also when it only
+puts the file back.
 None of this skips the check for uncommitted and untracked files; only
 `--force` does. For the pull request's last commit with GitHub's CLI:
 

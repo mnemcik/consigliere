@@ -21,6 +21,9 @@ func ValidObjectID(s string) bool { return fullObjectID.MatchString(s) }
 // verdict says whether a branch's work is on the landing branch.
 type verdict struct {
 	landed bool
+	// tip is the commit that was judged. The removal deletes the branch only
+	// while it still ends there.
+	tip string
 	// by says what proved it, for the log. Empty for a branch whose tip is an
 	// ancestor of the landing branch.
 	by string
@@ -34,25 +37,35 @@ type verdict struct {
 // proves a squash or rebase merge (provedBy). Whatever git can't answer counts
 // as not landed.
 func judgeLanded(ctx context.Context, dir, branchRef, landingRef, mergedHead string) verdict {
-	if gitx.IsAncestor(ctx, dir, branchRef, landingRef) {
-		return verdict{landed: true}
-	}
 	tip, err := gitx.RevParse(ctx, dir, branchRef+"^{commit}")
 	if err != nil {
 		return verdict{why: fmt.Sprintf("could not read the branch's last commit: %v", err)}
 	}
+	if gitx.IsAncestor(ctx, dir, tip, landingRef) {
+		return verdict{landed: true, tip: tip}
+	}
 	if mergedHead == tip {
-		return verdict{landed: true, by: "its last commit " + tip + " is the one named with --merged-head"}
+		return verdict{landed: true, tip: tip, by: "its last commit " + tip + " is the one named with --merged-head"}
 	}
 	commit, err := findLanding(ctx, dir, tip, landingRef)
 	if err == nil {
-		return verdict{landed: true, by: "its changes are on the landing branch as of commit " + commit}
+		return verdict{landed: true, tip: tip, by: "its changes are on the landing branch as of commit " + commit}
 	}
 	why := err.Error()
 	if mergedHead != "" {
 		why = fmt.Sprintf("its last commit is %s, not the one named with --merged-head; %s", tip, why)
 	}
-	return verdict{why: why}
+	return verdict{tip: tip, why: why}
+}
+
+// branchTip is the commit branchRef ends at, or "" when there is no such
+// branch.
+func branchTip(ctx context.Context, dir, branchRef string) string {
+	tip, err := gitx.RevParse(ctx, dir, branchRef+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return tip
 }
 
 var (
