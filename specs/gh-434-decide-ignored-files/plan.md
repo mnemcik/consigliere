@@ -19,16 +19,16 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
 
 - `internal/worktree/landed.go` (new): says how the branch landed (ancestor, commit, merged head) or that it didn't. It
   reads `git rev-list --first-parent --parents` for the candidates and
-  `git diff-tree --stdin -r -z --raw --no-renames --no-abbrev --ignore-submodules=none` for the branch's commits, the net
-  change and the candidates, and follows the versions of the branch's paths from *F* forward. Commits go in on stdin and
+  `git diff-tree --stdin -r -z --raw --no-renames --no-abbrev --ignore-submodules=none` for the branch's commits and the
+  candidates, and follows the versions of the branch's paths from *F* forward. Commits go in on stdin and
   paths are compared in Go, so no command line grows with the branch.
 - `internal/gitx`: a `Run` variant with stdin.
 - `internal/worktree/remove.go`: uses it in place of `IsAncestor`; `Options` gets `MergedHead`.
 - `cmd/worktree.go`: `--merged-head`, help text.
 - `templates/skills/wrap/SKILL.md`: the squash-merge case only; `go generate ./cmd`.
 - `docs/cg-subcommands.md`: the check and the flag.
-- The deciding part is a pure function over versions, so a test can run it over random histories (combined merges included) and compare it with what
-  really landed, as the prototype did.
+- The deciding part is a pure function over versions, so a test can run it over random histories (combined merges
+  included) and compare it with what really landed, as the prototype did.
 - Tests: A1–A11 and that one in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. File-mode cases set the mode in
   git's index, so they run on Windows too.
 
