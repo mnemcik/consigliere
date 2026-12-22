@@ -35,12 +35,18 @@ named.
 4. In some candidate, every one of the branch's paths has the tip's version.
 5. A *put-back path* is one that a commit of the branch changed away from the tip's version, so the branch left that
    version and came back to it. After the candidate of 4, no later candidate gives a put-back path another version.
+6. After the candidate of 4, no later candidate gives any of the branch's paths its version at *F* again, unless that is
+   also the tip's version: the landing branch must not have undone the change.
 
-The no-merge part of 2, and 3 and 5, are tighter than the analysis's wording. Without 3 and 5, a branch whose work landed
+The no-merge part of 2, and 3, 5 and 6, are tighter than the analysis's wording. Without 3 and 5, a branch whose work landed
 and that then put a file back could count as landed: a candidate from before that landing still has the file as it was. For
 any other path, the tip's version first existed with the branch's last change to it, so finding it on the landing branch
 shows that this change landed. For a put-back path it shows nothing, so the landing branch must not have moved away from
 it since.
+
+Without 6, a branch that never landed could count as landed: the landing branch made the same change on its own (a
+deleted file, a version number, a revert) and then undid it. The branch would be the only place that still has the
+change.
 
 **Why no merges.** Once a branch has merged the landing branch, a path can also return to a version that came from there,
 and comparing versions no longer shows in which order things happened. Two attempts to cover that still accepted unlanded
@@ -53,7 +59,8 @@ again. Those 77 need `--merged-head`.
 
 - **A1** WHEN a branch was squash- or rebase-merged and the tree is clean, THEN `cg worktree remove` removes worktree and
   branch without `--force` and names the commit that proved it.
-- **A2** The same WHEN the landing branch has since changed the same files again, put-back paths excepted.
+- **A2** The same WHEN the landing branch has since changed the same files again, except when it put one back as it was at
+  *F*, or changed a put-back path.
 - **A3** WHEN the branch has a commit made after the merge that changes a file, THEN it exits 2 as today.
 - **A4** WHEN such a commit only puts a file back as it was before the branch, THEN it exits 2: for a branch of one file
   and of several, after a squash merge, after a rebase merge of several commits, and after two pull requests from the same
@@ -72,6 +79,8 @@ again. Those 77 need `--merged-head`.
   says that the tip isn't that commit. It must be a full object ID, else exit 1. It never skips the check for uncommitted
   work.
 - **A11** WHEN git can't run the check (a shallow clone without *F*, any error), THEN the branch counts as not landed.
+- **A12** WHEN the landing branch made the same change as the branch and later undid it, THEN it exits 2, whether the branch
+  was merged or not. After a merge, `--merged-head` proves it.
 - **Unchanged:** a branch whose tip is an ancestor; `--force`; the wording `unlanded commits on branch …`; the order and
   exit codes of the refusals; `cg worktree create`, `list` and `land`.
 
