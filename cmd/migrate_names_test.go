@@ -357,6 +357,67 @@ func TestMigrateNamesMisreadWorktreePath(t *testing.T) {
 	}
 }
 
+// A deleted worktree isn't reported, also when its path is cut short in what
+// git prints, and also when the path itself has a line that says it is locked.
+func TestMigrateNamesDeletedMisreadWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder name can't end in a space or have a line break on Windows")
+	}
+	repo := namesWorkspace(t)
+	for i, end := range []string{"--a ", "--b\nHEAD x\nlocked"} {
+		odd := repo + end
+		mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", fmt.Sprintf("odd%d", i), odd)
+		if err := os.RemoveAll(odd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The other way around: a line in the path doesn't make it a deleted one.
+	kept := repo + "--c\nHEAD x\nprunable"
+	mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "kept", kept)
+	out, _, err := runCgSplit(t, repo, "migrate", "names")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out, "git lists a worktree"); n != 1 || !strings.Contains(out, session.QuotePath(repo+"--c")+": git lists a worktree") {
+		t.Errorf("want only the one that is there:\n%s", out)
+	}
+}
+
+// git lists the main worktree by its git folder when that is elsewhere: from
+// another worktree that is reported, and in the main one it is the caller's.
+func TestMigrateNamesSeparateGitDir(t *testing.T) {
+	requireGit(t)
+	ctx := context.Background()
+	base := t.TempDir()
+	src := newGitRepo(t, filepath.Join(base, "src"), ".", `{"type":"consigliere"}`)
+	super := newGitRepo(t, filepath.Join(base, "super"), ".", `{}`)
+	mustGit(t, ctx, super, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", src, "sub")
+	mustGit(t, ctx, base, "clone", "--quiet", "--separate-git-dir", filepath.Join(base, "store"), src, filepath.Join(base, "work"))
+	for name, dirs := range map[string][2]string{
+		"separate git dir": {filepath.Join(base, "work"), filepath.Join(base, "store")},
+		"submodule":        {filepath.Join(super, "sub"), filepath.Join(super, ".git", "modules", "sub")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			main, gitDir := dirs[0], dirs[1]
+			linked := main + "--linked"
+			mustGit(t, ctx, main, "worktree", "add", "--quiet", "-b", "linked", linked)
+			out, _, err := runCgSplit(t, main, "migrate", "names")
+			if err != nil || out != "Every project folder and area file has a valid name.\n" {
+				t.Errorf("in the main checkout: %v\n%s", err, out)
+			}
+			writeFile(t, main, "projects/Only Main/README.md", "x")
+			out, _, err = runCgSplit(t, linked, "migrate", "names")
+			if err != nil || strings.HasPrefix(out, "Every ") {
+				t.Errorf("in the linked worktree: %v\n%s", err, out)
+			}
+			wantLines(t, out, session.QuotePath(gitDir)+": git lists this folder as a worktree, but no files are checked out in it")
+			if out, _, err = runCgSplit(t, main, "migrate", "names"); err != nil || !strings.Contains(out, "Only Main") || strings.Contains(out, "Not searched") {
+				t.Errorf("with a name to change: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 // A workspace folder that is a link to the one in another worktree is
 // reported, and doesn't stand in for that worktree or the caller's own.
 func TestMigrateNamesLinkBetweenWorktrees(t *testing.T) {

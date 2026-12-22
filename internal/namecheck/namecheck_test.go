@@ -1,6 +1,7 @@
 package namecheck
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -617,6 +618,51 @@ func TestLinksInADeepFolderAreLinear(t *testing.T) {
 	linear(t, 4_000, func(n int) {
 		newScan(c, strings.Repeat("d/", n)+"a.md", []byte(strings.Repeat("[x](a) ", n))).links()
 	})
+}
+
+// A file is opened by its whole path, so files in a deep folder take longer
+// each: folders below the limit are left out, and that is reported once.
+func TestDepthLimit(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "areas/Ops.md", "x")
+	last := strings.Repeat("d/", maxDepth)
+	for i := range 3 {
+		name := fmt.Sprintf("%d.md", i)
+		write(t, root, last+name, "---\nareas: Ops\n---\n")
+		write(t, root, last+"d/"+name, "---\nareas: Ops\n---\n")
+		write(t, root, last+"d/d/"+name, "---\nareas: Ops\n---\n")
+	}
+	r := find(nil, root)
+	want := []string{last + "0.md:2 areas field", last + "1.md:2 areas field", last + "2.md:2 areas field"}
+	if got := refLines(item(t, r, Area, "Ops")); !reflect.DeepEqual(got, want) {
+		t.Errorf("refs = %q, want %q", got, want)
+	}
+	if got := reasons(r); len(got) != 1 || got[last+"d"] != "it is more than 64 folders deep" {
+		t.Errorf("unread = %q", got)
+	}
+}
+
+// Another worktree whose folder is missing is reported, unless git knows why.
+func TestMissingWorktree(t *testing.T) {
+	own := t.TempDir()
+	gone := filepath.Join(own, "gone")
+	for _, tc := range []struct {
+		c    session.Checkout
+		want int
+	}{
+		{session.Checkout{}, 1},
+		{session.Checkout{Prunable: true}, 0},
+		{session.Checkout{Locked: true}, 0},
+		{session.Checkout{Misread: true}, 1},
+		{session.Checkout{Misread: true, Locked: true}, 1},
+		{session.Checkout{Misread: true, Prunable: true}, 0},
+	} {
+		tc.c.Dir, tc.c.Top = gone, gone
+		r := Find(&Options{Checkouts: []session.Checkout{{Dir: own, Own: true}, tc.c}})
+		if len(r.Unread) != tc.want {
+			t.Errorf("%+v: unread = %+v, want %d", tc.c, r.Unread, tc.want)
+		}
+	}
 }
 
 // Large frontmatter isn't given to the YAML parser, and that is reported; the

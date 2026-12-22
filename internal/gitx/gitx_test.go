@@ -109,7 +109,8 @@ func TestWorktreeListFields(t *testing.T) {
 		t.Fatalf("got %+v, %v", list, err)
 	}
 	if b, w := list[0], list[1]; filepath.Base(b.Path) != "bare.git" || b.Head != "" || b.Misread || w.Misread ||
-		filepath.Base(w.Path) != "wt" || len(w.Head) < 40 || !w.Detached || !w.MayBeGone {
+		filepath.Base(w.Path) != "wt" || len(w.Head) < 40 || !w.Detached || !w.Locked ||
+		!b.Bare || w.Bare || w.Prunable {
 		t.Errorf("got %+v", list)
 	}
 }

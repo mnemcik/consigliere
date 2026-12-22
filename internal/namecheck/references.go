@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -92,9 +93,14 @@ func (f *finder) walk(c *checkout, rel string, files *[]string) {
 		switch {
 		case e.Name() == ".git" || e.Name() == "node_modules":
 		case nofollow.IsDir(full):
-			if _, err := os.Lstat(filepath.Join(full, ".git")); err != nil {
-				f.walk(c, p, files)
+			if _, err := os.Lstat(filepath.Join(full, ".git")); err == nil {
+				continue
 			}
+			if strings.Count(p, "/") >= maxDepth {
+				f.unread(c, p, fmt.Sprintf("it is more than %d folders deep", maxDepth))
+				continue
+			}
+			f.walk(c, p, files)
 		case strings.EqualFold(path.Ext(e.Name()), mdExt):
 			*files = append(*files, p)
 		case !e.Type().IsRegular():

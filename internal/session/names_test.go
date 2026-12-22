@@ -1,10 +1,13 @@
 package session
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 func TestValidNameAndProblems(t *testing.T) {
@@ -115,6 +118,12 @@ func TestQuote(t *testing.T) {
 // error.
 func TestCheckoutsWithinTimeout(t *testing.T) {
 	ws := t.TempDir()
+	if _, err := gitx.Run(context.Background(), ws, "init", "--quiet"); err != nil {
+		t.Skipf("git: %v", err)
+	}
+	if got, err := CheckoutsWithin(ws, time.Minute); err != nil || len(got) != 1 {
+		t.Fatalf("with time enough: checkouts %+v, err %v", got, err)
+	}
 	got, err := CheckoutsWithin(ws, time.Nanosecond)
 	if err == nil || len(got) != 1 || got[0].Dir != ws || !got[0].Own {
 		t.Errorf("checkouts %+v, err %v", got, err)

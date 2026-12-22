@@ -33,10 +33,9 @@ type Checkout struct {
 	Own    bool   // the caller's own checkout
 	Top    string // the worktree's top folder, which Dir is in or equal to; "" for the caller's own
 
-	// MayBeGone is gitx.Worktree's: a missing Top is no surprise.
-	MayBeGone bool
-	// Misread is gitx.Worktree's: Top can be another folder than the worktree's.
-	Misread bool
+	// As in gitx.Worktree. With Misread, Top can be another folder than the
+	// worktree's.
+	Bare, Prunable, Locked, Misread bool
 }
 
 // Checkouts returns the workspace in every worktree of its repository: the
@@ -90,23 +89,36 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	out := []Checkout{own}
 	ownTop := canonical(top)
 	seen := map[string]bool{ownTop: true}
-	for _, w := range list {
-		if w.Misread {
-			out = append(out, Checkout{Dir: filepath.Join(w.Path, rel), Branch: w.Branch, Top: w.Path, MayBeGone: w.MayBeGone, Misread: true})
-			continue
-		}
+	for i, w := range list {
 		c := canonical(w.Path)
-		if c == ownTop {
-			out[0].Branch = w.Branch
+		if i == 0 && !w.Misread && c != ownTop && ownGitDir(ctx, wsRoot, c) {
+			c = ownTop
 		}
-		if seen[c] {
-			continue
+		if !w.Misread {
+			if c == ownTop {
+				out[0].Branch = w.Branch
+			}
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
 		}
-		seen[c] = true
-		d := filepath.Join(w.Path, rel)
-		out = append(out, Checkout{Dir: d, Branch: w.Branch, Top: w.Path, MayBeGone: w.MayBeGone})
+		out = append(out, Checkout{Dir: filepath.Join(w.Path, rel), Branch: w.Branch, Top: w.Path,
+			Bare: w.Bare, Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread})
 	}
 	return out, nil
+}
+
+// ownGitDir reports whether path, the canonical path of the first worktree git
+// lists, is the git folder of the worktree dir is in. git lists the main
+// worktree by that path when its git folder is elsewhere (git init
+// --separate-git-dir, or a submodule).
+func ownGitDir(ctx context.Context, dir, path string) bool {
+	if _, err := os.Lstat(filepath.Join(path, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		return false // an ordinary worktree: git needn't be asked
+	}
+	own, err := gitx.Run(ctx, dir, "rev-parse", "--absolute-git-dir")
+	return err == nil && canonical(gitx.OSPath(own)) == path
 }
 
 // HoldsPaused reports whether the pause cursor of the project folder called

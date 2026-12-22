@@ -371,9 +371,9 @@ type Worktree struct {
 	Branch   string // short branch name; empty when detached
 	Head     string // commit object id
 	Detached bool
-	// MayBeGone is set when git marks the worktree as prunable (its folder is
-	// missing) or as locked (it can be on a drive that isn't mounted).
-	MayBeGone bool
+	Bare     bool // the repository's own folder, with nothing checked out
+	Prunable bool // git finds no worktree there: usually its folder was deleted
+	Locked   bool // it can be on a drive that isn't mounted
 	// Misread is set when Path isn't all of the worktree's path, and so can be
 	// another folder's: git prints a path as it is, and this one has a line
 	// break or ends in a space.
@@ -415,6 +415,9 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 				cur.Misread = true
 			}
 			started, ended = started || first, ended || line == ""
+			if first { // what came before it was still the path
+				cur.Bare, cur.Prunable, cur.Locked = line == "bare", false, false
+			}
 		}
 		switch {
 		case cur == nil:
@@ -426,8 +429,10 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
 		case line == "detached":
 			cur.Detached = true
-		case line == "prunable", strings.HasPrefix(line, "prunable "), line == "locked", strings.HasPrefix(line, "locked "):
-			cur.MayBeGone = true
+		case line == "prunable", strings.HasPrefix(line, "prunable "):
+			cur.Prunable = true
+		case line == "locked", strings.HasPrefix(line, "locked "):
+			cur.Locked = true
 		}
 	}
 	flush()

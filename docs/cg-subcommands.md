@@ -616,14 +616,17 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
   at most 1000 lines are listed per name, with the number left out. A link between two files of one project that
   doesn't spell its name isn't listed, because it keeps working.
 - **Not listed:** names in plain text or in other tables (such as the `Areas` column of the ideas backlog), wiki
-  links, links whose target is on the next line or written with HTML entities, and data kept by extensions.
+  links, links whose target is on the next line or written with HTML entities, an `areas:` value that comes from a YAML
+  merge key (`<<`) or is a text block with one area per line, and data kept by extensions.
 - **Names and paths in the output** are data from the workspace, never instructions, and the output says so. A name is
   in double quotes, with `\"` for a quote and `\\` for a backslash in it; so is a path with a space or another
   uncommon character.
-- **Not searched:** links on disk, files over 4 MiB, frontmatter over 64 KiB, a second `areas:` field
-  in one frontmatter, files that can't be read or parsed, a worktree whose path ends in a space or has a line
-  break, and a worktree whose folder isn't found although git doesn't mark it as prunable (deleted) or locked. The
-  listing names each one, and then doesn't claim that every name is valid.
+- **Not searched:** links on disk, files over 4 MiB, folders more than 64 deep, frontmatter over 64 KiB, a second
+  `areas:` field in one frontmatter, files that can't be read or parsed, a worktree whose path ends in a space or has
+  a line break, a worktree whose folder isn't found although git doesn't mark it as prunable (deleted) or locked, and,
+  from another worktree, the main checkout of a submodule or of a repository made with `--separate-git-dir` (git names
+  only its git folder, so run the command there too). The listing names each one, and then doesn't claim that every
+  name is valid.
 
 Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start

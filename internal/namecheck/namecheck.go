@@ -72,6 +72,10 @@ const (
 	// whose time can grow with the square of what a planted file holds.
 	maxFrontmatterBytes = 64 << 10
 
+	// maxDepth is how many folders deep files are searched. Each file is opened
+	// by its whole path, so the time grows with the depth of its folder.
+	maxDepth = 64
+
 	// maxRefs is how many references of one item are kept; the others are
 	// counted.
 	maxRefs = 1000
@@ -246,16 +250,29 @@ func (f *finder) reachable(c *checkout) bool {
 		return true
 	}
 	if c.Misread {
+		if c.Prunable {
+			return false // deleted
+		}
 		f.unread(c, "", "git lists a worktree whose path starts like this, and then has a space at its end or a line break")
 		return false
 	}
 	if _, err := os.Stat(c.Top); err != nil {
 		if gone := errors.Is(err, fs.ErrNotExist); !gone {
 			f.unread(c, "", cantRead(err))
-		} else if !c.MayBeGone {
+		} else if !c.Prunable && !c.Locked {
 			// Not one that was deleted, so its names would be missed.
 			f.unread(c, "", "git lists this worktree, but there is no such folder")
 		}
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(c.Top, ".git")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		f.unread(c, "", cantRead(err))
+		return false
+	} else if err != nil && !c.Bare {
+		// git lists the main worktree by its git folder when that is elsewhere
+		// (a submodule, or git init --separate-git-dir).
+		f.unread(c, "", "git lists this folder as a worktree, but no files are checked out in it: "+
+			"when it is the repository's git folder, run this command in the main checkout too")
 		return false
 	}
 	rel, err := filepath.Rel(c.Top, c.Dir)
