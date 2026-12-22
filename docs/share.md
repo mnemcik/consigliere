@@ -310,7 +310,10 @@ digits, `+`, `.` or `-`), no host follows it (only a `file://` URL may have
 none), or whitespace, `?` or `#` comes before its path (where credentials
 sit). A repo in git's remote-helper form, `<transport>::<address>` (a
 run of letters, digits, `+`, `.` or `-`, possibly empty, directly followed
-by `::` at its start, as in `ext::…`), is refused too, whatever the address. Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
+by `::` at its start, as in `ext::…`), is refused too, whatever the address.
+Reading the repo is also limited to the [transports cg
+allows](extensions.md#git-transports), so a plain `http://` repo needs a git
+config setting. Local paths and `file://` URLs may contain spaces. A manifest written for a different audience is
 not compared against.
 
 ## When a publish is refused

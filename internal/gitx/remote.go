@@ -115,25 +115,45 @@ func IsRemote(err error) bool {
 // never classified: a hook they run can print "connection refused" about
 // something else entirely.
 func runError(args []string, err error, stderr string) error {
+	if touchesRemote(args) {
+		return remoteError(args, err, stderr)
+	}
+	return plainError(args, err, strings.TrimSpace(stderr))
+}
+
+func plainError(args []string, err error, stderr string) error {
 	what := "git " + strings.Join(args, " ")
-	stderr = strings.TrimSpace(stderr)
 	if stderr == "" {
 		return fmt.Errorf("%s: %w", what, err)
-	}
-	if !touchesRemote(args) {
-		return fmt.Errorf("%s: %w: %s", what, err, stderr)
-	}
-	if c := matchRemote(stderr); c != nil {
-		return fmt.Errorf("%s: %w: %s\n%w: %s", what, err, stderr, c.err, c.hint)
 	}
 	return fmt.Errorf("%s: %w: %s", what, err, stderr)
 }
 
+// remoteError is runError for a command known to talk to a remote, whatever
+// its name (RunLimited). A hook's own output in such a command is classified
+// too, so the hint can then be about the hook's failure.
+func remoteError(args []string, err error, stderr string) error {
+	stderr = strings.TrimSpace(stderr)
+	plain := plainError(args, err, stderr)
+	if c := matchRemote(stderr); c != nil {
+		return fmt.Errorf("%w\n%w: %s", plain, c.err, c.hint)
+	}
+	if hint := protocolHint(stderr); hint != "" {
+		return fmt.Errorf("%w\n%s", plain, hint)
+	}
+	return plain
+}
+
 // touchesRemote reports whether a git command line talks to a remote, so its
-// messages need LC_ALL=C and its failures are classified. Leading global
-// options (-c k=v, -C dir, --git-dir dir, --attr-source tree, --flag=value,
-// --flag) are skipped to find the subcommand.
+// messages need LC_ALL=C and its failures are classified.
 func touchesRemote(args []string) bool {
+	return readsRemote(args) || subcommand(args) == "push"
+}
+
+// subcommand returns the git subcommand of a command line, or "". Leading
+// global options (-c k=v, -C dir, --git-dir dir, --attr-source tree,
+// --flag=value, --flag) are skipped to find it.
+func subcommand(args []string) string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
@@ -142,12 +162,8 @@ func touchesRemote(args []string) bool {
 			i++ // skip the option's value
 		case strings.HasPrefix(a, "-"):
 		default:
-			switch a {
-			case "fetch", "pull", "push", "clone", "ls-remote":
-				return true
-			}
-			return false
+			return a
 		}
 	}
-	return false
+	return ""
 }

@@ -19,6 +19,10 @@ import (
 	"time"
 )
 
+// gitClone is the clone subcommand, which reads git config differently from
+// the others (userProtocolConfig).
+const gitClone = "clone"
+
 // waitDelay bounds how long a git command's I/O is waited on once git is gone,
 // whether its context ended and it was killed or it exited normally: Go starts
 // the WaitDelay timer on either. A process git started, such as ssh stuck
@@ -30,16 +34,34 @@ var waitDelay = 5 * time.Second
 // command builds the exec.Cmd for `git <args...>` in dir. exec.CommandContext
 // kills git when ctx ends, and WaitDelay stops Wait from blocking on the pipes
 // a lingering child of git still holds, after a kill or a normal exit alike;
-// run decides what the result means.
+// run decides what the result means. A clone, fetch, pull or ls-remote gets
+// cg's transport allow-list (protocolArgs) here, so no caller has to add it; if
+// that can't be worked out, the command fails to start with the reason.
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	return newCommand(ctx, dir, nil, readsRemote(args), args)
+}
+
+// newCommand is command with the whole environment to run in (nil for the
+// process's own), and with the caller saying whether the transport allow-list
+// applies.
+func newCommand(ctx context.Context, dir string, env []string, limited bool, args []string) *exec.Cmd {
+	var limitErr error
+	if limited {
+		limit, err := protocolArgs(ctx, dir, env, args)
+		args, limitErr = append(limit, args...), err
+	}
 	// #nosec G204 -- "git" is a fixed binary; args originate internally (never
 	// from a shell string), and this is the single controlled choke point for
 	// every git invocation in cg.
 	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = env
 	if dir != "" {
 		cmd.Dir = dir
 	}
 	cmd.WaitDelay = waitDelay
+	if limitErr != nil {
+		cmd.Err = limitErr
+	}
 	return cmd
 }
 
@@ -70,20 +92,36 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 // process environment, e.g. GIT_TERMINAL_PROMPT=0 so a read against a remote
 // without credentials fails instead of waiting on an interactive prompt.
 func RunEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := command(ctx, dir, args...)
-	if touchesRemote(args) {
+	return runEnv(ctx, dir, env, readsRemote(args), args)
+}
+
+// RunLimited is RunEnv for a command that isn't a remote read by name but can
+// fetch: in a partial clone, any command that needs an object the clone left
+// out, such as a checkout. It gets the transport allow-list a fetch gets.
+func RunLimited(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return runEnv(ctx, dir, env, true, args)
+}
+
+func runEnv(ctx context.Context, dir string, env []string, limited bool, args []string) (string, error) {
+	remote := limited || touchesRemote(args)
+	if remote {
 		// Git translates its own messages under LANG, and classifyRemote
 		// matches some of them; LC_ALL=C keeps them in English. The caller's
 		// env comes after it, so an explicit LC_ALL still wins.
 		env = append([]string{"LC_ALL=C"}, env...)
 	}
+	var full []string
 	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
+		full = append(os.Environ(), env...)
 	}
+	cmd := newCommand(ctx, dir, full, limited, args)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	if err := run(cmd); err != nil {
+		if remote {
+			return "", remoteError(args, err, errb.String())
+		}
 		return "", runError(args, err, errb.String())
 	}
 	return strings.TrimSpace(out.String()), nil
@@ -107,8 +145,7 @@ func RunCleanRaw(ctx context.Context, dir string, args ...string) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	cmd := command(ctx, dir, args...)
-	cmd.Env = env
+	cmd := newCommand(ctx, dir, env, readsRemote(args), args)
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
@@ -274,7 +311,7 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 // filesystem path is a valid url, which the extension installer relies on for
 // fixture-based tests.
 func Clone(ctx context.Context, url, dest, ref string) error {
-	if _, err := Run(ctx, "", "clone", "--quiet", "--", url, dest); err != nil {
+	if _, err := Run(ctx, "", gitClone, "--quiet", "--", url, dest); err != nil {
 		return err
 	}
 	if ref != "" {
