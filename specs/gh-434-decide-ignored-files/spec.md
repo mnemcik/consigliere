@@ -32,29 +32,31 @@ named.
    changed, plus every path that differs between *F* and the tip. A path's version is its content and file mode, or that
    it is absent. A rename counts as a deletion and an addition.
 3. The tip differs from *F* in at least one path.
-4. Some candidate changes at least one of the branch's paths, and in it every one of them has the tip's version.
-5. No later candidate gives one of the branch's paths a version that one of the branch's commits produced and that isn't
-   the tip's.
+4. In some candidate, every one of the branch's paths has the tip's version.
+5. A *put-back path* is one that a commit of the branch changed away from the tip's version, so the branch left that
+   version and came back to it. After the candidate of 4, no later candidate gives a put-back path another version.
 
-Condition 3, the first half of 4, and 5 are tighter than the analysis's wording. Without them, a branch whose work landed
-and that then put a file back could count as landed: a candidate from before that landing still has the file as it was.
-Condition 5 says that the branch's newest landed work must be its tip.
+Conditions 3 and 5 are tighter than the analysis's wording. Without them, a branch whose work landed and that then put a
+file back could count as landed: a candidate from before that landing still has the file as it was. For any other path,
+the tip's version first existed with the branch's last change to it, so finding it on the landing branch shows that this
+change landed. For a put-back path it shows nothing, so the landing branch must not have moved away from it since.
 
-Checked with a prototype: over 400,000 random histories (squash and rebase merges, several landings of one branch, files
-put back, other people's changes) it never accepted a branch with unlanded work; without condition 5 it did. Of the same
-314 merged pull requests, it recognises 313, the slowest in 0.2 s; the one left needs `--merged-head`. Of the 10 closed
-without a merge, one is accepted: its commits landed through another pull request.
+Checked with a prototype over 600,000 random histories: squash and rebase merges, several landings of one branch, files
+put back, other people's changes, also to the same files. It never accepted a branch with unlanded work; two earlier
+wordings did. Of the 314 merged pull requests, it recognises 311, the slowest in 0.6 s; the other three need
+`--merged-head`. Of the 10 closed without a merge, one is accepted: its commits landed through another pull request.
 
 - **A1** WHEN a branch was squash- or rebase-merged and the tree is clean, THEN `cg worktree remove` removes worktree and
   branch without `--force` and names the commit that proved it.
-- **A2** The same WHEN the landing branch has since changed the same files again.
+- **A2** The same WHEN the landing branch has since changed the same files again, put-back paths excepted.
 - **A3** WHEN the branch has a commit made after the merge that changes a file, THEN it exits 2 as today.
 - **A4** WHEN such a commit only puts a file back as it was before the branch, THEN it exits 2: for a branch of one file
   and of several, after a squash merge, after a rebase merge of several commits, and after two pull requests from the same
-  branch.
+  branch, also when someone else changed the same file in between and the merge combined both.
 - **A5** WHEN the landed version differs from the branch in any path, in whitespace or file mode only included, THEN it
   exits 2.
-- **A6** WHEN the branch added a file and deleted it again before the merge, THEN it still counts as landed.
+- **A6** WHEN the branch added a file and deleted it again before the merge, THEN it still counts as landed. (Not when the
+  landing branch gets a file of that name later: then `--merged-head` is needed.)
 - **A7** WHEN the branch has only commits that change no path, or its commits cancel each other out, THEN it exits 2.
 - **A8** WHEN the branch was updated from the landing branch by a merge before it was squash-merged, THEN it counts as
   landed.
@@ -229,12 +231,13 @@ After `cg worktree remove` has removed a workspace's session worktree and its br
 - `--force` wasn't given, the repository is the session's own workspace (from `CG_WORKSPACE`, else the current directory),
   and it doesn't land locally;
 - the workspace's branch prefix is `session/`, and `session/<slug>` isn't the landing branch;
-- the local branch existed, and the last commit of `origin`'s branch (asked from `origin` now) is its tip or an ancestor of
-  its tip; or it is an entry in the branch's reflog **and** a pause made it: it contains a `projects/*/resume.md` that
-  the landing branch doesn't have. Tip and reflog are read before the branch is deleted.
+- the local branch existed, and one of these holds for the last commit of `origin`'s branch (asked from `origin` now):
+  - it is the local tip or an ancestor of it;
+  - the workspace lands directly (not through pull requests), the commit is an entry in the branch's reflog, and a pause
+    made it: it carries a pause cursor, as `pause.OnRev` decides.
 
-The pause condition protects pull requests. `session/<slug>` is also the branch a pull request is opened from, and cg never
-lands a commit that has such a file, so a commit with one is a backup and not a pull request's head.
+Tip and reflog are read before the branch is deleted. Where a workspace lands through pull requests, `session/<slug>` is
+also the pull request's branch, and a later pause pushes to it too. So a reflog entry proves nothing there.
 
 The deletion is conditional on that commit (`--force-with-lease`).
 
@@ -246,13 +249,14 @@ The deletion is conditional on that commit (`--force-with-lease`).
 - **D4** WHEN `origin` can't be reached or refuses the deletion, THEN the removal still exits 0, with a warning.
 - **D5** WHEN the workspace has another branch prefix, lands locally, `--force` is given, or the repository isn't the
   workspace, THEN no remote branch is touched or asked for.
-- **D6** WHEN the branch on `origin` is the head of an open pull request and the local branch was reset past it, THEN it
-  stays.
+- **D6** WHEN the workspace lands through pull requests and the local branch was reset past the commit on `origin`, a pause
+  commit included, THEN the branch on `origin` stays.
 
 ## Calls within the agreement
 
 - **The tighter landing check** (part A), so that the agreed criterion "a commit that only puts a file back" also holds
-  for a branch of one file and after rebase merges.
+  for a branch of one file, after rebase merges and after combined merges. The price: A2 and A6 have the exceptions they
+  name.
 - **A `--merged-head` that isn't the tip** (A10): the analysis has cg exit 2. Here the flag then only proves nothing, and
   cg's own check still counts; otherwise a wrong flag would refuse a branch that has landed.
 - **"Merged" means into the landing branch.** A pull request merged into another branch doesn't count.
@@ -267,7 +271,10 @@ The deletion is conditional on that commit (`--force-with-lease`).
   about or copied.
 - **The branch check** (C3): cg judges the branch it deletes, not a commit on a detached HEAD.
 - **The reflog** also holds pauses that a resumed session dropped on purpose; their backup goes too, and cg prints the
-  commit (analysis, part 3). Reflog entries that aren't a pause don't count, which is stricter than the analysis.
+  commit (analysis, part 3). Reflog entries that aren't a pause, or in a workspace that lands through pull requests, don't
+  count, which is stricter than the analysis. There, D1 holds because the pull request's branch ends at the local tip.
+  Remaining risk: in a workspace that lands directly, a pull request opened from a paused branch closes when its work has
+  landed or was dropped, and the branch goes.
 
 ## Out of scope
 

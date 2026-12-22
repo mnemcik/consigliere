@@ -27,7 +27,7 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
 - `cmd/worktree.go`: `--merged-head`, help text.
 - `templates/skills/wrap/SKILL.md`: the squash-merge case only; `go generate ./cmd`.
 - `docs/cg-subcommands.md`: the check and the flag.
-- The deciding part is a pure function over versions, so a test can run it over random histories and compare it with what
+- The deciding part is a pure function over versions, so a test can run it over random histories (combined merges included) and compare it with what
   really landed, as the prototype did.
 - Tests: A1–A11 and that one in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. File-mode cases set the mode in
   git's index, so they run on Windows too.
