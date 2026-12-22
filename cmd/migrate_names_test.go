@@ -388,7 +388,10 @@ func TestMigrateNamesDeletedMisreadWorktree(t *testing.T) {
 func TestMigrateNamesSeparateGitDir(t *testing.T) {
 	requireGit(t)
 	ctx := context.Background()
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir()) // as git prints it
+	if err != nil {
+		t.Fatal(err)
+	}
 	src := newGitRepo(t, filepath.Join(base, "src"), ".", `{"type":"consigliere"}`)
 	super := newGitRepo(t, filepath.Join(base, "super"), ".", `{}`)
 	mustGit(t, ctx, super, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", src, "sub")
