@@ -3,7 +3,6 @@ name: Bug report
 about: Report a bug in Consigliere
 title: ""
 type: Bug
-labels: needs-triage
 ---
 
 ## Describe the bug
