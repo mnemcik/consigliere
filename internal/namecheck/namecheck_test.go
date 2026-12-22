@@ -642,6 +642,21 @@ func TestDepthLimit(t *testing.T) {
 	}
 }
 
+// The path of a worktree that git finds no more isn't followed when it is a
+// link; an ordinary worktree can be reached through one.
+func TestLinkWhereAWorktreeWas(t *testing.T) {
+	own, other := t.TempDir(), t.TempDir()
+	write(t, other, "projects/My Project/README.md", "x")
+	link := filepath.Join(own, "wt")
+	symlink(t, other, link)
+	for _, prunable := range []bool{true, false} {
+		r := Find(&Options{Checkouts: []session.Checkout{{Dir: own, Own: true}, {Dir: link, Top: link, Prunable: prunable}}})
+		if reported := len(r.Unread) == 1 && r.Unread[0].Reason == "it is a link"; reported != prunable || len(r.Items) == 1 == prunable {
+			t.Errorf("prunable %v: items %q, unread %+v", prunable, itemNames(r), r.Unread)
+		}
+	}
+}
+
 // Another worktree whose folder is missing is reported, unless git knows why.
 func TestMissingWorktree(t *testing.T) {
 	own := t.TempDir()
@@ -682,7 +697,7 @@ func TestMissingWorktree(t *testing.T) {
 		t.Skip("root can read any folder")
 	}
 	r = Find(&Options{Checkouts: []session.Checkout{{Dir: own, Own: true}, {Dir: shut, Top: shut, Prunable: true}}})
-	if len(r.Unread) == 0 || !strings.HasPrefix(r.Unread[0].Reason, "it can't be read") {
+	if len(r.Unread) != 1 || r.Unread[0].Path != "" || !strings.HasPrefix(r.Unread[0].Reason, "it can't be read") {
 		t.Errorf("a folder that can't be looked into: unread = %+v", r.Unread)
 	}
 }

@@ -279,6 +279,16 @@ func (f *finder) reachable(c *checkout) bool {
 		}
 		return false
 	}
+	if _, err := os.Lstat(filepath.Join(c.Top, ".git")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		f.unread(c, "", cantRead(err))
+		return false
+	}
+	// A worktree can be reached through a link, but what git finds no worktree
+	// behind can be any folder.
+	if info, err := os.Lstat(c.Top); c.Prunable && err == nil && !info.IsDir() {
+		f.unread(c, "", notRegular(info))
+		return false
+	}
 	if c.NoWorkspace {
 		f.unread(c, "", "the main worktree, as git lists it, has no workspace here: if its checkout is elsewhere "+
 			"(as in a submodule), run this command there too")
