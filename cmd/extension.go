@@ -152,12 +152,15 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkHooks(root, cfg.Extensions, map[string]*extension.Manifest{m.Name: m}, false); err != nil {
+		return err
+	}
 	run := skillRun{ctx: cmd.Context(), repo: repo, targets: targets}
 	if err := preflightSkills(root, []preflightItem{{m: m, manifestDir: filepath.Join(dest, path), prev: prev, prevCertain: prevCertain, force: extInstallForce, run: run}}); err != nil {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
-	res, err := reapply(root, filepath.Join(dest, path), m, prev, prevCertain, extInstallForce, run)
+	res, err := reapply(root, filepath.Join(dest, path), m, cfg.Extensions, prev, prevCertain, extInstallForce, run)
 	if err != nil {
 		return err
 	}
@@ -177,6 +180,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 
 	printInstallSummary(cmd, m, dest, source, regAlias, repo, path)
 	printFileOutcomes(cmd.OutOrStdout(), m.Name, &res)
+	printKeptHooks(cmd.OutOrStdout(), root, m.Name, res.KeptHooks, func(string) bool { return false })
 	printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &res.Skills)
 	printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))
 	return nil
@@ -190,7 +194,10 @@ type reapplyResult struct {
 	// KeptUnknown says cg had no record of what it wrote for the kept files,
 	// so it can't tell whether they were edited.
 	KeptUnknown bool
-	Skills      extension.SkillReport
+	// KeptHooks are hook files the new version dropped that another installed
+	// extension has too, so they were left alone.
+	KeptHooks []extension.KeptHook
+	Skills    extension.SkillReport
 }
 
 // applyOptionsFor builds the options reapply applies m with. report may be
@@ -220,8 +227,9 @@ func applyOptionsFor(root string, m *extension.Manifest, prevSource string, prev
 // kept (see extension.ApplyWith). prevSource is the manifest dir of the version
 // being replaced, used as the base for a ledger that predates recorded file
 // blobs, and prevCertain says it is exactly the commit that was installed;
-// force overwrites unrecorded files in the way.
-func reapply(root, manifestDir string, m *extension.Manifest, prevSource string, prevCertain, force bool, run skillRun) (reapplyResult, error) {
+// force overwrites unrecorded files in the way. installed are the workspace's
+// entries: a dropped hook path another of them has is kept.
+func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun) (reapplyResult, error) {
 	var res reapplyResult
 	opts, err := applyOptionsFor(root, m, prevSource, prevCertain, force, run, &res.Skills)
 	if err != nil {
@@ -244,6 +252,7 @@ func reapply(root, manifestDir string, m *extension.Manifest, prevSource string,
 		res.KeptUnknown = old.Files == nil
 	}
 	if orphan := extension.OrphanLedger(old, ledger); orphan != nil {
+		orphan, res.KeptHooks = extension.KeepOthersHooks(orphan, extension.RecordedHooks(root, installed))
 		kept, rerr := extension.Reverse(root, orphan)
 		if rerr != nil {
 			return res, fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr)
@@ -405,8 +414,8 @@ func printGitHookWarnings(w io.Writer, msgs []string) {
 // restored at exactly that commit, so every machine applies the same content.
 // An entry without one predates the store: when its legacy clone is missing it
 // is installed from the default branch and its commit is recorded. Present
-// sources are left as they are. Every source is fetched, and the commands of
-// the whole set checked, before the first is applied, so a conflict applies
+// sources are left as they are. Every source is fetched, and the commands,
+// skills and hook paths of the whole set checked, before the first is applied, so a conflict applies
 // none. It returns the entries, with any newly recorded commits, and short
 // descriptions for the init summary.
 func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspace.ExtensionRef) (_ []workspace.ExtensionRef, _ []string, retErr error) {
@@ -560,16 +569,20 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 	if err != nil {
 		return out, nil, err
 	}
+	if err := checkHooks(root, present, manifests, false); err != nil {
+		return out, nil, err
+	}
 	if err := preflightSkills(root, items); err != nil {
 		return out, nil, err
 	}
 	printCommandWarnings(commandErr(cmd), append(warnings, skillWarnings...))
 	var done []string
 	for i, r := range todo {
-		res, err := reapply(root, r.manifestDir, r.m, r.prev, r.prev != "", false, items[i].run)
+		res, err := reapply(root, r.manifestDir, r.m, out, r.prev, r.prev != "", false, items[i].run)
 		if err != nil {
 			return out, done, err
 		}
+		printKeptHooks(commandOut(cmd), root, r.m.Name, res.KeptHooks, func(n string) bool { return manifests[n] != nil })
 		printSkillReport(commandOut(cmd), commandErr(cmd), &res.Skills)
 		applied[r.tree]++
 		r.e.Commit = r.commit
@@ -958,6 +971,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 			return cgerr.New(cgerr.ExitUsage, "removing skills of %q: %v", name, err)
 		}
 		printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &skills)
+		ledger, keptHooks := extension.KeepOthersHooks(ledger, extension.RecordedHooks(root, cfg.Extensions))
 		kept, rerr := extension.Reverse(root, ledger)
 		if rerr != nil {
 			return fmt.Errorf("reversing contributions for %q: %w", name, rerr)
@@ -965,6 +979,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		for _, k := range kept {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  kept %s: you changed it since install; delete it yourself if it's not needed\n", session.Neutralise(k))
 		}
+		printKeptHooks(cmd.OutOrStdout(), root, name, keptHooks, func(string) bool { return false })
 		if rmErr := os.Remove(extension.LedgerPath(root, name)); rmErr != nil && !os.IsNotExist(rmErr) {
 			return fmt.Errorf("removing ledger for %q: %w", name, rmErr)
 		}
@@ -1027,7 +1042,8 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Resolve every target and check the commands of the whole new set before
+	// Resolve every target and check the commands, skills and hook paths of the
+	// whole new set before
 	// applying any, so a conflict leaves every installed version in place.
 	updates := make([]pendingUpdate, len(targets))
 	incoming := map[string][]extension.CommandContribution{}
@@ -1065,6 +1081,9 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkHooks(root, cfg.Extensions, manifests, true); err != nil {
+		return err
+	}
 	if err := preflightSkills(root, items); err != nil {
 		return err
 	}
@@ -1074,7 +1093,7 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 	for i := range updates {
 		u := &updates[i]
 		old := u.ref.Version
-		if err := applyUpdate(cmd, root, u); err != nil {
+		if err := applyUpdate(cmd, root, u, cfg.Extensions, manifests); err != nil {
 			return err
 		}
 		ref := u.ref
@@ -1146,13 +1165,15 @@ func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpd
 }
 
 // applyUpdate re-applies the new version's contributions (new manifest first,
-// then reverse what it dropped).
-func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate) error {
-	res, err := reapply(root, u.manifestDir, u.m, previousSource(&u.ref), extension.ValidCommit(u.ref.Commit), false, u.run)
+// then reverse what it dropped). installed are the workspace's entries, and
+// manifests the new versions the run applies, by name.
+func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate, installed []workspace.ExtensionRef, manifests map[string]*extension.Manifest) error {
+	res, err := reapply(root, u.manifestDir, u.m, installed, previousSource(&u.ref), extension.ValidCommit(u.ref.Commit), false, u.run)
 	if err != nil {
 		return err
 	}
 	printFileOutcomes(cmd.OutOrStdout(), u.ref.Name, &res)
+	printKeptHooks(cmd.OutOrStdout(), root, u.ref.Name, res.KeptHooks, func(n string) bool { return manifests[n] != nil })
 	printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &res.Skills)
 	return nil
 }

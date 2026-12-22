@@ -18,7 +18,7 @@ import (
 // dir is any directory in the workspace's repository, used for the object
 // format.
 func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.ExtensionRef) map[string]string {
-	trusted := map[string]string{}
+	var srcs []gitHookSource
 	for i := range refs {
 		ref := &refs[i]
 		path, err := CleanSubdir(ref.Path)
@@ -37,32 +37,46 @@ func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.Ext
 				oids[i] = oid
 			}
 		}
-		for k, oid := range gitHookTrustKeys(m.Name, m.Contributes.GitHooks, oids) {
-			trusted[k] = oid
-		}
+		srcs = append(srcs, gitHookSource{name: m.Name, scripts: m.Contributes.GitHooks, oids: oids})
 	}
-	return trusted
+	return gitHookTrustKeys(srcs)
+}
+
+// gitHookSource is one installed extension's git-hook scripts, with the pinned
+// blob id of each (oids[i], empty when unknown).
+type gitHookSource struct {
+	name    string
+	scripts []GitHookContribution
+	oids    []string
 }
 
 // gitHookTrustKeys maps each git-hook script's install path to its pinned blob
-// id (oids[i], empty when unknown). An older cg named the file after the raw
-// base (#406 A5 H3); that path stays approved, for the same content, until an
-// update installs it under the cleaned name, unless it is another script's
-// install path now, which always wins.
-func gitHookTrustKeys(name string, gs []GitHookContribution, oids []string) map[string]string {
+// id. An older cg named the file after the raw base (#406 A5 H3); that path
+// stays approved, for the same content, until an update installs it under the
+// cleaned name, unless it is another script's install path now, in any
+// extension, which always wins (#415), or an earlier script's older path. When
+// two extensions have one install path, the later one counts; install refuses
+// that (CheckHooks), so only a workspace from an older cg has it.
+func gitHookTrustKeys(srcs []gitHookSource) map[string]string {
 	keys := map[string]string{}
 	current := map[string]bool{} // every script's install path, known blob or not
-	for i, g := range gs {
-		dest := gitHookDestRel(name, g)
-		current[dest] = true
-		if oids[i] != "" {
-			keys[dest] = oids[i]
+	for _, s := range srcs {
+		for i, g := range s.scripts {
+			dest := gitHookDestRel(s.name, g)
+			current[dest] = true
+			if s.oids[i] != "" {
+				keys[dest] = s.oids[i]
+			}
 		}
 	}
-	for i, g := range gs {
-		if legacy, ok := legacyGitHookDestRel(name, g); ok && oids[i] != "" && !current[legacy] {
+	for _, s := range srcs {
+		for i, g := range s.scripts {
+			legacy, ok := legacyGitHookDestRel(s.name, g)
+			if !ok || s.oids[i] == "" || current[legacy] {
+				continue
+			}
 			if _, taken := keys[legacy]; !taken {
-				keys[legacy] = oids[i]
+				keys[legacy] = s.oids[i]
 			}
 		}
 	}

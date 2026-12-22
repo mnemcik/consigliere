@@ -269,6 +269,20 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      extension's wrappers, in any event, before registering the current
      entries, so a changed or dropped filter takes effect. A hand edit to one
      of these groups in `settings.json` is replaced.
+   - **One owner per path.** Extension names and file names may both contain
+     `-`, so two extensions can have the same install path: `b-x.sh` of `a` and
+     `x.sh` of `a-b` both install to `.claude/hooks/a-b-x.sh`. `cg extension
+     install`, `cg extension update` and `cg init` (re-installing a missing
+     extension) refuse, before applying anything, a path that another installed
+     extension, or another one in the same run, has. The error lists every such
+     path with both extensions. `--force` doesn't skip the check, and identical
+     content doesn't either. An installed extension whose ledger can't be read
+     counts as having every path of its form. A file name may move from one
+     extension to another in one update. A path that another installed
+     extension also has (from a workspace an older cg set up) is kept when an
+     extension is removed or drops the file: cg leaves the file and its
+     registration, and says to run `cg extension update <other>`, because the
+     file may hold the wrong extension's version.
 
 4. **`commands`** — `[{ command, binary }]` (manifest v2). Each entry declares
    that `cg <command> …` runs the extension's `bin/<binary>`. A command is one
@@ -297,7 +311,8 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 
 7. **`git-hooks`** — `[{ hook, script }]`. Copies the executable `script` to
    `.cg/git-hooks/<hook>.d/<name>-<base>` in the workspace (`<base>` as for
-   `hooks`), where it is
+   `hooks`, and refused or kept in the same way when another extension has the
+   path: see **One owner per path** there), where it is
    versioned like any other file. `hook` is a client-side git hook:
    `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`,
    `post-checkout`, `post-merge`, `post-rewrite`, `pre-push` or `pre-rebase`.
@@ -390,8 +405,8 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 | `cg extension install … --ref <tag\|branch\|commit>` | Install at that ref. Default: the default branch. |
 | `cg extension install <repo-url> --path <subdir>` | Install a co-located extension whose manifest lives in `<subdir>` of a monorepo. Direct installs only; registry entries carry their own `path`. See [Co-located extensions](#co-located-extensions-monorepo). |
 | `cg extension list [--json]` | List installed extensions for the current workspace: name, version, source, repo (with its credentials hidden; see [Credentials in repo and registry URLs](#credentials-in-repo-and-registry-urls)), and the commands each declares. A command whose namespace is a built-in is flagged: it can't run, because the built-in wins. An extension that [needs a newer cg](#requiring-a-cg-version) is flagged too. |
-| `cg extension remove <name> [--purge]` | Reverse every contribution recorded in the workspace ledger (delete the `ext:<name>:section` block, copied notes/templates that are still as cg wrote them, hook wrapper + settings entry, git-hook scripts and any dispatcher left with nothing to run, the notes index block), drop the `.cg.json` entry, delete the ledger. The store's trees are shared, so they stay; `--purge` deletes only a legacy name-keyed clone. For an entry whose name isn't a valid extension name, it drops only the `.cg.json` entry and reads and deletes nothing else. |
-| `cg extension update [<name>]` | Move a **single-repo** extension to its latest tag (or its default branch when untagged), record the new commit, then re-apply contributions (replace-in-place). A **co-located** (subdir) extension instead tracks the default branch and versions from its manifest — see [Co-located extensions](#co-located-extensions-monorepo). No `<name>` updates all installed extensions. Copied notes and templates you changed are kept: see [Files you change](#files-you-change). Every target's new version is fetched and its [commands checked](#extension-commands), with the extensions not being updated, before any target is applied; so are its [skills](#extension-skills), including uncommitted edits to managed skill files across all targets. |
+| `cg extension remove <name> [--purge]` | Reverse every contribution recorded in the workspace ledger (delete the `ext:<name>:section` block, copied notes/templates that are still as cg wrote them, hook wrapper + settings entry, git-hook scripts and any dispatcher left with nothing to run, the notes index block), except a hook path another installed extension also has ([kept](#contribution-points)), drop the `.cg.json` entry, delete the ledger. The store's trees are shared, so they stay; `--purge` deletes only a legacy name-keyed clone. For an entry whose name isn't a valid extension name, it drops only the `.cg.json` entry and reads and deletes nothing else. |
+| `cg extension update [<name>]` | Move a **single-repo** extension to its latest tag (or its default branch when untagged), record the new commit, then re-apply contributions (replace-in-place). A **co-located** (subdir) extension instead tracks the default branch and versions from its manifest — see [Co-located extensions](#co-located-extensions-monorepo). No `<name>` updates all installed extensions. Copied notes and templates you changed are kept: see [Files you change](#files-you-change). Every target's new version is fetched and its [commands checked](#extension-commands), with the extensions not being updated, before any target is applied; so are its [hook paths](#contribution-points) and its [skills](#extension-skills), including uncommitted edits to managed skill files across all targets. |
 | `cg extension pending [--json]` | List copied files that both you and the extension changed, which update left as yours. |
 | `cg extension diff <name> <file>` | For a pending file, show the extension's change and yours, each against what cg installed, and whether a three-way merge is clean. |
 | `cg extension resolve <name> <file> --merge\|--keep\|--take` | Settle a pending file: merge the extension's change into yours (refused unless the merge is clean), keep yours, or take the extension's. Each makes the extension's version the new baseline. |
