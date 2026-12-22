@@ -91,7 +91,7 @@ Each issue gets a GitHub issue type:
 - **Feature:** a new capability, or a change in behaviour.
 - **Task:** work with no user-visible change, such as CI, refactoring, dependencies or missing documentation.
 
-Documentation issues also carry the `documentation` label. In this repository the issue templates set the type and add `needs-triage`, which stays until the maintainer has triaged the issue. cg-extensions has no issue templates. In either repository, an issue with no type or no priority hasn't been triaged yet.
+Documentation issues also carry the `documentation` label. In this repository the issue templates set the type. cg-extensions has no issue templates. In either repository, an open issue without the `triaged` label hasn't been triaged yet, even if it has a type.
 
 ### Priority
 
@@ -138,7 +138,7 @@ Then search with `medium`, then `low`. The results come oldest first; pinned iss
 
 The maintainer triages each new issue in one of two ways:
 
-- **Keep it:** set the type and the priority, record the estimated size on the issue (see [From issue to pull request](#from-issue-to-pull-request)), and remove `needs-triage`.
+- **Keep it:** set the type and the priority, record the estimated size on the issue (see [From issue to pull request](#from-issue-to-pull-request)), and add `triaged`. An issue can also be kept open without a priority; it still gets `triaged`.
 - **Close it:** as a duplicate (with a link to the issue that stays), or as not planned, with a short reason.
 
 If an issue is missing details, such as steps to reproduce, the cg version or the platform, the maintainer asks for them in a comment.
