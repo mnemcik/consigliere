@@ -51,7 +51,7 @@ func TestTrustedGitHookScripts(t *testing.T) {
 
 // #415 T1: the git-hook paths of an extension whose source isn't on this
 // machine come from its ledger, and any path of its form counts when that can't
-// be read; an extension with its source keeps its own older path.
+// be read; an extension's own ledger doesn't cost it its older path.
 func TestTrustedGitHookScriptsMissingSource(t *testing.T) {
 	if !gitx.Available() {
 		t.Skip("git not available")

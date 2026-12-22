@@ -3,6 +3,7 @@ package extension
 import (
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 
@@ -69,7 +70,7 @@ func RecordedHooks(root string, installed []workspace.ExtensionRef) map[string]H
 		h := HookPaths{name: name}
 		l, err := LoadLedger(root, name)
 		switch {
-		case err != nil, l == nil && ledgerEntryExists(root, name):
+		case err != nil, l == nil && ledgerLeadsNowhere(root, name):
 			h.Unreadable = true
 		case l != nil:
 			for _, w := range l.Hooks {
@@ -82,12 +83,21 @@ func RecordedHooks(root string, installed []workspace.ExtensionRef) map[string]H
 	return out
 }
 
-// ledgerEntryExists reports whether name's ledger has a directory entry, also
-// when that entry leads to no file, as a dangling symlink does. LoadLedger
-// can't tell that from an extension with no ledger.
-func ledgerEntryExists(root, name string) bool {
-	_, err := os.Lstat(LedgerPath(root, name))
-	return err == nil
+// ledgerLeadsNowhere reports whether name's ledger, which LoadLedger didn't
+// find, has an entry all the same, or lies in a folder whose entry leads to
+// nothing: a dangling symlink. LoadLedger can't tell that from an extension with
+// no ledger.
+func ledgerLeadsNowhere(root, name string) bool {
+	ledger := LedgerPath(root, name)
+	ext := filepath.Dir(ledger) // .cg/ext, in .cg
+	for _, p := range []string{ledger, ext, filepath.Dir(ext)} {
+		if _, err := os.Lstat(p); err != nil {
+			continue
+		}
+		_, err := os.Stat(p)
+		return p == ledger || err != nil
+	}
+	return false
 }
 
 // HookConflict is one hook install path two extensions would both have.
