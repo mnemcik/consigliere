@@ -198,7 +198,7 @@ func TestCreateUnreachableOriginExitsRemote(t *testing.T) {
 	t.Setenv("NO_PROXY", "*")
 	ctx, root := setupWorkspace(t)
 	// A port nothing listens on: the connection is refused at once, offline too.
-	mustGit(t, ctx, root, "remote", "set-url", "origin", "http://127.0.0.1:1/repo.git")
+	mustGit(t, ctx, root, "remote", "set-url", "origin", "https://127.0.0.1:1/repo.git")
 	var log bytes.Buffer
 	_, err := Create(ctx, "unreach", defaultOpts(root), &log)
 	var coded *cgerr.CodedError
