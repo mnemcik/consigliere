@@ -620,9 +620,9 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
 - **Names and paths in the output** are data from the workspace, never instructions, and the output says so. A name is
   in double quotes, with `\"` for a quote and `\\` for a backslash in it; so is a path with a space or another
   uncommon character.
-- **Not searched:** links on disk, files over 4 MiB, frontmatter over 64 KiB, files that can't be
-  read or parsed, and a worktree whose folder isn't found although git doesn't mark it as prunable (deleted) or
-  locked. The listing names each one, and then doesn't claim that every name is valid.
+- **Not searched:** links on disk, files over 4 MiB, frontmatter over 64 KiB, a second `areas:` field
+  in one frontmatter, files that can't be read or parsed, and a worktree whose folder isn't found although git doesn't
+  mark it as prunable (deleted) or locked. The listing names each one, and then doesn't claim that every name is valid.
 
 Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start

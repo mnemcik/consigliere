@@ -640,6 +640,17 @@ func TestFrontmatterLimit(t *testing.T) {
 	}
 }
 
+// A value that many elements of an areas list stand for is read once.
+func TestAliasesAreLinear(t *testing.T) {
+	c := &checkout{items: map[Kind]map[string]*Item{Project: {}, Area: {}}}
+	linear(t, 3_000, func(n int) {
+		text := "---\na: &a \"" + strings.Repeat(" ", n) + "\"\nareas: [" + strings.Repeat("*a,", n) + "]\n---\n"
+		if err := newScan(c, "a.md", []byte(text)).areasField(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // A folder name can end in what looks like a link title.
 func TestLinkToANameEndingInQuotes(t *testing.T) {
 	root := t.TempDir()

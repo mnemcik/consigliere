@@ -63,7 +63,7 @@ func (f *finder) search(c *checkout) {
 			s.areaTable()
 		}
 		if err := s.areasField(); err != nil {
-			f.unread(c, rel, "only its frontmatter wasn't searched: "+err.Error())
+			f.unread(c, rel, err.Error())
 		}
 		s.links()
 		s.record()
@@ -292,11 +292,11 @@ func (s *scan) frontmatterAreas() error {
 	}
 	front := strings.Join(s.lines[1:end+1], "\n")
 	if len(front) > maxFrontmatterBytes {
-		return errors.New("it is larger than 64 KiB")
+		return errors.New("only its frontmatter wasn't searched: it is larger than 64 KiB")
 	}
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(front), &doc) != nil {
-		return errors.New("it can't be parsed") // yaml's own error can quote the file
+		return errors.New("only its frontmatter wasn't searched: it can't be parsed") // yaml's own error can quote the file
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
 		return nil
@@ -309,7 +309,7 @@ func (s *scan) frontmatterAreas() error {
 		}
 		if field {
 			// Not valid in YAML. Each could be an alias for one large value.
-			return errors.New("it has more than one areas field")
+			return errors.New("only the first areas field in its frontmatter was searched: it has more than one")
 		}
 		field = true
 		v := aliased(m[i+1])
@@ -319,8 +319,10 @@ func (s *scan) frontmatterAreas() error {
 			s.areaValues(v.Value, v.Line)
 			continue
 		}
+		seen := map[*yaml.Node]bool{} // many elements can be aliases for one large value
 		for _, e := range v.Content {
-			if e = aliased(e); e.Kind == yaml.ScalarNode {
+			if e = aliased(e); e.Kind == yaml.ScalarNode && !seen[e] {
+				seen[e] = true
 				s.add(Area, unquote(e.Value), e.Line, formField)
 			}
 		}
