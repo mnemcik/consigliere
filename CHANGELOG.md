@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.6.2](https://github.com/mnemcik/consigliere/compare/v2.6.1...v2.6.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* limit git clones and fetches to https, ssh, git and file ([#435](https://github.com/mnemcik/consigliere/issues/435)) ([b0387b5](https://github.com/mnemcik/consigliere/commit/b0387b55aef51f849321e6acff48e2ef45b4753c))
+
 ## [2.6.1](https://github.com/mnemcik/consigliere/compare/v2.6.0...v2.6.1) (2026-12-18)
 
 
