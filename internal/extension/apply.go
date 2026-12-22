@@ -303,8 +303,9 @@ func legacyGitHookDestRel(name string, g GitHookContribution) (string, bool) {
 }
 
 // hookDestRel is the workspace-relative install path of a hook wrapper: the
-// extension name prefixes the base filename so wrappers from different
-// extensions never collide.
+// extension name prefixes the base filename. That keeps most extensions'
+// wrappers apart, but not all: "a" with b-x.sh and "a-b" with x.sh share a path,
+// which CheckHooks refuses before an install (#415).
 func hookDestRel(name, wrapper string) string {
 	return hooksDirRel + "/" + name + "-" + installBase(wrapper)
 }
@@ -325,7 +326,9 @@ func installBase(p string) string {
 // tolerant: a contribution already gone (file deleted, section absent) is not an
 // error. A copied note or template is deleted only when its content is still
 // the version cg wrote (l.Files); one the user changed, or one with no record,
-// is left in place and returned in kept.
+// is left in place and returned in kept. Every hook path in l is deleted and
+// unregistered: callers first take out those another extension has
+// (KeepOthersHooks).
 func Reverse(root string, l *Ledger) (kept []string, err error) {
 	claudePath := filepath.Join(root, claudeMDName)
 	if len(l.ClaudeMDSections) > 0 {
@@ -620,9 +623,9 @@ func reverseGitignore(root string, l *Ledger) error {
 
 // applyHooks copies each distinct wrapper once into .claude/hooks/
 // (executable), registers every hook entry in settings.json in one write, and
-// records one ledger entry per hook entry. The installed filename is prefixed
-// with the extension name so wrappers from different extensions can't collide
-// at the same path. A failure is undone by ApplyWith's snapshot, which covers
+// records one ledger entry per hook entry. It overwrites
+// whatever is at the install path (hookDestRel); callers first check that no
+// other extension has it (CheckHooks). A failure is undone by ApplyWith's snapshot, which covers
 // settings.json and every wrapper's install path.
 func applyHooks(root, cloneDir string, m *Manifest, l *Ledger) error {
 	regs := make([]hookReg, 0, len(m.Contributes.Hooks))
