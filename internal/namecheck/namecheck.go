@@ -79,6 +79,9 @@ const (
 	// maxRefs is how many references of one item are kept; the others are
 	// counted.
 	maxRefs = 1000
+
+	// maxUnread is how many Unread are kept; the others are counted.
+	maxUnread = 1000
 )
 
 // Holder is a checkout that holds an item.
@@ -126,8 +129,9 @@ type Unread struct {
 
 // Result is what Find found.
 type Result struct {
-	Items  []*Item
-	Unread []Unread
+	Items      []*Item
+	Unread     []Unread
+	MoreUnread int // left out of Unread
 }
 
 // IndexRow is a row of the project index.
@@ -203,12 +207,19 @@ type finder struct {
 	seen map[Unread]bool
 }
 
+// unread notes what wasn't searched. A whole checkout is always kept: what a
+// crafted workspace holds can't push it out.
 func (f *finder) unread(c *checkout, path, reason string) {
 	u := Unread{Dir: c.Dir, Path: filepath.ToSlash(path), Reason: reason}
-	if !f.seen[u] {
-		f.seen[u] = true
+	switch {
+	case f.seen[u]:
+		return
+	case path != "" && len(f.res.Unread) >= maxUnread:
+		f.res.MoreUnread++
+	default:
 		f.res.Unread = append(f.res.Unread, u)
 	}
+	f.seen[u] = true
 }
 
 // open prepares a checkout: its index paths and the entries of its projects
@@ -249,30 +260,25 @@ func (f *finder) reachable(c *checkout) bool {
 	if c.Top == "" {
 		return true
 	}
+	if c.Prunable {
+		return false // deleted; a folder left there is no worktree
+	}
 	if c.Misread {
-		if c.Prunable {
-			return false // deleted
-		}
 		f.unread(c, "", "git lists a worktree whose path starts like this, and then has a space at its end or a line break")
 		return false
 	}
 	if _, err := os.Stat(c.Top); err != nil {
 		if gone := errors.Is(err, fs.ErrNotExist); !gone {
 			f.unread(c, "", cantRead(err))
-		} else if !c.Prunable && !c.Locked {
-			// Not one that was deleted, so its names would be missed.
+		} else if !c.Locked {
+			// Its names would be missed.
 			f.unread(c, "", "git lists this worktree, but there is no such folder")
 		}
 		return false
 	}
-	if _, err := os.Lstat(filepath.Join(c.Top, ".git")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		f.unread(c, "", cantRead(err))
-		return false
-	} else if err != nil && !c.Bare {
-		// git lists the main worktree by its git folder when that is elsewhere
-		// (a submodule, or git init --separate-git-dir).
-		f.unread(c, "", "git lists this folder as a worktree, but no files are checked out in it: "+
-			"when it is the repository's git folder, run this command in the main checkout too")
+	if c.NoWorkspace {
+		f.unread(c, "", "git lists the main worktree here, but the workspace isn't in it: if its checkout is elsewhere "+
+			"(as in a submodule), run this command there too")
 		return false
 	}
 	rel, err := filepath.Rel(c.Top, c.Dir)

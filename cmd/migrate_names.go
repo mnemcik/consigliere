@@ -122,6 +122,9 @@ func printNames(w io.Writer, res *namecheck.Result, partial bool) {
 			}
 			line("  %s: %s", session.QuotePath(p), u.Reason)
 		}
+		if res.MoreUnread > 0 {
+			line("  and %d more, not listed", res.MoreUnread)
+		}
 	}
 	if len(res.Items) > 0 {
 		line("")

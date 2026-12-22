@@ -393,7 +393,10 @@ func TestMigrateNamesSeparateGitDir(t *testing.T) {
 	super := newGitRepo(t, filepath.Join(base, "super"), ".", `{}`)
 	mustGit(t, ctx, super, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", src, "sub")
 	mustGit(t, ctx, base, "clone", "--quiet", "--separate-git-dir", filepath.Join(base, "store"), src, filepath.Join(base, "work"))
+	writeFile(t, base, "dot/x", "x") // git wants the folder to be there
+	mustGit(t, ctx, base, "clone", "--quiet", "--separate-git-dir", filepath.Join(base, "dot", ".git"), src, filepath.Join(base, "work2"))
 	for name, dirs := range map[string][2]string{
+		"called .git":      {filepath.Join(base, "work2"), filepath.Join(base, "dot")},
 		"separate git dir": {filepath.Join(base, "work"), filepath.Join(base, "store")},
 		"submodule":        {filepath.Join(super, "sub"), filepath.Join(super, ".git", "modules", "sub")},
 	} {
@@ -410,11 +413,32 @@ func TestMigrateNamesSeparateGitDir(t *testing.T) {
 			if err != nil || strings.HasPrefix(out, "Every ") {
 				t.Errorf("in the linked worktree: %v\n%s", err, out)
 			}
-			wantLines(t, out, session.QuotePath(gitDir)+": git lists this folder as a worktree, but no files are checked out in it")
+			wantLines(t, out, session.QuotePath(gitDir)+": git lists the main worktree here, but the workspace isn't in it")
 			if out, _, err = runCgSplit(t, main, "migrate", "names"); err != nil || !strings.Contains(out, "Only Main") || strings.Contains(out, "Not searched") {
 				t.Errorf("with a name to change: %v\n%s", err, out)
 			}
 		})
+	}
+}
+
+// A bare repository has no main checkout to report, and a folder left where a
+// worktree was isn't one.
+func TestMigrateNamesNoMainCheckout(t *testing.T) {
+	requireGit(t)
+	ctx := context.Background()
+	base := t.TempDir()
+	src := newGitRepo(t, filepath.Join(base, "src"), ".", `{"type":"consigliere"}`)
+	bare := filepath.Join(base, "proj", ".bare")
+	mustGit(t, ctx, base, "clone", "--quiet", "--bare", src, bare)
+	wt, left := filepath.Join(base, "proj", "wt"), filepath.Join(base, "proj", "left")
+	mustGit(t, ctx, bare, "worktree", "add", "--quiet", "-b", "wt", wt)
+	mustGit(t, ctx, bare, "worktree", "add", "--quiet", "-b", "left", left)
+	if err := os.RemoveAll(left); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, left, "projects/Left Over/README.md", "x")
+	if out, _, err := runCgSplit(t, wt, "migrate", "names"); err != nil || out != "Every project folder and area file has a valid name.\n" {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 
@@ -460,8 +484,9 @@ func TestPrintNamesLeftOut(t *testing.T) {
 	printNames(&out, &namecheck.Result{
 		Items: []*namecheck.Item{{Name: "X", Holders: []namecheck.Holder{{Dir: "ws"}}, MoreRefs: 7,
 			Refs: []namecheck.Reference{{Dir: "ws", File: "a.md", Line: 1, Forms: []string{"link"}}}}},
-		Unread: []namecheck.Unread{{Dir: "ws", Path: "/abs/p.md", Reason: "r"}, {Dir: "ws", Path: "p.md", Reason: "r"}},
+		Unread:     []namecheck.Unread{{Dir: "ws", Path: "/abs/p.md", Reason: "r"}, {Dir: "ws", Path: "p.md", Reason: "r"}},
+		MoreUnread: 5,
 	}, false)
 	wantLines(t, out.String(), "    a.md:1 (link)\n    and 7 more, not listed\n",
-		"\n  "+session.QuotePath(filepath.FromSlash("/abs/p.md"))+": r\n", "\n  "+session.QuotePath(filepath.Join("ws", "p.md"))+": r\n")
+		"\n  "+session.QuotePath(filepath.FromSlash("/abs/p.md"))+": r\n", "\n  "+session.QuotePath(filepath.Join("ws", "p.md"))+": r\n  and 5 more, not listed\n")
 }

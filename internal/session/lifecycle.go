@@ -35,7 +35,12 @@ type Checkout struct {
 
 	// As in gitx.Worktree. With Misread, Top can be another folder than the
 	// worktree's.
-	Bare, Prunable, Locked, Misread bool
+	Prunable, Locked, Misread bool
+	// NoWorkspace is set for the main worktree when the workspace isn't where
+	// git lists it. When its git folder is elsewhere (a submodule, or git init
+	// --separate-git-dir), git lists it by the path of that folder, and only
+	// from inside it can the checkout be found.
+	NoWorkspace bool
 }
 
 // Checkouts returns the workspace in every worktree of its repository: the
@@ -91,7 +96,9 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	seen := map[string]bool{ownTop: true}
 	for i, w := range list {
 		c := canonical(w.Path)
-		if i == 0 && !w.Misread && c != ownTop && ownGitDir(ctx, wsRoot, c) {
+		dir := filepath.Join(w.Path, rel)
+		lost := i == 0 && !w.Bare && !w.Misread && c != ownTop && noWorkspace(dir)
+		if lost && ownGitDir(ctx, wsRoot, c) {
 			c = ownTop
 		}
 		if !w.Misread {
@@ -103,22 +110,29 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 			}
 			seen[c] = true
 		}
-		out = append(out, Checkout{Dir: filepath.Join(w.Path, rel), Branch: w.Branch, Top: w.Path,
-			Bare: w.Bare, Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread})
+		out = append(out, Checkout{Dir: dir, Branch: w.Branch, Top: w.Path,
+			Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread, NoWorkspace: lost})
 	}
 	return out, nil
 }
 
-// ownGitDir reports whether path, the canonical path of the first worktree git
-// lists, is the git folder of the worktree dir is in. git lists the main
-// worktree by that path when its git folder is elsewhere (git init
-// --separate-git-dir, or a submodule).
+// noWorkspace reports whether there is no workspace in dir. An error other
+// than a missing file says nothing.
+func noWorkspace(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".cg.json"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// ownGitDir reports whether path, the canonical path of the main worktree as
+// git lists it, comes from the git folder of the worktree dir is in: that
+// folder, or the one it is in when it is called .git.
 func ownGitDir(ctx context.Context, dir, path string) bool {
-	if _, err := os.Lstat(filepath.Join(path, ".git")); !errors.Is(err, fs.ErrNotExist) {
-		return false // an ordinary worktree: git needn't be asked
+	out, err := gitx.Run(ctx, dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false
 	}
-	own, err := gitx.Run(ctx, dir, "rev-parse", "--absolute-git-dir")
-	return err == nil && canonical(gitx.OSPath(own)) == path
+	own := canonical(gitx.OSPath(out))
+	return own == path || filepath.Base(own) == ".git" && filepath.Dir(own) == path
 }
 
 // HoldsPaused reports whether the pause cursor of the project folder called

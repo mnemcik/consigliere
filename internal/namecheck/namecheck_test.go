@@ -733,6 +733,21 @@ func TestReferencesAreCapped(t *testing.T) {
 	}
 }
 
+// What wasn't searched is capped too, but never a whole worktree.
+func TestUnreadIsCapped(t *testing.T) {
+	f := &finder{seen: map[Unread]bool{}}
+	a, b := &checkout{Checkout: session.Checkout{Dir: "a"}}, &checkout{Checkout: session.Checkout{Dir: "b"}}
+	for i := range maxUnread + 7 {
+		f.unread(a, strconv.Itoa(i), "r")
+		f.unread(a, strconv.Itoa(i), "r")
+	}
+	f.unread(b, "", "r")
+	f.unread(b, "", "r")
+	if n := len(f.res.Unread); n != maxUnread+1 || f.res.Unread[n-1].Dir != "b" || f.res.MoreUnread != 7 {
+		t.Errorf("%d kept and %d more", n, f.res.MoreUnread)
+	}
+}
+
 // A configured index that can't be reached is reported, also in a folder that
 // the walk leaves out, and once.
 func TestUnreachableIndexIsReported(t *testing.T) {
