@@ -15,10 +15,10 @@ import (
 // tree at the commit the workspace recorded (SourceRoot). An extension whose
 // source is missing or unreadable contributes nothing, so its scripts stay
 // unapproved until `cg init` or `cg extension install` restores it.
-// dir is any directory in the workspace's repository, used for the object
-// format.
-func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.ExtensionRef) map[string]string {
-	trusted := map[string]string{}
+// Every ledger still says which paths are its extension's own, so none of those
+// is approved as another extension's older path. root is the workspace root.
+func TrustedGitHookScripts(ctx context.Context, root string, refs []workspace.ExtensionRef) map[string]string {
+	var srcs []gitHookSource
 	for i := range refs {
 		ref := &refs[i]
 		path, err := CleanSubdir(ref.Path)
@@ -33,36 +33,66 @@ func TrustedGitHookScripts(ctx context.Context, dir string, refs []workspace.Ext
 		}
 		oids := make([]string, len(m.Contributes.GitHooks))
 		for i, g := range m.Contributes.GitHooks {
-			if oid, err := githooks.BlobID(ctx, dir, filepath.Join(manifestDir, filepath.FromSlash(g.Script))); err == nil {
+			if oid, err := githooks.BlobID(ctx, root, filepath.Join(manifestDir, filepath.FromSlash(g.Script))); err == nil {
 				oids[i] = oid
 			}
 		}
-		for k, oid := range gitHookTrustKeys(m.Name, m.Contributes.GitHooks, oids) {
-			trusted[k] = oid
-		}
+		srcs = append(srcs, gitHookSource{name: m.Name, scripts: m.Contributes.GitHooks, oids: oids})
 	}
-	return trusted
+	return gitHookTrustKeys(srcs, RecordedHooks(root, refs))
+}
+
+// gitHookSource is one installed extension's git-hook scripts, with the pinned
+// blob id of each (oids[i], empty when unknown).
+type gitHookSource struct {
+	name    string
+	scripts []GitHookContribution
+	oids    []string
 }
 
 // gitHookTrustKeys maps each git-hook script's install path to its pinned blob
-// id (oids[i], empty when unknown). An older cg named the file after the raw
-// base (#406 A5 H3); that path stays approved, for the same content, until an
-// update installs it under the cleaned name, unless it is another script's
-// install path now, which always wins.
-func gitHookTrustKeys(name string, gs []GitHookContribution, oids []string) map[string]string {
+// id. An older cg named the file after the raw base (#406 A5 H3); that path
+// stays approved, for the same content, until an update installs it under the
+// cleaned name, unless it is another script's install path now, in any
+// extension, which always wins (#415), or an earlier script's older path. A
+// path another extension's ledger records (recorded) counts as its install path
+// too, since its source may be missing here or not the one installed, unless its
+// source here shows that it is that extension's own older path. When two
+// extensions have one install path, the later one counts; install refuses that
+// (CheckHooks), so only a workspace from an older cg has it.
+func gitHookTrustKeys(srcs []gitHookSource, recorded map[string]HookPaths) map[string]string {
 	keys := map[string]string{}
 	current := map[string]bool{} // every script's install path, known blob or not
-	for i, g := range gs {
-		dest := gitHookDestRel(name, g)
-		current[dest] = true
-		if oids[i] != "" {
-			keys[dest] = oids[i]
+	type owned struct{ name, path string }
+	older := map[owned]bool{} // every script's older path
+	for _, s := range srcs {
+		for i, g := range s.scripts {
+			dest := gitHookDestRel(s.name, g)
+			current[dest] = true
+			if s.oids[i] != "" {
+				keys[dest] = s.oids[i]
+			}
+			if legacy, ok := legacyGitHookDestRel(s.name, g); ok {
+				older[owned{s.name, legacy}] = true
+			}
 		}
 	}
-	for i, g := range gs {
-		if legacy, ok := legacyGitHookDestRel(name, g); ok && oids[i] != "" && !current[legacy] {
+	recordedByOther := func(p string) bool { // than the one whose older path p is
+		for other, h := range recorded {
+			if !older[owned{other, p}] && h.has(p) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, s := range srcs {
+		for i, g := range s.scripts {
+			legacy, ok := legacyGitHookDestRel(s.name, g)
+			if !ok || s.oids[i] == "" || current[legacy] || recordedByOther(legacy) {
+				continue
+			}
 			if _, taken := keys[legacy]; !taken {
-				keys[legacy] = oids[i]
+				keys[legacy] = s.oids[i]
 			}
 		}
 	}
