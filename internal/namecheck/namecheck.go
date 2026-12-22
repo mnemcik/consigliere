@@ -279,13 +279,15 @@ func (f *finder) reachable(c *checkout) bool {
 		}
 		return false
 	}
-	if _, err := os.Lstat(filepath.Join(c.Top, ".git")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	_, err = os.Lstat(filepath.Join(c.Top, ".git"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		f.unread(c, "", cantRead(err))
 		return false
 	}
-	// A worktree can be reached through a link, but what git finds no worktree
-	// behind can be any folder.
-	if info, err := os.Lstat(c.Top); c.Prunable && err == nil && !info.IsDir() {
+	// A worktree can be reached through a link, but a link with no worktree
+	// behind it can lead to any folder. git never calls a locked one prunable.
+	none := c.Prunable || err != nil
+	if info, err := os.Lstat(c.Top); none && err == nil && !info.IsDir() {
 		f.unread(c, "", notRegular(info))
 		return false
 	}

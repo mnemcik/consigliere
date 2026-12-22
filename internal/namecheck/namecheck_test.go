@@ -642,18 +642,35 @@ func TestDepthLimit(t *testing.T) {
 	}
 }
 
-// The path of a worktree that git finds no more isn't followed when it is a
-// link; an ordinary worktree can be reached through one.
+// Where a worktree was, a link isn't followed, whether git calls the worktree
+// prunable or locked; an ordinary worktree can be reached through one.
 func TestLinkWhereAWorktreeWas(t *testing.T) {
-	own, other := t.TempDir(), t.TempDir()
-	write(t, other, "projects/My Project/README.md", "x")
-	link := filepath.Join(own, "wt")
-	symlink(t, other, link)
-	for _, prunable := range []bool{true, false} {
-		r := Find(&Options{Checkouts: []session.Checkout{{Dir: own, Own: true}, {Dir: link, Top: link, Prunable: prunable}}})
-		if reported := len(r.Unread) == 1 && r.Unread[0].Reason == "it is a link"; reported != prunable || len(r.Items) == 1 == prunable {
-			t.Errorf("prunable %v: items %q, unread %+v", prunable, itemNames(r), r.Unread)
-		}
+	for _, tc := range []struct {
+		name     string
+		c        session.Checkout
+		worktree bool // the link leads to a worktree
+		reported bool
+	}{
+		{"prunable", session.Checkout{Prunable: true}, false, true},
+		{"prunable, another worktree", session.Checkout{Prunable: true}, true, true},
+		{"locked", session.Checkout{Locked: true}, false, true},
+		{"locked and there", session.Checkout{Locked: true}, true, false},
+		{"ordinary", session.Checkout{}, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			own, other := t.TempDir(), t.TempDir()
+			write(t, other, "projects/My Project/README.md", "x")
+			if tc.worktree {
+				write(t, other, ".git", "gitdir: x")
+			}
+			link := filepath.Join(own, "wt")
+			symlink(t, other, link)
+			tc.c.Dir, tc.c.Top = link, link
+			r := Find(&Options{Checkouts: []session.Checkout{{Dir: own, Own: true}, tc.c}})
+			if reported := len(r.Unread) == 1 && r.Unread[0].Reason == "it is a link"; reported != tc.reported || (len(r.Items) == 0) != tc.reported {
+				t.Errorf("items %q, unread %+v", itemNames(r), r.Unread)
+			}
+		})
 	}
 }
 
