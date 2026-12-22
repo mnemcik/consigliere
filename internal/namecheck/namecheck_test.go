@@ -663,6 +663,15 @@ func TestMissingWorktree(t *testing.T) {
 			t.Errorf("%+v: unread = %+v, want %d", tc.c, r.Unread, tc.want)
 		}
 	}
+	if runtime.GOOS == "windows" {
+		return // what follows fails in another way there
+	}
+	// Not there, or just out of reach? git says prunable for both.
+	far := filepath.Join(own, strings.Repeat("x", 300))
+	r := Find(&Options{Checkouts: []session.Checkout{{Dir: own, Own: true}, {Dir: far, Top: far, Prunable: true}}})
+	if len(r.Unread) != 1 || !strings.HasPrefix(r.Unread[0].Reason, "it can't be read") {
+		t.Errorf("out of reach: unread = %+v", r.Unread)
+	}
 }
 
 // Large frontmatter isn't given to the YAML parser, and that is reported; the

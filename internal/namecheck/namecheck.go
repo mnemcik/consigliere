@@ -260,24 +260,25 @@ func (f *finder) reachable(c *checkout) bool {
 	if c.Top == "" {
 		return true
 	}
-	if c.Prunable {
+	_, err := os.Stat(c.Top)
+	gone := errors.Is(err, fs.ErrNotExist)
+	switch {
+	case err != nil && !gone: // git calls this prunable too
+		f.unread(c, "", cantRead(err))
+		return false
+	case c.Prunable:
 		return false // deleted; a folder left there is no worktree
-	}
-	if c.Misread {
+	case c.Misread:
 		f.unread(c, "", "git lists a worktree whose path starts like this, and then has a space at its end or a line break")
 		return false
-	}
-	if _, err := os.Stat(c.Top); err != nil {
-		if gone := errors.Is(err, fs.ErrNotExist); !gone {
-			f.unread(c, "", cantRead(err))
-		} else if !c.Locked {
-			// Its names would be missed.
+	case gone:
+		if !c.Locked { // its names would be missed
 			f.unread(c, "", "git lists this worktree, but there is no such folder")
 		}
 		return false
 	}
 	if c.NoWorkspace {
-		f.unread(c, "", "git lists the main worktree here, but the workspace isn't in it: if its checkout is elsewhere "+
+		f.unread(c, "", "the main worktree, as git lists it, has no workspace here: if its checkout is elsewhere "+
 			"(as in a submodule), run this command there too")
 		return false
 	}

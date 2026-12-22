@@ -413,7 +413,7 @@ func TestMigrateNamesSeparateGitDir(t *testing.T) {
 			if err != nil || strings.HasPrefix(out, "Every ") {
 				t.Errorf("in the linked worktree: %v\n%s", err, out)
 			}
-			wantLines(t, out, session.QuotePath(gitDir)+": git lists the main worktree here, but the workspace isn't in it")
+			wantLines(t, out, session.QuotePath(gitDir)+": the main worktree, as git lists it, has no workspace here")
 			if out, _, err = runCgSplit(t, main, "migrate", "names"); err != nil || !strings.Contains(out, "Only Main") || strings.Contains(out, "Not searched") {
 				t.Errorf("with a name to change: %v\n%s", err, out)
 			}
