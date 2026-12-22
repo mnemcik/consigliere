@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -379,9 +380,12 @@ func TestRemoveSaysHowToDeleteAHookNobodyRecords(t *testing.T) {
 	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a-b", "SessionStart", "x.sh"))
 	breakLedger(t, ws, "a")
 	out := mustRunExt(t, cfgHome, ws, "remove", "a-b")
-	if !strings.Contains(out, "kept "+sharedWrapper) ||
-		!strings.Contains(out, `if "a" doesn't ship the file, delete it and any entry for it in .claude/settings.json`) {
-		t.Errorf("output = %s", out)
+	const wrapperFix = `if "a" doesn't ship the file, delete it and its entries in .claude/settings.json, or it stays active`
+	if !strings.Contains(out, "kept "+sharedWrapper) || strings.Count(out, wrapperFix) != 1 {
+		t.Errorf("wrapper: output = %s", out)
+	}
+	if !strings.Contains(out, "kept "+sharedScript) || !strings.Contains(out, `if "a" doesn't ship the file, delete it`+"\n") {
+		t.Errorf("git-hook script: output = %s", out)
 	}
 }
 
@@ -412,6 +416,26 @@ func TestUpdateChecksBothEntriesOfOneName(t *testing.T) {
 	assertUnchanged(t, ws, before)
 }
 
+// pinToHead records the head of each named extension's repo in .cg.json, as a
+// pulled .cg.json would: a commit this machine hasn't fetched.
+func pinToHead(t *testing.T, ws string, repos map[string]string, names ...string) {
+	t.Helper()
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		commit, err := gitx.Run(context.Background(), repos[n], "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		findRef(cfg.Extensions, n).Commit = strings.TrimSpace(commit)
+	}
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // #415 K1, K2: cg init restoring a version that no longer ships a path its
 // ledger records keeps the path for the other extension, and says so.
 func TestInitKeepsADroppedSharedHookPath(t *testing.T) {
@@ -419,18 +443,7 @@ func TestInitKeepsADroppedSharedHookPath(t *testing.T) {
 	cfgHome := t.TempDir()
 	ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
 	updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
-	commit, err := gitx.Run(context.Background(), repos["a"], "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := workspace.Detect(ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	findRef(cfg.Extensions, "a").Commit = strings.TrimSpace(commit) // a pulled .cg.json
-	if err := cfg.Save(ws); err != nil {
-		t.Fatal(err)
-	}
+	pinToHead(t, ws, repos, "a")
 	out, err := runInitForce(t, cfgHome, ws)
 	if err != nil {
 		t.Fatalf("init: %v\n%s", err, out)
@@ -441,30 +454,97 @@ func TestInitKeepsADroppedSharedHookPath(t *testing.T) {
 	assertOwnedByAB(t, ws)
 }
 
-// #415 K2: an update that keeps a file for an extension it was to apply next,
-// and then fails before that, reports the file after all.
-func TestStoppedUpdateReportsAKeptHook(t *testing.T) {
-	requireGit(t)
-	cfgHome := t.TempDir()
-	ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
-	updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
-	// a-b's next version ships a note where the workspace has its own.
+// releaseConflictingNote releases a-b 1.1.0 with a note where ws has its own, so
+// that applying it fails after the run's checks passed.
+func releaseConflictingNote(t *testing.T, ws, repo string) {
+	t.Helper()
 	manifest := strings.Replace(hooksManifest("a-b", "1.1.0", "SessionStart", "x.sh"), `"contributes": {`,
 		`"contributes": { "notes": [{ "src": "notes/n.md", "dest": "notes/n.md" }],`, 1)
-	commitFile(t, repos["a-b"], "notes/n.md", "a-b's note\n")
-	updateExtRepo(t, repos["a-b"], manifest, "")
+	commitFile(t, repo, "notes/n.md", "a-b's note\n")
+	updateExtRepo(t, repo, manifest, "")
 	if err := os.MkdirAll(filepath.Join(ws, "notes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(ws, "notes", "n.md"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runExtCfg(t, cfgHome, ws, "update")
+}
+
+func assertKeptReported(t *testing.T, out string, err error) {
+	t.Helper()
 	if err == nil {
-		t.Fatalf("update succeeded:\n%s", out)
+		t.Fatalf("the run succeeded:\n%s", out)
 	}
-	if !strings.Contains(out, "kept "+sharedWrapper) || !strings.Contains(out, "run `cg extension update a-b`") {
-		t.Errorf("the kept file isn't reported:\n%s", out)
+	if strings.Count(out, "kept "+sharedWrapper) != 1 || !strings.Contains(out, "run `cg extension update a-b`") {
+		t.Errorf("want the kept file reported once:\n%s", out)
+	}
+}
+
+// #415 K2: a run that keeps a file for an extension it was to apply next, and
+// then fails before that, reports the file after all, wherever it fails.
+func TestStoppedRunReportsAKeptHook(t *testing.T) {
+	requireGit(t)
+	t.Run("update, applying fails", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
+		updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
+		releaseConflictingNote(t, ws, repos["a-b"])
+		out, err := runExtCfg(t, cfgHome, ws, "update")
+		assertKeptReported(t, out, err)
+	})
+	t.Run("update, saving .cg.json fails", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
+		updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
+		cfgFile := filepath.Join(ws, workspace.ConfigFile)
+		if err := os.Chmod(cfgFile, 0o444); err != nil { //nolint:gosec // read-only on purpose, so the save fails
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(cfgFile, 0o644) }) //nolint:gosec // a test's own file
+		out, err := runExtCfg(t, cfgHome, ws, "update")
+		assertKeptReported(t, out, err)
+	})
+	t.Run("init", func(t *testing.T) {
+		cfgHome := t.TempDir()
+		ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
+		updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
+		releaseConflictingNote(t, ws, repos["a-b"])
+		pinToHead(t, ws, repos, "a", "a-b")
+		out, err := runInitForce(t, cfgHome, ws)
+		assertKeptReported(t, out, err)
+	})
+}
+
+// #415 K2: a failed run reports only what still waits: not a file whose other
+// extension was applied, before or after the file was kept.
+func TestKeptHooksReportFinish(t *testing.T) {
+	kept := []extension.KeptHook{{Path: sharedWrapper, Other: "a-b"}}
+	run := []*extension.Manifest{{Name: "a"}, {Name: "a-b"}}
+	failed := errors.New("stopped")
+	for _, tc := range []struct {
+		name  string
+		apply []string
+		err   error
+		want  int
+	}{
+		{"other not applied", []string{"a"}, failed, 1},
+		{"other applied before", []string{"a-b", "a"}, failed, 0},
+		{"other applied after", []string{"a", "a-b"}, failed, 0},
+		{"run succeeded", []string{"a"}, nil, 0},
+	} {
+		var b strings.Builder
+		r := newKeptHooksReport(&b, t.TempDir(), run)
+		for _, n := range tc.apply {
+			if n == "a" {
+				r.add(n, kept)
+			} else {
+				r.add(n, nil)
+			}
+		}
+		r.finish(tc.err)
+		if got := strings.Count(b.String(), "kept "); got != tc.want {
+			t.Errorf("%s: %d lines, want %d:\n%s", tc.name, got, tc.want, b.String())
+		}
 	}
 }
 

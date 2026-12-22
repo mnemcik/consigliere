@@ -83,9 +83,13 @@ func (r *keptHooksReport) add(name string, kept []extension.KeptHook) {
 	}
 }
 
-// stopped reports the files still waiting for an extension the run, which
-// failed, didn't get to apply.
-func (r *keptHooksReport) stopped() {
+// finish ends the report with the run's result: when the run failed, it reports
+// the files still waiting for an extension that wasn't applied. Callers defer
+// it, so that no way out of the run skips it.
+func (r *keptHooksReport) finish(err error) {
+	if err == nil {
+		return
+	}
 	for _, k := range r.waiting {
 		if !r.applied[k.Other] {
 			r.print(k)
@@ -103,8 +107,12 @@ func (r *keptHooksReport) print(k keptFrom) {
 		// The other extension may turn out not to have the file, and then
 		// nothing records it any more.
 		verb = "may have"
-		fix = fmt.Sprintf("restore %s, which can't be read (for example from git), then %s; if %q doesn't ship the file, delete it and any entry for it in .claude/settings.json, or it stays active",
-			ledgerRel(r.root, k.Other), fix, k.Other)
+		remove := "delete it"
+		if strings.HasPrefix(k.Path, ".claude/") { // a git-hook script has no entry, and doesn't run unapproved
+			remove = "delete it and its entries in .claude/settings.json, or it stays active"
+		}
+		fix = fmt.Sprintf("restore %s, which can't be read (for example from git), then %s; if %q doesn't ship the file, %s",
+			ledgerRel(r.root, k.Other), fix, k.Other, remove)
 	}
 	_, _ = fmt.Fprintf(r.w, "  kept %s: extension %q %s it too, and it may hold %q's version; %s\n",
 		session.Neutralise(k.Path), k.Other, verb, k.name, fix)

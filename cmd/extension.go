@@ -577,11 +577,11 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 	}
 	printCommandWarnings(commandErr(cmd), append(warnings, skillWarnings...))
 	keptHooks := newKeptHooksReport(commandOut(cmd), root, ms)
+	defer func() { keptHooks.finish(retErr) }()
 	var done []string
 	for i, r := range todo {
 		res, err := reapply(root, r.manifestDir, r.m, out, r.prev, r.prev != "", false, items[i].run)
 		if err != nil {
-			keptHooks.stopped()
 			return out, done, err
 		}
 		keptHooks.add(r.m.Name, res.KeptHooks)
@@ -1012,7 +1012,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runExtUpdate(cmd *cobra.Command, args []string) error {
+func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	cmd.SilenceUsage = true
 	if !gitx.Available() {
 		return cgerr.New(cgerr.ExitUsage, "git is required to update extensions")
@@ -1093,11 +1093,11 @@ func runExtUpdate(cmd *cobra.Command, args []string) error {
 
 	out := cmd.OutOrStdout()
 	keptHooks := newKeptHooksReport(out, root, ms)
+	defer func() { keptHooks.finish(retErr) }()
 	for i := range updates {
 		u := &updates[i]
 		old := u.ref.Version
 		if err := applyUpdate(cmd, root, u, cfg.Extensions, keptHooks); err != nil {
-			keptHooks.stopped()
 			return err
 		}
 		ref := u.ref
