@@ -29,6 +29,7 @@ var (
 	worktreeLandStrategy string
 	worktreeRemoveForce  bool
 	worktreeRemoveKeep   bool
+	worktreeRemoveMerged string
 	worktreeRepo         string
 	worktreeListSession  bool
 )
@@ -42,6 +43,8 @@ func init() {
 		"landing strategy: direct-to-main, pr or local (default: from .cg.json, else local when there is no origin remote, else direct-to-main in a workspace and pr outside one); cannot switch into or out of local")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveForce, "force", false,
 		"remove despite unlanded commits or a dirty working tree (discards both)")
+	worktreeRemoveCmd.Flags().StringVar(&worktreeRemoveMerged, "merged-head", "",
+		"full ID of the last commit of the branch's merged pull request; a branch at that commit counts as landed")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveKeep, "keep-ignored", false,
 		"move the worktree's ignored files into a holding folder before removing it, instead of deleting them")
 	for _, c := range []*cobra.Command{worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd} {
@@ -418,6 +421,16 @@ Refuses (exit 2) in two independent cases, both of which --force overrides:
 
 Both list what they found before exiting.
 
+A branch has landed when its last commit is on the landing branch, or when it
+was squash- or rebase-merged: then some commit on the landing branch has every
+file the branch changed exactly as the branch has it. cg looks for that commit
+and prints it. It can't tell when the branch has merge commits of its own (it
+was updated by merging the landing branch), or when a file the branch changed
+and put back has changed again since. For those, check that the branch's pull
+request is merged into the landing branch, and pass its last commit:
+with --merged-head <commit>, a branch at exactly that commit counts as landed.
+That doesn't skip the check for a dirty working tree.
+
 The dirty check is cg's own, not a relay of git's: git worktree remove
 honours status.showUntrackedFiles, so with that set to "no" it deletes an
 untracked-only worktree silently. cg always looks for untracked files.
@@ -458,6 +471,10 @@ fetches the landing branch to judge what is landed, with or without --force
 
 func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
+	if cmd.Flags().Changed("merged-head") && !worktree.ValidObjectID(worktreeRemoveMerged) {
+		return cgerr.New(cgerr.ExitUsage, "--merged-head needs a full commit ID (40 or 64 lowercase hex digits), not %q",
+			session.Neutralise(worktreeRemoveMerged))
+	}
 	pruneKeptFiles(cmd.ErrOrStderr())
 
 	ctx := cmd.Context()
@@ -467,30 +484,31 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	}
 	root := t.root
 
-	opts := worktree.Options{
-		Root:          root,
-		Prefix:        t.w.Root,
-		BranchPrefix:  t.w.BranchPrefix,
-		LandingBranch: t.w.LandingBranch,
-		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
-		Force:         worktreeRemoveForce,
+	opts := worktree.RemoveOptions{
+		Options: worktree.Options{
+			Root:          root,
+			Prefix:        t.w.Root,
+			BranchPrefix:  t.w.BranchPrefix,
+			LandingBranch: t.w.LandingBranch,
+			Local:         t.w.LandingStrategy == workspace.StrategyLocal,
+			Force:         worktreeRemoveForce,
+		},
+		MergedHead: worktreeRemoveMerged,
 	}
-	var before worktree.Before
 	if worktreeRemoveKeep {
-		before = func(path string) (func() error, error) {
+		opts.Before = func(path string) (func() error, error) {
 			return keepIgnored(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), path, filepath.Base(root), args[0])
 		}
 	}
-	var branch string
 	if t.outside && worktree.ValidSlug(args[0]) {
 		// The branch is the one checked out at <repo>--<slug>, whatever its
 		// name (--branch, Q4); with no worktree there, session/<slug>.
-		if branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
+		if opts.Branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
 			return err
 		}
 	}
 	path := recordPath(opts.Path(args[0]))
-	if err := worktree.RemoveOnBefore(ctx, args[0], branch, opts, before, cmd.ErrOrStderr()); err != nil {
+	if err := worktree.RemoveWith(ctx, args[0], &opts, cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 	// Every session's record of this worktree goes with it (S37), so a

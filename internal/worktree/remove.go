@@ -10,7 +10,8 @@ import (
 
 // Remove deletes the session worktree for slug and its local branch, refusing
 // (ExitDirty) when the branch has commits not yet landed on the landing branch
-// unless opt.Force. It will not run from inside the worktree being removed.
+// (judgeLanded, which also recognises a squash merge) unless opt.Force. It
+// will not run from inside the worktree being removed.
 //
 // A dirty working tree (modified, staged or untracked files) is a second,
 // independent refusal, also ExitDirty and also overridden by opt.Force — which
@@ -36,32 +37,46 @@ func Remove(ctx context.Context, slug string, opt Options, logw io.Writer) error
 // error it returns on one line (the worktree path and the branch carry the
 // prefixes from .cg.json, which a cloned workspace can set).
 func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Writer) error {
-	return RemoveOnBefore(ctx, slug, branch, opt, nil, logw)
+	return RemoveWith(ctx, slug, &RemoveOptions{Options: opt, Branch: branch}, logw)
 }
 
-// Before is a step RemoveOnBefore runs right before it deletes the worktree at
+// Before is a step RemoveWith runs right before it deletes the worktree at
 // path. An error stops the removal with the worktree and the branch kept.
 // When git then refuses to delete the worktree (a locked worktree, one with
-// submodules), RemoveOnBefore calls undo, when not nil, to reverse the step.
+// submodules), RemoveWith calls undo, when not nil, to reverse the step.
 type Before func(path string) (undo func() error, err error)
 
-// RemoveOnBefore is RemoveOn with before, when not nil, run after every check
-// that can refuse the removal has passed and right before the worktree is
-// deleted. It doesn't run when there is no worktree to delete.
-func RemoveOnBefore(ctx context.Context, slug, branch string, opt Options, before Before, logw io.Writer) error { //nolint:gocritic // Options by value, as RemoveOn
-	if err := removeOn(ctx, slug, branch, &opt, before, logw); err != nil {
+// RemoveOptions is Options with what only a removal takes.
+type RemoveOptions struct {
+	Options
+	// Branch, when not empty, is the branch to delete (RemoveOn).
+	Branch string
+	// MergedHead, when not empty, is the full ID of the last commit of a pull
+	// request the caller verified as merged. A branch at exactly that commit
+	// counts as landed. It never skips the check for uncommitted work.
+	MergedHead string
+	// Before, when not nil, runs after every check that can refuse the removal
+	// has passed and right before the worktree is deleted. It doesn't run when
+	// there is no worktree to delete.
+	Before Before
+}
+
+// RemoveWith is RemoveOn with every option a removal takes.
+func RemoveWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Writer) error {
+	if err := removeWith(ctx, slug, opt, logw); err != nil {
 		return neutralError{err}
 	}
 	return nil
 }
 
-func removeOn(ctx context.Context, slug, branch string, opt *Options, before Before, logw io.Writer) error {
+func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
 	logf := neutralLogf(logw)
 
 	worktreePath := opt.worktreePath(slug)
+	branch := opt.Branch
 	if branch == "" {
 		branch = opt.branch(slug)
 	}
@@ -78,18 +93,30 @@ func removeOn(ctx context.Context, slug, branch string, opt *Options, before Bef
 		return err
 	}
 
-	// Safety: block on unlanded commits unless forced.
-	if gitx.RefExists(ctx, opt.Root, branchRef) && !gitx.IsAncestor(ctx, opt.Root, branchRef, landing) {
-		if !opt.Force {
-			unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+branchRef)
-			if err != nil {
-				return err
+	// Safety: block on unlanded commits unless forced. A forced removal goes
+	// ahead either way, so it only asks whether the tip is an ancestor.
+	if gitx.RefExists(ctx, opt.Root, branchRef) {
+		if opt.Force {
+			if !gitx.IsAncestor(ctx, opt.Root, branchRef, landing) {
+				logf("WARNING: discarding unlanded commits on %s (--force)\n", branch)
 			}
-			logf("branch %s has unlanded commits:\n%s\n", branch, textLines(unlanded))
-			logf("land them first (cg worktree land) or re-run with --force to discard\n")
-			return cgerr.New(cgerr.ExitDirty, "unlanded commits on branch %s", branch)
+		} else {
+			v := judgeLanded(ctx, opt.Root, branchRef, landing, opt.MergedHead)
+			if !v.landed {
+				unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+branchRef)
+				if err != nil {
+					return err
+				}
+				logf("branch %s has unlanded commits:\n%s\n", branch, textLines(unlanded))
+				logf("%s\n", v.why)
+				logf("if its pull request is merged, pass that pull request's last commit with --merged-head <commit>;\n" +
+					"otherwise land the commits first (cg worktree land) or re-run with --force to discard them\n")
+				return cgerr.New(cgerr.ExitDirty, "unlanded commits on branch %s", branch)
+			}
+			if v.by != "" {
+				logf("branch %s has landed: %s\n", branch, v.by)
+			}
 		}
-		logf("WARNING: discarding unlanded commits on %s (--force)\n", branch)
 	}
 
 	// Remove the worktree if it's still registered.
@@ -115,9 +142,9 @@ func removeOn(ctx context.Context, slug, branch string, opt *Options, before Bef
 			}
 		}
 		var undo func() error
-		if before != nil {
+		if opt.Before != nil {
 			var err error
-			if undo, err = before(worktreePath); err != nil {
+			if undo, err = opt.Before(worktreePath); err != nil {
 				return err
 			}
 		}

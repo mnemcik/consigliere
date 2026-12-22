@@ -23,7 +23,7 @@ template.
 | `cg start [agent args…]`; bare `cg` in a workspace from a terminal (through an extension's `launcher` when one is installed) | none | **shipped** |
 | `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
-| `cg worktree remove <slug> [--force] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
 | `cg worktree list [--repo <path> \| --session]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
 | `cg session mark-dirty` | `mark-session-dirty.sh` | **shipped** |
@@ -110,6 +110,43 @@ sha=$(printf '%s\n' "$out" | head -n 1)
 case $out in
   *unverified*) echo "pushed $sha, not yet confirmed on the remote" ;;
 esac
+```
+
+### When a branch has landed (`remove`)
+
+`cg worktree remove` refuses (exit **2**) while the branch has commits that
+haven't landed. A branch has landed when one of these holds:
+
+- **Its last commit is on the landing branch** (`origin/<landingBranch>`, or the
+  local branch under the `local` strategy).
+- **It was squash- or rebase-merged.** Its own commits then aren't on the
+  landing branch, but its changes are. cg looks for a commit on the landing
+  branch, made since the branch split off, in which every path the branch's
+  commits changed is exactly as at the branch's last commit: same content, same
+  file mode, or absent. It follows the landing branch's first parents, works
+  offline and with any host, and prints the commit it found. Later changes to
+  the same files on the landing branch don't matter, except to a file the
+  branch had changed and then put back: that one must not have changed again.
+- **`--merged-head <commit>` names its last commit.** You say with it that you
+  checked that a pull request ending at this commit is merged into the landing
+  branch. It takes a full commit ID (anything else exits **1**). At any other
+  commit it proves nothing, and the refusal says so.
+
+cg can't recognise a squash merge by itself, and needs `--merged-head`, when:
+
+- the branch has merge commits, because it was updated by merging the landing
+  branch: what such a merge brought in can't be told apart from the branch's
+  own changes put back;
+- the merge combined the branch's change to a file with someone else's, so the
+  landed file differs from the branch's;
+- the history both share isn't in the clone (a shallow one).
+
+A commit made after the merge refuses, also one that only puts a file back.
+None of this skips the check for uncommitted and untracked files; only
+`--force` does. For the pull request's last commit with GitHub's CLI:
+
+```bash
+gh pr view <branch> --json state,baseRefName,headRefOid
 ```
 
 ### Keeping ignored files (`remove --keep-ignored`)

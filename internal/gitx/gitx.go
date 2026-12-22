@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,7 +270,14 @@ func withoutVars(env, names []string) []string {
 // byte-exact output such as `git cat-file blob`. On failure the error wraps
 // git's stderr.
 func RunRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return RunInput(ctx, dir, nil, args...)
+}
+
+// RunInput is RunRaw with stdin as git's standard input (nil for none), for a
+// command that reads a list which could outgrow a command line.
+func RunInput(ctx context.Context, dir string, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := command(ctx, dir, args...)
+	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
