@@ -5,12 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"slices"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -102,36 +103,52 @@ func TestJudgeLanded(t *testing.T) {
 		{"A1 landed by a merge commit on main", start().on("b", "a=a1").fork("x", "main").on("x", "a=a1").merge("main", "x", "a=a1"), true, ""},
 		{"A1 renamed file", start().on("b", "-a", "z=a0").on("main", "-a", "z=a0"), true, ""},
 		{"A1 paths git would quote", start().on("b", "dir with space/é.txt=x").on("main", "dir with space/é.txt=x"), true, ""},
-		{"A2 main changed the files again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a2").on("main", "-a"), true, ""},
-		{"A2 main put a file back as it was", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0"), false, "no commit"},
-		{"A2 main put it back and brought it in again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a1").on("main", "a=a2"), true, ""},
-		{"A2 main put a file back as it was, then changed it", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a2"), false, "no commit"},
-		{"A12 main deleted the same file and undid it", start().on("b", "-k").on("main", "-k").on("main", "k=k0"), false, "no commit"},
-		{"A12 main deletes a file the branch added", start().on("b", "n=n1", "a=a1").on("main", "n=n1", "a=a1").on("main", "-n"), false, "no commit"},
-		{"A12 a mode change made and undone", start().on("b", "a!=a0").on("main", "a!=a0").on("main", "a=a0"), false, "no commit"},
-		{"A3 newer commit", start().on("b", "a=a1").on("main", "a=a1").on("b", "a=a2"), false, "no commit"},
-		{"A3 newer commit, another file", start().on("b", "a=a1").on("main", "a=a1").on("b", "n=n1"), false, "no commit"},
-		{"never merged", start().on("b", "a=a1").on("main", "k=k1"), false, "no commit"},
-		{"main has nothing new", start().on("b", "a=a1"), false, "no commit"},
-		{"A4 one file put back", start().on("b", "a=a1").on("main", "a=a1").on("b", "a=a0"), false, "no commit"},
-		{"A4 one of several put back", start().on("b", "a=a1", "k=k1").on("main", "a=a1", "k=k1").on("b", "a=a0"), false, "no commit"},
-		{"A4 put back after a rebase merge", start().on("b", "k=k1").on("b", "a=a1").on("main", "k=k1").on("main", "a=a1").on("b", "a=a0"), false, "no commit"},
-		{"A4 put back after two pull requests", start().on("b", "k=k1").on("main", "k=k1").on("b", "a=a1").on("main", "a=a1").on("b", "a=a0"), false, "no commit"},
-		{"A4 put back, the merge combined another change", start().on("b", "k=k1").on("b", "a=a1").on("main", "a=a-other").on("main", "k=k1", "a=a-both").on("b", "a=a0"), false, "no commit"},
-		{"A4 put back, combined between two landings", start().on("b", "k=k1").on("main", "k=k1").on("b", "a=a1").on("main", "a=a-other").on("main", "a=a-both").on("b", "a=a0"), false, "no commit"},
-		{"A4 added file deleted again after landing", start().on("b", "k=k1").on("b", "n=n1").on("main", "k=k1").on("main", "n=n1").on("b", "-n"), false, "no commit"},
+		{"A2 main changed the files again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a2"), false, `"a" as the branch`},
+		{"A2 main changed other files", start().on("b", "a=a1").on("main", "a=a1").on("main", "k=k1", "o=o1"), true, ""},
+		{"A2 the refusal counts the files", start().on("b", "a=a1", "k=k1", "n=n1").on("main", "n=n1"), false, `"a" and 1 more`},
+		{"A2 main put a file back as it was", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0"), false, "doesn't have"},
+		{"A2 main put it back and brought it in again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a1"), true, ""},
+		{"A2 main put a file back as it was, then changed it", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a2"), false, "doesn't have"},
+		{"A12 main deleted the same file and undid it", start().on("b", "-k").on("main", "-k").on("main", "k=k0"), false, "doesn't have"},
+		{"A12 main deletes a file the branch added", start().on("b", "n=n1", "a=a1").on("main", "n=n1", "a=a1").on("main", "-n"), false, "doesn't have"},
+		{"A12 a mode change made and undone", start().on("b", "a!=a0").on("main", "a!=a0").on("main", "a=a0"), false, "doesn't have"},
+		{"A12 undone after another edit of the file", start().on("b", "a=x1\ny").on("main", "a=x1\ny").on("main", "a=x1\ny2").on("main", "a=x0\ny2"), false, "doesn't have"},
+		{"A12 undone to a version from after the fork", start().on("b", "-k").on("main", "k=k1").on("main", "-k").on("main", "k=k1"), false, "doesn't have"},
+		{"A3 newer commit", start().on("b", "a=a1").on("main", "a=a1").on("b", "a=a2"), false, "doesn't have"},
+		{"A3 newer commit, another file", start().on("b", "a=a1").on("main", "a=a1").on("b", "n=n1"), false, "doesn't have"},
+		{"never merged", start().on("b", "a=a1").on("main", "k=k1"), false, "doesn't have"},
+		{"main has nothing new", start().on("b", "a=a1"), false, "doesn't have"},
+		{"nothing new on main, commits cancel out", start().on("b", "a=a1").on("b", "a=a0"), false, "nothing shows"},
+		{"A4 one file put back", start().on("b", "a=a1").on("main", "a=a1").on("b", "a=a0"), false, "nothing shows"},
+		{"A4 one of several put back", start().on("b", "a=a1", "k=k1").on("main", "a=a1", "k=k1").on("b", "a=a0"), false, "doesn't have"},
+		{"A4 put back after a rebase merge", start().on("b", "k=k1").on("b", "a=a1").on("main", "k=k1").on("main", "a=a1").on("b", "a=a0"), false, "doesn't have"},
+		{"A4 put back after two pull requests", start().on("b", "k=k1").on("main", "k=k1").on("b", "a=a1").on("main", "a=a1").on("b", "a=a0"), false, "doesn't have"},
+		{"A4 put back, the merge combined another change", start().on("b", "k=k1").on("b", "a=a1").on("main", "a=a-other").on("main", "k=k1", "a=a-both").on("b", "a=a0"), false, "doesn't have"},
+		{"A4 put back, combined between two landings", start().on("b", "k=k1").on("main", "k=k1").on("b", "a=a1").on("main", "a=a-other").on("main", "a=a-both").on("b", "a=a0"), false, "doesn't have"},
+		{"A4 added file deleted again after landing", start().on("b", "k=k1").on("b", "n=n1").on("main", "k=k1").on("main", "n=n1").on("b", "-n"), false, "doesn't have"},
 		{"put back and landed", start().on("b", "k=k1").on("b", "a=a1").on("b", "a=a0").on("main", "k=k1"), true, ""},
-		{"put back, landed and changed since", start().on("b", "k=k1").on("b", "a=a1").on("b", "a=a0").on("main", "k=k1").on("main", "a=a2"), false, "no commit"},
-		{"A5 whitespace differs", start().on("b", "a=x y").on("main", "a=x  y"), false, "no commit"},
-		{"A5 mode differs", start().on("b", "a!=a1").on("main", "a=a1"), false, "no commit"},
-		{"A5 only the mode changed, not landed", start().on("b", "a!=a0").on("main", "k=k1"), false, "no commit"},
+		{"put back, landed and changed since", start().on("b", "k=k1").on("b", "a=a1").on("b", "a=a0").on("main", "k=k1").on("main", "a=a2"), false, "doesn't have"},
+		{"A5 whitespace differs", start().on("b", "a=x y").on("main", "a=x  y"), false, "doesn't have"},
+		{"A5 mode differs", start().on("b", "a!=a1").on("main", "a=a1"), false, "doesn't have"},
+		{"A5 only the mode changed, not landed", start().on("b", "a!=a0").on("main", "k=k1"), false, "doesn't have"},
 		{"A5 only the mode changed, landed", start().on("b", "a!=a0").on("main", "a!=a0"), true, ""},
-		{"A5 one path of two", start().on("b", "a=a1", "k=k1").on("main", "a=a1", "k=k2"), false, "no commit"},
+		{"A5 one path of two", start().on("b", "a=a1", "k=k1").on("main", "a=a1", "k=k2"), false, "doesn't have"},
 		{"A6 file added and deleted before the merge", start().on("b", "n=n1").on("b", "-n", "a=a1").on("main", "a=a1"), true, ""},
-		{"A6 main gets a file of that name later", start().on("b", "n=n1").on("b", "-n", "a=a1").on("main", "a=a1").on("main", "n=other"), false, "no commit"},
-		{"A7 only empty commits", start().on("b").on("main", "a=a1"), false, "no commit"},
-		{"A7 commits cancel out", start().on("b", "a=a1").on("b", "a=a0").on("main", "k=k1"), false, "no commit"},
-		{"A8 updated from main by a merge", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main", "k=k1").on("main", "a=a1"), false, "merge commits"},
+		{"A6 main gets a file of that name later", start().on("b", "n=n1").on("b", "-n", "a=a1").on("main", "a=a1").on("main", "n=other"), false, "doesn't have"},
+		{"A7 only empty commits", start().on("b").on("main", "a=a1"), false, "nothing shows"},
+		{"A7 commits cancel out", start().on("b", "a=a1").on("b", "a=a0").on("main", "k=k1"), false, "nothing shows"},
+		{"A8 updated from main by a merge", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main", "k=k1").on("main", "a=a1"), true, ""},
+		{"A8 updated twice", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main", "k=k1").on("b", "n=n1").on("main", "k=k2").merge("b", "main", "k=k2").on("main", "a=a1", "n=n1"), true, ""},
+		{"A8 updated, not merged", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main", "k=k1").on("main", "o=o1"), false, "doesn't have"},
+		{"A8 conflict resolved in the merge, landed", start().on("b", "a=a1").on("main", "a=a2").merge("b", "main", "a=a12").on("main", "a=a12"), true, ""},
+		{"A8 conflict resolved in the merge, not landed", start().on("b", "a=a1", "n=n1").on("main", "a=a2").merge("b", "main", "a=a12").on("main", "n=n1"), false, "doesn't have"},
+		{"A8 the merge dropped main's change, not landed", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main").on("main", "a=a1"), false, `"k"`},
+		{"A8 the merge dropped main's change, landed", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main").on("main", "a=a1", "k=k0"), true, ""},
+		{"A8 put back after landing and a merge", start().on("b", "a=a1", "k=k1").on("main", "a=a1", "k=k1").merge("b", "main").on("b", "a=a0").on("main", "o=o1"), false, `"a"`},
+		{"A8 put back, merged from before the landing", start().on("main", "o=o1").on("b", "a=a1", "k=k1").merge("b", "main", "o=o1").on("main", "a=a1", "k=k1").on("b", "a=a0"), false, `"a"`},
+		{"A8 another branch merged in and put back", start().fork("x", "main").on("x", "a=a1").on("b", "k=k1").merge("b", "x").on("main", "a=a1", "k=k1"), false, `"a"`},
+		{"A8 updated, then nothing left of its own", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main", "k=k1", "a=a0").on("main", "o=o1"), false, "nothing shows"},
+		{"unrelated history merged in", start().on("u", "u=u1").merge("b", "u", "u=u1").on("main", "u=u1"), false, "isn't here"},
 		{"unrelated history", start().on("other", "a=a1").fork("b", "other").on("b", "a=a2").on("main", "a=a2"), false, "isn't here"},
 		{"A1 the tip is an ancestor", start().on("b", "a=a1").fork("main", "b").on("main", "k=k1"), true, ""},
 	} {
@@ -145,6 +162,14 @@ func TestJudgeLanded(t *testing.T) {
 				t.Fatalf("got %+v, want landed %v, why %q", v, c.landed, c.why)
 			}
 			if c.landed {
+				// A1: the log names the commit it compared with.
+				main, err := gitx.RevParse(ctx, dir, "refs/heads/main")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v.by != "" && !strings.Contains(v.by, main) {
+					t.Errorf("%q doesn't name %s", v.by, main)
+				}
 				return
 			}
 			// A10: the merged pull request's last commit proves it instead,
@@ -168,22 +193,6 @@ func TestJudgeLanded(t *testing.T) {
 	}
 }
 
-// A1: the log names the commit that has the work, not a later one.
-func TestJudgeLandedNamesCommit(t *testing.T) {
-	if !gitx.Available() {
-		t.Skip("git not available on PATH")
-	}
-	ctx := context.Background()
-	dir := start().on("b", "a=a1").on("main", "k=k1").on("main", "a=a1").on("main", "k=k2").write(ctx, t)
-	want, err := gitx.RevParse(ctx, dir, "main~1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := judgeLanded(ctx, dir, "refs/heads/b", "refs/heads/main", ""); !v.landed || !strings.Contains(v.by, want) {
-		t.Fatalf("got %+v, want commit %s", v, want)
-	}
-}
-
 // A11: in a shallow clone without the commit both sides share, nothing is
 // landed; with it, the check works.
 func TestJudgeLandedShallow(t *testing.T) {
@@ -203,27 +212,29 @@ func TestJudgeLandedShallow(t *testing.T) {
 }
 
 // Names Windows doesn't allow in a repository are read as they are too.
-func TestParseChangesOddNames(t *testing.T) {
+func TestParsePathsOddNames(t *testing.T) {
 	id := strings.Repeat("a", 40)
 	for _, name := range []string{"a\tb", "a\nb", ":100644 x", id, " a ", `"a"`} {
-		got, err := parseChanges([]byte(id + "\x00:000000 100644 0 1 A\x00" + name + "\x00"))
-		if err != nil || len(got) != 1 || len(got[0].changes) != 1 || got[0].changes[0].path != name {
-			t.Errorf("%q: %+v, %v", name, got, err)
+		for _, commit := range []string{"", id + "\x00"} {
+			got, err := parsePaths([]byte(commit + ":000000 100644 0 1 A\x00" + name + "\x00"))
+			if err != nil || len(got) != 1 || got[0] != name {
+				t.Errorf("%q: %q, %v", name, got, err)
+			}
 		}
 	}
 }
 
-func TestParseChangesRefusesUnknown(t *testing.T) {
+func TestParsePathsRefusesUnknown(t *testing.T) {
 	id := strings.Repeat("a", 40)
 	for _, bad := range []string{
 		"x\x00",
-		":100644 100644 1 2 M\x00a\x00", // no commit before it
+		id + "\n\x00", // a line git passes through
 		id + "\x00:100644 100644 1 2 M\x00",
 		id + "\x00:100644 100644 1 2\x00a\x00",
 		id + "\x00\x00",
 	} {
-		if got, err := parseChanges([]byte(bad)); err == nil {
-			t.Errorf("%q parsed as %+v", bad, got)
+		if got, err := parsePaths([]byte(bad)); err == nil {
+			t.Errorf("%q parsed as %q", bad, got)
 		}
 	}
 }
@@ -241,7 +252,7 @@ func squashFixture(t *testing.T, slug string) (ctx context.Context, root, wt str
 	commitFile(t, ctx, wt, "two.txt", "2\n", "two")
 	mustGit(t, ctx, root, "merge", "--quiet", "--squash", "session/"+slug)
 	mustGit(t, ctx, root, "commit", "--quiet", "-m", "squashed")
-	commitFile(t, ctx, root, "one.txt", "changed since\n", "later")
+	commitFile(t, ctx, root, "later.txt", "later\n", "later")
 	mustGit(t, ctx, root, "push", "--quiet", "origin", "main")
 	return ctx, root, wt
 }
@@ -261,7 +272,7 @@ func wantKept(t *testing.T, err error, wt string) {
 // names the proof.
 func TestRemoveSquashMerged(t *testing.T) {
 	ctx, root, wt := squashFixture(t, "sq1")
-	squashed, err := gitx.RevParse(ctx, root, "main~1")
+	compared, err := gitx.RevParse(ctx, root, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,8 +286,8 @@ func TestRemoveSquashMerged(t *testing.T) {
 	if gitx.RefExists(ctx, root, "refs/heads/session/sq1") {
 		t.Error("the branch is still there")
 	}
-	if !strings.Contains(log.String(), squashed) {
-		t.Errorf("the log doesn't name %s:\n%s", squashed, log.String())
+	if !strings.Contains(log.String(), compared) {
+		t.Errorf("the log doesn't name %s:\n%s", compared, log.String())
 	}
 }
 
@@ -374,17 +385,57 @@ func (l *onLine) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// The same once the worktree is gone: the branch stays.
+// The same once the worktree is gone, up to the deletion itself: the branch
+// stays. A branch that disappears isn't reported as deleted.
 func TestRemoveBranchMovesLate(t *testing.T) {
-	ctx, root, wt := squashFixture(t, "late")
-	mustGit(t, ctx, root, "worktree", "remove", wt)
-	moved := &onLine{prefix: "no worktree at", do: func() {
-		mustGit(t, ctx, root, "branch", "--force", "session/late", "main")
-	}}
-	err := Remove(ctx, "late", defaultOpts(root), moved)
-	wantExitMsg(t, err, cgerr.ExitDirty, "changed or disappeared")
-	if moved.do != nil || !gitx.RefExists(ctx, root, "refs/heads/session/late") {
-		t.Error("the branch wasn't moved, or is gone")
+	for _, c := range []struct {
+		name, line string
+		git        []string // what another process does
+		kept       bool
+	}{
+		{"before the last check", "no worktree at", []string{"branch", "--force", "session/late", "main"}, true},
+		{"after the last check", "deleting branch", []string{"branch", "--force", "session/late", "main"}, true},
+		{"gone before the last check", "no worktree at", []string{"branch", "-D", "session/late"}, false},
+		{"gone after the last check", "deleting branch", []string{"branch", "-D", "session/late"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, root, wt := squashFixture(t, "late")
+			mustGit(t, ctx, root, "worktree", "remove", wt)
+			moved := &onLine{prefix: c.line, do: func() { mustGit(t, ctx, root, c.git...) }}
+			err := Remove(ctx, "late", defaultOpts(root), moved)
+			wantExitMsg(t, err, cgerr.ExitDirty, "changed or disappeared")
+			if moved.do != nil || gitx.RefExists(ctx, root, "refs/heads/session/late") != c.kept {
+				t.Errorf("the branch wasn't changed, or its presence isn't %v", c.kept)
+			}
+		})
+	}
+}
+
+// A branch that appears once the worktree is gone is kept too.
+func TestRemoveBranchAppearsLate(t *testing.T) {
+	ctx, root := setupWorkspace(t)
+	appears := &onLine{prefix: "no worktree at", do: func() { mustGit(t, ctx, root, "branch", "session/new", "main") }}
+	wantExitMsg(t, Remove(ctx, "new", defaultOpts(root), appears), cgerr.ExitDirty, "changed or disappeared")
+	if !gitx.RefExists(ctx, root, "refs/heads/session/new") {
+		t.Error("the branch is gone")
+	}
+}
+
+// A11: when git can't list the unlanded commits, the refusal still says why
+// and names the flag.
+func TestRemoveUnreadableHistory(t *testing.T) {
+	ctx, root, wt := squashFixture(t, "bad")
+	parent, err := gitx.RevParse(ctx, wt, "HEAD~1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, ".git", "objects", parent[:2], parent[2:])); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	wantKept(t, Remove(ctx, "bad", defaultOpts(root), &log), wt)
+	if !strings.Contains(log.String(), "can't list them") || !strings.Contains(log.String(), "--merged-head <commit>") {
+		t.Errorf("log:\n%s", log.String())
 	}
 }
 
@@ -404,177 +455,232 @@ func TestRemoveBranchAppears(t *testing.T) {
 	}
 }
 
-// TestProvedByRandom runs provedBy over random histories and compares it with
-// what really landed: it must never accept a branch whose removal would
-// lose something (world.lost). New versions are unique, as most edits' content
-// is, but both sides also put paths back as they were, and main also makes the
-// branch's change on its own.
-func TestProvedByRandom(t *testing.T) {
-	const runs = 200_000
-	r := rand.New(rand.NewPCG(434, 339)) //nolint:gosec // a fixed seed, so a failure repeats
-	accepted, landedAll := 0, 0
-	for i := range runs {
-		w := newWorld(r)
-		for range 2 + r.IntN(9) {
-			w.act()
-		}
-		if len(w.branch) == 0 {
-			continue
-		}
-		all := w.landed != nil && maps.Equal(w.landed, w.tipState)
-		lost := w.lost()
-		if all {
-			landedAll++
-		}
-		if got := provedBy(w.branch, w.main); got != "" {
-			accepted++
-			if lost != "" {
-				t.Fatalf("run %d: accepted by %s, but %s would be lost: last landed %v, now %v\nbranch %+v\nmain %+v", i, got, lost, w.landed, w.tipState, w.branch, w.main)
-			}
-		}
+// TestJudgeLandedRandom runs the check over random histories in a real
+// repository: files of several lines, changed, put back and deleted on both
+// sides, landings, and updates of the branch by merges. It must never accept a
+// branch when main lacks a line the branch contributed (world.missing), and
+// must accept every one that main has just taken in.
+func TestJudgeLandedRandom(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available on PATH")
 	}
-	// Guards the test itself: histories that land must be common, and mostly
-	// recognised, else the check above says little.
-	if landedAll < runs/10 || accepted < landedAll/2 {
-		t.Errorf("%d of %d histories landed, %d recognised", landedAll, runs, accepted)
+	n := 200
+	if v, err := strconv.Atoi(os.Getenv("CG_TEST_HISTORIES")); err == nil {
+		n = v
 	}
-}
-
-// world is a random history: a branch without merges and the landing branch,
-// both from the same commit.
-type world struct {
-	r            *rand.Rand
-	next         int
-	base         map[string]version
-	tipState     map[string]version
-	mainState    map[string]version
-	seen         map[string][]version // versions a path has had on the branch
-	branch, main []commitChanges
-	landed       map[string]version // the branch's versions at its last landing, nil before one
-}
-
-// lost returns a path the branch changed whose version there was in no landing
-// and isn't on main now, or "". One that main had on its own counts only when
-// main undid it: otherwise main replaced it with something newer.
-func (w *world) lost() string {
-	for _, c := range w.branch {
-		for _, ch := range c.changes {
-			v := w.tipState[ch.path]
-			had := slices.ContainsFunc(w.main, func(m commitChanges) bool {
-				return slices.ContainsFunc(m.changes, func(on change) bool { return on.path == ch.path && on.new == v })
+	ctx := context.Background()
+	h := &history{tips: map[string]int{}}
+	worlds := make([]*world, n)
+	for i := range worlds {
+		worlds[i] = newWorld(h, i)
+	}
+	dir := h.write(ctx, t)
+	var accepted, missing, fresh atomic.Int32
+	t.Run("histories", func(t *testing.T) {
+		for i := range runtime.NumCPU() {
+			t.Run(strconv.Itoa(i), func(t *testing.T) {
+				t.Parallel()
+				for j := i; j < n; j += runtime.NumCPU() {
+					w := worlds[j]
+					v := judgeLanded(ctx, dir, "refs/heads/"+w.b, "refs/heads/"+w.main, "")
+					lost := w.missing()
+					if v.landed {
+						accepted.Add(1)
+					}
+					if lost != "" {
+						missing.Add(1)
+					}
+					if v.landed && lost != "" {
+						t.Errorf("history %d: accepted, but main lacks %s\n%s", j, lost, strings.Join(w.log, "\n"))
+					}
+					if w.justLanded {
+						fresh.Add(1)
+						if !v.landed {
+							t.Errorf("history %d: just landed, but refused: %s\n%s", j, v.why, strings.Join(w.log, "\n"))
+						}
+					}
+				}
 			})
-			if w.mainState[ch.path] != v && (w.landed == nil || w.landed[ch.path] != v) &&
-				(!had || w.mainState[ch.path] == w.base[ch.path]) {
-				return ch.path
+		}
+	})
+	if accepted.Load() == 0 || missing.Load() == 0 || fresh.Load() == 0 {
+		t.Errorf("of %d histories, %d accepted, %d with missing work, %d just landed: the test shows nothing", n, accepted.Load(), missing.Load(), fresh.Load())
+	}
+	t.Logf("%d histories: %d accepted, %d with missing work, %d just landed", n, accepted.Load(), missing.Load(), fresh.Load())
+}
+
+const (
+	worldFiles = 2
+	worldLines = 3
+)
+
+// tree is each file's lines; a file that is absent has "" for all of them.
+type tree [worldFiles][worldLines]string
+
+// world is a random history of a landing branch and a branch, by line.
+type world struct {
+	r          *rand.Rand
+	h          *history
+	main, b    string
+	onMain     tree
+	onBranch   tree
+	fromMain   tree                         // what the branch last had from main
+	touched    [worldFiles][worldLines]bool // lines the branch changed since
+	given      [worldFiles]bool             // files it changed, then took from main in an update
+	mainHad    []tree
+	branchHad  []tree
+	justLanded bool
+	log        []string
+}
+
+func newWorld(h *history, seed int) *world {
+	w := &world{r: rand.New(rand.NewPCG(uint64(seed), 434)), h: h, main: fmt.Sprintf("m%d", seed), b: fmt.Sprintf("b%d", seed)} //nolint:gosec // not for security
+	for f := range w.onMain {
+		if f == 0 || w.r.IntN(4) > 0 { // the last file may not exist yet
+			for l := range w.onMain[f] {
+				w.onMain[f][l] = w.fresh()
 			}
 		}
 	}
-	return ""
-}
-
-func newWorld(r *rand.Rand) *world {
-	w := &world{r: r, base: map[string]version{}, tipState: map[string]version{}, mainState: map[string]version{}, seen: map[string][]version{}}
-	for _, p := range []string{"a", "b", "c"}[:1+r.IntN(3)] {
-		v := w.fresh()
-		if r.IntN(3) == 0 {
-			v = "absent"
+	w.put(w.main, "", tree{}, w.onMain)
+	h.fork(w.b, w.main)
+	w.onBranch, w.fromMain = w.onMain, w.onMain
+	w.mainHad, w.branchHad = []tree{w.onMain}, []tree{w.onMain}
+	w.edit()
+	for range 2 + w.r.IntN(7) {
+		switch w.r.IntN(8) {
+		case 0, 1:
+			w.edit()
+		case 2:
+			w.update()
+		case 3, 4:
+			w.land()
+		default:
+			w.others()
 		}
-		w.base[p], w.tipState[p], w.mainState[p] = v, v, v
-		w.seen[p] = []version{v}
 	}
 	return w
 }
 
-func (w *world) fresh() version {
-	w.next++
-	return version(fmt.Sprintf("v%d", w.next))
-}
+func (w *world) fresh() string { return fmt.Sprintf("v%d", w.r.Uint32()) }
 
-// commit applies to to state and returns the commit, or none when nothing
-// changes.
-func (w *world) commit(state, to map[string]version) (commitChanges, bool) {
-	w.next++
-	c := commitChanges{commit: fmt.Sprintf("c%d", w.next)}
-	for p, v := range to {
-		if state[p] != v {
-			c.changes = append(c.changes, change{path: p, old: state[p], new: v})
-			state[p] = v
-		}
-	}
-	return c, len(c.changes) > 0
-}
-
-func (w *world) act() {
-	switch w.r.IntN(6) {
-	case 0, 1, 2: // a commit on the branch, putting paths back now and then
-		to := map[string]version{}
-		for p := range w.base {
-			switch w.r.IntN(4) {
-			case 0:
-				to[p] = w.fresh()
-			case 1:
-				to[p] = w.seen[p][w.r.IntN(len(w.seen[p]))]
-			}
-		}
-		if c, ok := w.commit(w.tipState, to); ok {
-			w.branch = append(w.branch, c)
-			for p, v := range to {
-				w.seen[p] = append(w.seen[p], v)
-			}
-		}
-	case 3: // someone else's change on main
-		for p := range w.base {
-			if w.r.IntN(2) == 0 {
-				v := w.fresh()
-				switch w.r.IntN(4) {
-				case 0:
-					v = w.tipState[p] // the branch's change, made on its own
-				case 1:
-					v = w.base[p] // undone
-				}
-				w.land(map[string]version{p: v})
-				return
-			}
-		}
-	case 4: // squash merge
-		w.land(w.merged(w.base, w.tipState))
-		w.landed = maps.Clone(w.tipState)
-	case 5: // rebase merge
-		for _, c := range w.branch {
-			from, to := map[string]version{}, map[string]version{}
-			for _, ch := range c.changes {
-				from[ch.path], to[ch.path] = ch.old, ch.new
-			}
-			w.land(w.merged(from, to))
-		}
-		w.landed = maps.Clone(w.tipState)
-	}
-}
-
-func (w *world) land(to map[string]version) {
-	if c, ok := w.commit(w.mainState, to); ok {
-		w.main = append(w.main, c)
-	}
-}
-
-// merged is what a three-way merge puts on main for a change from from to to.
-// Where main changed the path too, the result is a new combined version, or
-// one side's when a person resolves it so.
-func (w *world) merged(from, to map[string]version) map[string]version {
-	out := map[string]version{}
-	for p, v := range to {
-		switch on := w.mainState[p]; {
-		case v == from[p] || v == on: // nothing to bring in
-		case on == from[p]:
-			out[p] = v
+// put commits to on a branch that has from, as a merge of other when given.
+func (w *world) put(branch, other string, from, to tree) {
+	var files []string
+	for f := range to {
+		switch {
+		case to[f] == from[f]:
+		case to[f][0] == "":
+			files = append(files, fmt.Sprintf("-f%d", f))
 		default:
-			switch w.r.IntN(3) {
-			case 0:
-				out[p] = v
-			case 1:
-				out[p] = w.fresh()
+			files = append(files, fmt.Sprintf("f%d=%s", f, strings.Join(to[f][:], "\n")))
+		}
+	}
+	if other != "" {
+		w.h.merge(branch, other, files...)
+	} else {
+		w.h.on(branch, files...)
+	}
+	w.log = append(w.log, fmt.Sprintf("%s %s %v", branch, other, to))
+}
+
+// change makes one change to t: a new line, an earlier version of a file or a
+// line, a deletion, or what the other side has.
+func (w *world) change(t tree, had []tree, other *tree) tree {
+	f, l := w.r.IntN(worldFiles), w.r.IntN(worldLines)
+	old := had[w.r.IntN(len(had))]
+	switch k := w.r.IntN(10); {
+	case k == 0:
+		t[f] = [worldLines]string{}
+	case k == 1:
+		t[f] = old[f]
+	case k <= 4 && other != nil:
+		t[f] = other[f]
+	case t[f][0] == "":
+		for l := range t[f] {
+			t[f][l] = w.fresh()
+		}
+	case k == 5 && old[f][l] != "":
+		t[f][l] = old[f][l]
+	case k == 6 && other != nil && other[f][l] != "":
+		t[f][l] = other[f][l]
+	default:
+		t[f][l] = w.fresh()
+	}
+	return t
+}
+
+// edit is a commit on the branch.
+func (w *world) edit() {
+	to := w.change(w.onBranch, w.branchHad, nil)
+	for f := range to {
+		for l := range to[f] {
+			if to[f][l] != w.onBranch[f][l] {
+				w.touched[f][l] = true
 			}
 		}
 	}
-	return out
+	w.put(w.b, "", w.onBranch, to)
+	w.onBranch, w.justLanded = to, false
+	w.branchHad = append(w.branchHad, to)
+}
+
+// others is someone else's commit on main.
+func (w *world) others() {
+	to := w.change(w.onMain, w.mainHad, &w.onBranch)
+	w.put(w.main, "", w.onMain, to)
+	w.onMain, w.justLanded = to, false
+	w.mainHad = append(w.mainHad, to)
+}
+
+// update merges main into the branch. Where both changed a file it takes one
+// side's, and now and then it drops main's change.
+func (w *world) update() {
+	to := w.onBranch
+	for f := range to {
+		mine, theirs := w.onBranch[f] != w.fromMain[f], w.onMain[f] != w.fromMain[f]
+		if theirs && (!mine || w.r.IntN(2) == 0) && w.r.IntN(8) > 0 {
+			to[f] = w.onMain[f]
+			w.given[f] = w.given[f] || mine || w.touched[f] != [worldLines]bool{}
+			w.touched[f] = [worldLines]bool{}
+		}
+	}
+	w.put(w.b, w.main, w.onBranch, to)
+	w.onBranch, w.fromMain, w.justLanded = to, w.onMain, false
+	w.branchHad = append(w.branchHad, to)
+}
+
+// land puts every file the branch contributed to on main as the branch has it.
+// The check may still refuse for a file the branch changed and then took from
+// main, when main has changed it since: it can't tell that from work to land.
+func (w *world) land() {
+	to, any := w.onMain, false
+	for f := range to {
+		if w.onBranch[f] != w.fromMain[f] || w.touched[f] != [worldLines]bool{} {
+			to[f] = w.onBranch[f]
+		}
+		any = any || w.onBranch[f] != w.fromMain[f]
+	}
+	w.put(w.main, "", w.onMain, to)
+	w.onMain, w.justLanded = to, any
+	for f := range to {
+		if w.given[f] && to[f] != w.onBranch[f] {
+			w.justLanded = false
+		}
+	}
+	w.mainHad = append(w.mainHad, to)
+}
+
+// missing names a line the branch contributed that main doesn't have now, or
+// "". The branch contributed a line that differs from what it last had from
+// main, and one it changed and put back.
+func (w *world) missing() string {
+	for f := range w.onBranch {
+		for l, v := range w.onBranch[f] {
+			if v != w.onMain[f][l] && (v != w.fromMain[f][l] || w.touched[f][l]) {
+				return fmt.Sprintf("line %d of f%d, %q", l, f, v)
+			}
+		}
+	}
+	return ""
 }

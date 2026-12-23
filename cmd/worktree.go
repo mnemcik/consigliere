@@ -421,16 +421,12 @@ Refuses (exit 2) in two independent cases, both of which --force overrides:
 
 Both list what they found before exiting.
 
-A branch has landed when its last commit is on the landing branch, or when it
-was squash- or rebase-merged: then some commit on the landing branch has every
-file the branch changed exactly as the branch has it. cg looks for that commit
-and prints it. It can't tell when the branch has merge commits of its own (it
-was updated by merging the landing branch), when the merge combined a file
-with someone else's change to it, when a file the branch changed and put back
-has changed again since, when the landing branch has put one of the branch's
-files back as it was before (deleted one it added, for example), or in a
-shallow clone. For those, check that the
-branch's pull request is merged into the landing branch, and pass its last
+A branch has landed when its last commit is on the landing branch, or when
+every file it changed is on the landing branch now exactly as the branch has
+it, as right after a squash or rebase merge. cg can't tell when the landing
+branch has changed one of those files since, when the merge combined a file
+with someone else's change to it, or in a shallow clone. For those, check that
+the branch's pull request is merged into the landing branch, and pass its last
 commit: with --merged-head <commit>, a branch at exactly that commit counts as
 landed. That doesn't skip the check for a dirty working tree.
 

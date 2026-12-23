@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -462,6 +464,70 @@ func WorktreeRemove(ctx context.Context, dir, path string, force bool) error {
 func BranchDelete(ctx context.Context, dir, branch string) error {
 	_, err := Run(ctx, dir, "branch", "-D", branch)
 	return err
+}
+
+// BranchDeleteAt deletes the local branch only while its last commit is tip, so
+// a commit another process adds meanwhile isn't lost. git branch -D has no such
+// condition. Like it, BranchDeleteAt refuses a branch a worktree uses and
+// removes the branch's configuration.
+func BranchDeleteAt(ctx context.Context, dir, branch, tip string) error {
+	ref := "refs/heads/" + branch
+	if err := branchUnused(ctx, dir, ref); err != nil {
+		return err
+	}
+	if _, err := Run(ctx, dir, "update-ref", "--no-deref", "-d", ref, tip); err != nil {
+		return err
+	}
+	if ok(ctx, dir, "config", "--local", "--get-regexp", "^branch\\."+regexp.QuoteMeta(branch)+"\\.") {
+		_, err := Run(ctx, dir, "config", "--local", "--remove-section", "branch."+branch)
+		return err
+	}
+	return nil
+}
+
+// branchUnused returns an error when a worktree has the branch checked out, or
+// is in the middle of a rebase or bisect that started from it.
+func branchUnused(ctx context.Context, dir, ref string) error {
+	list, err := WorktreeList(ctx, dir)
+	if err != nil {
+		return err
+	}
+	short := strings.TrimPrefix(ref, "refs/heads/")
+	for _, w := range list {
+		if w.Branch == short {
+			return fmt.Errorf("cannot delete branch %s: worktree %s has it checked out", short, w.Path)
+		}
+	}
+	common, err := Run(ctx, dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	common = OSPath(common)
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	gitDirs := []string{common}
+	linked, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range linked {
+		gitDirs = append(gitDirs, filepath.Join(common, "worktrees", e.Name()))
+	}
+	for _, d := range gitDirs {
+		for _, f := range []string{"rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name", "BISECT_START"} {
+			b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(f)))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			for l := range strings.Lines(string(b)) {
+				if l = strings.TrimSpace(l); l == ref || l == short {
+					return fmt.Errorf("cannot delete branch %s: a rebase or bisect of it is in progress (%s)", short, d)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ShowToplevel returns the top-level directory of the working tree containing

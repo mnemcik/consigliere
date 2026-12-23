@@ -120,15 +120,12 @@ haven't landed. A branch has landed when one of these holds:
 
 - **Its last commit is on the landing branch** (`origin/<landingBranch>`, or the
   local branch under the `local` strategy).
-- **It was squash- or rebase-merged.** Its own commits then aren't on the
-  landing branch, but its changes are. cg looks for a commit on the landing
-  branch, made since the branch split off, in which every path the branch's
-  commits changed is exactly as at the branch's last commit: same content, same
-  file mode, or absent. It follows the landing branch's first parents, needs only
-  git, whatever the host, and prints the commit it found. Later changes to
-  the same files on the landing branch don't matter, with two exceptions: it
-  must not have put one of them back as it was before the branch, and must not
-  have changed again a file the branch itself had changed and put back.
+- **The landing branch has everything the branch has**, as after a squash or
+  rebase merge. The branch's own commits then aren't on the landing branch, but
+  every file they changed is there now exactly as at the branch's last commit:
+  same content, same file mode, or absent. cg compares with the landing branch's
+  last commit and prints it. It needs only git, whatever the host, and works too
+  when the branch was updated by merging the landing branch.
 - **`--merged-head <commit>` names its last commit.** You say with it that you
   checked that a pull request ending at this commit is merged into the landing
   branch. It takes a full commit ID (anything else exits **1**). At any other
@@ -136,24 +133,23 @@ haven't landed. A branch has landed when one of these holds:
 
 cg can't recognise a squash merge by itself, and needs `--merged-head`, when:
 
-- the branch has merge commits, because it was updated by merging the landing
-  branch: what such a merge brought in can't be told apart from the branch's
-  own changes put back;
+- the landing branch has changed one of those files since, so it no longer has
+  the branch's version. cg can't tell a newer version from one in which the
+  branch's change was undone;
 - the merge combined the branch's change to a file with someone else's, so the
   landed file differs from the branch's;
-- a file the branch had changed and then put back has changed again on the
-  landing branch since;
-- the landing branch has since put one of the files back as it was before the
-  branch, for example deleted a file the branch added: cg can't tell a landed
-  change that was undone from one the landing branch made and undid on its own
-  while the branch was never merged;
 - the history both share isn't in the clone (a shallow one).
+
+So it works best right after the merge. The refusal names a file that differs.
 
 A commit made after the merge that changes a file refuses, also when it only
 puts the file back.
+
 None of this skips the check for uncommitted and untracked files; only
 `--force` does. When the branch changes while the removal runs, for example
-through a commit from another session, cg stops and exits **2** too. For the pull request's last commit with GitHub's CLI:
+through a commit from another session, cg stops and exits **2** too.
+
+The pull request's last commit, with GitHub's CLI:
 
 ```bash
 gh pr view <branch> --json state,baseRefName,headRefOid

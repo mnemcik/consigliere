@@ -107,9 +107,10 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			if !v.landed {
 				unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+branchRef)
 				if err != nil {
-					return err
+					logf("branch %s has unlanded commits, but git can't list them: %v\n", branch, err)
+				} else {
+					logf("branch %s has unlanded commits:\n%s\n", branch, textLines(unlanded))
 				}
-				logf("branch %s has unlanded commits:\n%s\n", branch, textLines(unlanded))
 				logf("%s\n", v.why)
 				logf("if its pull request is merged, pass that pull request's last commit with --merged-head <commit>;\n" +
 					"otherwise land the commits first (cg worktree land) or re-run with --force to discard them\n")
@@ -188,18 +189,28 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		logf("no worktree at %s (already removed or never created)\n", worktreePath)
 	}
 
-	// Delete the branch if present. Always -D: the real safety check (merged to
-	// the landing ref) already ran above; -d would spuriously refuse when the
-	// local landing branch lags origin (observed 2026-04-24).
-	if gitx.RefExists(ctx, opt.Root, branchRef) {
-		if err := unmoved(); err != nil {
+	// Delete the branch if present. Never git's own "is it merged" check (-d):
+	// the real one already ran above, and git's would spuriously refuse when
+	// the local landing branch lags origin (observed 2026-04-24).
+	if err := unmoved(); err != nil {
+		return err
+	}
+	switch {
+	case judged != "":
+		logf("deleting branch %s\n", branch)
+		if err := gitx.BranchDeleteAt(ctx, opt.Root, branch, judged); err != nil {
+			// It may have moved since unmoved: git then deleted nothing.
+			if merr := unmoved(); merr != nil {
+				return merr
+			}
 			return err
 		}
+	case gitx.RefExists(ctx, opt.Root, branchRef): // --force
 		logf("deleting branch %s\n", branch)
 		if err := gitx.BranchDelete(ctx, opt.Root, branch); err != nil {
 			return err
 		}
-	} else {
+	default:
 		logf("no branch %s (already deleted or never created)\n", branch)
 	}
 
