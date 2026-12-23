@@ -135,7 +135,7 @@ The CLAUDE.md rules instruct AI assistants to:
 | `cg match <prompt>` | 🔍 Find a project matching your description |
 | `cg status` | 📊 Workspace overview |
 | `cg migrate [--apply]` | 🗂️ Convert items from `## Meta` blocks to YAML frontmatter; dry run unless `--apply`, and refreshes unedited item templates |
-| `cg migrate names` | 🏷️ List project folders and area files whose names the next major version refuses, with a proposed name and where each is used ([how to rename](docs/renaming-projects-and-areas.md)) |
+| `cg migrate names [--apply [--name <ID>=<new name>]]` | 🏷️ List project folders and area files whose names the next major version refuses, with a proposed name and where each is used; with `--apply`, rename them and everything that refers to them ([how it works](docs/renaming-projects-and-areas.md)) |
 | `cg version` | ℹ️ Print installed version |
 | `cg update check` | 🔎 Check whether a newer `cg` release is available |
 | `cg update upgrade` | ⬆️ Download, verify, and install the latest release in place |

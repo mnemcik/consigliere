@@ -86,7 +86,8 @@ const (
 
 // Holder is a checkout that holds an item.
 type Holder struct {
-	Dir    string // the workspace root in that checkout
+	Dir    string // the workspace root in that checkout, or Tip.Label
+	Tip    bool   // it is only on the landing branch, in no checkout
 	Paused bool   // the project is paused there (its resume.md is in it)
 }
 
@@ -102,6 +103,8 @@ type Reference struct {
 type Item struct {
 	Kind     Kind
 	Name     string
+	ID       string   // names it in a command: see ItemHash
+	OnTip    bool     // it is on the landing branch (Options.Tip)
 	Problems []string // what breaks the rule (session.NameProblems)
 	Proposal string   // "" when there is none
 	Blocked  string   // why there is no proposal
@@ -136,9 +139,10 @@ type Result struct {
 
 // IndexRow is a row of the project index.
 type IndexRow struct {
-	Line   int
-	Folder string
-	Areas  []string
+	Line   int    // from 1
+	Folder string // the project folder it names
+	// How many pipes come before the Folder and the Areas cell in the line.
+	FolderCol, AreasCol int
 }
 
 // Options is what Find needs from its caller.
@@ -149,6 +153,17 @@ type Options struct {
 	Indexes map[string]string
 	// ParseIndex reads the rows of a project index.
 	ParseIndex func(io.Reader) ([]IndexRow, error)
+	// Tip is the last commit of the landing branch, nil when it isn't known.
+	Tip *Tip
+	// NoReferences leaves the search for references out.
+	NoReferences bool
+}
+
+// Tip is what the landing branch holds, whatever is checked out.
+type Tip struct {
+	Label   string            // how messages name it
+	Entries map[Kind][]string // every entry of projects/ and areas/
+	Items   map[Kind][]string // the names of its project folders and area files
 }
 
 // checkout is one checkout while it is searched.
@@ -156,6 +171,7 @@ type checkout struct {
 	session.Checkout
 	projectsIndex string
 	areasIndex    string
+	tip           bool              // it is Options.Tip, which isn't searched
 	entries       map[Kind][]string // every entry of projects/ and areas/
 	items         map[Kind]map[string]*Item
 }
@@ -174,16 +190,14 @@ func Find(o *Options) *Result {
 				if session.ValidName(name) {
 					continue
 				}
-				it := byName[k][name]
-				if it == nil {
-					it = &Item{Kind: k, Name: name, Problems: session.NameProblems(name)}
-					byName[k][name] = it
-					f.res.Items = append(f.res.Items, it)
-				}
+				it := f.item(byName, k, name)
 				it.Holders = append(it.Holders, Holder{Dir: c.Dir, Paused: k == Project && session.HoldsPaused(c.Checkout, name)})
 				c.items[k][name] = it
 			}
 		}
+	}
+	if o.Tip != nil {
+		checkouts = append(checkouts, f.tip(byName))
 	}
 	sort.Slice(f.res.Items, func(i, j int) bool {
 		a, b := f.res.Items[i], f.res.Items[j]
@@ -192,9 +206,10 @@ func Find(o *Options) *Result {
 		}
 		return a.Name < b.Name
 	})
+	setIDs(f.res.Items)
 	propose(f.res.Items, checkouts)
 	for _, c := range checkouts {
-		if len(c.items[Project])+len(c.items[Area]) > 0 {
+		if !o.NoReferences && !c.tip && len(c.items[Project])+len(c.items[Area]) > 0 {
 			f.search(c)
 		}
 	}
@@ -205,6 +220,82 @@ type finder struct {
 	opts *Options
 	res  Result
 	seen map[Unread]bool
+}
+
+// tip adds the items of the landing branch, and returns it as one more
+// checkout for the proposals.
+func (f *finder) tip(byName map[Kind]map[string]*Item) *checkout {
+	t := f.opts.Tip
+	c := &checkout{tip: true, entries: t.Entries, items: map[Kind]map[string]*Item{Project: {}, Area: {}}}
+	c.Dir = t.Label
+	for _, k := range []Kind{Project, Area} {
+		for _, name := range t.Items[k] {
+			if session.ValidName(name) {
+				continue
+			}
+			it := f.item(byName, k, name)
+			it.OnTip = true
+			if len(it.Holders) == 0 {
+				it.Holders = []Holder{{Dir: t.Label, Tip: true}}
+			}
+			c.items[k][name] = it
+		}
+	}
+	return c
+}
+
+// item returns the item called name, a new one when it is the first of its name.
+func (f *finder) item(byName map[Kind]map[string]*Item, k Kind, name string) *Item {
+	it := byName[k][name]
+	if it == nil {
+		it = &Item{Kind: k, Name: name, Problems: session.NameProblems(name)}
+		byName[k][name] = it
+		f.res.Items = append(f.res.Items, it)
+	}
+	return it
+}
+
+// where is how a message names the checkout.
+func (c *checkout) where() string {
+	if c.tip {
+		return c.Dir
+	}
+	return session.QuotePath(c.Dir)
+}
+
+// minID is how many digits of the hash an ID has at least.
+const minID = 4
+
+// ItemHash is what the ID of an item is the start of: "p-" or "a-" and the
+// SHA-256 of its name in hex. An ID stands for a name in a command, because a
+// name can hold anything, also what a shell would act on.
+func ItemHash(k Kind, name string) string {
+	return k.dir()[:1] + "-" + fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
+}
+
+// ValidID reports whether id has the form of an ID.
+func ValidID(id string) bool { return idRe.MatchString(id) }
+
+var idRe = regexp.MustCompile(fmt.Sprintf(`^[pa]-[0-9a-f]{%d,64}$`, minID))
+
+// setIDs gives each item an ID as long as it takes to be the only one.
+func setIDs(items []*Item) {
+	hashes := make([]string, len(items))
+	byHash := make(map[string]*Item, len(items))
+	for i, it := range items {
+		hashes[i] = ItemHash(it.Kind, it.Name)
+		byHash[hashes[i]] = it
+	}
+	sort.Strings(hashes)
+	for i, h := range hashes {
+		n := len("p-") + minID
+		for _, near := range []int{i - 1, i + 1} {
+			for near >= 0 && near < len(hashes) && n < len(h) && hashes[near][:n] == h[:n] {
+				n++
+			}
+		}
+		byHash[h].ID = h[:n]
+	}
 }
 
 // unread notes what wasn't searched. A whole checkout is always kept: what a
@@ -354,9 +445,8 @@ func (f *finder) names(c *checkout, k Kind) []string {
 	for _, e := range c.entries[k] {
 		name := e
 		if k == Area {
-			var isMD bool
-			name, isMD = strings.CutSuffix(e, mdExt)
-			if !isMD || name == "" || strings.HasPrefix(e, "._") || e == areasIndexFile || sameFile(c, k.dir()+"/"+e, index) {
+			var isArea bool
+			if name, isArea = AreaName(e); !isArea || sameFile(c, k.dir()+"/"+e, index) {
 				continue
 			}
 		}
@@ -378,6 +468,29 @@ func (f *finder) names(c *checkout, k Kind) []string {
 		}
 	}
 	return out
+}
+
+// AreaName returns the name of the area whose file the entry of areas/ can be.
+// ok is false for the default index and for files that no area has.
+func AreaName(entry string) (name string, ok bool) {
+	name, ok = strings.CutSuffix(entry, mdExt)
+	return name, ok && name != "" && !strings.HasPrefix(entry, "._") && entry != areasIndexFile
+}
+
+// Taken returns the entry that keeps an item of kind k from getting the name,
+// with upper and lower case taken as the same, or "". An entry called except,
+// the item's own, doesn't.
+func Taken(k Kind, name string, entries []string, except string) string {
+	want := foldKey(k.entry(name))
+	if k == Area && want == foldKey(areasIndexFile) {
+		return areasIndexFile
+	}
+	for _, e := range entries {
+		if e != except && foldKey(e) == want {
+			return e
+		}
+	}
+	return ""
 }
 
 // sameFile reports whether two paths of a checkout are one file: spelled the
@@ -482,20 +595,20 @@ func proposeOne(it *Item, p string, checkouts []*checkout, held []taken) {
 		for _, e := range held[i].folded[foldKey(want)] {
 			if e != it.Kind.entry(it.Name) {
 				it.Blocked = fmt.Sprintf("%q is taken: %s exists in %s", p,
-					session.QuotePath(it.Kind.dir()+"/"+e), session.QuotePath(c.Dir))
+					session.QuotePath(it.Kind.dir()+"/"+e), c.where())
 				return
 			}
 		}
 		if held[i].gets[p] > 1 {
-			it.Blocked = fmt.Sprintf("another %s in %s would get %q too", it.Kind, session.QuotePath(c.Dir), p)
+			it.Blocked = fmt.Sprintf("another %s in %s would get %q too", it.Kind, c.where(), p)
 			return
 		}
 	}
 	it.Proposal = p
 	for i, c := range checkouts {
-		if c.items[it.Kind][it.Name] == nil && held[i].entries[want] {
+		if c.items[it.Kind][it.Name] == nil && held[i].entries[want] && (!c.tip || len(it.Notes) == 0) {
 			it.Notes = append(it.Notes, fmt.Sprintf("%s/%s already exists in %s, usually the same %s, already renamed there",
-				it.Kind.dir(), want, session.QuotePath(c.Dir), it.Kind))
+				it.Kind.dir(), want, c.where(), it.Kind))
 		}
 	}
 }

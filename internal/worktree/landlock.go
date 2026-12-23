@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -33,11 +34,26 @@ var (
 // returns a function that releases it. It waits while another land holds the
 // lock and fails with ExitPushFail once landLockWait has passed.
 func acquireLandLock(ctx context.Context, dir string, logf func(string, ...any)) (func(), error) {
+	return acquireLock(ctx, dir, landLockName, "land", logf)
+}
+
+// renameLockName is the lock that one run of `cg migrate names --apply` holds
+// from beginning to end. It takes the land lock too while it lands.
+const renameLockName = "cg-rename.lock"
+
+// AcquireRenameLock is acquireLandLock for a run that renames projects and
+// areas.
+func AcquireRenameLock(ctx context.Context, dir string, logw io.Writer) (func(), error) {
+	return acquireLock(ctx, dir, renameLockName, "rename", neutralLogf(logw))
+}
+
+// acquireLock takes the lock called name. what is what holds it, for messages.
+func acquireLock(ctx context.Context, dir, name, what string, logf func(string, ...any)) (func(), error) {
 	common, err := gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(common, landLockName)
+	path := filepath.Join(common, name)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644) //nolint:gosec // fixed name in the git dir
 	if err != nil {
 		return nil, err
@@ -59,10 +75,10 @@ func acquireLandLock(ctx context.Context, dir string, logf func(string, ...any))
 		if time.Now().After(deadline) {
 			_ = f.Close()
 			return nil, cgerr.New(cgerr.ExitPushFail,
-				"another land has held %s for over %s", session.Neutralise(path), landLockWait)
+				"another %s has held %s for over %s", what, session.Neutralise(path), landLockWait)
 		}
 		if !waiting {
-			logf("waiting for another session's land to finish\n")
+			logf("waiting for another session's %s to finish\n", what)
 			waiting = true
 		}
 		select {
