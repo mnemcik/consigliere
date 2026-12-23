@@ -541,7 +541,8 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		var coded *cgerr.CodedError
 		if worktreeRemoveKeep && errors.As(err, &coded) && coded.Code == cgerr.ExitDirty {
 			// Who still passes the old flag is most likely an older wrap skill.
-			if _, lerr := os.Lstat(path); lerr == nil {
+			paths, perr := gitx.WorktreePaths(ctx, root)
+			if perr == nil && slices.ContainsFunc(paths, func(p string) bool { return samePath(p, path) }) {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "the worktree is kept, with its ignored files")
 			}
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "cg sync updates the wrap skill that uses --keep-ignored")

@@ -864,7 +864,8 @@ above, else `stale`; a badge without a project follows the same window rule.
 Paused projects without a badge are listed as without `--all`: only a `live`
 or `paused` badge covers its project, so a `stale` badge doesn't hide the
 project's paused entry. `--all` can't be combined with `--slugs`, which stays
-"live projects only". Entries sort by project (badges without one first), then
+"live projects only". A badge that is there but can't be read isn't listed; a
+warning on stderr names its session. Entries sort by project (badges without one first), then
 state, then session ID; the text output keeps its six columns, an empty
 project or area as an empty field.
 

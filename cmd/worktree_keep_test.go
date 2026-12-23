@@ -111,6 +111,7 @@ func TestWorktreeRemoveKeepIgnoredBranchOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	writeKeepFile(t, filepath.Join(wt, "a.txt"), "a folder that isn't a worktree")
 	_, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "remove", "--repo", repo, "--keep-ignored", "one")
 	if exitCode(err) != cgerr.ExitDirty || strings.Contains(stderr, "is kept") || !strings.Contains(stderr, "cg sync updates") {
 		t.Errorf("%v\n%s", err, stderr)
