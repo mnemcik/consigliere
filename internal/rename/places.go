@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -62,7 +63,7 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 		if len(found) == 0 {
 			continue
 		}
-		out, err := gitx.RunCleanRaw(ctx, w.Path, "ls-files", "-z")
+		out, err := gitx.RunRaw(ctx, w.Path, "ls-files", "-z")
 		if err != nil {
 			return fmt.Errorf("git can't list the files it tracks in %s, so nothing was changed", session.QuotePath(w.Path))
 		}
@@ -171,14 +172,34 @@ func CheckMainCheckout(ctx context.Context, root string) error {
 	return nil
 }
 
-// bareRepository asks the repository's own settings: one from the environment
-// (git -c core.bare=true) doesn't make it bare.
+// ownSetting reads a setting from git's files, and the repository's come last.
+// git also shows those from the environment (git -c), but it doesn't take from
+// there where a repository is.
+func ownSetting(ctx context.Context, gitDir, key string) (value string, set bool, err error) {
+	out, err := gitx.Run(ctx, gitDir, "--git-dir", gitDir, "config", "-z", "--show-scope", "--get-all", key)
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 { // not set
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	fields := strings.Split(out, "\x00")
+	for n := 0; n+1 < len(fields); n += 2 {
+		if fields[n] != "command" {
+			value, set = fields[n+1], true
+		}
+	}
+	return value, set, nil
+}
+
+// bareRepository reports whether the repository's own settings say it is bare.
 func bareRepository(ctx context.Context, root string) bool {
-	common, err := gitx.RunClean(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	common, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return false
 	}
-	bare, err := gitx.RunClean(ctx, root, "--git-dir", common, "rev-parse", "--is-bare-repository")
+	bare, _, err := ownSetting(ctx, gitx.OSPath(common), "core.bare")
 	return err == nil && bare == "true"
 }
 
@@ -194,7 +215,7 @@ func confirmedMain(ctx context.Context, root, main string) bool {
 		return false
 	}
 	// Its files aren't somewhere else.
-	if to, err := gitx.Run(ctx, main, "--git-dir", git, "config", "--default", "", "--get", "core.worktree"); err != nil || to != "" {
+	if _, set, err := ownSetting(ctx, git, "core.worktree"); err != nil || set {
 		return false
 	}
 	// The workspace is there, if git has it checked out there. It hasn't on a

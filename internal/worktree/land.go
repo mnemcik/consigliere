@@ -492,7 +492,7 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
 			why := gitError(err)
 			if len(merge) > 0 {
-				why, pull = mergeRefused, "once that is cleared up, "+pull
+				why, pull = mergeRefused+undoRefused(ctx, w.Path, landingRef), "once that is cleared up, "+pull
 			}
 			skip(w.Path, why, pull)
 			return
@@ -663,7 +663,7 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
 			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
 				if len(merge) > 0 {
-					return refusedUpdateError{blocked(w.Path, mergeRefused, "move the files away or let that command finish")}
+					return refusedUpdateError{blocked(w.Path, mergeRefused+undoRefused(ctx, w.Path, sha), "move the files away or let that command finish")}
 				}
 				msg := gitError(err)
 				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
@@ -696,8 +696,45 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 // message has names of files in it, which can be anything, so it isn't read
 // either: nothing in it says reliably which of the two it was.
 const mergeRefused = "git couldn't update it: files are in the way ('git status --short --ignored' there lists changed, untracked " +
-	"and ignored ones), or another git command has it locked (if none is running, delete the .lock file in the git folder; " +
-	"what the lock left staged there is this change, so don't commit it)"
+	"and ignored ones), or another git command has it locked (if none is running, delete the .lock file in the git folder)"
+
+// undoRefused takes back what a refused fast-forward to sha left in the checkout
+// at dir. When the branch is locked, git has already written the files and the
+// index by the time it finds out. What the user changed or staged stays. It
+// returns what to add to the message when it can't.
+func undoRefused(ctx context.Context, dir, sha string) string {
+	const left = "; it left this change staged there, so don't commit it"
+	names := func(args ...string) (map[string]bool, error) {
+		out, err := gitx.RunRaw(ctx, dir, append(args, "-z", "--no-renames", "--name-only")...)
+		m := map[string]bool{}
+		for _, p := range strings.Split(string(out), "\x00") {
+			if p != "" {
+				m[p] = true
+			}
+		}
+		return m, err
+	}
+	changed, err := names("diff-tree", "-r", "HEAD", sha)
+	if err != nil {
+		return left
+	}
+	differs, err := names("diff-index", "--cached", sha)
+	if err != nil {
+		return left
+	}
+	for p := range changed {
+		if differs[p] {
+			return "" // git refused before it changed anything
+		}
+	}
+	if len(changed) == 0 {
+		return ""
+	}
+	if _, err := gitx.Run(ctx, dir, "read-tree", "-m", "-u", sha, "HEAD"); err != nil {
+		return left
+	}
+	return ""
+}
 
 // refusedUpdateError is a refusal by git that can be a lock, so another try can help.
 type refusedUpdateError struct{ error }

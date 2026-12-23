@@ -254,12 +254,14 @@ func TestMigrateNamesApplyCoreWorktree(t *testing.T) {
 	if err := os.Mkdir(actual, 0o755); err != nil { //nolint:gosec // test folder
 		t.Fatal(err)
 	}
+	writeFile(t, actual, ".cg.json", `{"type":"consigliere"}`)
 	mustGit(t, ctx, repo, "config", "extensions.worktreeConfig", "true")
 	mustGit(t, ctx, repo, "config", "--worktree", "core.worktree", actual)
 	refs := gitOut(t, other, "for-each-ref")
 	// Also as in a git alias, which gets git's own variables, and with settings
 	// from the environment.
-	for _, env := range [][2]string{{}, {"GIT_DIR", filepath.Join(repo, ".git", "worktrees", "other")}, {"GIT_CONFIG_PARAMETERS", "'core.bare'='true'"}} {
+	for _, env := range [][2]string{{}, {"GIT_DIR", filepath.Join(repo, ".git", "worktrees", "other")}, {"GIT_CONFIG_PARAMETERS", "'core.bare'='true'"},
+		{"GIT_CONFIG_PARAMETERS", "'core.worktree'=''"}} {
 		if env[0] != "" {
 			t.Setenv(env[0], env[1])
 		}
@@ -319,6 +321,37 @@ func TestMigrateNamesApplyFromNestedRepository(t *testing.T) {
 	wantRenamed(t, repo, "main")
 	if gitOut(t, nested, "for-each-ref") != refs {
 		t.Error("the nested repository changed")
+	}
+}
+
+// A lock that stays leaves nothing behind, so that running it again works, also
+// when the old folder has a file git doesn't track. What the user staged stays.
+func TestMigrateNamesApplyAfterALock(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, "projects/My Project/.DS_Store", "x")
+	writeFile(t, repo, "staged", "mine")
+	mustGit(t, ctx, repo, "add", "staged")
+	before := gitOut(t, repo, "status", "--porcelain")
+	lock := filepath.Join(repo, ".git", "refs", "heads", "main.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != cgerr.ExitLandingBlocked {
+		t.Errorf("locked: %v", err)
+	}
+	if got := gitOut(t, repo, "status", "--porcelain"); got != before {
+		t.Errorf("left in the checkout:\n%s", got)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	wantRenamed(t, repo, "main")
+	if got := gitOut(t, repo, "status", "--porcelain", "staged"); got != "A  staged" {
+		t.Errorf("the staged file: %q", got)
 	}
 }
 

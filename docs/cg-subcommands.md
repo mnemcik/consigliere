@@ -707,7 +707,7 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
   place is taken stays, and so does a git checkout of its own. The output names the ones that a rule in `.gitignore`
   no longer covers.
 - **Refused:** in a submodule, in a repository made with `--separate-git-dir`, and when git's `core.worktree` is set (also
-  in their other worktrees). cg can't confirm where the main checkout is there, so nothing is changed (exit code 1). Rename
+  in their other worktrees). cg can't confirm where the main checkout is there, so nothing is changed (exit code 1). Also when the path of a worktree has a line break. Rename
   [by hand](renaming-projects-and-areas.md) instead. The list works there.
 - **One case isn't recognised:** a separate git folder that is itself called `.git`, when the command runs in a linked
   worktree and the folder around that git folder has a workspace of its own, or the main checkout doesn't
@@ -731,9 +731,9 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
   its first entry. Entries that aren't an old name with a valid new one have no effect, and are kept. When the file
   can't be used (not valid JSON, a link, over 1 MiB or 1000 entries), `--apply` changes nothing.
 - **Exit codes:** 0 when it is done or there is nothing to do, also when items are left; 1 when it can't be done; for a
-  failed landing those of `cg worktree land` (4, 5, 6, 7). Until the landing succeeds, nothing has changed, with
-  one exception: when another git command has the landing branch locked, git can leave the rename staged in its
-  checkout. Don't commit that; run the command again once the lock is gone.
+  failed landing those of `cg worktree land` (4, 5, 6, 7). Until the landing succeeds, nothing has changed. When
+  git fails half-way because something has the landing branch locked, cg takes back what git did to the checkout, or
+  says that it couldn't.
 
 Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start

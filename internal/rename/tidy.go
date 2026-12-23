@@ -105,7 +105,7 @@ func tidyOne(ctx context.Context, ws *os.Root, root string, k namecheck.Kind, fr
 		_ = src.Close()
 		return 0, failed(err)
 	}
-	tracked, err := gitx.RunCleanRaw(ctx, root, "ls-files", "-z", "--", ":(top,literal)"+topPrefix(ctx, root)+from+"/")
+	tracked, err := gitx.RunRaw(ctx, root, "ls-files", "-z", "--", ":(top,literal)"+topPrefix(ctx, root)+from+"/")
 	var moved int
 	var stays []Stays
 	switch {
@@ -151,7 +151,7 @@ func openFolder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
 // ones it doesn't ignore, or with "--ignored" only the others.
 func untracked(ctx context.Context, root, p string, more ...string) []string {
 	args := append([]string{"ls-files", "-z", "--others", "--exclude-standard"}, more...)
-	out, err := gitx.RunCleanRaw(ctx, root, append(args, "--", ":(top,literal)"+topPrefix(ctx, root)+p+"/")...)
+	out, err := gitx.RunRaw(ctx, root, append(args, "--", ":(top,literal)"+topPrefix(ctx, root)+p+"/")...)
 	if err != nil || len(out) == 0 {
 		return nil
 	}
@@ -160,7 +160,7 @@ func untracked(ctx context.Context, root, p string, more ...string) []string {
 
 // topPrefix is the path of dir from the top of its checkout, "" or ending in "/".
 func topPrefix(ctx context.Context, dir string) string {
-	out, err := gitx.RunCleanRaw(ctx, dir, "rev-parse", "--show-prefix")
+	out, err := gitx.RunRaw(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		return ""
 	}
