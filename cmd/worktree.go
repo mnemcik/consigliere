@@ -30,6 +30,8 @@ var (
 	worktreeRemoveForce  bool
 	worktreeRemoveKeep   bool
 	worktreeRemoveMerged string
+	worktreeRemoveCheck  bool
+	worktreeDiscard      []string
 	worktreeRepo         string
 	worktreeListSession  bool
 )
@@ -47,7 +49,11 @@ func init() {
 		"full ID of the last commit of the branch's merged pull request; a branch at that commit counts as landed")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveKeep, "keep-ignored", false,
 		"move the worktree's ignored files into a holding folder before removing it, instead of deleting them")
-	for _, c := range []*cobra.Command{worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd} {
+	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveCheck, "check-ignored", false,
+		"refuse when an ignored file might matter: not recreatable, not the same in the main checkout and not named with --discard")
+	worktreeRemoveCmd.Flags().StringArrayVar(&worktreeDiscard, "discard", nil,
+		"with --check-ignored: an ignored path, as cg worktree ignored lists it, that may be deleted (repeatable)")
+	for _, c := range []*cobra.Command{worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd, worktreeIgnoredCmd} {
 		c.Flags().StringVar(&worktreeRepo, "repo", "",
 			"act on the repository containing this path instead of the current directory's")
 	}
@@ -57,6 +63,7 @@ func init() {
 	worktreeCmd.AddCommand(worktreeLandCmd)
 	worktreeCmd.AddCommand(worktreeRemoveCmd)
 	worktreeCmd.AddCommand(worktreeListCmd)
+	worktreeCmd.AddCommand(worktreeIgnoredCmd)
 	rootCmd.AddCommand(worktreeCmd)
 }
 
@@ -80,25 +87,9 @@ type worktreeTarget struct {
 // branch is origin's default branch, or the main worktree's branch without an
 // origin, and the strategy is pr with an origin and local without one.
 func worktreeRootConfig(ctx context.Context, logw io.Writer, repo string) (worktreeTarget, error) {
-	cwd, err := os.Getwd()
+	cwd, r, err := worktreeRepoAt(ctx, repo)
 	if err != nil {
 		return worktreeTarget{}, err
-	}
-	start := cwd
-	if repo != "" {
-		if start, err = filepath.Abs(repo); err != nil {
-			return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s: %v", session.Neutralise(repo), err)
-		}
-	}
-	r, err := worktree.ResolveRepo(ctx, start)
-	if err != nil {
-		if _, gerr := gitx.CommonRoot(ctx, start); gerr != nil {
-			if repo != "" {
-				return worktreeTarget{}, cgerr.New(cgerr.ExitUsage, "--repo %s is not inside a git repository: %v", session.Neutralise(repo), gerr)
-			}
-			return worktreeTarget{}, fmt.Errorf("not inside a git repository: %w", gerr)
-		}
-		return worktreeTarget{}, fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
 	}
 	configured := r.Configured
 	if configured != "" && !workspace.ValidLandingStrategy(configured) {
@@ -126,6 +117,30 @@ func worktreeRootConfig(ctx context.Context, logw io.Writer, repo string) (workt
 	return t, nil
 }
 
+// worktreeRepoAt resolves the repository containing repo when it is given (--repo),
+// else the one containing the current directory, which it returns too.
+func worktreeRepoAt(ctx context.Context, repo string) (cwd string, r worktree.Repo, err error) {
+	if cwd, err = os.Getwd(); err != nil {
+		return "", r, err
+	}
+	start := cwd
+	if repo != "" {
+		if start, err = filepath.Abs(repo); err != nil {
+			return "", r, cgerr.New(cgerr.ExitUsage, "--repo %s: %v", session.Neutralise(repo), err)
+		}
+	}
+	if r, err = worktree.ResolveRepo(ctx, start); err != nil {
+		if _, gerr := gitx.CommonRoot(ctx, start); gerr != nil {
+			if repo != "" {
+				return "", r, cgerr.New(cgerr.ExitUsage, "--repo %s is not inside a git repository: %v", session.Neutralise(repo), gerr)
+			}
+			return "", r, fmt.Errorf("not inside a git repository: %w", gerr)
+		}
+		return "", r, fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
+	}
+	return cwd, r, nil
+}
+
 var worktreeCmd = &cobra.Command{
 	Use:   "worktree",
 	Short: "Manage per-session git worktrees",
@@ -141,8 +156,8 @@ walking up from the current directory or --repo within it) the landing branch
 is origin's default branch (refs/remotes/origin/HEAD; unset is an error naming
 git remote set-head origin --auto), or the main worktree's branch when there is
 no origin, and land opens a pull request by default (pr; local without an
-origin). --repo <path> lets create, remove and list act on such a repository
-from any directory.`,
+origin). --repo <path> lets create, remove, list and ignored act on such a
+repository from any directory.`,
 }
 
 var worktreeCreateCmd = &cobra.Command{
@@ -442,8 +457,23 @@ worktree was both landed and clean. "Landed" alone is not sufficient
 grounds to remove a worktree, and this command does not treat it as such.
 
 Ignored files (git's ignore rules) don't make a worktree dirty, and the
-removal deletes them. With --keep-ignored it moves them first, after every
-check above has passed, into a new holding folder, keeping their paths
+removal deletes them and prints their paths.
+
+With --check-ignored it refuses (exit 2) instead of deleting an ignored file
+that might matter. After the checks above, and right before deleting, it
+refuses in this order, also with --force:
+
+  * the worktree is locked
+  * it has a submodule with files, whose ignored files git doesn't list
+  * a --discard isn't one of the paths cg worktree ignored lists
+  * an ignored path is undecided (see cg worktree ignored --help) and no
+    --discard names it; it lists all of these
+
+--discard <path> says that one listed path may go, a folder with everything in
+it. Repeat it for each path.
+
+With --keep-ignored it moves the ignored files first, after every check for
+unlanded and uncommitted work has passed, into a new holding folder, keeping their paths
 relative to the worktree root (an ignored directory moves as a whole), and
 prints the folder and the paths it kept:
 
@@ -477,6 +507,12 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		return cgerr.New(cgerr.ExitUsage, "--merged-head needs a full commit ID (40 or 64 lowercase hex digits), not %q",
 			session.Neutralise(worktreeRemoveMerged))
 	}
+	switch {
+	case worktreeRemoveCheck && worktreeRemoveKeep:
+		return cgerr.New(cgerr.ExitUsage, "--check-ignored and --keep-ignored are mutually exclusive")
+	case len(worktreeDiscard) > 0 && !worktreeRemoveCheck:
+		return cgerr.New(cgerr.ExitUsage, "--discard needs --check-ignored")
+	}
 	pruneKeptFiles(cmd.ErrOrStderr())
 
 	ctx := cmd.Context()
@@ -495,7 +531,9 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 			Local:         t.w.LandingStrategy == workspace.StrategyLocal,
 			Force:         worktreeRemoveForce,
 		},
-		MergedHead: worktreeRemoveMerged,
+		MergedHead:   worktreeRemoveMerged,
+		CheckIgnored: worktreeRemoveCheck,
+		Discard:      worktreeDiscard,
 	}
 	if worktreeRemoveKeep {
 		opts.Before = func(path string) (func() error, error) {
@@ -719,6 +757,58 @@ func runWorktreeList(cmd *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", session.Neutralise(slug), ahead, session.Neutralise(branch), session.Neutralise(e.Path))
 	}
 	return tw.Flush()
+}
+
+var worktreeIgnoredCmd = &cobra.Command{
+	Use:   "ignored <slug>",
+	Short: "List a worktree's ignored files and whether they can go",
+	Long: `List the ignored files of the worktree for <slug>, one path per line with
+tabs between the class, the path and a detail. It changes nothing and works
+from any directory, also inside that worktree. With no ignored file it prints
+nothing. A folder that holds only ignored files is one path.
+
+The classes:
+
+  identical    the same path in the main checkout has the same content (a link:
+               the same target)
+  recreatable  a node_modules folder beside a package.json, a __pycache__
+               folder, a folder with a valid CACHEDIR.TAG file, a .DS_Store
+               file
+  undecided    everything else, also what cg can't read or compare
+
+Any other folder is undecided as soon as something in it is; its detail names
+up to five of those entries. Names such as build, dist or tmp decide nothing.
+
+cg worktree remove --check-ignored refuses to delete an undecided path unless
+--discard names it. It also refuses a locked worktree and one with a submodule;
+notes on stderr say when that is so.
+
+Exits 1 when there is no worktree for <slug>.`,
+	Args: cobra.ExactArgs(1),
+	RunE: runWorktreeIgnored,
+}
+
+func runWorktreeIgnored(cmd *cobra.Command, args []string) error {
+	cmd.SilenceUsage = true
+	_, r, err := worktreeRepoAt(cmd.Context(), worktreeRepo)
+	if err != nil {
+		return err
+	}
+	report, err := worktree.Ignored(cmd.Context(), args[0], worktree.Options{Root: r.Root, Prefix: r.Config.WorktreeSettings().Root})
+	if err != nil {
+		return err
+	}
+	for i := range report.Paths {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), report.Paths[i].Line())
+	}
+	if report.Locked {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "note: the worktree is locked, so cg worktree remove --check-ignored refuses it")
+	}
+	if report.Submodule != "" {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: git doesn't list ignored files in submodules, so cg worktree remove --check-ignored refuses the worktree: %s\n",
+			session.Neutralise(report.Submodule))
+	}
+	return nil
 }
 
 // listSessionRepoWorktrees prints the current session's recorded worktrees of

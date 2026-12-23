@@ -57,6 +57,12 @@ type RemoveOptions struct {
 	// request the caller verified as merged. A branch at exactly that commit
 	// counts as landed. It never skips the check for uncommitted work.
 	MergedHead string
+	// CheckIgnored refuses the removal, also a forced one, when the worktree is
+	// locked, has a submodule, or has an ignored file that is neither recreatable
+	// nor the same in the main checkout nor named in Discard.
+	CheckIgnored bool
+	// Discard names ignored paths of the worktree that may go (CheckIgnored only).
+	Discard []string
 	// Before, when not nil, runs after the checks for unlanded and uncommitted
 	// work and right before the worktree is deleted; only a branch that changed
 	// meanwhile, or git, can still refuse then. It doesn't run when there is no
@@ -211,11 +217,20 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			}
 		}
 		var undo func() error
-		if opt.Before != nil {
+		var gone []string // the ignored files the removal deletes, and why it may
+		switch {
+		case opt.Before != nil:
 			var err error
 			if undo, err = opt.Before(worktreePath); err != nil {
 				return err
 			}
+		case opt.CheckIgnored:
+			var err error
+			if gone, err = opt.checkIgnored(ctx, worktreePath, logf); err != nil {
+				return err
+			}
+		default:
+			gone = plainIgnored(ctx, worktreePath, logf)
 		}
 		err := unmoved()
 		if err == nil {
@@ -240,6 +255,12 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 				}
 			}
 			return err
+		}
+		if len(gone) > 0 {
+			logf("deleted ignored files:\n")
+			for _, p := range gone {
+				logf("  %s\n", p)
+			}
 		}
 	} else {
 		logf("no worktree at %s (already removed or never created)\n", worktreePath)

@@ -1,0 +1,166 @@
+package worktree
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"strings"
+
+	"github.com/mnemcik/consigliere/internal/cgerr"
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/ignored"
+)
+
+// listIgnored is gitx.WorktreeIgnored; a test makes it fail.
+var listIgnored = gitx.WorktreeIgnored
+
+// IgnoredReport is what `cg worktree ignored` tells about one worktree.
+type IgnoredReport struct {
+	Worktree string
+	Paths    []ignored.Path
+	// Locked and Submodule ("" for none) are the other reasons for which a removal
+	// with CheckIgnored refuses.
+	Locked    bool
+	Submodule string
+}
+
+// Ignored lists and sorts the ignored files of the worktree for slug. It changes
+// nothing and needs no network.
+func Ignored(ctx context.Context, slug string, opt Options) (IgnoredReport, error) {
+	r, err := ignoredReport(ctx, slug, &opt)
+	if err != nil {
+		return r, neutralError{err}
+	}
+	return r, nil
+}
+
+func ignoredReport(ctx context.Context, slug string, opt *Options) (IgnoredReport, error) {
+	if !ValidSlug(slug) {
+		return IgnoredReport{}, cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
+	}
+	r := IgnoredReport{Worktree: opt.worktreePath(slug)}
+	main, own, err := opt.checkouts(ctx, r.Worktree)
+	if err != nil {
+		return r, err
+	}
+	if own == nil {
+		return r, cgerr.New(cgerr.ExitUsage, "no worktree at %s", r.Worktree)
+	}
+	r.Locked = own.Locked
+	r.Paths, r.Submodule, err = sortIgnored(ctx, r.Worktree, main)
+	return r, err
+}
+
+// checkouts returns the folder of the main checkout ("" when the repository is bare
+// or git doesn't name the folder) and git's entry for the worktree at path, nil
+// when there is none.
+func (o *Options) checkouts(ctx context.Context, path string) (main string, own *gitx.Worktree, err error) {
+	list, err := gitx.WorktreeList(ctx, o.Root)
+	if err != nil {
+		return "", nil, err
+	}
+	for i := range list {
+		w := &list[i]
+		if i == 0 && !w.Bare && !w.Misread && !w.Prunable {
+			main = w.Path
+		}
+		if i > 0 && !w.Misread && containsPath([]string{w.Path}, path) {
+			own = w
+		}
+	}
+	return main, own, nil
+}
+
+func sortIgnored(ctx context.Context, path, main string) (paths []ignored.Path, submodule string, err error) {
+	files, err := listIgnored(ctx, path)
+	if err != nil {
+		return nil, "", err
+	}
+	paths, err = ignored.Classify(path, main, files.Paths)
+	return paths, files.Submodule, err
+}
+
+// ignoredLines is paths as `cg worktree ignored` prints them.
+func ignoredLines(paths []ignored.Path) textLines {
+	lines := make([]string, len(paths))
+	for i := range paths {
+		lines[i] = paths[i].Line()
+	}
+	return textLines(strings.Join(lines, "\n"))
+}
+
+// checkIgnored refuses the removal of the worktree at path (ExitDirty) unless every
+// ignored file in it is decided. It returns one line per path that then goes.
+func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func(string, ...any)) ([]string, error) {
+	main, own, err := o.checkouts(ctx, path)
+	if err != nil {
+		return nil, cgerr.Wrap(cgerr.ExitDirty, err)
+	}
+	if own == nil {
+		return nil, cgerr.New(cgerr.ExitDirty, "can't tell whether worktree %s is locked", path)
+	}
+	if own.Locked {
+		return nil, cgerr.New(cgerr.ExitDirty, "worktree %s is locked; git worktree unlock releases it", path)
+	}
+	var paths []ignored.Path
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) { // a folder that is gone holds nothing
+		var submodule string
+		if paths, submodule, err = sortIgnored(ctx, path, main); err != nil {
+			logf("can't list the ignored files of worktree %s, so nothing shows what would be lost\n", path)
+			return nil, cgerr.Wrap(cgerr.ExitDirty, err)
+		}
+		if submodule != "" {
+			return nil, cgerr.New(cgerr.ExitDirty, "worktree %s has a submodule, whose ignored files git doesn't list: %s", path, submodule)
+		}
+	}
+
+	named := make([]bool, len(paths))
+	for _, arg := range o.Discard {
+		found := false
+		for i := range paths {
+			if paths[i].NamedBy(arg) {
+				named[i], found = true, true
+			}
+		}
+		if !found {
+			return nil, cgerr.New(cgerr.ExitDirty, "--discard %s is not one of the worktree's ignored paths, as cg worktree ignored lists them", arg)
+		}
+	}
+	var open []ignored.Path
+	gone := make([]string, 0, len(paths))
+	for i := range paths {
+		p := &paths[i]
+		switch {
+		case p.Class != ignored.Undecided:
+			gone = append(gone, p.Name+": "+p.Detail)
+		case named[i]:
+			gone = append(gone, p.Name+": named with --discard")
+		default:
+			open = append(open, *p)
+		}
+	}
+	if len(open) > 0 {
+		logf("%s\n", ignoredLines(open))
+		logf("keep a copy of what matters, then name each path with --discard <path>\n")
+		return nil, cgerr.New(cgerr.ExitDirty, "undecided ignored files in worktree %s", path)
+	}
+	return gone, nil
+}
+
+// plainIgnored lists the ignored files a removal without CheckIgnored deletes. It
+// only informs, so a failure is a warning.
+func plainIgnored(ctx context.Context, path string, logf func(string, ...any)) []string {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	files, err := listIgnored(ctx, path)
+	if err != nil {
+		logf("warning: can't list the ignored files that go with worktree %s: %v\n", path, err)
+		return nil
+	}
+	if files.Submodule != "" {
+		logf("note: ignored files in submodules aren't listed (%s)\n", files.Submodule)
+	}
+	return files.Paths
+}

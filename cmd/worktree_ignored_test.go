@@ -1,0 +1,76 @@
+package cmd
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
+)
+
+// B1: one line per path on stdout, from anywhere, also inside the worktree; notes
+// go to stderr.
+func TestWorktreeIgnored(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	// It asks nothing about the landing branch.
+	if _, err := gitx.RunClean(t.Context(), repo, "remote", "set-head", "origin", "--delete"); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "ignored", "--repo", repo, "--", "one")
+	if err != nil || stdout != "" || stderr != "" {
+		t.Fatalf("nothing ignored: %v, stdout %q, stderr %q", err, stdout, stderr)
+	}
+	writeKeepFile(t, filepath.Join(repo, "same.env"), "1")
+	writeKeepFile(t, filepath.Join(wt, "same.env"), "1")
+	writeKeepFile(t, filepath.Join(wt, "build", "out"), "1")
+	writeKeepFile(t, filepath.Join(wt, "uncommitted"), "1")
+	if _, err := gitx.RunClean(t.Context(), repo, "worktree", "lock", wt); err != nil {
+		t.Fatal(err)
+	}
+	want := "undecided\tbuild/\tundecided in it: out\nidentical\tsame.env\tthe main checkout has the same\n"
+	for _, tc := range []struct {
+		dir  string
+		args []string
+	}{
+		{t.TempDir(), []string{"worktree", "ignored", "--repo", repo, "--", "one"}},
+		{wt, []string{"worktree", "ignored", "one"}},
+	} {
+		stdout, stderr, err := runCgSplit(t, tc.dir, tc.args...)
+		if err != nil || stdout != want || !strings.HasPrefix(stderr, "note: the worktree is locked") {
+			t.Errorf("%v: %v\nstdout %q\nwant   %q\nstderr %q", tc.args, err, stdout, want, stderr)
+		}
+	}
+	if _, _, err := runCgSplit(t, repo, "worktree", "ignored", "two"); exitCode(err) != 1 {
+		t.Errorf("no such worktree: %v", err)
+	}
+}
+
+// B6, B13: the flags reach the check, and wrong combinations are usage errors.
+func TestWorktreeRemoveCheckIgnoredFlags(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, "a,b.env"), "1")
+	writeKeepFile(t, filepath.Join(wt, "build", "out"), "1")
+	remove := func(args ...string) (stdout, stderr string, err error) {
+		return runCgSplit(t, t.TempDir(), append(append([]string{"worktree", "remove", "--repo", repo}, args...), "--", "one")...)
+	}
+	for _, args := range [][]string{{"--discard", "build"}, {"--discard", "build", "--keep-ignored"}, {"--check-ignored", "--keep-ignored"}} {
+		if _, _, err := remove(args...); exitCode(err) != 1 {
+			t.Errorf("%v: %v, want exit 1", args, err)
+		}
+	}
+	stdout, stderr, err := remove("--check-ignored", "--discard", "build")
+	if exitCode(err) != 2 || !strings.HasPrefix(err.Error(), "undecided ignored files in worktree") || stdout != "" || !strings.Contains(stderr, "undecided\ta,b.env\t") {
+		t.Errorf("%v\nstdout %q\nstderr %q", err, stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "build", "out")); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err = remove("--check-ignored", "--discard", "build", "--discard", "a,b.env")
+	if err != nil || stdout != "" || !strings.Contains(stderr, "  a,b.env: named with --discard\n") {
+		t.Errorf("%v\nstdout %q\nstderr %q", err, stdout, stderr)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+}
