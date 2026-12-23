@@ -655,7 +655,8 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 		plan.skills = append(plan.skills, ls)
 	}
-	if err := checkSeparateSkills(at, plan.skills, slices.Sorted(maps.Keys(shipped))); err != nil {
+	copies := slices.Sorted(maps.Keys(shipped))
+	if err := checkSeparateSkills(at, plan.skills, copies); err != nil {
 		return nil, err
 	}
 	oldFiles := oldSkillFiles(old)
@@ -673,8 +674,8 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	}
 	var dropped []string
 	for dest := range oldFiles {
-		if _, ok := wanted[dest]; ok || shipped[dest] {
-			continue
+		if _, ok := wanted[dest]; ok || at.has(copies, dest) {
+			continue // a note or template now, maybe through a linked target directory
 		}
 		if w := sameFileAs(root, dest, wantedInfo); w != "" {
 			// The same file on disk: through a case-only rename, or because
@@ -1303,8 +1304,9 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 		if err != nil {
 			return err
 		}
+		at, copies := newPlaces(root), slices.Collect(maps.Keys(plan.shipped))
 		for _, f := range left {
-			if plan.shipped[d.dir+"/"+f] || plan.kept[d.dir+"/"+f] {
+			if at.has(copies, d.dir+"/"+f) || plan.kept[d.dir+"/"+f] {
 				continue
 			}
 			where := ""

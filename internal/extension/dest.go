@@ -572,6 +572,11 @@ func (c *destChecker) checkSeparate(m *Manifest) error {
 
 // errOneFile says that a and b, destinations of one extension, may be one file.
 func errOneFile(a, b string) error {
+	if destKey(CleanDest(a)) != destKey(CleanDest(b)) { // so the disk says it, not the names
+		return fmt.Errorf("%s and %s lead to one file in this workspace; replace the link between them with a real file or folder, "+
+			"or have its author give one of them another name (cg extension remove removes an installed extension)",
+			session.Neutralise(a), session.Neutralise(b))
+	}
 	return fmt.Errorf("%s and %s are one file, or are on some systems (letter case, for example, doesn't always count); "+
 		"its author has to give one of them another name (cg extension remove removes an installed extension)",
 		session.Neutralise(a), session.Neutralise(b))
@@ -751,7 +756,8 @@ func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Mani
 				}
 			}
 			for _, dest := range files {
-				if !at.has(own.copies, dest) && !at.has(own.skills, dest) {
+				isOwn := func(f string) bool { return at.renamed(f, dest) }
+				if !at.has(own.copies, dest) && !at.has(own.skills, dest) && !slices.ContainsFunc(own.copies, isOwn) {
 					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)
 					add(dest, skill || at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest), skill)
 				}

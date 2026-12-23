@@ -257,12 +257,13 @@ func TestUpdateFixesTheNameOnDisk(t *testing.T) {
 	if !ignoresCase(t, root) {
 		t.Skip("case-sensitive file system: another name is another file")
 	}
-	const decomposed = "cafe\u0301.md"
+	const composed, decomposed = "caf\u00e9.md", "cafe\u0301.md"
 	m := noteManifest("demo", "docs/a.md", "docs/caf\u00e9.md")
 	clone := copiesClone(t, m, "v1")
 	putFile(t, root, "Docs/A.md", "v1")
 	putFile(t, root, "Docs/cafe\u0301.md", "v1")
 	putFile(t, root, "Docs/B.md", "user's")
+	composedToo := exists(filepath.Join(root, "docs", composed)) // as on APFS, not on NTFS
 	old := &Ledger{Name: "demo", Notes: []string{"docs/a.md", "docs/caf\u00e9.md"},
 		Files: map[string]string{"docs/a.md": ContentID([]byte("v1")), "docs/caf\u00e9.md": ContentID([]byte("v1"))}}
 	updateFrom(t, root, clone, m, &ApplyOptions{Old: old})
@@ -270,8 +271,8 @@ func TestUpdateFixesTheNameOnDisk(t *testing.T) {
 	if !containsStr(got, "a.md") || !containsStr(got, "B.md") || containsStr(got, "A.md") {
 		t.Errorf("docs: %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(root, "docs", decomposed)); err == nil && !containsStr(got, "caf\u00e9.md") {
-		t.Errorf("the decomposed name stays: %q", got) // one file here, as on APFS
+	if containsStr(got, decomposed) == composedToo {
+		t.Errorf("composed and decomposed are one file: %v, docs: %q", composedToo, got)
 	}
 	if !containsStr(names(t, root, "."), "Docs") {
 		t.Errorf("the folder was renamed: %q", names(t, root, "."))
@@ -369,7 +370,7 @@ func TestApplyRefusesOneFileThroughALink(t *testing.T) {
 	putLink(t, "notes", root, "docs")
 	m := noteManifest("demo", "notes/x.md", "docs/x.md")
 	_, err := Apply(root, copiesClone(t, m, "v1"), m)
-	wantErr(t, err, "notes/x.md and docs/x.md")
+	wantErr(t, err, "notes/x.md and docs/x.md", "replace the link", "another name")
 
 	root = t.TempDir()
 	putFile(t, root, ".agents/skills/keep", "")
@@ -404,5 +405,74 @@ func TestUpdateKeepsAFileMovedThroughALink(t *testing.T) {
 	updateFrom(t, root, copiesClone(t, m, "v1"), m, &ApplyOptions{Old: l})
 	if !exists(filepath.Join(root, "notes", "x.md")) {
 		t.Error("notes/x.md was deleted as docs/x.md")
+	}
+}
+
+// #414 A3: with one skill target linked to the other, a skill file that becomes a
+// template isn't deleted as the other target's dropped file.
+func TestSkillFileToTemplateWithLinkedTargets(t *testing.T) {
+	for _, base := range []string{"Guide.md", "guide.md"} {
+		t.Run(base, func(t *testing.T) {
+			root := t.TempDir()
+			if base != "Guide.md" && !ignoresCase(t, root) {
+				t.Skip("case-sensitive file system: the two names are different files")
+			}
+			putFile(t, root, ".agents/skills/keep", "")
+			putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+			targets := []string{"claude", "agents"}
+			clone := skillClone(t, "s", map[string]string{"Guide.md": "v1"})
+			writeTree(t, clone, map[string]string{"t.md": "v1"})
+			l, err := ApplyWith(root, clone, oneSkill("s"), ApplyOptions{SkillTargets: targets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := &Manifest{Manifest: 2, Name: l.Name, Version: "2", Description: "d",
+				Contributes: Contributions{Templates: []CopyContribution{{Src: "t.md", Dest: ".claude/skills/s/" + base}}}}
+			report := &SkillReport{}
+			updateFrom(t, root, clone, next, &ApplyOptions{Old: l, SkillTargets: targets, SkillReport: report})
+			if got := names(t, root, ".agents/skills/s"); !reflect.DeepEqual(got, []string{base}) {
+				t.Errorf("left: %v", got)
+			}
+			if strings.Contains(joined(report), "isn't the extension's") {
+				t.Errorf("the template is reported as the user's: %v", report.Notices)
+			}
+		})
+	}
+}
+
+// #414 A4: the git mv hint never names a file of the user's own.
+func TestRenameHintLeavesOtherFilesOut(t *testing.T) {
+	root := gitWorkspace(t)
+	if !ignoresCase(t, root) {
+		t.Skip("case-sensitive file system: the two names are different files")
+	}
+	const own = "notes/guide: draft"
+	if err := os.MkdirAll(filepath.Join(root, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(own)), []byte("mine"), 0o600); err != nil || !containsStr(names(t, root, "notes"), "guide: draft") {
+		t.Skipf("no colon in a file name here: %v", err)
+	}
+	m := noteManifest("demo", "notes/Guide")
+	l, err := Apply(root, copiesClone(t, m, "v1"), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, root)
+	m = noteManifest("demo", "notes/guide")
+	report := &SkillReport{}
+	updateFrom(t, root, copiesClone(t, m, "v1"), m, &ApplyOptions{Old: l, SkillReport: report})
+	if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], `"notes/Guide" "notes/guide"`) {
+		t.Errorf("notices: %q", report.Notices)
+	}
+}
+
+// #414 A3: a shared note from an older cg can be renamed by case also after the
+// user deleted it.
+func TestCheckFilesOwnRenameOfADeletedNote(t *testing.T) {
+	root := t.TempDir()
+	recorded := map[string]InstallPaths{"a": {name: "a", copies: []string{"notes/X.md"}}, "b": {name: "b", copies: []string{"notes/X.md"}}}
+	if got := CheckFiles(root, recorded, []*Manifest{noteManifest("a", "notes/x.md")}, nil, nil); len(got) != 0 {
+		t.Errorf("got %+v", got)
 	}
 }

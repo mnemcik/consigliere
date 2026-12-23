@@ -29,16 +29,27 @@ type diskRename struct{ from, to string }
 // SettleRenames replaces opts.Old, and opts.LegacyBases, with copies in which
 // every hook wrapper, git-hook script, note and template that m, read from
 // manifestDir, only renames has its new name. It also notes in opts the hook
-// names whose registrations go, and the files to rename on disk. It changes
-// nothing in the workspace.
+// names whose registrations go, and the files to rename on disk: those that are
+// recorded, by m's ledger or, for a file that moves to m, by another's
+// (opts.Others). It changes nothing in the workspace.
 //
 // Skill files are included only when they were, or become, a note or template;
 // renames within a skill are planSkills'.
 func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
+	at := newPlaces(root)
+	hooks, gitHooks := hookDests(m)
+	for _, dest := range slices.Concat(hooks, gitHooks, copyDests(m)) {
+		for name, h := range opts.Others {
+			if name != m.Name && (at.has(h.paths, dest) || at.has(h.copies, dest)) {
+				opts.addDiskRename(root, dest)
+				break
+			}
+		}
+	}
 	if opts.Old == nil {
 		return
 	}
-	s := &settler{at: newPlaces(root), old: opts.Old.clone(), legacy: maps.Clone(opts.LegacyBases)}
+	s := &settler{at: at, old: opts.Old.clone(), legacy: maps.Clone(opts.LegacyBases)}
 	var recorded []string // destinations the old ledger has too, by their new names
 	settle := func(dests, olds []string, rename func(from, to string)) {
 		byKey := map[string][]string{}
@@ -58,7 +69,6 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 		}
 	}
 
-	hooks, gitHooks := hookDests(m)
 	oldHooks := make([]string, len(s.old.Hooks))
 	for i, h := range s.old.Hooks {
 		oldHooks[i] = h.Wrapper
@@ -83,10 +93,19 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 
 	opts.Old, opts.LegacyBases = s.old, s.legacy
 	for _, dest := range recorded {
-		if name := entryName(root, dest); name != "" {
-			to := CleanDest(dest)
-			opts.diskRenames = append(opts.diskRenames, diskRename{from: path.Join(path.Dir(to), name), to: to})
-		}
+		opts.addDiskRename(root, dest)
+	}
+}
+
+// addDiskRename notes that the file at dest gets dest's name on disk, once, when
+// it has another.
+func (o *ApplyOptions) addDiskRename(root, dest string) {
+	name, to := entryName(root, dest), CleanDest(dest)
+	if name == "" {
+		return
+	}
+	if r := (diskRename{from: path.Join(path.Dir(to), name), to: to}); !slices.Contains(o.diskRenames, r) {
+		o.diskRenames = append(o.diskRenames, r)
 	}
 }
 
@@ -104,25 +123,28 @@ func (s *settler) oldName(dest string, olds []string) (from string, known bool) 
 		return "", true
 	}
 	for _, o := range olds {
-		if s.leadsToOld(o, dest) {
+		if s.at.renamed(o, dest) {
 			from = o // the last one is what an older cg wrote last
 		}
 	}
 	return from, from != ""
 }
 
-// leadsToOld reports whether dest leads to the file that has the recorded name
-// old, or there is no such file. Otherwise, as on Linux, the two are separate
-// files and old is dropped.
-func (s *settler) leadsToOld(old, dest string) bool {
-	info, err := os.Lstat(filepath.Join(s.at.root, filepath.FromSlash(old)))
+// renamed reports whether a file recorded as old is now called dest: the names
+// have one destKey, and dest leads to the file that has the name old, or there is
+// no such file. Otherwise, as on Linux, the two are separate files.
+func (ps *places) renamed(old, dest string) bool {
+	if destKey(CleanDest(old)) != destKey(CleanDest(dest)) {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(ps.root, filepath.FromSlash(old)))
 	if err != nil || info.IsDir() {
 		return true
 	}
-	if s.at.has([]string{old}, dest) {
+	if ps.has([]string{old}, dest) {
 		return true
 	}
-	at, err := os.Lstat(filepath.Join(s.at.root, filepath.FromSlash(dest))) // a link to nothing
+	at, err := os.Lstat(filepath.Join(ps.root, filepath.FromSlash(dest))) // a link to nothing
 	return err == nil && os.SameFile(info, at)
 }
 
@@ -249,8 +271,8 @@ func reportRenames(ctx context.Context, root string, rs []diskRename, report *Sk
 			dir = at
 		}
 		for _, t := range tracked[destKey(path.Join(dir, base))] {
-			if path.Base(t) == base {
-				continue
+			if entryName(rootReal, t) != base {
+				continue // the new name itself, or a file of its own
 			}
 			to := path.Join(path.Dir(t), base)
 			if session.Printable(t) && session.Printable(to) {

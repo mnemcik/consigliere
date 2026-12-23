@@ -204,14 +204,14 @@ type reapplyResult struct {
 }
 
 // applyOptionsFor builds the options reapply applies m, read from manifestDir,
-// with. report may be nil.
-func applyOptionsFor(root, manifestDir string, m *extension.Manifest, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
+// with. others are the files the workspace's extensions record. report may be nil.
+func applyOptionsFor(root, manifestDir string, m *extension.Manifest, others map[string]extension.InstallPaths, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
 	old, err := extension.LoadLedger(root, m.Name)
 	if err != nil {
 		return extension.ApplyOptions{}, fmt.Errorf("reading ledger for %q: %w", m.Name, err)
 	}
 	opts := extension.ApplyOptions{
-		Old: old, Force: force, NotesIndex: notesIndexRel(root),
+		Old: old, Others: others, Force: force, NotesIndex: notesIndexRel(root),
 		SkillTargets: run.targets, SkillMode: run.mode, Context: run.ctx,
 		ExtensionName: m.Name, Repo: run.repo, SkillReport: report,
 	}
@@ -235,11 +235,10 @@ func applyOptionsFor(root, manifestDir string, m *extension.Manifest, prevSource
 // entries: a dropped file another of them has is kept.
 func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun) (reapplyResult, error) {
 	var res reapplyResult
-	opts, err := applyOptionsFor(root, manifestDir, m, prevSource, prevCertain, force, run, &res.Skills)
+	opts, err := applyOptionsFor(root, manifestDir, m, extension.RecordedPaths(root, installed), prevSource, prevCertain, force, run, &res.Skills)
 	if err != nil {
 		return res, err
 	}
-	opts.Others = extension.RecordedPaths(root, installed)
 	old := opts.Old
 	// A broken block in the old index would fail its reversal after the new
 	// files are written; refuse while nothing has changed.

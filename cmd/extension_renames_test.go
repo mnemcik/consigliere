@@ -171,6 +171,38 @@ func TestInstallRefusesASharedHookPathInAnotherCase(t *testing.T) {
 	}
 }
 
+// #414 A2 with #415 C5: a hook that moves to another extension under a name in
+// another case ends up under the new one, approved, in either order.
+func TestUpdateMovesAHookPathInAnotherCase(t *testing.T) {
+	requireGit(t)
+	for _, order := range [][]string{{"a", "a-b"}, {"a-b", "a"}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			cfgHome, ws := t.TempDir(), hooksWorkspace(t)
+			repos := map[string]string{
+				"a":   hooksRepo(t, "a", "Stop", "own.sh"),
+				"a-b": hooksRepo(t, "a-b", "SessionStart", "X.sh"),
+			}
+			for _, name := range order {
+				mustRunExt(t, cfgHome, ws, "install", repos[name])
+			}
+			updateHooksRepo(t, repos["a"], "a", "Stop", "b-x.sh")
+			updateHooksRepo(t, repos["a-b"], "a-b", "SessionStart", "y.sh")
+			out := mustRunExt(t, cfgHome, ws, "update")
+			for _, f := range []string{sharedWrapper, sharedScript} {
+				if got := namesIn(t, ws, path.Dir(f)); !slices.Equal(got, []string{"a-b-x.sh", "a-b-y.sh"}) {
+					t.Errorf("in %s: %v", path.Dir(f), got)
+				}
+			}
+			if strings.Contains(out, "will not run") {
+				t.Errorf("not approved:\n%s", out)
+			}
+			if settings := readWS(t, ws, ".claude/settings.json"); strings.Count(settings, sharedWrapper) != 1 || strings.Contains(settings, "a-b-X.sh") {
+				t.Errorf("registrations:\n%s", settings)
+			}
+		})
+	}
+}
+
 // #414 B5: an extension from an older cg that has one file twice keeps working and
 // can be removed, but isn't updated, or restored on a new machine.
 func TestInstalledExtensionWithOneFileTwice(t *testing.T) {
