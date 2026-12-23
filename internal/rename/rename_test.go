@@ -14,6 +14,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/keptfiles"
 	"github.com/mnemcik/consigliere/internal/namecheck"
 	"github.com/mnemcik/consigliere/internal/session"
 )
@@ -367,9 +368,37 @@ func TestApplyRewritesWhatAnOlderBranchBrought(t *testing.T) {
 	}
 }
 
+// The renamed area was deleted since: a reference to its old name isn't changed
+// to one that leads nowhere either.
+func TestApplyLeavesReferencesToADeletedItem(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"areas/Ops.md": "x"})
+	r.mustApply()
+	r.commit(map[string]any{"areas/ops.md": nil, "n.md": "areas/Ops.md"})
+	if rep := r.mustApply(); rep.Changed() || r.files()["n.md"] != "areas/Ops.md" {
+		t.Errorf("report %+v, n.md %q", rep, r.files()["n.md"])
+	}
+}
+
+// Without the workspace's place in the repository, every path would be wrong.
+func TestTidyWithoutAnAnswerFromGit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir() // no repository
+	for _, d := range []string{"projects/Old", "projects/new"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved, stays, _ := Tidy(context.Background(), dir, []session.Rename{{Kind: session.RenameProject, Old: "Old", New: "new"}})
+	if moved != 0 || !slices.Equal(stays, []Stays{noPrefix}) {
+		t.Errorf("moved %d, stays %+v", moved, stays)
+	}
+}
+
 func TestApplyBrokenLinks(t *testing.T) {
 	t.Parallel()
-	for _, text := range []string{"\n\n[x](../areas/R&amp;D.md)", "\n\n[x](\nR&D.md)"} {
+	for _, text := range []string{"\n\n[x](../areas/R&amp;D.md)", "\n\n[x](\nR&D.md)", "\n\n<a href=\"R&amp;D.md\">x</a>"} {
 		r := newRepo(t)
 		r.commit(map[string]any{"areas/R&D.md": "x", "areas/n.md": text})
 		r.unchanged("areas/n.md:3: ")
@@ -701,7 +730,7 @@ func TestOpenFolderAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = folder.Close() }()
-	src, _, err := openFolder(folder, "Old One")
+	src, _, err := keptfiles.OpenFolder(folder, "Old One")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -713,11 +742,11 @@ func TestOpenFolderAndLinks(t *testing.T) {
 	if err := os.Symlink(filepath.Join("..", "notes"), at); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := openFolder(folder, "Old One"); err == nil {
+	if _, _, err := keptfiles.OpenFolder(folder, "Old One"); err == nil {
 		t.Error("opened a link")
 	}
 	// What was opened before is still the folder that was checked.
-	dst, _, err := openFolder(folder, "new")
+	dst, _, err := keptfiles.OpenFolder(folder, "new")
 	if err != nil {
 		t.Fatal(err)
 	}

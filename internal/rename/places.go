@@ -222,7 +222,11 @@ func confirmedMain(ctx context.Context, root, main string) bool {
 	}
 	// The workspace is there, if git has it checked out there. It hasn't on a
 	// branch without it, or in a sparse checkout.
-	config := topPrefix(ctx, root) + workspace.ConfigFile
+	prefix, err := topPrefix(ctx, root)
+	if err != nil {
+		return false
+	}
+	config := prefix + workspace.ConfigFile
 	if gone, err := gitx.Run(ctx, main, "--literal-pathspecs", "ls-files", "--deleted", "--", config); err != nil || gone != "" {
 		return false
 	}

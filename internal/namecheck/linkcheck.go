@@ -2,6 +2,7 @@ package namecheck
 
 import (
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -45,6 +46,37 @@ func Links(data []byte) []Link {
 		}
 		for _, m := range wikiRe.FindAllStringSubmatchIndex(line.s, -1) {
 			add(n, line.slice(m[2], m[3]), true)
+		}
+		for _, t := range htmlTargets(line) {
+			add(n, t, false)
+		}
+	}
+	return out
+}
+
+var htmlAttrRe = regexp.MustCompile(`(?i)(?:^|[\s"'])(src|href|poster|data|srcset)\s*=\s*` +
+	`(?:"([^"<>]*)"|'([^'<>]*)'|([^\s"'<>=` + "`" + `]+))`)
+
+// htmlTargets returns the link targets in the attributes of a line's HTML tags.
+func htmlTargets(line text) []text {
+	var out []text
+	for _, m := range htmlAttrRe.FindAllStringSubmatchIndex(line.s, -1) {
+		v := line.slice(0, 0)
+		for i := 4; i < len(m); i += 2 {
+			if m[i] >= 0 {
+				v = line.slice(m[i], m[i+1])
+			}
+		}
+		if !strings.EqualFold(line.s[m[2]:m[3]], "srcset") {
+			out = append(out, v)
+			continue
+		}
+		for _, one := range v.split(",") { // each a target and its size
+			one = one.trimSpace()
+			if i := strings.IndexAny(one.s, " \t"); i >= 0 {
+				one = one.slice(0, i)
+			}
+			out = append(out, one)
 		}
 	}
 	return out

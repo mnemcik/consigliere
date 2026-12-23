@@ -457,6 +457,9 @@ func (s *scan) links() {
 		if m := refDefRe.FindStringSubmatchIndex(line.s); m != nil {
 			s.link(line.slice(m[2], m[3]), n)
 		}
+		for _, t := range htmlTargets(line) {
+			s.lead(t, n) // written also looks at it: a path from the top counts there
+		}
 	}
 }
 
@@ -511,6 +514,11 @@ func (s *scan) link(target text, n int) {
 	if start, end, ok := target.span(); ok {
 		s.dests = append(s.dests, [2]int{start, end})
 	}
+	s.lead(target, n)
+}
+
+// lead is link without keeping the target from being read as a path written out.
+func (s *scan) lead(target text, n int) {
 	for _, d := range destinations(target) {
 		if k, name, ok := resolve(s.dir, d); ok {
 			s.add(k, name, n, formLink)

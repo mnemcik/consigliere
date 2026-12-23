@@ -369,7 +369,8 @@ holds the paused work.
 
 A project or area that isn't a valid name is recorded with a warning on stderr;
 the next major version of cg refuses it. cg migrate names lists such names, and
-cg migrate names --apply renames them.
+cg migrate names --apply renames them, in a commit that it lands (by a push or
+a pull request where the workspace lands that way).
 
 --worktree records the session's worktree, so the workspace's extension
 commands write there when the session runs them from other directories. cg

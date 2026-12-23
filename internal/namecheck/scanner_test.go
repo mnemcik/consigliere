@@ -67,6 +67,17 @@ func TestRewrite(t *testing.T) {
 		{"link text", "notes/a.md", "[projects/My Project](../projects/My%20Project/)", "[projects/my-project](../projects/my-project/)"},
 		{"other case", "notes/a.md", "[x](../areas/ops.md) [y](../areas/OPS.md)", same},
 
+		// Links in HTML.
+		{"image", "notes/a.md", `<img alt="x" src="../projects/My%20Project/a.png">`, `<img alt="x" src="../projects/my-project/a.png">`},
+		{"image, other quotes and case", "notes/a.md", `<IMG SRC = '../projects/My%20Project/a.png'/>`, `<IMG SRC = '../projects/my-project/a.png'/>`},
+		{"image without quotes", "notes/a.md", `<img src=../projects/My%20Project/a.png>`, `<img src=../projects/my-project/a.png>`},
+		{"html link from the project", "projects/x/a.md", `<a href="../My Project/a.md">x</a>`, `<a href="../my-project/a.md">x</a>`},
+		{"html link from the area", "areas/x.md", `<a href="Ops.md#h">x</a>`, `<a href="ops.md#h">x</a>`},
+		{"image set", "projects/x/a.md", `<source srcset="a.png 1x, ../My%20Project/b.png 2x">`, `<source srcset="a.png 1x, ../my-project/b.png 2x">`},
+		{"path from the top in html", "notes/a.md", `<img src="projects/My Project/a.png">`, `<img src="projects/my-project/a.png">`},
+		{"html link to the web", "notes/a.md", `<a href="https://h/projects/My%20Project">`, same},
+		{"another attribute", "projects/x/a.md", `<img alt="../My%20Project/a.png">`, same},
+
 		// Paths written out.
 		{"path in text", "notes/a.md", "see projects/My Project/a.md.", "see projects/my-project/a.md."},
 		{"path at the end", "notes/a.md", "see projects/My Project.", "see projects/my-project."},
@@ -158,7 +169,7 @@ func TestRewriteQuotesInYAML(t *testing.T) {
 func TestRewriteProperties(t *testing.T) {
 	pieces := []string{"projects/My Project", "projects/My%20Project/", "areas/Ops.md", "areas/R&D.md", "Ops", "My Project", "R&D",
 		"[[", "]]", "[", "](", "](../", ")", "<", ">", "|", "`", "\"", "'", "\\", "/", "../", "./", " ", "\n", "\r\n", "---\n", "areas: [", "]", ", ",
-		"## Meta\n", "- **Areas:** ", "<!--", "-->", "#", "%", "é", "\xff", "x", "[x](../projects/My Project/a.md)", "[[areas/Ops]]", "\n| a | Areas |\n|---|---|\n| b | Ops |\n"}
+		"## Meta\n", "- **Areas:** ", "<!--", "-->", "#", "%", "é", "\xff", "x", "[x](../projects/My Project/a.md)", "[[areas/Ops]]", " src=", " HREF = '", "../projects/My%20Project/a.md", " srcset=\"", "\n| a | Areas |\n|---|---|\n| b | Ops |\n"}
 	files := []string{"notes/a.md", "projects/TODO.md", "areas/INDEX.md", "ideas/BACKLOG.md", ".cg.json"}
 	rng := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // the same cases in every run
 	before := map[string]bool{"projects/My Project": true, "projects/My Project/a.md": true, "areas/Ops.md": true, "areas/R&D.md": true}
@@ -210,7 +221,7 @@ func TestRewriteProperties(t *testing.T) {
 
 func TestLinksNoticesWhatIsNotRewritten(t *testing.T) {
 	exists := func(p string) bool { return p == "areas/R&D.md" || p == "areas/Ops.md" }
-	for _, in := range []string{"[x](../areas/R&amp;D.md)", "[x](\n../areas/Ops.md)", "[x]:\n  ../areas/Ops.md\n"} {
+	for _, in := range []string{"[x](../areas/R&amp;D.md)", `<a href="../areas/R&amp;D.md">`, "[x](\n../areas/Ops.md)", "[x]:\n  ../areas/Ops.md\n"} {
 		if _, uses := scanner().Rewrite("notes/a.md", []byte(in)); strings.Contains(in, "&amp;") && len(uses) > 0 {
 			t.Errorf("%q was rewritten", in)
 		}

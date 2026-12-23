@@ -178,10 +178,10 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 	}
 
 	// References to what was renamed before count too: an older branch can
-	// have brought them in.
+	// have brought them in. One whose new name is gone too leads nowhere.
 	step := append([]session.Rename(nil), rep.Renamed...)
 	for _, r := range record.Entries {
-		if !t.has(kindOf(r), r.Old) {
+		if k := kindOf(r); !t.has(k, r.Old) && t.has(k, r.New) {
 			step = append(step, r)
 		}
 	}
@@ -236,7 +236,9 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 	rep.Pending = rep.Landed.PRURL != ""
 	if rep.Landed.SHA != "" {
 		var dir string
-		if dir, rep.Pending = mainCheckout(ctx, o.Root, commit); dir != "" {
+		if dir, rep.Pending, err = mainCheckout(ctx, o.Root, commit); err != nil {
+			rep.Stays = []Stays{noPrefix}
+		} else if dir != "" {
 			rep.Moved, rep.Stays, rep.Unignored = Tidy(ctx, dir, rep.Renamed)
 		}
 	}

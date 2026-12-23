@@ -419,47 +419,103 @@ func resolveExisting(p string) (string, error) {
 }
 
 // Move moves the file, link or folder at rel from one root to the same path in
-// the other, as Keep does: it never replaces an entry there, and follows no
-// link out of either root. No folder on the way lets anyone in who couldn't get
-// into the one the entry was in: a new one gets the same permissions, and one
-// that is there loses what the other doesn't have.
-func Move(from, to *os.Root, rel string) error {
-	if err := sameAccess(from, to, "."); err != nil {
-		return err
-	}
-	for i := range len(rel) {
-		if rel[i] == '/' {
-			if err := sameAccess(from, to, rel[:i]); err != nil {
-				return err
-			}
-		}
-	}
-	return keepOne(from, to, rel)
-}
+// the other. It only renames: it never replaces an entry there, never copies,
+// and follows no link. No folder on the way lets anyone in who couldn't get into
+// the one the entry was in: a new one gets the same permissions, and one that is
+// there loses what the other doesn't have. Where a folder has an access list,
+// that can't be told, and nothing is moved.
+func Move(from, to *os.Root, rel string) error { return move(from, to, rel, false) }
 
-var errNotFolder = errors.New("not a folder")
-
-func sameAccess(from, to *os.Root, dir string) error {
-	info, err := from.Lstat(dir)
+func move(from, to *os.Root, rel string, made bool) error {
+	failed := func(err error) error { return &fs.PathError{Op: "move", Path: rel, Err: err} }
+	fd, err := from.Open(".")
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
-		return &fs.PathError{Op: "move", Path: dir, Err: errNotFolder}
+	defer func() { _ = fd.Close() }()
+	td, err := to.Open(".")
+	if err != nil {
+		return err
 	}
-	there, err := to.Lstat(dir)
-	made := errors.Is(err, fs.ErrNotExist)
+	defer func() { _ = td.Close() }()
+	for _, f := range []*os.File{fd, td} {
+		switch has, err := hasAccessList(f); {
+		case err != nil:
+			return failed(err)
+		case has:
+			return failed(errAccessList)
+		}
+	}
+	if err := sameAccess(fd, td, to, made); err != nil {
+		return err
+	}
+	name, rest, deeper := strings.Cut(rel, "/")
+	if !deeper {
+		if err := rename(fd, td, name); err != nil {
+			return failed(err)
+		}
+		return nil
+	}
+	src, _, err := OpenFolder(from, name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	dst, _, err := OpenFolder(to, name)
+	made = errors.Is(err, fs.ErrNotExist)
 	if made {
-		if err := to.Mkdir(dir, 0o700); err != nil {
+		if err := to.Mkdir(name, 0o700); err != nil {
 			return err
 		}
-		there, err = to.Lstat(dir)
+		dst, _, err = OpenFolder(to, name)
 	}
 	if err != nil {
 		return err
 	}
-	if !there.IsDir() {
-		return &fs.PathError{Op: "move", Path: dir, Err: errNotFolder}
+	err = move(src, dst, rest, made)
+	_ = dst.Close() // Windows removes no folder that is open
+	if err != nil && made {
+		_ = RemoveDir(to, name)
+	}
+	return err
+}
+
+var (
+	errNotFolder  = errors.New("it isn't a folder, or it was replaced meanwhile")
+	errAccessList = errors.New("its old or new folder has an access list, so others could get access to it")
+)
+
+// OpenFolder opens the folder called name in parent. It fails when that is a
+// link, also one put there between the check and the opening.
+func OpenFolder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	bad := &fs.PathError{Op: "open", Path: name, Err: errNotFolder}
+	if !info.IsDir() {
+		return nil, nil, bad
+	}
+	r, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if opened, err := r.Stat("."); err != nil || !os.SameFile(info, opened) {
+		_ = r.Close()
+		return nil, nil, bad
+	}
+	return r, info, nil
+}
+
+// sameAccess gives the folder td, opened from to, no more permissions than fd has.
+func sameAccess(fd, td *os.File, to *os.Root, made bool) error {
+	info, err := fd.Stat()
+	if err != nil {
+		return err
+	}
+	there, err := td.Stat()
+	if err != nil {
+		return err
 	}
 	want := access(info.Mode().Perm(), sameGroup(info, there))
 	if !made {
@@ -468,7 +524,7 @@ func sameAccess(from, to *os.Root, dir string) error {
 	if want == there.Mode().Perm() {
 		return nil
 	}
-	return to.Chmod(dir, want|there.Mode()&(fs.ModeSetgid|fs.ModeSticky))
+	return to.Chmod(".", want|there.Mode()&(fs.ModeSetgid|fs.ModeSticky))
 }
 
 // access is what a folder may allow when what it gets was in one with perm.

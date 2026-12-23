@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -147,6 +148,13 @@ func EditTree(ctx context.Context, dir, index, rev string, remove []string, add 
 		cmd := newCommand(ctx, dir, append(os.Environ(), "GIT_INDEX_FILE="+index), false, args)
 		cmd.Stdin = strings.NewReader(in)
 		out, err := runRaw(cmd, args)
+		var exit *exec.ExitError
+		switch {
+		case ctx.Err() != nil:
+			err = ctx.Err()
+		case errors.As(err, &exit): // git's own text can have paths of the tree in it
+			err = fmt.Errorf("git couldn't make the new tree: git %s failed (%w)", args[len(set)], exit)
+		}
 		return strings.TrimSpace(string(out)), err
 	}
 	if _, err := run("", "read-tree", "--end-of-options", rev); err != nil {

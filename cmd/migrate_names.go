@@ -464,6 +464,7 @@ func printNames(w io.Writer, res *namecheck.Result, partial bool) {
 		line("Not listed: names in plain text or in other tables (such as the ideas backlog), wiki links ([[name]]), " +
 			"and data kept by extensions.")
 		line("Nothing was changed. To rename what has a proposed name: %s", migrateNamesCommand)
+		line("It commits the rename and lands it the way the workspace lands, so it can push or open a pull request.")
 		line("What that does, and how to rename by hand: %s", session.RenameDocs)
 	}
 }

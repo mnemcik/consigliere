@@ -687,7 +687,7 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
 of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.md) describes it for users.
 
 - **Where.** On the tip of the landing branch, from any worktree: no worktree is made or changed, except that the main
-  checkout is brought up to date as after `cg worktree land`. An item that is only on another branch is reported.
+  checkout, and a worktree that has the landing branch, is brought up to date as after `cg worktree land`. An item that is only on another branch is reported.
 - **Landing** follows the workspace's strategy (from its own `.cg.json`, also when it is a folder of a larger
   repository): the local landing branch, a push, or a pull request from
   `<branch prefix>cg-rename-names`. If that branch exists, here or on `origin`, the command stops. If the landing
@@ -698,13 +698,16 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
   same), and paths written out in Markdown (`projects/My Project/…`, `areas/Ops.md`, also with `%20`). Everything else
   stays byte for byte. Where the old name is left, the output gives file and line (at most 1000 for each item).
 - **References to earlier renames** are rewritten too, when an older branch brought them in.
-- **A working link that would break** stops the run, with file, line and link.
+- **A working link that would break** stops the run, with file, line and link. Links in HTML tags count too (`src`,
+  `href`, `srcset`, `poster` and `data`), and are rewritten like the others.
 - **`--name <ID>=<new name>`** (repeatable) gives an item a name, also in place of a proposed one. The name has to be
   valid and free on the landing branch.
 - **Left and reported:** an item without a proposed name, one that is a link or a submodule, and a project with a
   submodule in it. A link on disk that led to a renamed item keeps its text and is reported.
 - **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
-  place is taken stays, and so does a git checkout of its own. The output names the ones that a rule in `.gitignore`
+  place is taken stays, and so does a git checkout of its own. They are only renamed, never copied, so one that can't be
+  renamed stays too (on another disk, for example). So do the files of a folder with an access list (on Windows: with
+  access rules of its own), because others could get access to them in the new folder. The output names the ones that a rule in `.gitignore`
   no longer covers.
 - **Refused:** in a submodule, in a repository made with `--separate-git-dir`, and when git's `core.worktree` is set (also
   in their other worktrees). cg can't confirm where the main checkout is there, so nothing is changed (exit code 1). Also when the path of a worktree has a line break. Rename

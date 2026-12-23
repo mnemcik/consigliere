@@ -30,7 +30,8 @@ and headings aren't names and can stay as they are.
 ## Rename with `cg migrate names --apply`
 
 It renames everything on the landing branch that has a proposed name, as one commit. You can run it from any worktree;
-you don't need to claim a project or area. The workspace has to be in git.
+you don't need to claim a project or area. The workspace has to be in git. Besides the main checkout, only a worktree
+that has the landing branch gets the rename.
 
 **Not in every repository:** when the workspace is a git submodule, was made with `git init --separate-git-dir`, or has
 git's `core.worktree` set, the command refuses and changes nothing, because it can't confirm where the main checkout is. Rename
@@ -41,7 +42,7 @@ a linked worktree, the command can't always tell, and an ignored file in the way
 
 - the project index, the areas index and the ideas backlog (the `Areas` column);
 - `areas:` fields, in frontmatter or a `## Meta` section;
-- Markdown links and wiki links that lead to it;
+- Markdown links, links in HTML tags and wiki links that lead to it;
 - paths written out in Markdown files, such as `projects/My Project/notes.md`, in text and in code;
 - project keys in the `share` block of `.cg.json`. The project appears under its new name in the share repository at
   the next publish.
@@ -67,7 +68,7 @@ doesn't track where a new folder goes: move it away, or choose another name.
 - links on disk that led to a renamed project or area: make them again;
 - rules in `.gitignore` that spell the old name. Correct them before your next commit: the output names the files they no
   longer cover;
-- files git doesn't track, when they can't be moved to the new folder. When the main checkout doesn't have the rename
+- files git doesn't track, when they can't be moved to the new folder, also because a folder has an access list. When the main checkout doesn't have the rename
   yet, as with a pull request, the output only says so: once it has it, look in the old folders and move them yourself.
 
 **Take it back** with `git revert` and the commit from the output. The next run renames again.

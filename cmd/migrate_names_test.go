@@ -70,6 +70,7 @@ func TestMigrateNames(t *testing.T) {
 		"    ideas/i.md:4 (link)\n",
 		"Not listed: names in plain text or in other tables (such as the ideas backlog)",
 		"Nothing was changed. To rename what has a proposed name: cg migrate names --apply\n",
+		"so it can push or open a pull request.\n",
 		"how to rename by hand: "+session.RenameDocs,
 		"\nproject \"My Project\": rename to my-project\n  id: p-51e3\n",
 	)
