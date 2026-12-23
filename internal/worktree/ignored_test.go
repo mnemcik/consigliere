@@ -203,6 +203,27 @@ func TestRemoveDiscardInsideFolder(t *testing.T) {
 	}
 }
 
+// A repository of its own inside a tracked folder, which git doesn't report, stops
+// the removal like any other undecided path.
+func TestRemoveCheckIgnoredNestedRepository(t *testing.T) {
+	ctx, root := setupWorkspace(t)
+	putFile(t, root, "lib/tracked", "x")
+	mustGit(t, ctx, root, "add", "lib")
+	mustGit(t, ctx, root, "commit", "-m", "lib")
+	mustGit(t, ctx, root, "push", "origin", "HEAD")
+	wt, err := Create(ctx, "one", defaultOpts(root), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, "", "init", "--quiet", filepath.Join(wt, "lib"))
+	opt := &RemoveOptions{Options: defaultOpts(root), CheckIgnored: true}
+	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, openFiles) || !strings.Contains(log, "undecided\tlib/.git/\t") {
+		t.Errorf("message %q, log:\n%s", msg, log)
+	}
+	opt.Discard = []string{"lib/.git"}
+	removed(t, ctx, wt, opt)
+}
+
 // B14: a removal without the check deletes ignored files as before, and names them.
 func TestRemovePlainNamesIgnored(t *testing.T) {
 	ctx, root, wt, opt := guardFixture(t)

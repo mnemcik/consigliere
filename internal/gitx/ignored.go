@@ -19,6 +19,7 @@ type IgnoredFiles struct {
 	// Paths are relative to the worktree's top level with `/` separators, a
 	// directory with a trailing one. A directory with no tracked file and no
 	// untracked file that isn't ignored is one path, the topmost such directory.
+	// A .git entry below the top level is one too: git never reports it.
 	Paths []string
 	// Submodule, when not empty, says which submodule files Paths can't include:
 	// git lists no ignored files inside a submodule.
@@ -30,6 +31,8 @@ type IgnoredFiles struct {
 //
 // git status alone names a directory only when a rule matches the directory. For a
 // cache that carries its own .gitignore with "*", it lists the contents instead.
+// Nor does it fail for a directory it can't read, or name a .git entry below the top
+// level, so WorktreeIgnored looks for both itself.
 func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 	var res IgnoredFiles
 	// Without a working .git file of its own, a worktree inside another
@@ -52,13 +55,18 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 	}
 
 	occupied := map[string]bool{} // the directories holding a file git doesn't ignore
+	known := map[string]bool{}    // the directories git answers for as a whole
 	for _, rec := range bytes.Split(index, []byte{0}) {
 		meta, name, found := strings.Cut(string(rec), "\t")
 		if !found {
 			continue
 		}
 		occupy(occupied, name)
-		if res.Submodule == "" && strings.HasPrefix(meta, "160000 ") && holdsFiles(filepath.Join(dir, filepath.FromSlash(name))) {
+		if !strings.HasPrefix(meta, "160000 ") {
+			continue
+		}
+		known[foldPath(name)] = true
+		if res.Submodule == "" && holdsFiles(filepath.Join(dir, filepath.FromSlash(name))) {
 			res.Submodule = "submodule " + name + " has files"
 		}
 	}
@@ -76,6 +84,16 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 		if !e.ignored {
 			occupy(occupied, e.path)
 		}
+		if d, isDir := strings.CutSuffix(e.path, "/"); isDir {
+			known[foldPath(d)] = true
+		}
+	}
+	repos, err := nestedGit(dir, "", known)
+	if err != nil {
+		return res, err
+	}
+	for _, p := range repos {
+		entries = append(entries, statusEntry{path: p, ignored: true})
 	}
 	seen := map[string]bool{}
 	for _, e := range entries {
@@ -95,6 +113,36 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 		}
 	}
 	return res, nil
+}
+
+// nestedGit returns the entries named .git below the directory rel of the worktree
+// at root, a directory with a trailing slash. It doesn't look into the known
+// directories, and fails when it can't read another one.
+func nestedGit(root, rel string, known map[string]bool) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, e := range entries {
+		p := path.Join(rel, e.Name())
+		switch {
+		case strings.EqualFold(e.Name(), ".git"):
+			if rel != "" {
+				if e.IsDir() {
+					p += "/"
+				}
+				found = append(found, p)
+			}
+		case e.IsDir() && !known[foldPath(p)]:
+			below, err := nestedGit(root, p, known)
+			if err != nil {
+				return nil, err
+			}
+			found = append(found, below...)
+		}
+	}
+	return found, nil
 }
 
 // occupy marks every directory above name, and name itself when it is one.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -76,6 +77,54 @@ func TestWorktreeIgnoredGroups(t *testing.T) {
 	}
 	if after, err := os.Stat(filepath.Join(dir, ".git", "index")); err != nil || !after.ModTime().Equal(before.ModTime()) {
 		t.Errorf("the index was written (%v)", err)
+	}
+}
+
+// git never reports a .git entry below the top level, so a repository there, or what
+// is left of one, is listed by cg.
+func TestWorktreeIgnoredNestedGit(t *testing.T) {
+	ctx, dir := ignoredRepo(t)
+	if _, err := RunClean(ctx, dir, "init", "--quiet", "src"); err != nil { // beside a tracked file
+		t.Fatal(err)
+	}
+	put(t, dir, "odd/.git/note", "file/.git", "file/a.env", "build/in/.git/HEAD", "mixed/sub/deep/.git/note")
+	if _, err := RunClean(ctx, dir, "init", "--quiet", "untracked"); err != nil { // git reports it
+		t.Fatal(err)
+	}
+	put(t, dir, "untracked/new")
+	got, err := WorktreeIgnored(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got.Paths)
+	want := []string{"build/", "file/", "mixed/sub/deep/", "odd/", "src/.git/"}
+	if !slices.Equal(got.Paths, want) {
+		t.Errorf("got  %q\nwant %q", got.Paths, want)
+	}
+}
+
+// git skips a folder it can't read; cg doesn't say then that it listed everything.
+// One that is ignored as a whole is listed.
+func TestWorktreeIgnoredUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("permissions don't stop reading here")
+	}
+	ctx, dir := ignoredRepo(t)
+	put(t, dir, "build/x", "shut/a.env")
+	lock := func(name string) {
+		p := filepath.Join(dir, name)
+		if err := os.Chmod(p, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o700) }) //nolint:gosec // a folder needs x to be deleted
+	}
+	lock("build")
+	if got, err := WorktreeIgnored(ctx, dir); err != nil || !slices.Contains(got.Paths, "build/") {
+		t.Errorf("ignored folder: %q, %v", got.Paths, err)
+	}
+	lock("shut")
+	if got, err := WorktreeIgnored(ctx, dir); err == nil {
+		t.Errorf("other folder: %q, want an error", got.Paths)
 	}
 }
 
