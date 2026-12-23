@@ -31,13 +31,14 @@ by hand.
 
 ## Pull request B
 
-1. **The redo** (`internal/worktree/redo.go`, new): the rewritten commits; the switch
-   (`git checkout --no-overwrite-ignore -B`, which keeps the branch's reflog); the rebase (`--onto`). The commits are
-   rewritten as raw commit objects, so message, author and encoding stay. A signature is dropped, and git's rebase signs
-   again where it is set to. Every starting point of the branch other than the merge base becomes a parent of the
-   rewritten base, so that a branch with merges replays only its own commits. A commit that changed something before the
-   rename step and nothing after it is skipped. The rewritten base's message holds the branch's earlier last commit; when
-   it is read back, it counts only when it is a full commit ID in the branch's reflog. All rewritten commits get the landing tip's record.
+1. **The redo** (`internal/worktree/redo.go`, new): the copies, then `git rebase -i --empty=drop --onto <landing tip> HEAD`
+   with a sequence editor that puts in cg's own list of `pick` lines (`noop` when it is empty). The list replaces what
+   git's settings add, such as autosquash. cg writes the list to a file in the worktree's git folder, and the editor
+   command only copies it, with a quoting that works in Git for Windows' shell too. The copies are raw commit objects, so
+   message, author and encoding stay; a signature is dropped, and git's rebase signs again where it is set to. A copy's
+   parents are the copies of its parents, also of those the branch started from. Merges are left out, as today's rebase
+   does. A commit that changed something before the rename step and nothing after it is left out too. All copies get the
+   landing tip's record.
 2. **Landing:** the three strategies call it in place of their rebase, and before the first push. For pull requests, the
    checks of B9, on every push of the branch, with `--force-with-lease=<ref>:<commit>`. Only inside a workspace.
 3. **One project, two names** (`internal/session`): a list of aliases, built once from the checkouts and used by

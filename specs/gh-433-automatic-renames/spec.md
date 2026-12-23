@@ -134,17 +134,17 @@ requests, where today's landing never rebases, see B9.
 - means something else on this branch: where the branch left the landing branch, the entry was already in the record and
   the old name was an item. Then the old name is a newer project or area.
 
-**How.** Take the commit where the branch left the landing branch, and the branch's own commits. Apply the rename step to
-each of them. The first rewritten commit and the following ones then differ only by what the branch itself changed.
-Rebase those onto the landing tip.
+**How.** Take the commit where the branch left the landing branch, and the branch's own commits. In git's object store,
+make a copy of each with the rename step applied. The copies then differ from one another only by what the branch itself
+changed. Then start a rebase of the branch onto the landing tip that applies these copies instead of the branch's
+commits.
 
+- The branch itself stays as it was until the rebase has finished. `git rebase --abort` brings everything back, as in any
+  rebase, and cg has nothing to remember between two attempts.
 - The rename step changes nothing in a commit that already has the new names, so no commit is treated specially, and it
   doesn't matter which renames the branch already has. When it changes none of these commits, landing works as today.
-- A commit that did nothing but these renames is left out. That covers a rename made by hand and what an earlier,
-  aborted attempt left behind.
+- A commit that did nothing but these renames is left out, for example a rename made by hand. The output says so.
 - The commit that made the rename isn't needed. So it doesn't matter how it was merged or what else is in it.
-- cg stores nothing outside the branch. Its reflog has the old commits, and the first rewritten commit names the
-  branch's last commit before the redo in its message. That commit never lands.
 
 Scenarios:
 
@@ -157,15 +157,11 @@ Scenarios:
   merge.
 - **B3** WHEN the branch itself had already renamed the folder to the same name by hand, THEN it lands as in B1.
 - **B4** WHEN the branch and the landing branch really disagree, THEN landing stops with the rebase open, as today,
-  exits with today's code, and shows the conflict with the new names on both sides. The message also gives the commands
-  that end the rebase and bring the branch back to its last commit before this landing. After an earlier aborted attempt
-  it gives the last commit before the first attempt too, and says that commits made since are only on the former. It says
-  to go back to the commit before the first attempt before pausing: a pause can't push its backup from a rewritten
-  branch.
+  exits with today's code, and shows the conflict with the new names on both sides. The message also gives
+  `git rebase --abort` as the way back.
 - **B5** After B4: WHEN the user resolves it, continues the rebase and lands again, THEN it lands. WHEN the user aborts
-  the rebase, and maybe commits more, and lands again, THEN it lands as in B1 or stops as in B4, also when another
-  rename was made meanwhile. WHEN the user runs the printed commands, THEN the branch has the commits they name, and
-  landing starts afresh.
+  the rebase, THEN the branch has its old commits. It can be paused, changed or landed as if the attempt hadn't
+  happened, also when a rename was made or taken back meanwhile.
 - **B6** Taking a rename back:
   - WHEN one of the branch's own commits removes an entry from the record (a `git revert` of the rename does), THEN
     nothing is redone, a line says so, and landing goes on as today. The revert lands.
@@ -175,8 +171,9 @@ Scenarios:
     branches are still redone.
   - WHEN the old name was given to a new project, and a branch started after that, THEN its work stays in the new
     project.
-- **B7** WHEN tracked files have uncommitted changes, or an untracked file is where the renamed branch has a file, THEN
-  landing exits 2, names them, and has changed nothing. Files git doesn't track in the old folder are moved as in A26.
+- **B7** WHEN tracked files have uncommitted changes, or a file that git doesn't track, ignored or not, is where the landed
+  branch would have a file with a new name, THEN landing exits 2, names them, and has changed nothing. Once the rebase
+  has finished, files git doesn't track in the old folder are moved as in A26.
 - **B8** WHEN a commit has both folders, and one file with different content in each, THEN nothing is redone; a line says
   so, and landing goes on as today.
 - **B9** WHEN the workspace lands through pull requests, THEN nothing is redone, and a line says so, in these cases:
@@ -295,7 +292,7 @@ https://github.com/mnemcik/consigliere/pull/448. Both items change:
 
 `internal/worktree/land.go` is changed only here; `remove.go`, `landed.go` and `backup.go` only there. The two fit
 together: #434's landing check compares files, so it holds for a branch that was redone. Its deletion of a pause's backup
-branch looks in the branch's reflog, and the redo keeps the branch and its reflog.
+branch looks in the branch's reflog, which a rebase keeps.
 
 ## Out of scope
 
@@ -312,13 +309,15 @@ branch looks in the branch's reflog, and the redo keeps the branch and its reflo
 2. **One rebase instead of two.** The analysis first moves the branch to just before the rename, then onto the landing
    branch, for each rename it lacks. Applying all renames where the branch started makes the first move unnecessary, and
    real conflicts show up under the new names only. It also settles how the rename commit is found after a squash
-   merge: it isn't needed. And nothing has to be remembered between two attempts.
+   merge: it isn't needed. The branch isn't moved before the rebase has finished, so aborting is enough to go back.
    Tested in throwaway repositories (git 2.54, macOS) with prototypes that have fixed names: rows, fields, new files and
    a new project in one branch; the landing branch merged into the branch before a rename, after one, and between two;
    the landing tip merged by hand; two renames in a row; a rename commit with other changes; the same rename made by hand
    on the branch; a revert on the landing branch that kept the record, and one on a branch; a leftover old folder; a
-   reused old name; a real conflict that was aborted, added to, landed again after another rename, and resolved; an
-   ignored file in the old folder; a file in the way; and a case-only rename. Not tested: pushing. Two branches that
+   reused old name; a real conflict that was aborted, then added to, landed again after another rename, and resolved; one
+   that was aborted before the rename was taken back; a file in the way; and git settings that change interactive
+   rebases. An ignored file in the old folder and a case-only rename were tested with an earlier version. Not tested:
+   pushing, pull requests and Windows. Two branches that
    change neighbouring rows of an index still conflict. They do so without any rename, too.
 3. **After an aborted rebase** (left open by the last review): B5.
 4. **Uncommitted files at landing** (left open as well): B7.
