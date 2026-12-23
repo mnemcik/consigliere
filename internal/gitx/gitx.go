@@ -253,6 +253,16 @@ func ClearRepoLocation(ctx context.Context) error {
 	return nil
 }
 
+// ClearPathspecs removes the variables that change how git reads paths.
+func ClearPathspecs() error {
+	for _, v := range pathspecEnv {
+		if err := os.Unsetenv(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // runLocated is RunRaw for the repository at dir, whichever one the environment
 // names, with the settings of the environment.
 func runLocated(ctx context.Context, dir string, args ...string) ([]byte, error) {

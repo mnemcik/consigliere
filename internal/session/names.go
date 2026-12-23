@@ -71,7 +71,7 @@ func ClaimWarnings(c Claim) []string {
 	var out []string
 	warn := func(flag, v string) {
 		out = append(out, fmt.Sprintf("warning: %s %s isn't a valid name (%s); the next major version of cg refuses it. "+
-			"If a folder or file has this name, run cg migrate names to see where it is used, and rename it: %s",
+			"If a folder or file has this name, cg migrate names --apply renames it and lands that commit, by a push or pull request where the workspace does (without --apply it lists what would change): %s",
 			flag, Quote(v), strings.Join(NameProblems(v), "; "), RenameDocs))
 	}
 	if !ValidName(c.Project) {

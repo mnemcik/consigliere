@@ -342,7 +342,15 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 			fmt.Errorf("push succeeded; could not read the landed commit: %w", err))
 	}
 
-	// Defense-in-depth: confirm HEAD actually landed on the remote branch. The
+	return confirmPushed(ctx, dir, landed, landingBranch, nil, logf)
+}
+
+// confirmPushed checks that the commit landed, which was just pushed, is on
+// the landing branch at origin, and brings the local landing branch up to it.
+// merge has more options for git merge, as in advanceLanding.
+func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge []string, logf func(string, ...any)) (LandResult, error) {
+	landingRef := "origin/" + landingBranch
+	// Defense-in-depth: confirm the commit actually landed on the remote branch. The
 	// push has already succeeded, so a failure here must not read as a failed
 	// land: it means only that the remote could not be re-read.
 	if err := fetchToVerify(ctx, dir, landingBranch, logf); err != nil {
@@ -362,7 +370,7 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		// read-back is missing. Report success with a warning, not a failure.
 		logf("warning: push succeeded; could not verify — the remote was still unreachable after %d retries: %v\n  %s\n",
 			verifyRetries, err, confirm)
-		syncLandingCheckout(ctx, dir, landingBranch, logf)
+		syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
 		return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed, Unverified: true}, nil
 	}
 	if !gitx.IsAncestor(ctx, dir, landed, landingRef) {
@@ -370,7 +378,7 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 			"post-push assertion failed: %s is NOT on %s", landed, landingRef)
 	}
 	logf("assertion passed: %s is on %s\n", landed, landingRef)
-	syncLandingCheckout(ctx, dir, landingBranch, logf)
+	syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
 	return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed}, nil
 }
 
@@ -441,7 +449,7 @@ func verifyAttempt(ctx context.Context, dir, landingBranch string) error {
 // why and how to catch up rather than failing. The fast-forward briefly holds
 // that checkout's index.lock, so a git command another session runs at the
 // same instant can fail once with "index.lock exists".
-func syncLandingCheckout(ctx context.Context, dir, landingBranch string, logf func(string, ...any)) {
+func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge []string, logf func(string, ...any)) {
 	landingRef := "origin/" + landingBranch
 	branchRef := "refs/heads/" + landingBranch
 	trees, err := gitx.WorktreeList(ctx, dir)
@@ -450,6 +458,9 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, logf fu
 		return
 	}
 	pull := "run 'git pull --ff-only' there before reading its files"
+	if len(merge) > 0 { // a pull would replace the files that merge keeps
+		pull = "run 'git " + strings.Join(mergeArgs(merge, "FETCH_HEAD"), " ") + "' there after a 'git fetch origin " + landingWord(landingBranch) + "'"
+	}
 	skip := func(path, why, advice string) {
 		logf("note: %s (%s) was not updated to %s: %s\n  %s\n", path, landingBranch, landingRef, why, advice)
 	}
@@ -477,9 +488,25 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, logf fu
 			skip(w.Path, "it has uncommitted changes", pull+" once they are committed or stashed")
 			return
 		}
+		var before string
+		var errBefore error
+		if len(merge) > 0 {
+			if lock := branchLock(ctx, w.Path, landingBranch); lock != "" {
+				skip(w.Path, lockedBy(lock), "once that is cleared up, "+pull)
+				return
+			}
+			before, errBefore = checkoutStatus(ctx, w.Path)
+		}
 		// LC_ALL=C keeps git's messages in English, which gitError parses.
-		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, "merge", "--ff-only", "--quiet", landingRef); err != nil {
-			skip(w.Path, gitError(err), pull)
+		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
+			why := gitError(err)
+			if len(merge) > 0 {
+				why, pull = mergeRefused, "once that is cleared up, "+pull
+				if !unchangedSince(ctx, w.Path, before, errBefore) {
+					why += mergeLeft
+				}
+			}
+			skip(w.Path, why, pull)
 			return
 		}
 		logf("updated %s to %s\n", w.Path, landingRef)
@@ -578,7 +605,7 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 			return LandResult{}, err
 		}
 		logf("attempt %d: moving %s to %s\n", attempt, landingBranch, short(head))
-		err = advanceLanding(ctx, dir, landingBranch, head, logf)
+		err = advanceLanding(ctx, dir, landingBranch, head, "cg worktree land", nil, logf)
 		if err == nil {
 			break
 		}
@@ -620,7 +647,10 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 // Checked out nowhere: a compare-and-swap update-ref, refused while any
 // worktree is mid-rebase of the branch. A checked-out branch is never moved
 // with update-ref, which would leave its checkout silently stale.
-func advanceLanding(ctx context.Context, dir, landingBranch, sha string, logf func(string, ...any)) error {
+//
+// command is what the user runs again after a refusal. merge has more options
+// for git merge; with them, a refusal is a refusedUpdateError.
+func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, merge []string, logf func(string, ...any)) error {
 	branchRef := "refs/heads/" + landingBranch
 	trees, err := gitx.WorktreeList(ctx, dir)
 	if err != nil {
@@ -628,8 +658,8 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha string, logf fu
 	}
 	blocked := func(path, why, advice string) error {
 		return cgerr.New(cgerr.ExitLandingBlocked,
-			"%s (%s) cannot move to the landed commit: %s — %s, then re-run 'cg worktree land'",
-			path, landingBranch, why, advice)
+			"%s (%s) cannot move to the landed commit: %s — %s, then re-run '%s'",
+			path, landingBranch, why, advice, command)
 	}
 	for _, w := range trees {
 		if w.Branch == landingBranch {
@@ -642,8 +672,23 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha string, logf fu
 			if !gitx.IsAncestor(ctx, dir, w.Head, sha) {
 				return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
 			}
+			var before string
+			var errBefore error
+			if len(merge) > 0 {
+				if lock := branchLock(ctx, w.Path, landingBranch); lock != "" {
+					return refusedUpdateError{blocked(w.Path, lockedBy(lock), "let that command finish")}
+				}
+				before, errBefore = checkoutStatus(ctx, w.Path)
+			}
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
-			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, "merge", "--ff-only", "--quiet", sha); err != nil {
+			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
+				if len(merge) > 0 {
+					const advice = "move the files away or let that command finish"
+					if !unchangedSince(ctx, w.Path, before, errBefore) {
+						return blocked(w.Path, mergeRefused+mergeLeft, advice)
+					}
+					return refusedUpdateError{blocked(w.Path, mergeRefused, advice)}
+				}
 				msg := gitError(err)
 				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
 					return fmt.Errorf("%w: %s", errLandRaced, msg)
@@ -664,11 +709,69 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha string, logf fu
 	if !gitx.IsAncestor(ctx, dir, old, sha) {
 		return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
 	}
-	if _, err := gitx.Run(ctx, dir, "update-ref", "-m", "cg worktree land", branchRef, sha, old); err != nil {
+	if _, err := gitx.Run(ctx, dir, "update-ref", "-m", command, branchRef, sha, old); err != nil {
 		return fmt.Errorf("%w: %s", errLandRaced, gitError(err))
 	}
 	logf("moved local %s to %s\n", landingBranch, short(sha))
 	return nil
+}
+
+// mergeRefused stands for git's own message when a merge has more options. That
+// message has names of files in it, which can be anything, so it isn't read
+// either: nothing in it says reliably which it was.
+const mergeRefused = "git couldn't update it: files are in the way ('git status --short --ignored' there lists changed, untracked " +
+	"and ignored ones), another git command has it locked (if none is running, delete the .lock file in the git folder), or it can't write there"
+
+// branchLock is the file that locks the branch checked out at dir, or "". A merge
+// finds such a lock only when it has already written the files and the index.
+func branchLock(ctx context.Context, dir, branch string) string {
+	for _, ref := range []string{"HEAD", "refs/heads/" + branch} {
+		p, err := gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", ref+".lock")
+		if err != nil {
+			continue // the merge will say what is wrong
+		}
+		if _, err := os.Lstat(gitx.OSPath(p)); err == nil {
+			return gitx.OSPath(p)
+		}
+	}
+	return ""
+}
+
+func lockedBy(file string) string {
+	return "another git command has it locked (if none is running, delete the .lock file " + session.QuotePath(file) + ")"
+}
+
+// checkoutStatus is what git status says about the checkout at dir, to see
+// whether a merge that failed left something. What it left is only reported:
+// taking it back could replace a file of the user's.
+func checkoutStatus(ctx context.Context, dir string) (string, error) {
+	out, err := gitx.RunRaw(ctx, dir, "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+	return string(out), err
+}
+
+func unchangedSince(ctx context.Context, dir, before string, err error) bool {
+	now, errNow := checkoutStatus(ctx, dir)
+	return err == nil && errNow == nil && now == before
+}
+
+// mergeLeft is added to mergeRefused when the checkout isn't as it was.
+const mergeLeft = "; it stopped half-way, and 'git status' there shows what it left: put that right first, and don't commit it"
+
+// refusedUpdateError is a refusal by git that can be a lock, so another try can help.
+type refusedUpdateError struct{ error }
+
+func (r refusedUpdateError) Unwrap() error { return r.error }
+
+// landingWord is the landing branch for a printed command.
+func landingWord(branch string) string {
+	if !session.CommandArg(branch) {
+		return "<the landing branch>"
+	}
+	return session.ShellWord(branch)
+}
+
+func mergeArgs(options []string, commit string) []string {
+	return append(append([]string{"merge", "--ff-only", "--quiet"}, options...), commit)
 }
 
 // short abbreviates an object id for log lines.
@@ -705,13 +808,9 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, logf func(st
 // ghPRCreateOrView opens a PR for branch against landingBranch and returns its
 // URL, falling back to the existing PR's URL when one is already open.
 func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string) (string, error) {
-	// #nosec G204 -- "gh" is a fixed binary; branch/landingBranch are internal.
-	create := exec.CommandContext(ctx, "gh", "pr", "create",
-		"--base="+landingBranch, "--head="+branch, "--fill")
-	create.Dir = dir
-	out, createErr := create.Output()
+	url, createErr := ghPRCreate(ctx, dir, branch, landingBranch, "--fill")
 	if createErr == nil {
-		return strings.TrimSpace(string(out)), nil
+		return url, nil
 	}
 	// create failed — most often because a PR already exists for this head, but
 	// possibly auth/network/rate-limit. Try to surface the existing PR; if that
@@ -725,6 +824,17 @@ func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string) (s
 			ghStderr(createErr), branch, viewErr)
 	}
 	return strings.TrimSpace(string(viewOut)), nil
+}
+
+// ghPRCreate opens a PR for branch against landingBranch and returns its URL.
+// text is gh's options for the title and description.
+func ghPRCreate(ctx context.Context, dir, branch, landingBranch string, text ...string) (string, error) {
+	// #nosec G204 -- "gh" is a fixed binary; branch/landingBranch are internal.
+	create := exec.CommandContext(ctx, "gh", append([]string{"pr", "create",
+		"--base=" + landingBranch, "--head=" + branch}, text...)...)
+	create.Dir = dir
+	out, err := create.Output()
+	return strings.TrimSpace(string(out)), err
 }
 
 // ghStderr extracts the captured stderr from an exec failure (gh writes its
