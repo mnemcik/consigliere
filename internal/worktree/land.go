@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -493,10 +492,7 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
 			why := gitError(err)
 			if len(merge) > 0 {
-				if why = mergeLocked; !lockedByGit(err) {
-					why = mergeRefused
-					pull = "move the files in the way first, then " + pull
-				}
+				why, pull = mergeRefused, "once that is cleared up, "+pull
 			}
 			skip(w.Path, why, pull)
 			return
@@ -641,7 +637,7 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 // with update-ref, which would leave its checkout silently stale.
 //
 // command is what the user runs again after a refusal. merge has more options
-// for git merge.
+// for git merge; with them, a refusal is a refusedUpdate.
 func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, merge []string, logf func(string, ...any)) error {
 	branchRef := "refs/heads/" + landingBranch
 	trees, err := gitx.WorktreeList(ctx, dir)
@@ -666,16 +662,12 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 			}
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
 			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
+				if len(merge) > 0 {
+					return refusedUpdate{blocked(w.Path, mergeRefused, "move the files away or let that command finish")}
+				}
 				msg := gitError(err)
-				raced := strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref")
-				if len(merge) > 0 {
-					msg, raced = mergeLocked, lockedByGit(err)
-				}
-				if raced || strings.Contains(err.Error(), "Not possible to fast-forward") {
+				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
 					return fmt.Errorf("%w: %s", errLandRaced, msg)
-				}
-				if len(merge) > 0 {
-					msg = mergeRefused
 				}
 				return blocked(w.Path, msg, "commit, stash or move the files in the way")
 			}
@@ -700,30 +692,16 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	return nil
 }
 
-// gitFailure is where git's own error starts: a line of its output, the first of
-// which gitx puts after the command and its exit status. Elsewhere it can be part of a file name.
-var gitFailure = regexp.MustCompile(`^(?:git [^:]*: exit status \d+: )?(?:fatal|error): `)
+// mergeRefused stands for git's own message when a merge has more options. That
+// message has names of files in it, which can be anything, so it isn't read
+// either: nothing in it says reliably which of the two it was.
+const mergeRefused = "git couldn't update it: files are in the way ('git status --short --ignored' there lists changed, untracked " +
+	"and ignored ones), or another git command has it locked (if none is running, delete the .lock file in the git folder)"
 
-// lockedByGit reports whether git failed because something of its own is locked.
-// It takes git's whole form of that: other errors have names of files in them,
-// and those can be anything.
-func lockedByGit(err error) bool {
-	for _, l := range strings.Split(err.Error(), "\n") {
-		if at := gitFailure.FindStringIndex(l); at != nil {
-			l = l[at[1]:]
-			return strings.HasPrefix(l, "Unable to create '") && strings.Contains(l, ".lock': ") || strings.HasPrefix(l, "cannot lock ref '")
-		}
-	}
-	return false
-}
+// refusedUpdate is a refusal by git that can be a lock, so another try can help.
+type refusedUpdate struct{ error }
 
-// mergeLocked stands for git's own message then.
-const mergeLocked = "another git command has it locked (if none is running, delete the index.lock in its git folder)"
-
-// mergeRefused stands for git's own message when a merge has more options:
-// that lists files by the names the workspace gave them.
-const mergeRefused = "git refused to update its files; changed, untracked or ignored files can be in the way " +
-	"('git status --short --ignored' there lists them)"
+func (r refusedUpdate) Unwrap() error { return r.error }
 
 // landingWord is the landing branch for a printed command.
 func landingWord(branch string) string {

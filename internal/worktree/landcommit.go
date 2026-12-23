@@ -154,12 +154,18 @@ func (l *CommitLander) landLocal(ctx context.Context, commit, parent string, log
 		if err == nil {
 			return LandResult{Strategy: l.Strategy, SHA: commit}, nil
 		}
-		if !errors.Is(err, errLandRaced) {
+		var refused refusedUpdate
+		busy := errors.As(err, &refused)
+		if !busy && !errors.Is(err, errLandRaced) {
 			return LandResult{}, err
 		}
 		if attempt > defaultMaxRetries {
+			if busy {
+				return LandResult{}, refused.error
+			}
 			return LandResult{}, cgerr.New(cgerr.ExitPushFail, "local land failed after %d retries: %v", defaultMaxRetries, err)
 		}
+		logf("%s couldn't be updated; trying again\n", l.LandingBranch)
 		time.Sleep(time.Duration(attempt) * landRetryDelay)
 	}
 }

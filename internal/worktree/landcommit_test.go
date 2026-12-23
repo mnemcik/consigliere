@@ -168,39 +168,64 @@ func TestCommitLanderKeepsFilesInTheWay(t *testing.T) {
 	}
 }
 
-func TestLockedByGit(t *testing.T) {
-	for text, want := range map[string]bool{
-		"git merge --ff-only x: exit status 128: fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process": true,
-		"error: cannot lock ref 'refs/heads/main': is at 1 but expected 2":                                                          true,
-		"error: unable to create file projects/index.lock': x: Permission denied":                                                   false,
-		"error: unable to create file fatal: cannot lock ref 'x: Permission denied":                                                 false,
-		"warning: unable to access 'error: cannot lock ref 'x/.gitattributes': Permission denied\nerror: The following":             false,
-		"git merge --ff-only x: exit status 1: warning: x\nerror: cannot lock ref 'refs/heads/main': is at 1 but expected 2":        true,
-		"error: The following untracked files would be overwritten:\n\tfatal: cannot lock ref 'x":                                   false,
-	} {
-		if got := lockedByGit(errors.New(text)); got != want {
-			t.Errorf("%q: %v", text, got)
-		}
-	}
+// onWrite calls f when something is written to it.
+type onWrite func()
 
-	// git's own.
-	ctx, dir := context.Background(), t.TempDir()
-	for _, args := range [][]string{
-		{"init", "--quiet"},
-		{"-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "one"},
-		{"branch", "old"},
-		{"-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "two"},
-		{"branch", "new"},
-		{"reset", "--quiet", "--hard", "old"},
-	} {
-		if _, err := gitx.Run(ctx, dir, args...); err != nil {
-			t.Fatal(err)
+func (f onWrite) Write(p []byte) (int, error) { f(); return len(p), nil }
+
+// A checkout that is locked for a moment is tried again, whichever lock it is;
+// one that stays locked stops the landing.
+func TestCommitLanderLocked(t *testing.T) {
+	saved := landRetryDelay
+	landRetryDelay = time.Millisecond
+	t.Cleanup(func() { landRetryDelay = saved })
+	for _, lock := range []string{"index.lock", "HEAD.lock", "refs/heads/main.lock"} {
+		for _, stays := range []bool{false, true} {
+			ctx := context.Background()
+			l, _ := landCommitFixture(t)
+			file := filepath.Join(l.Dir, ".git", filepath.FromSlash(lock))
+			l.Strategy, l.Log = workspace.StrategyLocal, onWrite(func() {
+				if !stays {
+					_ = os.Remove(file)
+				}
+			})
+			tip, err := l.Tip(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids, err := gitx.WriteBlobs(ctx, l.Dir, t.TempDir(), [][]byte{[]byte("new")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err := gitx.EditTree(ctx, l.Dir, filepath.Join(t.TempDir(), "index"), tip, nil, []gitx.TreeEntry{{Mode: "100644", ID: ids[0], Path: "new"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := gitx.CommitTree(ctx, l.Dir, tree, tip, "x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err = l.Land(ctx, c, tip, "t", "b")
+			if stays {
+				var coded *cgerr.CodedError
+				if !errors.As(err, &coded) || coded.Code != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), ".lock file") {
+					t.Errorf("%s stays: %v", lock, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: %v", lock, err)
+				continue
+			}
+			if now, err := l.LocalTip(ctx); err != nil || now != c {
+				t.Errorf("%s: %s, %v", lock, now, err)
+			}
+			if !gitx.IsClean(ctx, l.Dir) {
+				t.Errorf("%s: the checkout isn't clean", lock)
+			}
 		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".git", "index.lock"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := gitx.RunEnv(ctx, dir, englishGit, mergeArgs(nil, "new")...); err == nil || !lockedByGit(err) {
-		t.Errorf("a locked index: %v", err)
 	}
 }
