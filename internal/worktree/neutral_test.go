@@ -97,8 +97,8 @@ func TestRemoveNeutralisesBranch(t *testing.T) {
 	if !strings.Contains(out, "branch s?/nb3 has unlanded commits:\n") || strings.ContainsAny(out, rlo+"\x1b") {
 		t.Errorf("log = %q", out)
 	}
-	if lines := strings.Count(out, "\n"); lines != 4 {
-		t.Errorf("log has %d lines, want 4 (header, two commits, advice): %q", lines, out)
+	if lines := strings.Count(out, "\n"); lines != 6 {
+		t.Errorf("log has %d lines, want 6 (header, two commits, reason, two of advice): %q", lines, out)
 	}
 	if msg := err.Error(); !strings.Contains(msg, "s?/nb3") || strings.Contains(msg, rlo) {
 		t.Errorf("error = %q", msg)

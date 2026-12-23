@@ -147,8 +147,9 @@ func plainBranchName(ctx context.Context, dir, name string) bool {
 	if name == "" || strings.HasPrefix(name, "-") {
 		return false
 	}
-	out, err := gitx.Run(ctx, dir, "check-ref-format", "--branch", name)
-	return err == nil && out == name
+	// Raw: Run trims, and a name can begin or end with a Unicode space.
+	out, err := gitx.RunRaw(ctx, dir, "check-ref-format", "--branch", name)
+	return err == nil && string(out) == name+"\n"
 }
 
 // LinkedSlug returns the slug of dir's worktree when its top level is a linked
