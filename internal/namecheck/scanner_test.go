@@ -226,7 +226,7 @@ func TestRewriteProperties(t *testing.T) {
 }
 
 func TestHTMLTargetLines(t *testing.T) {
-	var got []string
+	got := make([]string, 0, 3)
 	for _, l := range Links([]byte("x\n<img srcset=\"\na.png 1x,\nb.png\" src=c.png>\n")) {
 		got = append(got, fmt.Sprintf("%d:%s", l.Line, l.Text))
 	}
