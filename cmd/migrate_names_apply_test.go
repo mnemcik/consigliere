@@ -218,6 +218,31 @@ func TestMigrateNamesApplyGitFolderElsewhere(t *testing.T) {
 	}
 }
 
+// A main checkout on a branch without the workspace is where git says, so the
+// rename goes on, and files in its way there still count.
+func TestMigrateNamesApplyMainCheckoutWithoutWorkspace(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	mustGit(t, ctx, repo, "switch", "--quiet", "--orphan", "pages")
+	mustGit(t, ctx, repo, "commit", "--quiet", "--allow-empty", "-m", "pages")
+	other := filepath.Join(filepath.Dir(repo), "other")
+	mustGit(t, ctx, repo, "worktree", "add", "--quiet", other, "main")
+	named := []string{"migrate", "names", "--apply", "--name", "p-51e3=mine"}
+	writeFile(t, repo, "projects/mine/README.md", "kept\n")
+	if _, _, err := runCgSplit(t, other, named...); exitCode(err) != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), "projects/mine/README.md") {
+		t.Errorf("a file in the way: %v", err)
+	}
+	if err := os.RemoveAll(filepath.Join(repo, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCgSplit(t, other, named...); err != nil {
+		t.Fatal(err)
+	}
+	if out := gitOut(t, repo, "ls-tree", "--name-only", "main", "projects/mine"); out == "" {
+		t.Error("nothing was renamed")
+	}
+}
+
 // The folder next to a separate git folder can have a workspace too.
 func TestMigrateNamesApplyGitFolderInAnotherWorkspace(t *testing.T) {
 	repo, _ := applyWorkspace(t, "")

@@ -155,9 +155,15 @@ func CheckMainCheckout(ctx context.Context, root string) error {
 	if main.Misread {
 		return refuse
 	}
-	config := filepath.Join(main.Path, filepath.FromSlash(topPrefix(ctx, root)), workspace.ConfigFile)
-	if _, err := os.Lstat(config); err != nil {
-		return refuse
+	config := topPrefix(ctx, root) + workspace.ConfigFile
+	if _, err := os.Lstat(filepath.Join(main.Path, filepath.FromSlash(config))); err != nil {
+		// The main checkout can be on a branch without the workspace. Then its
+		// index doesn't have the file either; where it has, the checkout is
+		// somewhere else.
+		tracked, errIndex := gitx.Run(ctx, main.Path, "--literal-pathspecs", "ls-files", "--", config)
+		if !errors.Is(err, fs.ErrNotExist) || errIndex != nil || tracked != "" || !sameEntry(gitx.ShowToplevel(ctx, main.Path), main.Path) {
+			return refuse
+		}
 	}
 	// The folder a separate git folder is in can have a workspace of its own.
 	// Only the main checkout itself can tell.

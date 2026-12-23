@@ -177,7 +177,7 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 	if err != nil {
 		return nil, err
 	}
-	if top, _ := workspace.Detect(t.root); prefix != "" || top == nil || len(list) > 0 && list[0].Bare {
+	if top, _ := workspace.Detect(t.root); prefix != "" || top == nil || len(list) > 0 && list[0].Bare || rename.CheckMainCheckout(ctx, root) != nil {
 		t.w = cfg.WorktreeSettings()
 		configured := cfg.ConfiguredLandingStrategy()
 		if configured != "" && !workspace.ValidLandingStrategy(configured) {
