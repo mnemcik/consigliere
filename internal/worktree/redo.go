@@ -39,7 +39,17 @@ type redoer struct {
 	// refuse says why this branch can't be redone, or "".
 	refuse func(*rename.Redone) string
 	redone bool
+	warned bool   // rename.DataNotice is printed
 	tried  string // the commits of the last try, which gave nothing to do
+}
+
+// say prints a line with names or text from the workspace.
+func (r *redoer) say(format string, args ...any) {
+	if !r.warned {
+		r.warned = true
+		r.logf("%s\n", rename.DataNotice)
+	}
+	r.logf(format, args...)
 }
 
 // rebase puts the branch on the landing branch at ref, called label in messages,
@@ -74,7 +84,7 @@ func (r *redoer) rebase(ctx context.Context, ref, label string) (done bool, err 
 		why = r.refuse(redo)
 	}
 	if why != "" {
-		r.logf("note: %s has old names of renamed projects or areas, and cg doesn't change them in its commits: %s\n", r.branch, why)
+		r.say("note: %s has old names of renamed projects or areas, and cg doesn't change them in its commits: %s\n", r.branch, why)
 		return false, nil
 	}
 	if err := r.checkFiles(ctx, redo); err != nil {
@@ -113,7 +123,7 @@ func (r *redoer) checkFiles(ctx context.Context, redo *rename.Redone) error {
 	}
 	if len(changed) > 0 {
 		return cgerr.New(cgerr.ExitDirty, "projects or areas were renamed on the landing branch, and this worktree has uncommitted changes, "+
-			"so its commits can't get the new names and nothing was changed — commit or stash them, then re-run: %s", named(changed))
+			"so its commits can't get the new names and nothing was changed — commit or stash them, then re-run. "+rename.DataNotice+" %s", named(changed))
 	}
 	found, err := redo.InTheWay(ctx, top)
 	if err != nil {
@@ -121,7 +131,7 @@ func (r *redoer) checkFiles(ctx context.Context, redo *rename.Redone) error {
 	}
 	if len(found) > 0 {
 		return cgerr.New(cgerr.ExitDirty, "projects or areas were renamed on the landing branch, and files that git doesn't track are where "+
-			"it puts its own, so nothing was changed — move them away, then re-run: %s", named(found))
+			"it puts its own, so nothing was changed — move them away, then re-run. "+rename.DataNotice+" %s", named(found))
 	}
 	return nil
 }
@@ -140,20 +150,20 @@ func named(paths []string) string {
 
 // announce says what the rebase does.
 func (r *redoer) announce(redo *rename.Redone, label string) {
-	r.logf("rebasing %s onto %s with the new names of projects and areas (%d commits)\n", r.branch, label, len(redo.Picks))
+	r.say("rebasing %s onto %s with the new names of projects and areas (%d commits)\n", r.branch, label, len(redo.Picks))
 	for i, one := range redo.Renames {
 		if i == maxNamed {
-			r.logf("  and %d more\n", len(redo.Renames)-i)
+			r.say("  and %d more\n", len(redo.Renames)-i)
 			break
 		}
-		r.logf("  %s %s is now %s\n", one.Kind, session.Quote(one.Old), one.New)
+		r.say("  %s %s is now %s\n", one.Kind, session.Quote(one.Old), one.New)
 	}
 	for i, one := range redo.LeftOut {
 		if i == maxNamed {
-			r.logf("  %d more commits left out\n", len(redo.LeftOut)-i)
+			r.say("  %d more commits left out\n", len(redo.LeftOut)-i)
 			break
 		}
-		r.logf("  left out commit %s %s: %s\n", short(one.Commit), session.Quote(one.Subject), one.Why)
+		r.say("  left out commit %s %s: %s\n", short(one.Commit), session.Quote(one.Subject), one.Why)
 	}
 }
 
@@ -187,8 +197,9 @@ func (r *redoer) start(ctx context.Context, redo *rename.Redone, tip, label stri
 	if gitx.RebasingBranch(ctx, r.dir) == "" {
 		return fmt.Errorf("the rebase onto %s couldn't start, and nothing was changed: %s", label, gitError(err))
 	}
-	return cgerr.New(cgerr.ExitConflict, "rebase conflict on: %s — resolve with 'git rebase --continue' then re-run, "+
-		"or go back to the branch as it was with 'git rebase --abort'", conflictedFiles(ctx, r.dir))
+	return cgerr.New(cgerr.ExitConflict, "rebase conflict — resolve with 'git rebase --continue' then re-run, "+
+		"or go back to the branch as it was with 'git rebase --abort'. Until it has finished, put no new files into the "+
+		"renamed folders: git overwrites those it ignores. "+rename.DataNotice+" Conflicts: %s", conflictedFiles(ctx, r.dir))
 }
 
 // beforePR redoes the branch for a pull request where that is possible. replace
@@ -290,16 +301,16 @@ func (r *redoer) tidy(ctx context.Context) {
 	}
 	t, err := rename.TidyBranch(ctx, r.opt.Root)
 	if err != nil {
-		r.logf("note: cg couldn't look for files left in the folders of renamed projects: %s\n", err)
+		r.say("note: cg couldn't look for files left in the folders of renamed projects: %s\n", err)
 		return
 	}
 	for _, m := range t.Moved {
-		r.logf("moved %s, which git doesn't track, to %s\n", session.QuotePath(m.From), session.QuotePath(m.To))
+		r.say("moved %s, which git doesn't track, to %s\n", session.QuotePath(m.From), session.QuotePath(m.To))
 	}
 	for _, p := range t.Unignored {
-		r.logf("note: git ignored %s before the move and doesn't any more\n", session.QuotePath(p))
+		r.say("note: git ignored %s before the move and doesn't any more\n", session.QuotePath(p))
 	}
 	for _, s := range t.Stays {
-		r.logf("note: %s stays under the old name: %s\n", session.QuotePath(s.Path), s.Why)
+		r.say("note: %s stays under the old name: %s\n", session.QuotePath(s.Path), s.Why)
 	}
 }

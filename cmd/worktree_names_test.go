@@ -38,6 +38,19 @@ func TestWorktreeLandAfterMigrateNames(t *testing.T) {
 	if got := gitOut(t, repo, "ls-tree", "-r", "--name-only", "origin/main", "projects"); strings.Contains(got, "My Project") {
 		t.Errorf("the old folder is back:\n%s", got)
 	}
+	// Files git tracks aren't moved out of an old folder, whatever the
+	// environment says about paths.
+	writeFile(t, wt, "notes/n.md", "x\n")
+	commitAll(t, wt)
+	writeFile(t, wt, "projects/My Project/again.md", "x\n")
+	mustGit(t, context.Background(), wt, "add", "--", "projects/My Project/again.md")
+	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+	if out, err := runCg(t, wt, "worktree", "land"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "projects", "My Project", "again.md")); err != nil {
+		t.Error(err)
+	}
 }
 
 func TestLandNames(t *testing.T) {

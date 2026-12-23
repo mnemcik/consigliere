@@ -802,18 +802,22 @@ names. Without this, the branch would conflict with the rename or bring the old 
   with these copies in place of its commits. Message, author and author date stay. The branch moves only when the
   rebase has finished.
 - **Which renames.** Those in the record on the landing branch (`.cg/renames.json`), except one that was taken back
-  there, and one whose old name was a newer project or area where the branch started.
+  there, and one whose old name was a newer project or area where the branch started. So a new folder that the branch
+  itself makes under an old name becomes part of the renamed project; give it another name.
 - **Left out:** a commit that only makes or undoes these renames, and one whose change is on the landing branch already.
   The output names them. One that got there between two renames isn't always recognised.
 - **Conflicts** are those the branch would have without the rename: exit code 3, with the rebase open. Resolve them and
-  land again, or go back with `git rebase --abort`. A rebase that can't start exits 1, and nothing has changed.
+  land again, or go back with `git rebase --abort`. Put no new files into the renamed folders while it is open: git
+  overwrites those it ignores. A rebase that can't start exits 1, and nothing has changed.
 - **Uncommitted changes** in tracked files, or a file git doesn't track where a renamed one goes: exit code 2, and
   nothing has changed.
 - **Not done,** with a line that says why: when a commit of the branch takes a rename back, when one has a file under
-  both names with different content, or when cg can't make the copies. The branch then lands as before.
+  both names with different content, or when cg can't make the copies or can't read the record that a commit changed.
+  The branch then lands as before.
 - **With pull requests** also not done when the branch has an open pull request or `gh` can't tell, when it has a merge
   of its own, or when its copy on `origin` can't be replaced. cg replaces that copy only when it has old names too, all
-  its commits were in this branch (by its reflog), and it doesn't change before the push.
+  its commits were in this branch (by its reflog), and it doesn't change before the push. A commit you dropped from the
+  branch is then dropped there too; the output gives the last commit that was replaced.
 - **Files git doesn't track** in the old folder are moved to the new one afterwards, as with `--apply`, and each is
   named. An old folder with a `README.md` is a new project: it stays, and the output says so.
 - **Time.** It grows with the number of commits: about 0.1 seconds each in a workspace with 5000 files on a Mac.

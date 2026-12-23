@@ -575,7 +575,7 @@ func conflictedFiles(ctx context.Context, dir string) string {
 	if len(conflicts) == 0 {
 		return "<see git status>"
 	}
-	return strings.Join(conflicts, " ")
+	return named(conflicts)
 }
 
 // landRetryDelay is the pause before retrying a raced local land. A variable
@@ -816,6 +816,7 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, names *redoe
 	// Publish the session branch so the PR has a head to track.
 	logf("pushing %s → origin/%s\n", branch, branch)
 	if replace != "" {
+		logf("replacing its earlier commits there, the last of which was %s\n", replace)
 		err = gitx.PushReplacing(ctx, dir, "origin", branch, replace)
 	} else {
 		err = gitx.Push(ctx, dir, "origin", "HEAD:refs/heads/"+branch)

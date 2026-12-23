@@ -195,6 +195,16 @@ func (r *renamed) said(parts ...string) {
 	}
 }
 
+// asBefore checks that landing didn't look at the branch as one with old names.
+func (r *renamed) asBefore() {
+	r.t.Helper()
+	for _, p := range []string{"with the new names", "has old names"} {
+		if strings.Contains(r.log.String(), p) {
+			r.t.Errorf("the output has %q:\n%s", p, r.log.String())
+		}
+	}
+}
+
 // ghList puts a gh on PATH that answers `pr list` with list and anything else
 // with a URL.
 func ghList(t *testing.T, list string) {
@@ -309,6 +319,19 @@ func TestLandPickedBetweenRenames(t *testing.T) {
 	}
 }
 
+// A commit whose change landed after the rename is left out, and named.
+func TestLandPickedAfterRename(t *testing.T) {
+	t.Parallel()
+	r := newRenamed(t, workspace.StrategyLocal)
+	r.commit(r.wt, "picked", map[string]string{"projects/Old One/a.md": "a\n"})
+	r.commit(r.wt, "more", map[string]string{"projects/Old One/b.md": "b\n"})
+	r.rename(oldProject)
+	r.commit(r.root, "theirs", map[string]string{"projects/new-one/a.md": "a\n"})
+	r.mustLand()
+	r.said(`"picked": its change is on the landing branch already`)
+	r.has("projects/new-one/b.md", "b\n")
+}
+
 // What only the branch's record has stays in it.
 func TestLandKeepsOwnRecord(t *testing.T) {
 	t.Parallel()
@@ -319,6 +342,35 @@ func TestLandKeepsOwnRecord(t *testing.T) {
 	r.mustLand()
 	r.has(session.RenamesFile, "{\n  \"renames\": [\n    {\"kind\":\"project\",\"old\":\"My Own\",\"new\":\"my-own\"},\n"+
 		"    {\"kind\":\"project\",\"old\":\"Old One\",\"new\":\"new-one\"}\n  ]\n}\n")
+}
+
+// An entry this cg doesn't know stays too, also in a commit of its own, and a
+// record that can't be read keeps the branch as it is.
+func TestLandKeepsUnknownEntries(t *testing.T) {
+	t.Parallel()
+	idea := `{"kind":"idea","old":"My Idea","new":"my-idea"}`
+	r := newRenamed(t, workspace.StrategyLocal)
+	r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+	r.commit(r.wt, "entry", map[string]string{session.RenamesFile: `{"renames":[` + strings.ReplaceAll(idea, ",", ", ") + `]}`})
+	r.rename(oldProject)
+	r.mustLand()
+	r.has("projects/new-one/a.md", "a\n")
+	if got := r.read(r.wt, session.RenamesFile); !strings.Contains(got, idea) || !strings.Contains(got, `"new-one"`) {
+		t.Errorf("the record is %s\n%s", got, r.log.String())
+	}
+	if strings.Contains(r.log.String(), "left out") {
+		t.Errorf("%s", r.log.String())
+	}
+
+	r = newRenamed(t, workspace.StrategyLocal)
+	r.commit(r.wt, "broken", map[string]string{"projects/Old One/a.md": "a\n", session.RenamesFile: "{"})
+	r.rename(oldProject)
+	_ = r.land()
+	r.said("a record of renames that can't be read")
+	r.git(r.wt, "rebase", "--abort")
+	if got := r.read(r.wt, session.RenamesFile); got != "{" {
+		t.Errorf("the record is %q", got)
+	}
 }
 
 // B4, B5.
@@ -332,7 +384,7 @@ func TestLandRenameConflict(t *testing.T) {
 		before := r.git(r.wt, "rev-parse", "HEAD")
 		err := r.land()
 		wantExit(t, err, cgerr.ExitConflict, &r.log)
-		if !strings.Contains(err.Error(), "projects/new-one/plan.md") || !strings.Contains(err.Error(), "git rebase --abort") {
+		if !strings.Contains(err.Error(), rename.DataNotice+" Conflicts: projects/new-one/plan.md") || !strings.Contains(err.Error(), "git rebase --abort") {
 			t.Errorf("%v", err)
 		}
 		if got := r.git(r.wt, "rev-parse", "session/s"); got != before {
@@ -406,6 +458,7 @@ func TestLandRenameTakenBack(t *testing.T) {
 				r.commit(r.root, "entry", map[string]string{session.RenamesFile: record})
 			}
 			r.mustLand()
+			r.asBefore()
 			r.has("projects/Old One/plan.md", "one\nMINE\nthree\n")
 			r.has("projects/new-one/plan.md", "-")
 		})
@@ -423,11 +476,12 @@ func TestLandRenameTakenBack(t *testing.T) {
 	t.Run("a new project", func(t *testing.T) {
 		r := newRenamed(t, workspace.StrategyLocal)
 		r.rename(oldProject)
-		r.commit(r.root, "again", map[string]string{"projects/Old One/README.md": "# Another\n"})
+		r.commit(r.root, "again", map[string]string{"projects/Old One/first.md": "# Another\n"})
 		r.git(r.wt, "merge", "--quiet", "--ff-only", "main")
 		r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
 		r.commit(r.root, "later", map[string]string{"notes/n.md": "a\nb\nC\n"})
 		r.mustLand()
+		r.asBefore()
 		r.has("projects/Old One/a.md", "a\n")
 		r.has("projects/new-one/a.md", "-")
 	})
@@ -558,7 +612,9 @@ func TestLandRenamePullRequests(t *testing.T) {
 		r.mustLand()
 		r.commit(r.wt, "amended", map[string]string{"projects/Old One/b.md": "b\n"})
 		r.rename(oldProject)
+		was := r.git(r.wt, "rev-parse", "origin/session/s")
 		r.mustLand()
+		r.said("the last of which was " + was)
 		r.has("projects/new-one/b.md", "b\n")
 		r.has("projects/Old One/a.md", "-")
 	})
@@ -657,6 +713,9 @@ func TestLandRenameUntrackedFiles(t *testing.T) {
 		t.Error("the old folder is still there")
 	}
 	r.said(`"projects/Old One/run.log", which git doesn't track, to projects/new-one/run.log`, "sub/draft.txt")
+	if n := strings.Count(r.log.String(), rename.DataNotice); n != 1 || strings.Index(r.log.String(), rename.DataNotice) > strings.Index(r.log.String(), "Old One") {
+		t.Errorf("the notice is there %d times, or too late:\n%s", n, r.log.String())
+	}
 
 	// A new project of the old name.
 	r.write(r.wt, map[string]string{"projects/Old One/README.md": "# Another\n", "projects/Old One/y.log": "y\n"})

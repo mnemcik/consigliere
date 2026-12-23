@@ -912,14 +912,11 @@ func Rebase(ctx context.Context, dir, onto string) error {
 
 // ConflictedFiles returns the paths with unresolved merge conflicts in dir.
 func ConflictedFiles(ctx context.Context, dir string) ([]string, error) {
-	out, err := Run(ctx, dir, "diff", "--name-only", "--diff-filter=U")
-	if err != nil {
+	out, err := RunRaw(ctx, dir, "diff", "--name-only", "-z", "--diff-filter=U")
+	if err != nil || len(out) == 0 {
 		return nil, err
 	}
-	if out == "" {
-		return nil, nil
-	}
-	return strings.Split(out, "\n"), nil
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
 }
 
 // RevParse returns the resolved object id of rev in dir.

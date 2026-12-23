@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -52,7 +53,7 @@ type commit struct {
 	parents  []string
 	ident    []string // the author, committer and encoding lines
 	message  []byte   // with the empty line before it
-	record   []session.Rename
+	record   recordFile
 	copy     string
 	copyTree string
 }
@@ -222,7 +223,9 @@ type copier struct {
 // recordFile is a record of renames in one commit, and what the copy has.
 type recordFile struct {
 	entries []session.Rename
-	id      string
+	blob    string // "" without one
+	broken  bool   // it can't be read
+	id      string // the copy's
 }
 
 // prepare works out what becomes of each file, and reports whether any of the
@@ -366,6 +369,10 @@ func (c *copier) copyAll(ctx context.Context, own, from []*commit) error {
 			// So that git finds where the copies and the landing branch part.
 			parents = []string{one.id}
 		} else {
+			own := !slices.ContainsFunc(one.parents, func(p string) bool { return byID[p].record.blob == one.record.blob })
+			if one.record.broken && own {
+				return &NotRedoneError{"commit " + one.id[:7] + " has a record of renames that can't be read"}
+			}
 			if err := takesBack(one, byID); err != nil {
 				return err
 			}
@@ -392,9 +399,9 @@ func takesBack(one *commit, byID map[string]*commit) error {
 	if len(one.parents) == 0 {
 		return nil
 	}
-	for _, r := range byID[one.parents[0]].record {
-		had := !slices.ContainsFunc(one.parents, func(p string) bool { return !slices.Contains(byID[p].record, r) })
-		if had && !slices.Contains(one.record, r) {
+	for _, r := range byID[one.parents[0]].record.entries {
+		had := !slices.ContainsFunc(one.parents, func(p string) bool { return !slices.Contains(byID[p].record.entries, r) })
+		if had && !slices.Contains(one.record.entries, r) {
 			return &NotRedoneError{"commit " + one.id[:7] + " takes a rename back"}
 		}
 	}
@@ -442,7 +449,7 @@ func (c *copier) tree(ctx context.Context, one *commit, list []gitx.TreeEntry) (
 	if err != nil {
 		return nil, err
 	}
-	one.record = r.entries
+	one.record = r
 	want[recordPath] = gitx.TreeEntry{Mode: "100644", ID: r.id, Path: recordPath}
 	return want, nil
 }
@@ -464,32 +471,42 @@ func (c *copier) recordOf(ctx context.Context, e gitx.TreeEntry) (recordFile, er
 	if r, ok := c.records[e.ID]; ok {
 		return r, nil
 	}
-	var r recordFile
-	joined := session.Renames{Entries: slices.Clone(c.record.Entries), Ignored: c.record.Ignored}
+	r := recordFile{blob: e.ID, broken: e.ID != ""}
+	var parsed session.Renames
 	if e.Regular() {
 		err := gitx.ReadBlobs(ctx, c.dir, []string{e.ID}, func(_ int, size int64, rd io.Reader) error {
 			if size > session.MaxRenamesBytes {
 				return nil
 			}
 			data, err := io.ReadAll(rd)
-			if parsed, perr := session.ParseRenames(data); perr == nil { // one that can't be read has no entries
-				r.entries = parsed.Entries
+			if err != nil {
+				return err
 			}
-			return err
+			if p, err := session.ParseRenames(data); err == nil {
+				parsed, r.broken = p, false
+			}
+			return nil
 		})
 		if err != nil {
 			return r, err
 		}
 	}
-	for _, one := range r.entries {
+	r.entries = parsed.Entries
+	joined := session.Renames{Entries: slices.Clone(c.record.Entries), Ignored: slices.Clone(c.record.Ignored)}
+	for _, one := range parsed.Entries {
 		joined.Add(one)
 	}
-	if len(joined.Entries) == len(c.record.Entries) || len(joined.Entries)+len(joined.Ignored) > session.MaxRenames {
+	for _, one := range parsed.Ignored {
+		if !slices.ContainsFunc(joined.Ignored, func(has json.RawMessage) bool { return sameJSON(has, one) }) {
+			joined.Ignored = append(joined.Ignored, one)
+		}
+	}
+	if len(joined.Entries) == len(c.record.Entries) && len(joined.Ignored) == len(c.record.Ignored) {
 		r.id = c.tip.files[session.RenamesFile].ID
 	} else {
 		data, err := joined.Marshal()
 		if err != nil {
-			return r, err
+			return r, &NotRedoneError{"its record of renames and the landing branch's can't be joined: " + err.Error()}
 		}
 		tmp, err := os.MkdirTemp("", "cg-rename-")
 		if err != nil {
@@ -504,6 +521,12 @@ func (c *copier) recordOf(ctx context.Context, e gitx.TreeEntry) (recordFile, er
 	}
 	c.records[e.ID] = r
 	return r, nil
+}
+
+// sameJSON reports whether two values are the same apart from blanks.
+func sameJSON(a, b json.RawMessage) bool {
+	var x, y bytes.Buffer
+	return json.Compact(&x, a) == nil && json.Compact(&y, b) == nil && bytes.Equal(x.Bytes(), y.Bytes())
 }
 
 // store makes the tree want from the last one, and checks that git took all of

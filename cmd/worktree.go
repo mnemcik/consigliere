@@ -378,6 +378,10 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 	// Past arg validation, failures are operational — don't dump usage.
 	cmd.SilenceUsage = true
 
+	// They would change which files git finds for the paths cg asks about.
+	if err := gitx.ClearPathspecs(); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	// The land runs from inside the session worktree (cwd); config lives in the
 	// main workspace root (the shared common dir's parent).
