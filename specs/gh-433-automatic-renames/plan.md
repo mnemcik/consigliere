@@ -4,7 +4,7 @@ Size **L**, three pull requests, one after another, each from `main` after the o
 
 | # | Branch | Title | Scenarios | Description says | Size |
 |---|---|---|---|---|---|
-| A | `gh-433-analysis` (with this folder) | `feat: rename old project and area names with cg migrate names --apply` | A1–A28, S1–S4 | Part of #433 | L |
+| A | `gh-433-analysis` (with this folder) | `feat: rename old project and area names with cg migrate names --apply` | A1–A29, S1–S4 | Part of #433 | L |
 | B | `gh-433-redo-at-landing` | `feat: land branches made before a project or area was renamed` | B1–B17 | Part of #433 | L |
 | C | `gh-433-session-start` | `feat: rename old project and area names at session start` | C1–C14 | `Fixes #433` | M |
 
@@ -31,13 +31,14 @@ by hand.
 
 ## Pull request B
 
-1. **The redo** (`internal/worktree/redo.go`, new): what is missing; the rewritten commits; the switch
-   (`git checkout --no-overwrite-ignore -B`); the rebase (`--onto`); the two refs. The commits are rewritten as raw
-   commit objects, so message, author and encoding stay. A signature is dropped, and git's rebase signs again where it
-   is set to. Every starting point of the branch other than the merge base becomes a parent of the rewritten base, so
-   that a branch with merges replays only its own commits.
+1. **The redo** (`internal/worktree/redo.go`, new): the rewritten commits; the switch
+   (`git checkout --no-overwrite-ignore -B`, which keeps the branch's reflog); the rebase (`--onto`). The commits are
+   rewritten as raw commit objects, so message, author and encoding stay. A signature is dropped, and git's rebase signs
+   again where it is set to. Every starting point of the branch other than the merge base becomes a parent of the
+   rewritten base, so that a branch with merges replays only its own commits. A commit that changed something before the
+   rename step and nothing after it is skipped. All rewritten commits get the landing tip's record.
 2. **Landing:** the three strategies call it in place of their rebase, and before the first push. For pull requests, the
-   checks of B9, with `--force-with-lease=<ref>:<commit>`. Only inside a workspace.
+   checks of B9, on every push of the branch, with `--force-with-lease=<ref>:<commit>`. Only inside a workspace.
 3. **One project, two names** (`internal/session`): a list of aliases, built once from the checkouts and used by
    `findResume`, `HandOver`, `ActiveProjects`, `PausedProjects` and the gate. `Propose` moves to `internal/session`,
    because `namecheck` imports that package.
@@ -57,7 +58,8 @@ by hand.
   no final newline, `%20`, invalid UTF-8). A property test: for generated workspaces, the rename step changes nothing
   outside the reported places, a second application changes nothing, and no working link breaks.
 - Real temporary repositories with worktrees and a bare `origin` for A1–A8 and parts B and C; `gh` is a stub.
-- **The central test of B:** random histories on both sides, with and without the rename. The branch with the rename
+- **The central test of B:** random histories on both sides, with and without the rename. The histories include
+  merges of the landing branch, several renames and aborted attempts. The branch with the rename
   conflicts only where the same history without it conflicts, and the landed files equal the rename step applied to the
   result without it.
 - Interruptions: a failure forced after each step (A4, C5), then a second run.
@@ -77,5 +79,7 @@ review with the security lens, repeated until clean, and "Impact on workspaces" 
   asked before C opens.
 - **Speed at landing:** a branch with many commits in a large workspace. Only Markdown files and `.cg.json` are read, each
   version once. Measured before B opens with 200 commits and 5000 files; the result goes into its description.
+- **A run that hangs** (a password or signing window nobody answers): the 10-minute limit, and a lock that ends with the
+  process.
 - **Overlap with #367** (`cmd/session.go`, `internal/session`): #367 is updated after C, by its author, with the
   amendment.
