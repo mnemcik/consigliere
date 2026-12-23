@@ -468,11 +468,40 @@ func TestRenameHintLeavesOtherFilesOut(t *testing.T) {
 }
 
 // #414 A3: a shared note from an older cg can be renamed by case also after the
-// user deleted it.
+// user deleted it, but not to a name only the other extension has.
 func TestCheckFilesOwnRenameOfADeletedNote(t *testing.T) {
+	for _, tt := range []struct {
+		theirs []string
+		want   int
+	}{{[]string{"notes/X.md"}, 0}, {[]string{"notes/x.md"}, 1}, {[]string{"notes/X.md", "notes/x.md"}, 1}} {
+		root := t.TempDir()
+		recorded := map[string]InstallPaths{"a": {name: "a", copies: []string{"notes/X.md"}}, "b": {name: "b", copies: tt.theirs}}
+		if got := CheckFiles(root, recorded, []*Manifest{noteManifest("a", "notes/x.md")}, nil, nil); len(got) != tt.want {
+			t.Errorf("b has %v: got %+v", tt.theirs, got)
+		}
+	}
+}
+
+// #414 A5: a dropped skill file that is a hard link to the new template goes as
+// any dropped file does, and the template stays.
+func TestDroppedSkillFileHardLinkedToATemplate(t *testing.T) {
 	root := t.TempDir()
-	recorded := map[string]InstallPaths{"a": {name: "a", copies: []string{"notes/X.md"}}, "b": {name: "b", copies: []string{"notes/X.md"}}}
-	if got := CheckFiles(root, recorded, []*Manifest{noteManifest("a", "notes/x.md")}, nil, nil); len(got) != 0 {
-		t.Errorf("got %+v", got)
+	clone := skillClone(t, "s", map[string]string{"x.md": "v1"})
+	writeTree(t, clone, map[string]string{"t.md": "v1"})
+	l, err := Apply(root, clone, oneSkill("s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(root, ".claude", "skills", "s", "x.md"), filepath.Join(root, "docs", "x.md")); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	next := &Manifest{Manifest: 2, Name: l.Name, Version: "2", Description: "d",
+		Contributes: Contributions{Templates: []CopyContribution{{Src: "t.md", Dest: "docs/x.md"}}}}
+	updateFrom(t, root, clone, next, &ApplyOptions{Old: l, Force: true})
+	if exists(filepath.Join(root, ".claude", "skills", "s", "x.md")) || !exists(filepath.Join(root, "docs", "x.md")) {
+		t.Errorf("left: skill file %v, template %v", exists(filepath.Join(root, ".claude", "skills", "s", "x.md")), exists(filepath.Join(root, "docs", "x.md")))
 	}
 }

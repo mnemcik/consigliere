@@ -148,6 +148,31 @@ func (ps *places) renamed(old, dest string) bool {
 	return err == nil && os.SameFile(info, at)
 }
 
+// hasEntry is has without other names for the same content: a hard link or
+// symbolic link to one of rels has its own directory entry, so removing it leaves
+// that file alone. A path with no file counts as has says.
+func (ps *places) hasEntry(rels []string, dest string) bool {
+	if !ps.has(rels, dest) {
+		return false
+	}
+	entry := func(rel string) (file, dir fs.FileInfo, err error) {
+		abs := filepath.Join(ps.root, filepath.FromSlash(CleanDest(rel)))
+		if file, err = os.Lstat(abs); err == nil {
+			dir, err = os.Stat(filepath.Dir(abs))
+		}
+		return file, dir, err
+	}
+	file, dir, err := entry(dest)
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(rels, func(rel string) bool {
+		f, d, err := entry(rel)
+		return err == nil && os.SameFile(file, f) && os.SameFile(dir, d) &&
+			destKey(path.Base(CleanDest(rel))) == destKey(path.Base(CleanDest(dest)))
+	})
+}
+
 // renameFile gives a copied file, or a skill file that becomes one, its new name
 // in the old ledger.
 func (s *settler) renameFile(from, to string) {

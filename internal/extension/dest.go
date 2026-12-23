@@ -756,8 +756,12 @@ func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Mani
 				}
 			}
 			for _, dest := range files {
-				isOwn := func(f string) bool { return at.renamed(f, dest) }
-				if !at.has(own.copies, dest) && !at.has(own.skills, dest) && !slices.ContainsFunc(own.copies, isOwn) {
+				// A file both have from an older cg, under a new name after the user deleted it.
+				shared := func(f string) bool {
+					theirs := recorded[other].copies
+					return containsDest(theirs, f) && !containsDest(theirs, dest) && at.renamed(f, dest)
+				}
+				if !at.has(own.copies, dest) && !at.has(own.skills, dest) && !slices.ContainsFunc(own.copies, shared) {
 					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)
 					add(dest, skill || at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest), skill)
 				}
