@@ -71,8 +71,7 @@ func TestWorktreeIgnoredOtherGitDir(t *testing.T) {
 	}
 }
 
-// Settings that only the environment carries don't hide a file from the check: here
-// one that git then doesn't ignore.
+// An ignore rule that only the environment carries hides no file from the check.
 func TestWorktreeRemoveCheckIgnoredEnvRule(t *testing.T) {
 	repo, wt, _ := keepFixture(t)
 	writeKeepFile(t, filepath.Join(wt, "a.secret"), "1")
@@ -82,7 +81,7 @@ func TestWorktreeRemoveCheckIgnoredEnvRule(t *testing.T) {
 	t.Setenv("GIT_CONFIG_KEY_0", "core.excludesFile")
 	t.Setenv("GIT_CONFIG_VALUE_0", rules)
 	_, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "remove", "--check-ignored", "--repo", repo, "--", "one")
-	if exitCode(err) != 2 || !strings.Contains(stderr, "a.secret") {
+	if exitCode(err) != 2 || !strings.Contains(stderr, "undecided\ta.secret\t") {
 		t.Errorf("%v, stderr %q", err, stderr)
 	}
 	if _, err := os.Stat(filepath.Join(wt, "a.secret")); err != nil {

@@ -31,8 +31,8 @@ type IgnoredFiles struct {
 
 // WorktreeIgnored lists the ignored files of the worktree whose top level is dir.
 // It takes no lock and writes nothing, also not git's index. It reads the same git
-// settings and variables as StatusPorcelain and WorktreeRemove, so that no file is
-// ignored for one of them and not for another.
+// settings as StatusPorcelain and WorktreeRemove, also those in the environment, so
+// that no file is ignored for one of them and not for another.
 //
 // git status alone names a directory only when a rule matches the directory. For a
 // cache that carries its own .gitignore with "*", it lists the contents instead.
@@ -42,25 +42,25 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 	var res IgnoredFiles
 	// Without a working .git file of its own, a worktree inside another
 	// repository would get that repository's answers.
-	top, err := RunRaw(ctx, dir, "rev-parse", "--show-toplevel")
+	top, err := runLocated(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return res, err
 	}
 	if same, err := sameFile(OSPath(strings.TrimRight(string(top), "\r\n")), dir); err != nil || !same {
 		return res, fmt.Errorf("%s is not the top level of a git worktree", dir)
 	}
-	index, err := RunRaw(ctx, dir, "-c", "core.fsmonitor=false", "ls-files", "--stage", "-z")
+	index, err := runLocated(ctx, dir, "-c", "core.fsmonitor=false", "ls-files", "--stage", "-z")
 	if err != nil {
 		return res, err
 	}
-	status, err := RunRaw(ctx, dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z",
+	status, err := runLocated(ctx, dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z",
 		"--ignored=matching", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil {
 		return res, err
 	}
 
 	occupied := map[string]bool{} // the directories holding a file git doesn't ignore
-	known := map[string]bool{}    // the ignored directories and the submodules
+	known := map[string]bool{}    // the directories git answers for as a whole
 	for _, rec := range bytes.Split(index, []byte{0}) {
 		meta, name, found := strings.Cut(string(rec), "\t")
 		if !found {
@@ -76,7 +76,7 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 		}
 	}
 	if res.Submodule == "" {
-		own, err := RunRaw(ctx, dir, "rev-parse", "--absolute-git-dir")
+		own, err := runLocated(ctx, dir, "rev-parse", "--absolute-git-dir")
 		if err != nil {
 			return res, err
 		}
@@ -85,15 +85,17 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 		}
 	}
 	entries := parseStatusZ(status)
-	for _, e := range entries {
+	for i, e := range entries {
+		d, isDir := strings.CutSuffix(e.path, "/")
+		if isDir {
+			known[diskName(d)] = true
+		}
 		if !e.ignored {
 			occupy(occupied, e.path)
 			res.Uncommitted = append(res.Uncommitted, e.path)
-		}
-		// An untracked directory is one with a repository in it: git names the
-		// directory, but not its .git entry.
-		if d, isDir := strings.CutSuffix(e.path, "/"); isDir && e.ignored {
-			known[diskName(d)] = true
+			// An untracked directory is one with a repository in it. git looks
+			// at nothing inside, so all of it counts as one ignored path.
+			entries[i].ignored = isDir
 		}
 	}
 	repos, err := nestedGit(dir, "", known)

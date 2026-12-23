@@ -91,13 +91,13 @@ func TestWorktreeIgnoredNestedGit(t *testing.T) {
 	if _, err := RunClean(ctx, dir, "init", "--quiet", "untracked"); err != nil { // git reports only the folder
 		t.Fatal(err)
 	}
-	put(t, dir, "untracked/new")
+	put(t, dir, "untracked/new", "untracked/b.env")
 	got, err := WorktreeIgnored(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	slices.Sort(got.Paths)
-	want := []string{"build/", "file/", "mixed/sub/deep/", "odd/", "src/.git/", "untracked/.git/"}
+	want := []string{"build/", "file/", "mixed/sub/deep/", "odd/", "src/.git/", "untracked/"}
 	if !slices.Equal(got.Paths, want) {
 		t.Errorf("got  %q\nwant %q", got.Paths, want)
 	}
@@ -132,6 +132,19 @@ func TestWorktreeIgnoredNestedGitOtherCase(t *testing.T) {
 	got, err := WorktreeIgnored(ctx, dir)
 	if err != nil || !slices.Contains(got.Paths, "Build/.git/") {
 		t.Errorf("got %q, %v", got.Paths, err)
+	}
+}
+
+// The listing is about the repository at dir, also when the environment names another.
+func TestWorktreeIgnoredOtherRepository(t *testing.T) {
+	ctx, dir := ignoredRepo(t)
+	put(t, dir, "a.env")
+	_, other := ignoredRepo(t)
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, "none"))
+	got, err := WorktreeIgnored(ctx, dir)
+	if err != nil || !slices.Equal(got.Paths, []string{"a.env"}) || len(got.Uncommitted) > 0 {
+		t.Errorf("got %+v, %v", got, err)
 	}
 }
 

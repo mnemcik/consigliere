@@ -514,7 +514,7 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		return cgerr.New(cgerr.ExitUsage, "--discard needs --check-ignored")
 	}
 	if worktreeRemoveCheck { // the same repository as for cg worktree ignored
-		if err := gitx.ClearRepoEnv(cmd.Context()); err != nil {
+		if err := gitx.ClearRepoLocation(cmd.Context()); err != nil {
 			return err
 		}
 	}
@@ -771,7 +771,8 @@ var worktreeIgnoredCmd = &cobra.Command{
 tabs between the class, the path and a detail. It changes nothing and works
 from any directory, also inside that worktree. With no ignored file it prints
 nothing. A folder that holds only ignored files is one path. A .git entry below
-the worktree's root is listed too, because git never reports one. When cg
+the worktree's root is listed too, because git never reports one; an untracked
+folder that is a repository of its own is listed as a whole. When cg
 can't read a folder that isn't in the list, the command fails.
 
 The classes:
@@ -799,7 +800,7 @@ func runWorktreeIgnored(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 	// A GIT_DIR of the caller's would name another repository than --repo or the
 	// current directory does.
-	if err := gitx.ClearRepoEnv(cmd.Context()); err != nil {
+	if err := gitx.ClearRepoLocation(cmd.Context()); err != nil {
 		return err
 	}
 	_, r, err := worktreeRepoAt(cmd.Context(), worktreeRepo)

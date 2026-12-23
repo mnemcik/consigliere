@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -217,6 +218,53 @@ func ClearRepoEnv(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// configEnv are the repository variables that carry settings, as `git -c` passes them
+// on, and choose no repository.
+var configEnv = []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+
+// locationVars returns the names of git's repository variables except configEnv.
+func locationVars(ctx context.Context) ([]string, error) {
+	vars, err := localEnvVars(ctx, withoutVars(os.Environ(), repoEnvSeed))
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(append(slices.Clone(repoEnvSeed), vars...), func(v string) bool {
+		return slices.Contains(configEnv, v)
+	}), nil
+}
+
+// ClearRepoLocation is ClearRepoEnv that keeps the settings in the environment: they
+// can hold what git needs to reach a remote, or an ignore rule.
+func ClearRepoLocation(ctx context.Context) error {
+	if !hasGitVar(os.Environ()) {
+		return nil
+	}
+	vars, err := locationVars(ctx)
+	if err != nil {
+		return err
+	}
+	for _, v := range vars {
+		if err := os.Unsetenv(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runLocated is RunRaw for the repository at dir, whichever one the environment
+// names, with the settings of the environment.
+func runLocated(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	env := os.Environ()
+	if hasGitVar(env) {
+		vars, err := locationVars(ctx)
+		if err != nil {
+			return nil, err
+		}
+		env = withoutVars(env, vars)
+	}
+	return runRaw(newCommand(ctx, dir, env, readsRemote(args), args), args)
 }
 
 // localEnvVarsCache holds git's list once it has been read successfully: it

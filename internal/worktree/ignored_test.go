@@ -224,11 +224,12 @@ func TestRemoveCheckIgnoredNestedRepository(t *testing.T) {
 	// repository in an untracked folder.
 	mustGit(t, ctx, "", "init", "--quiet", filepath.Join(wt, "new"))
 	putFile(t, wt, "new/file", "x")
+	putFile(t, wt, "new/a.env", "x")
 	opt.Force, opt.Discard = true, []string{"lib/.git"}
-	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, openFiles) || !strings.Contains(log, "undecided\tnew/.git/\t") {
+	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, openFiles) || !strings.Contains(log, "undecided\tnew/\t") {
 		t.Errorf("message %q, log:\n%s", msg, log)
 	}
-	opt.Discard = []string{"lib/.git", "new/.git"}
+	opt.Discard = []string{"lib/.git", "new"}
 	removed(t, ctx, wt, opt)
 }
 
