@@ -44,7 +44,7 @@ func TestCheckHooksReportsEachPairOnce(t *testing.T) {
 // extension names it as not applied.
 func TestCheckHooksAgainstInstalled(t *testing.T) {
 	path := hooksDirRel + "/a-b-x.sh"
-	recorded := map[string]HookPaths{
+	recorded := map[string]InstallPaths{
 		"a":   {name: "a", paths: []string{path}},
 		"a-b": {name: "a-b", paths: []string{path}},
 	}
@@ -64,7 +64,7 @@ func TestCheckHooksAgainstInstalled(t *testing.T) {
 // whichever comes first.
 func TestCheckHooksCountsBothManifestsOfOneName(t *testing.T) {
 	path := hooksDirRel + "/a-b-x.sh"
-	recorded := map[string]HookPaths{"a-b": {name: "a-b", paths: []string{path}}}
+	recorded := map[string]InstallPaths{"a-b": {name: "a-b", paths: []string{path}}}
 	bad, good := stopHooksManifest("a", "b-x.sh"), stopHooksManifest("a", "own.sh")
 	want := []HookConflict{{Path: path, First: "a", Second: "a-b", NotApplied: "a-b"}}
 	for _, ms := range [][]*Manifest{{bad, good}, {good, bad}, {bad, bad}} {
@@ -76,13 +76,13 @@ func TestCheckHooksCountsBothManifestsOfOneName(t *testing.T) {
 
 // #415 Records: no ledger records nothing, an unreadable one every path of the
 // extension's install form, and a name that isn't valid is skipped.
-func TestRecordedHooks(t *testing.T) {
+func TestRecordedPaths(t *testing.T) {
 	root := t.TempDir()
 	writeRawLedger(t, root, `{"name":"p","hooks":[{"event":"Stop","wrapper":".claude/hooks/p-a.sh"}],"gitHooks":[".cg/git-hooks/pre-push.d/p-c.sh"]}`)
 	if err := os.WriteFile(LedgerPath(root, "bad"), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := RecordedHooks(root, []workspace.ExtensionRef{{Name: "p"}, {Name: "bad"}, {Name: "none"}, {Name: "../x"}})
+	got := RecordedPaths(root, []workspace.ExtensionRef{{Name: "p"}, {Name: "bad"}, {Name: "none"}, {Name: "../x"}})
 	if len(got) != 3 {
 		t.Fatalf("recorded = %+v", got)
 	}
@@ -107,7 +107,7 @@ func TestRecordedHooks(t *testing.T) {
 
 // #415: a ledger that a dangling symlink hides, its own or a folder's, is one
 // that can't be read, not an extension with no ledger.
-func TestRecordedHooksDanglingLedger(t *testing.T) {
+func TestRecordedPathsDanglingLedger(t *testing.T) {
 	for _, link := range []string{".cg/ext/p.json", ".cg/ext", ".cg"} {
 		root := t.TempDir()
 		at := filepath.Join(root, filepath.FromSlash(link))
@@ -117,7 +117,7 @@ func TestRecordedHooksDanglingLedger(t *testing.T) {
 		if err := os.Symlink("nowhere", at); err != nil {
 			t.Skipf("no symlinks here: %v", err)
 		}
-		if h := RecordedHooks(root, []workspace.ExtensionRef{{Name: "p"}})["p"]; !h.Unreadable {
+		if h := RecordedPaths(root, []workspace.ExtensionRef{{Name: "p"}})["p"]; !h.Unreadable {
 			t.Errorf("%s dangling: recorded = %+v, want unreadable", link, h)
 		}
 	}
@@ -126,7 +126,7 @@ func TestRecordedHooksDanglingLedger(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if h := RecordedHooks(root, []workspace.ExtensionRef{{Name: "p"}})["p"]; h.Unreadable {
+		if h := RecordedPaths(root, []workspace.ExtensionRef{{Name: "p"}})["p"]; h.Unreadable {
 			t.Errorf("only %s exists: recorded = unreadable, want no ledger", dir)
 		}
 	}
@@ -134,19 +134,19 @@ func TestRecordedHooksDanglingLedger(t *testing.T) {
 
 // #415 K1: the kept paths leave the ledger that is reversed; the original
 // isn't changed.
-func TestKeepOthersHooks(t *testing.T) {
+func TestKeepOthersFiles(t *testing.T) {
 	shared, own := hooksDirRel+"/a-b-x.sh", hooksDirRel+"/a-own.sh"
 	git := ".cg/git-hooks/pre-push.d/a-b-x.sh"
 	l := &Ledger{Name: "a", Hooks: []LedgerHook{{"Stop", shared}, {"SessionStart", shared}, {"Stop", own}}, GitHooks: []string{git}}
-	recorded := map[string]HookPaths{
+	recorded := map[string]InstallPaths{
 		"a":   {name: "a", paths: []string{shared, own, git}},
 		"a-b": {name: "a-b", paths: []string{shared, git}},
 	}
-	got, kept := KeepOthersHooks(l, recorded)
+	got, kept := KeepOthersFiles(t.TempDir(), l, recorded)
 	if !reflect.DeepEqual(got.Hooks, []LedgerHook{{"Stop", own}}) || len(got.GitHooks) != 0 {
 		t.Errorf("left to reverse: %+v, %v", got.Hooks, got.GitHooks)
 	}
-	if want := []KeptHook{{Path: shared, Other: "a-b"}, {Path: git, Other: "a-b"}}; !reflect.DeepEqual(kept, want) {
+	if want := []KeptFile{{Path: shared, Other: "a-b"}, {Path: git, Other: "a-b"}}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept = %+v, want %+v", kept, want)
 	}
 	if len(l.Hooks) != 3 || len(l.GitHooks) != 1 {
@@ -157,7 +157,7 @@ func TestKeepOthersHooks(t *testing.T) {
 // #415 K1 with #406 A5: on Windows another spelling names the other
 // extension's file, so the file stays while the registration under the removed
 // extension's spelling goes.
-func TestKeepOthersHooksOtherSpelling(t *testing.T) {
+func TestKeepOthersFilesOtherSpelling(t *testing.T) {
 	defer func(v bool) { windowsNames = v }(windowsNames)
 	windowsNames = true
 	root := t.TempDir()
@@ -173,7 +173,7 @@ func TestKeepOthersHooksOtherSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := &Ledger{Name: "a", Hooks: []LedgerHook{{"Stop", rel + " "}}}
-	rest, kept := KeepOthersHooks(l, map[string]HookPaths{"a-b": {name: "a-b", paths: []string{rel}}})
+	rest, kept := KeepOthersFiles(t.TempDir(), l, map[string]InstallPaths{"a-b": {name: "a-b", paths: []string{rel}}})
 	if len(kept) != 1 || l.keepFiles != nil {
 		t.Errorf("kept = %+v, original keepFiles = %v", kept, l.keepFiles)
 	}
@@ -223,8 +223,8 @@ func TestGitHookTrustKeysAcrossExtensions(t *testing.T) {
 	// The same when both ledgers record it, as an older cg wrote them, and when
 	// one can't be read.
 	shared := []string{dir + "a-b-z.sh "}
-	for _, other := range []HookPaths{{name: "a-b", paths: shared}, {name: "a-b", Unreadable: true}} {
-		recorded := map[string]HookPaths{"a": {name: "a", paths: shared}, "a-b": other}
+	for _, other := range []InstallPaths{{name: "a-b", paths: shared}, {name: "a-b", Unreadable: true}} {
+		recorded := map[string]InstallPaths{"a": {name: "a", paths: shared}, "a-b": other}
 		if got := gitHookTrustKeys([]gitHookSource{first, second}, recorded)[dir+"a-b-z.sh "]; got != "a1" {
 			t.Errorf("shared legacy path, recorded by both (%+v), trusted for %q, want a1", other, got)
 		}
@@ -232,7 +232,7 @@ func TestGitHookTrustKeysAcrossExtensions(t *testing.T) {
 	// A recorded path counts even when the extension's source here doesn't have
 	// it: the ledger may be of another version, or of another entry of its name.
 	own := src("a", "own.sh", "a2")
-	recorded := map[string]HookPaths{"a": {name: "a", paths: []string{dir + "a-b- y.sh"}}}
+	recorded := map[string]InstallPaths{"a": {name: "a", paths: []string{dir + "a-b- y.sh"}}}
 	if got, want := gitHookTrustKeys([]gitHookSource{own, legacy}, recorded), map[string]string{dir + "a-own.sh": "a2", dir + "a-b-y.sh": "ab1"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("recorded path: keys = %v, want %v", got, want)
 	}

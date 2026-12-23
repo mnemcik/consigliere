@@ -122,6 +122,10 @@ framework uses.
 Each `{ src, dest }` copies a file from your repo into the workspace. By
 convention `dest` lives under `notes/`. If the workspace has a `notes/INDEX.md`,
 `cg` adds a pointer row inside an `ext:foo`-marked region so `remove` is exact.
+`dest` can't be in `.claude/hooks/`, `.cg/` or `.git/`, or be
+`.claude/settings.json`, `.claude/settings.local.json`, `.cg.json` or a file
+another installed extension has. The `.claude/` and `.git/` places are refused
+in every subfolder too.
 
 ### `hooks` — wire Claude Code hooks
 
@@ -222,7 +226,7 @@ extension to its latest version.
 ### `templates` — ship workspace files
 
 Each `{ src, dest }` copies a file to any workspace path, conventionally under
-`templates/`. Same copy semantics as notes, without the INDEX pointer: the copy
+`templates/`. Same copy semantics and limits on `dest` as notes, without the INDEX pointer: the copy
 is the workspace's once installed. Don't ship a skill this way; use `skills`.
 
 ### `skills` — ship agent skills (manifest v2)

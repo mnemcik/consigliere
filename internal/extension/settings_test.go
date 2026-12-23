@@ -302,9 +302,9 @@ func countSaves(t *testing.T) *int {
 	t.Helper()
 	n := 0
 	orig := saveSettings
-	saveSettings = func(path string, settings map[string]any) error {
+	saveSettings = func(root string, settings map[string]any) error {
 		n++
-		return orig(path, settings)
+		return orig(root, settings)
 	}
 	t.Cleanup(func() { saveSettings = orig })
 	return &n

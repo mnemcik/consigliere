@@ -157,8 +157,10 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 // scripts under its main worktree's .cg/git-hooks. trusted maps each
 // workspace-relative script path an installed extension contributes to the
 // blob id of that script in the extension's clone; only scripts whose content
-// matches are approved. It returns ErrHooksPath (and changes nothing) when
-// core.hooksPath is set and there are approved scripts to run.
+// matches are approved. When core.hooksPath is set it installs and approves
+// nothing, and returns ErrHooksPath if there are approved scripts to run. It
+// still takes approvals that ended off the list, because core.hooksPath may name
+// the hooks folder a dispatcher is in.
 //
 // It always works on the main worktree, which is where the dispatcher reads
 // scripts from: a script added in a session worktree takes effect once landed.
@@ -185,17 +187,21 @@ func Ensure(ctx context.Context, dir string, trusted map[string]string) (Result,
 			}
 		}
 	}
+	common, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return res, err
+	}
+	allow := filepath.Join(common, AllowFile)
 	if hp, _ := gitx.Run(ctx, root, "config", "--get", "core.hooksPath"); hp != "" {
+		if err := pruneAllow(allow, approved); err != nil {
+			return res, err
+		}
 		if len(wanted) > 0 {
 			return res, ErrHooksPath
 		}
 		return res, nil
 	}
-	common, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return res, err
-	}
-	if err := writeAllow(filepath.Join(common, AllowFile), root, approved); err != nil {
+	if err := writeAllow(allow, root, approved); err != nil {
 		return res, err
 	}
 	hooksDir, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
@@ -246,6 +252,31 @@ func writeAllow(path, root string, approved map[string]string) error {
 	sort.Strings(lines[1:])
 	data := []byte(strings.Join(lines, "\n") + "\n")
 	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) { //nolint:gosec // path is in the repository's git dir
+		return nil
+	}
+	return writeAtomic(path, data, 0o644)
+}
+
+// pruneAllow takes the scripts that approved doesn't hold, with the same
+// content, off the approved-scripts list at path. It adds none, and makes no
+// list where there is none.
+func pruneAllow(path string, approved map[string]string) error {
+	cur, err := os.ReadFile(path) //nolint:gosec // path is in the repository's git dir
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var kept []string
+	for i, line := range strings.Split(strings.TrimSuffix(string(cur), "\n"), "\n") {
+		oid, rel, _ := strings.Cut(line, " ")
+		if (i == 0 && oid == "root") || (oid != "" && approved[rel] == oid) {
+			kept = append(kept, line)
+		}
+	}
+	data := []byte(strings.Join(kept, "\n") + "\n")
+	if bytes.Equal(cur, data) {
 		return nil
 	}
 	return writeAtomic(path, data, 0o644)

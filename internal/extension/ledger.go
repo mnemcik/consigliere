@@ -62,7 +62,7 @@ type Ledger struct {
 	// keepFiles lists hook wrappers whose file Reverse keeps while it still
 	// unregisters them: on Windows they name, under another spelling, the file
 	// an update just installed (#406 A5, set by OrphanLedger) or another
-	// extension's file (#415, set by KeepOthersHooks).
+	// extension's file (#415, set by KeepOthersFiles).
 	keepFiles map[string]bool
 }
 
@@ -100,8 +100,11 @@ type LedgerIndexRow struct {
 // [a-z0-9-]+); callers obtain it from a manifest passed through
 // Manifest.Validate, so it never contains path separators or "..".
 func LedgerPath(root, name string) string {
-	return filepath.Join(root, filepath.FromSlash(ledgerSubdir), name+".json")
+	return filepath.Join(root, filepath.FromSlash(ledgerFile(name)))
 }
+
+// ledgerFile is LedgerPath relative to the workspace, slash-separated.
+func ledgerFile(name string) string { return ledgerSubdir + "/" + name + ".json" }
 
 // LoadLedger reads the ledger for name. A missing ledger is not an error:
 // it returns (nil, nil), meaning "nothing recorded for this extension".
@@ -268,13 +271,9 @@ func validWorkspacePath(p string) bool {
 
 // Save writes the ledger, creating .cg/ext/ as needed.
 func (l *Ledger) Save(root string) error {
-	p := LedgerPath(root, l.Name)
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // workspace-local dir
-		return err
-	}
 	data, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(p, append(data, '\n'), 0o644)
+	return writeFile(root, ledgerFile(l.Name), append(data, '\n'), 0o644)
 }
