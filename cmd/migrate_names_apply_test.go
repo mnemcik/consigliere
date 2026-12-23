@@ -243,6 +243,58 @@ func TestMigrateNamesApplyMainCheckoutWithoutWorkspace(t *testing.T) {
 	}
 }
 
+// With core.worktree, the folder git lists isn't the main checkout either, also
+// when it has a workspace.
+func TestMigrateNamesApplyCoreWorktree(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	other := filepath.Join(filepath.Dir(repo), "other")
+	mustGit(t, ctx, repo, "worktree", "add", "--quiet", "-b", "other", other)
+	actual := filepath.Join(filepath.Dir(repo), "actual")
+	if err := os.Mkdir(actual, 0o755); err != nil { //nolint:gosec // test folder
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, repo, "config", "extensions.worktreeConfig", "true")
+	mustGit(t, ctx, repo, "config", "--worktree", "core.worktree", actual)
+	refs := gitOut(t, other, "for-each-ref")
+	if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); exitCode(err) != 1 || !strings.Contains(err.Error(), session.RenameDocs) {
+		t.Error(err)
+	}
+	if gitOut(t, other, "for-each-ref") != refs {
+		t.Error("something changed")
+	}
+}
+
+// git calls a worktree prunable that it only can't reach now. A file in the way
+// there can't be seen, so nothing lands; a deleted worktree doesn't count.
+func TestMigrateNamesApplyUnreachableWorktree(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs permissions that hold")
+	}
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, "direct"+"-to-main")
+	mustGit(t, ctx, repo, "switch", "--quiet", "-c", "side")
+	other := filepath.Join(filepath.Dir(repo), "other")
+	mustGit(t, ctx, repo, "worktree", "add", "--quiet", other, "main")
+	tip := gitOut(t, origin, "rev-parse", "main")
+	if err := os.Chmod(other, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+	if err := os.Chmod(other, 0o755); err != nil { //nolint:gosec // as it was
+		t.Fatal(err)
+	}
+	if err == nil || gitOut(t, origin, "rev-parse", "main") != tip {
+		t.Errorf("landed: %v", err)
+	}
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Error(err)
+	}
+}
+
 // The folder next to a separate git folder can have a workspace too.
 func TestMigrateNamesApplyGitFolderInAnotherWorkspace(t *testing.T) {
 	repo, _ := applyWorkspace(t, "")

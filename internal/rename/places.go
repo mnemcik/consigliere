@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
@@ -38,8 +39,9 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 			continue
 		}
 		if w.Prunable {
-			// Deleted, or no worktree any more: no update reaches it.
-			if _, err := os.Lstat(w.Path); err == nil || errors.Is(err, fs.ErrNotExist) {
+			// Deleted, or no worktree any more: no update reaches it. git also
+			// says this of one that it only can't reach now.
+			if _, err := os.Lstat(filepath.Join(w.Path, ".git")); errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 				continue
 			}
 		}
@@ -152,7 +154,8 @@ func CheckMainCheckout(ctx context.Context, root string) error {
 	refuse := fmt.Errorf("git doesn't give the path of this repository's main checkout with the workspace in it, so files in the way of "+
 		"a rename there could be lost, and nothing was changed. That is so for a submodule, and for a repository whose git folder is "+
 		"elsewhere (git init --separate-git-dir). The steps to rename by hand: %s", session.RenameDocs)
-	if main.Misread {
+	// With core.worktree, git names another folder from inside the one it lists.
+	if main.Misread || !sameEntry(gitx.ShowToplevel(ctx, main.Path), main.Path) {
 		return refuse
 	}
 	config := topPrefix(ctx, root) + workspace.ConfigFile
@@ -161,7 +164,7 @@ func CheckMainCheckout(ctx context.Context, root string) error {
 		// index doesn't have the file either; where it has, the checkout is
 		// somewhere else.
 		tracked, errIndex := gitx.Run(ctx, main.Path, "--literal-pathspecs", "ls-files", "--", config)
-		if !errors.Is(err, fs.ErrNotExist) || errIndex != nil || tracked != "" || !sameEntry(gitx.ShowToplevel(ctx, main.Path), main.Path) {
+		if !errors.Is(err, fs.ErrNotExist) || errIndex != nil || tracked != "" {
 			return refuse
 		}
 	}

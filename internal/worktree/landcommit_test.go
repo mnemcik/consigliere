@@ -170,14 +170,37 @@ func TestCommitLanderKeepsFilesInTheWay(t *testing.T) {
 
 func TestLockedByGit(t *testing.T) {
 	for text, want := range map[string]bool{
-		"exit status 128: fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process": true,
-		"error: cannot lock ref 'refs/heads/main': is at 1 but expected 2":                                   true,
-		"error: unable to create file projects/index.lock': x: Permission denied":                            false,
-		"error: unable to create file fatal: cannot lock ref 'x: Permission denied":                          false,
-		"error: The following untracked files would be overwritten:\n\tfatal: cannot lock ref 'x":            false,
+		"git merge --ff-only x: exit status 128: fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process": true,
+		"error: cannot lock ref 'refs/heads/main': is at 1 but expected 2":                                                          true,
+		"error: unable to create file projects/index.lock': x: Permission denied":                                                   false,
+		"error: unable to create file fatal: cannot lock ref 'x: Permission denied":                                                 false,
+		"warning: unable to access 'error: cannot lock ref 'x/.gitattributes': Permission denied\nerror: The following":             false,
+		"git merge --ff-only x: exit status 1: warning: x\nerror: cannot lock ref 'refs/heads/main': is at 1 but expected 2":        true,
+		"error: The following untracked files would be overwritten:\n\tfatal: cannot lock ref 'x":                                   false,
 	} {
 		if got := lockedByGit(errors.New(text)); got != want {
 			t.Errorf("%q: %v", text, got)
 		}
+	}
+
+	// git's own.
+	ctx, dir := context.Background(), t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "one"},
+		{"branch", "old"},
+		{"-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "two"},
+		{"branch", "new"},
+		{"reset", "--quiet", "--hard", "old"},
+	} {
+		if _, err := gitx.Run(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "index.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitx.RunEnv(ctx, dir, englishGit, mergeArgs(nil, "new")...); err == nil || !lockedByGit(err) {
+		t.Errorf("a locked index: %v", err)
 	}
 }

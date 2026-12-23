@@ -700,7 +700,9 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	return nil
 }
 
-var gitFailure = regexp.MustCompile(`(?:fatal|error): `)
+// gitFailure is where git's own error starts: a line of its output, the first of
+// which gitx puts after the command and its exit status. Elsewhere it can be part of a file name.
+var gitFailure = regexp.MustCompile(`^(?:git [^:]*: exit status \d+: )?(?:fatal|error): `)
 
 // lockedByGit reports whether git failed because something of its own is locked.
 // It takes git's whole form of that: other errors have names of files in them,
