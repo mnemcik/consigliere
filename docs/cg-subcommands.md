@@ -23,7 +23,7 @@ template.
 | `cg start [agent args…]`; bare `cg` in a workspace from a terminal (through an extension's `launcher` when one is installed) | none | **shipped** |
 | `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
-| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--check-ignored [--discard <path>]…] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--check-ignored [--discard <path>]…] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
 | `cg worktree ignored <slug> [--repo <path>]` | – | **shipped** |
 | `cg worktree list [--repo <path> \| --session]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
@@ -206,81 +206,28 @@ deletes nothing:
 Repeat it for each path. A path with characters cg doesn't print can't be named; its
 detail says so. Right before the removal, cg prints each path that goes and why it may.
 
-`--discard` without `--check-ignored`, and `--check-ignored` with `--keep-ignored`,
-are usage errors (exit 1).
+`--discard` without `--check-ignored` is a usage error (exit 1).
 
-### Keeping ignored files (`remove --keep-ignored`)
+`/wrap` works with these two commands. It deletes what can be made again, copies what is
+worth keeping to where it belongs, and asks once about what is unclear. Without an answer
+the worktree stays, with all its files. See Phase 8 of the skill.
 
-Ignored files (git's ignore rules: a local `.env`, notes, build output) don't
-make a worktree dirty, so `cg worktree remove` deletes them with the worktree.
-With `--keep-ignored` it moves them out first, after the checks for unlanded
-and uncommitted work have passed and right before the worktree is deleted:
+### `--keep-ignored` and its holding folders
 
-- **What:** the `!!` entries of
-  `git status --porcelain -z --ignored=matching --untracked-files=all` in the
-  worktree. A directory that is ignored as a whole is one entry and moves as a
-  whole (empty subdirectories included); a directory holding a tracked file
-  never is, so only its ignored files move. With nothing ignored, nothing
-  moves and no folder is created. Ignored files inside an initialised
-  submodule aren't listed by the superproject's `git status`, so they aren't
-  kept (git refuses an unforced removal of a worktree with submodules; with
-  `--force` they go with the worktree).
-- **Where:** a new holding folder
-  `<config root>/kept-worktree-files/<UTC time YYYYMMDDTHHMMSSZ>-<repo folder name>--<slug>/`
-  (mode `0700`), each path at its path relative to the worktree root. The
-  config root is the one cg's other per-user state uses: `$XDG_CONFIG_HOME/consigliere`,
-  else `~/.config/consigliere`, on every platform. With no home directory, cg
-  keeps nothing and refuses the removal (no temporary-directory fallback: kept
-  files must survive a reboot). A holding folder that would be inside the
-  worktree (`$XDG_CONFIG_HOME` pointing into it, links resolved) is refused
-  the same way, since the removal would delete it.
-- **Output:** stdout names the folder and each kept path:
+`cg worktree remove --keep-ignored` is the deprecated name of `--check-ignored`. It takes
+`--discard` too, and giving both names is a usage error. An earlier cg moved a worktree's
+ignored files into a holding folder instead:
 
-  ```text
-  kept ignored files in /home/me/.config/consigliere/kept-worktree-files/20261218T090507Z-repo--fix-1:
-    .env
-    build/
-  ```
+```text
+<config root>/kept-worktree-files/<UTC time YYYYMMDDTHHMMSSZ>-<repo folder name>--<slug>/
+```
 
-- **How a path moves:** by a rename between the parent directories opened
-  under the worktree and the holding folder, which never replaces an existing
-  entry. It renames through the directory handles (Linux `renameat2`, macOS
-  `renameatx_np`, Windows `NtSetInformationFile` with the destination handle
-  as root), so a directory swapped for a link or junction can't redirect it
-  outside the worktree or the holding folder (a link that stays inside one
-  can move it elsewhere in that folder), and a link or junction moves as
-  itself. When that fails (another filesystem or volume), and always on other
-  platforms, it is copied instead, through the same directory handles
-  (directories, regular files with their mode bits, symbolic links as links),
-  and the original deleted only after that path's copy completed.
-  Directories lacking owner permissions are given them where cg deletes them.
-- **When a path can't be kept** (an error, or a file type cg can't copy, such
-  as a socket), cg stops before deleting the worktree and exits **2** with an
-  error naming the path; what it already kept stays in the holding folder,
-  which it prints. If copying that path failed, a partial copy of it may be in
-  the folder and its original stays in the worktree. If the copy completed but
-  deleting the original failed partway (a file held open on Windows), the path
-  is listed as kept and the error says its original was only partly deleted.
-- **When the worktree isn't deleted** after the keep (git refuses a locked
-  worktree, or one with submodules without `--force`, or the branch changed
-  meanwhile), cg moves the kept paths
-  back into the worktree and deletes the emptied holding folder; if it can't,
-  it says so on stderr, with the time after which retention deletes the
-  folder, and the files stay in it. When git
-  fails partway through deleting (a file it can't remove), it has already
-  unregistered the worktree: the files stay in the holding folder and cg says
-  so on stderr.
-- **Retention:** every `cg worktree create` and `cg worktree remove` run, in any
-  repository, deletes the holding folders whose name's time is more than 14
-  days old, judged by that name, not by file times (a move keeps the files'
-  own times). Only folders whose name matches the pattern are touched. A
-  failure there is a warning, never a refusal.
-- **Secrets:** kept files can include secrets (a local `.env`). They stay in
-  the holding folder until retention deletes them; mind that if you sync or
-  back up `~/.config`.
-
-`/wrap` uses it for an external worktree it removes without asking (clean and
-its pull request verified merged), and names the kept files in its summary.
+The config root is `$XDG_CONFIG_HOME/consigliere`, else `~/.config/consigliere`. cg makes
+no new holding folders, and the old ones expire. Every `cg worktree create` and
+`cg worktree remove` run, in any repository, deletes those whose name's time is more than
+14 days old. Only folders whose name matches the pattern are touched, and a failure is a
+warning. Until then they can hold secrets, such as a local `.env`; mind that if you sync
+or back up `~/.config`.
 
 ## What cg prints
 
@@ -980,7 +927,8 @@ above, else `stale`; a badge without a project follows the same window rule.
 Paused projects without a badge are listed as without `--all`: only a `live`
 or `paused` badge covers its project, so a `stale` badge doesn't hide the
 project's paused entry. `--all` can't be combined with `--slugs`, which stays
-"live projects only". Entries sort by project (badges without one first), then
+"live projects only". A badge that is there but can't be read isn't listed; a
+warning on stderr names its session. Entries sort by project (badges without one first), then
 state, then session ID; the text output keeps its six columns, an empty
 project or area as an empty field.
 

@@ -51,7 +51,8 @@ live while its badge file was written recently: within dirtyWindow (default
 --all lists every badge instead: badges without a project, the caller's own
 session, and badges outside their window, which get the state "stale". Paused
 projects are listed as without --all; a stale badge doesn't hide its project's
-paused entry. --all can't be combined with --slugs.
+paused entry. A badge that can't be read isn't listed; a warning on stderr
+names its session. --all can't be combined with --slugs.
 
 Default output is one tab-separated line per entry: project, area, dirty,
 mtime, session, state (an empty project or area is an empty field). Use
@@ -95,7 +96,11 @@ func runActive(cmd *cobra.Command, _ []string) error {
 		DirtyWindow:   time.Duration(s.DirtyWindowMin) * time.Minute,
 		All:           activeAll,
 	}
-	if !activeAll {
+	if activeAll {
+		opts.Unreadable = func(id string, err error) {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: can't read the record of session %s, so it isn't listed: %s\n", id, session.Neutralise(err.Error()))
+		}
+	} else {
 		opts.ExcludeSessionID = resolveSessionID(activeSessionID)
 	}
 	sessions, err := session.ActiveProjects(root, opts)

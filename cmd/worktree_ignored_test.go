@@ -141,7 +141,7 @@ func TestWorktreeRemoveCheckIgnoredFlags(t *testing.T) {
 	remove := func(args ...string) (stdout, stderr string, err error) {
 		return runCgSplit(t, t.TempDir(), append(append([]string{"worktree", "remove", "--repo", repo}, args...), "--", "one")...)
 	}
-	for _, args := range [][]string{{"--discard", "build"}, {"--discard", "build", "--keep-ignored"}, {"--check-ignored", "--keep-ignored"}} {
+	for _, args := range [][]string{{"--discard", "build"}, {"--check-ignored", "--keep-ignored"}, {"--check-ignored", "--keep-ignored", "--discard", "build"}} {
 		if _, _, err := remove(args...); exitCode(err) != 1 {
 			t.Errorf("%v: %v, want exit 1", args, err)
 		}
