@@ -101,7 +101,7 @@ func TestJudgeLanded(t *testing.T) {
 		{"A1 rebase merge", start().on("b", "a=a1").on("b", "n=n1").on("main", "o=o1").on("main", "a=a1").on("main", "n=n1"), true, ""},
 		{"A1 landed by a merge commit on main", start().on("b", "a=a1").fork("x", "main").on("x", "a=a1").merge("main", "x", "a=a1"), true, ""},
 		{"A1 renamed file", start().on("b", "-a", "z=a0").on("main", "-a", "z=a0"), true, ""},
-		{"A1 paths git would quote", start().on("b", "dir with space/é\t.txt=x").on("main", "dir with space/é\t.txt=x"), true, ""},
+		{"A1 paths git would quote", start().on("b", "dir with space/é.txt=x").on("main", "dir with space/é.txt=x"), true, ""},
 		{"A2 main changed the files again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a2").on("main", "-a"), true, ""},
 		{"A2 main put a file back as it was", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0"), false, "no commit"},
 		{"A2 main put it back and brought it in again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a1").on("main", "a=a2"), true, ""},
@@ -198,6 +198,17 @@ func TestJudgeLandedShallow(t *testing.T) {
 		v := judgeLanded(ctx, dst, "refs/remotes/origin/b", "refs/remotes/origin/main", "")
 		if v.landed != landed {
 			t.Errorf("depth %s: %+v, want landed %v", depth, v, landed)
+		}
+	}
+}
+
+// Names Windows doesn't allow in a repository are read as they are too.
+func TestParseChangesOddNames(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	for _, name := range []string{"a\tb", "a\nb", ":100644 x", id, " a ", `"a"`} {
+		got, err := parseChanges([]byte(id + "\x00:000000 100644 0 1 A\x00" + name + "\x00"))
+		if err != nil || len(got) != 1 || len(got[0].changes) != 1 || got[0].changes[0].path != name {
+			t.Errorf("%q: %+v, %v", name, got, err)
 		}
 	}
 }
