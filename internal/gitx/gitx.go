@@ -10,13 +10,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // gitClone is the clone subcommand, which reads git config differently from
@@ -269,7 +274,19 @@ func withoutVars(env, names []string) []string {
 // byte-exact output such as `git cat-file blob`. On failure the error wraps
 // git's stderr.
 func RunRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := command(ctx, dir, args...)
+	return runRaw(command(ctx, dir, args...), args)
+}
+
+// RunInput is RunRaw with stdin as git's standard input, for a command that
+// reads a list which could outgrow a command line. It gets the transport
+// allow-list as in RunLimited.
+func RunInput(ctx context.Context, dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	cmd := newCommand(ctx, dir, nil, true, args)
+	cmd.Stdin = stdin
+	return runRaw(cmd, args)
+}
+
+func runRaw(cmd *exec.Cmd, args []string) ([]byte, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
@@ -304,6 +321,117 @@ func Fetch(ctx context.Context, dir, remote string, refs ...string) error {
 // RefExists reports whether ref resolves in dir (e.g. "refs/heads/session/x").
 func RefExists(ctx context.Context, dir, ref string) bool {
 	return ok(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
+}
+
+// FetchBranch fetches the commits of remote's branch and changes no ref,
+// whatever the clone's fetch configuration says: a configured destination could
+// be any branch, also through a symbolic ref, and a tag that can't be created
+// here would fail the fetch.
+func FetchBranch(ctx context.Context, dir, remote, branch string) error {
+	_, err := Run(ctx, dir, "fetch", "--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--refmap=",
+		"--end-of-options", remote, "refs/heads/"+branch)
+	return err
+}
+
+// RefCommit returns the commit the ref of exactly this whole name ("refs/heads/x")
+// points to, "" when there is no such ref, or an error when git can't tell or
+// can't read it. RevParse and most git commands look a name up instead, and can
+// find a tag that is called the same, also when they are given a whole name and
+// no such ref exists. A symbolic ref is an error too: it is another ref's name.
+func RefCommit(ctx context.Context, dir, ref string) (string, error) {
+	// ref goes into a list of commands below, where a line break would start
+	// another one.
+	if strings.ContainsFunc(ref, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		return "", fmt.Errorf("%q is not a ref name", ref)
+	}
+	if to, err := Run(ctx, dir, "symbolic-ref", "--quiet", ref); err == nil {
+		return "", fmt.Errorf("%s is a symbolic ref to %s", ref, to)
+	}
+	out, err := Run(ctx, dir, "show-ref", "--verify", "--hash", ref)
+	if err == nil {
+		return out, nil
+	}
+	if refAbsent(ctx, dir, ref) {
+		return "", nil
+	}
+	return "", err
+}
+
+// SameRef reports whether two whole ref names mean the same ref in dir's
+// repository: they are the same name, or both open the same file.
+func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
+	if sameName(a, b) {
+		return true, nil
+	}
+	common, err := commonDir(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	fa, err := os.Stat(filepath.Join(common, filepath.FromSlash(a)))
+	if err != nil {
+		return false, nil
+	}
+	fb, err := os.Stat(filepath.Join(common, filepath.FromSlash(b)))
+	return err == nil && os.SameFile(fa, fb), nil
+}
+
+// sameName reports whether two names differ at most in case and in how accented
+// letters are encoded. A disk can ignore both, and git on macOS turns one encoding
+// into the other in its arguments.
+func sameName(a, b string) bool {
+	return strings.EqualFold(norm.NFC.String(a), norm.NFC.String(b))
+}
+
+// commonDir returns the git directory that every worktree of dir's repository
+// shares.
+func commonDir(ctx context.Context, dir string) (string, error) {
+	common, err := Run(ctx, dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	common = OSPath(common)
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	return common, nil
+}
+
+// refAbsent reports whether git is sure that no ref of exactly this name exists;
+// a broken one does. (show-ref --exists would say so too, but needs git 2.43 and
+// fails when a loose ref/x is asked about next to a ref.)
+func refAbsent(ctx context.Context, dir, ref string) bool {
+	// A ref and one below it can't both exist.
+	for i := strings.LastIndexByte(ref, '/'); i > 0; i = strings.LastIndexByte(ref[:i], '/') {
+		if ok(ctx, dir, "show-ref", "--verify", "--quiet", ref[:i]) {
+			return true
+		}
+	}
+	if below, err := Run(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", ref+"/"); err == nil && below != "" {
+		return true
+	}
+	// A verify without a value succeeds only when the ref doesn't exist.
+	_, err := RunInput(ctx, dir, strings.NewReader("verify "+ref+"\n"), "update-ref", "--stdin")
+	return err == nil
+}
+
+var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// RemoteBranchCommit asks remote for the commit its branch is at. It is an
+// error when remote has no branch of exactly that name.
+func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
+	ref := "refs/heads/" + branch
+	out, err := Run(ctx, dir, "ls-remote", "--end-of-options", remote, ref)
+	if err != nil {
+		return "", err
+	}
+	// ls-remote also lists refs that only end in ref, such as a tag.
+	for _, line := range strings.Split(out, "\n") {
+		id, name, _ := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
+		if name == ref && objectID.MatchString(id) {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("%s has no branch %s", remote, branch)
 }
 
 // Clone clones url into dest (which must not already exist). When ref is
@@ -454,6 +582,78 @@ func WorktreeRemove(ctx context.Context, dir, path string, force bool) error {
 func BranchDelete(ctx context.Context, dir, branch string) error {
 	_, err := Run(ctx, dir, "branch", "-D", branch)
 	return err
+}
+
+// BranchDeleteAt deletes the local branch only while its last commit is tip, so
+// a commit another process adds meanwhile isn't lost. git branch -D has no such
+// condition. Like it, BranchDeleteAt refuses a branch a worktree uses. Unlike
+// it, it leaves the branch's configuration: BranchForgetConfig removes that.
+func BranchDeleteAt(ctx context.Context, dir, branch, tip string) error {
+	ref := "refs/heads/" + branch
+	if err := branchUnused(ctx, dir, ref); err != nil {
+		return err
+	}
+	_, err := Run(ctx, dir, "update-ref", "--no-deref", "-d", ref, tip)
+	return err
+}
+
+// BranchForgetConfig removes the branch's section from the repository's
+// configuration, if it has one, as git branch -D does.
+func BranchForgetConfig(ctx context.Context, dir, branch string) error {
+	section := "branch." + branch
+	keys, err := Run(ctx, dir, "config", "--local", "--list", "--name-only", "-z")
+	if err != nil {
+		return err
+	}
+	for _, key := range strings.Split(keys, "\x00") {
+		// The name after the last dot is the variable; the branch can have dots.
+		if i := strings.LastIndexByte(key, '.'); i >= 0 && key[:i] == section {
+			_, err := Run(ctx, dir, "config", "--local", "--remove-section", section)
+			return err
+		}
+	}
+	return nil
+}
+
+// branchUnused returns an error when a worktree has the branch checked out, or
+// is in the middle of a rebase or bisect that started from it.
+func branchUnused(ctx context.Context, dir, ref string) error {
+	list, err := WorktreeList(ctx, dir)
+	if err != nil {
+		return err
+	}
+	short := strings.TrimPrefix(ref, "refs/heads/")
+	for _, w := range list {
+		if sameName(w.Branch, short) {
+			return fmt.Errorf("cannot delete branch %s: worktree %s has it checked out", short, w.Path)
+		}
+	}
+	common, err := commonDir(ctx, dir)
+	if err != nil {
+		return err
+	}
+	gitDirs := []string{common}
+	linked, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range linked {
+		gitDirs = append(gitDirs, filepath.Join(common, "worktrees", e.Name()))
+	}
+	for _, d := range gitDirs {
+		for _, f := range []string{"rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name", "BISECT_START"} {
+			b, err := os.ReadFile(filepath.Join(d, filepath.FromSlash(f)))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			for l := range strings.Lines(string(b)) {
+				if l = strings.TrimSpace(l); sameName(l, ref) || sameName(l, short) {
+					return fmt.Errorf("cannot delete branch %s: a rebase or bisect of it is in progress (%s)", short, d)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ShowToplevel returns the top-level directory of the working tree containing
