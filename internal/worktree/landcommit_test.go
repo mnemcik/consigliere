@@ -284,3 +284,58 @@ func TestCommitLanderKeepsIgnoredFileInOldPlace(t *testing.T) {
 		t.Errorf("the ignored file has %q, %v", b, rerr)
 	}
 }
+
+// git finds out late that it can't move the branch, in a way that can't be seen
+// before. With merge.autoStash it would have stashed the user's change by then.
+func TestCommitLanderDoesNotStash(t *testing.T) {
+	saved := landRetryDelay
+	landRetryDelay = time.Millisecond
+	t.Cleanup(func() { landRetryDelay = saved })
+	ctx := context.Background()
+	l, _ := landCommitFixture(t)
+	l.Strategy, l.Log = workspace.StrategyLocal, io.Discard
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := gitx.Run(ctx, l.Dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	write := func(path, content string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(l.Dir, "file")
+	write(file, "one", 0o600)
+	git("add", "file")
+	git("commit", "--quiet", "-m", "file")
+	tip, err := l.Tip(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(l.Dir, "new"), "new", 0o600)
+	git("add", "new")
+	c, err := gitx.CommitTree(ctx, l.Dir, git("write-tree"), tip, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("rm", "--quiet", "--force", "new")
+	write(file, "mine", 0o600)
+	git("config", "merge.autoStash", "true")
+	hooks := filepath.Join(l.Dir, ".git", "test-hooks")
+	if err := os.Mkdir(hooks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(hooks, "reference-transaction"), "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\nif grep -q refs/heads/main; then exit 1; fi\n", 0o700)
+	git("config", "core.hooksPath", hooks)
+
+	if _, err := l.Land(ctx, c, tip, "t", "b"); err == nil || !strings.Contains(err.Error(), "it stopped half-way") {
+		t.Errorf("git didn't stop half-way, so this shows nothing: %v", err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "mine" { //nolint:gosec // the test's own file
+		t.Errorf("the user's change is gone: %q, %v", b, err)
+	}
+}

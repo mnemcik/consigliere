@@ -718,7 +718,7 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 
 // mergeRefused stands for git's own message when a merge has more options. That
 // message has names of files in it, which can be anything, so it isn't read
-// either: nothing in it says reliably which of the two it was.
+// either: nothing in it says reliably which it was.
 const mergeRefused = "git couldn't update it: files are in the way ('git status --short --ignored' there lists changed, untracked " +
 	"and ignored ones), another git command has it locked (if none is running, delete the .lock file in the git folder), or it can't write there"
 
