@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 // keepFixture is an outside repository whose ignore rules (info/exclude,
@@ -94,6 +96,24 @@ func TestWorktreeRemoveKeepIgnored(t *testing.T) {
 	}
 	if _, err := os.Lstat(kept); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a holding folder was made: %v", err)
+	}
+}
+
+// With only an unlanded branch left there is no worktree to call kept.
+func TestWorktreeRemoveKeepIgnoredBranchOnly(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	ctx := context.Background()
+	for _, args := range [][]string{
+		{"-C", wt, "commit", "--quiet", "--allow-empty", "-m", "later"},
+		{"worktree", "remove", wt},
+	} {
+		if _, err := gitx.RunClean(ctx, repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "remove", "--repo", repo, "--keep-ignored", "one")
+	if exitCode(err) != cgerr.ExitDirty || strings.Contains(stderr, "is kept") || !strings.Contains(stderr, "cg sync updates") {
+		t.Errorf("%v\n%s", err, stderr)
 	}
 }
 
