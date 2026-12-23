@@ -37,7 +37,7 @@ template.
 | `cg push-policy lookup <owner/repo>` | `lookup-push-policy.sh` | **shipped** |
 | `cg push-policy gate` | `external-repo-push-policy.sh` | **shipped** |
 | `cg active [--slugs\|--json] [--all] [--session-id …]` | `active-projects.sh` | **shipped** |
-| `cg migrate names` | none | **shipped** |
+| `cg migrate names [--apply [--name <ID>=<new name>]…]` | none | **shipped** |
 | `cg tags` | `area-tags.sh` | **shipped** |
 | `cg colors check` | `colors-check.sh` | **shipped** |
 
@@ -645,8 +645,13 @@ a valid name: lower-case letters, digits, `.`, `_` and `-`, starting with a lett
 most 64 bytes and not a Windows device name. This version of cg accepts other names; the next major version refuses to
 claim them. How to rename one: [Renaming projects and areas](renaming-projects-and-areas.md).
 
-- **Read-only.** It changes nothing and exits 0 whether or not it finds any. It takes no `--apply`; `cg migrate`
-  without `names` is the frontmatter conversion.
+- **Read-only without `--apply`.** It then changes nothing and exits 0 whether or not it finds any.
+  [`--apply`](#renaming-them-cg-migrate-names---apply) goes after `names`; `cg migrate --apply` is the frontmatter
+  conversion.
+- **IDs.** Each item has a short ID for use in commands: `p-` or `a-` and the first digits of the SHA-256 of its name,
+  at least four and as many as it takes to be the only one. More digits than shown are accepted too.
+- **The landing branch.** An item that is on the landing branch and in no worktree is listed as well, without its
+  references. The branch is read as git has it locally, without a fetch.
 - **Every worktree.** A name found in several worktrees of the workspace is listed once, with each worktree that holds
   it, and with a mark where the project is paused. If git can't list the worktrees within 5 seconds, a warning on
   stderr says that only the current one was checked.
@@ -675,6 +680,44 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
   from another worktree of a submodule, or of a repository made with `--separate-git-dir`: git names only the git
   folder, so run the command in the main checkout too. The listing names each one (at most 1000, with the number left
   out; whole worktrees always), and then doesn't claim that every name is valid.
+
+### Renaming them (`cg migrate names --apply`)
+
+`--apply` renames every item on the landing branch that has a proposed name, rewrites what refers to it and lands all
+of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.md) describes it for users.
+
+- **Where.** On the tip of the landing branch, from any worktree: no worktree is made or changed, except that the main
+  checkout is brought up to date as after `cg worktree land`. An item that is only on another branch is reported.
+- **Landing** follows the workspace's strategy: the local landing branch, a push, or a pull request from
+  `<branch prefix>cg-rename-names`. If that branch exists, here or on `origin`, the command stops. If the landing
+  branch moves meanwhile, the rename is computed again, at most three times; it is never rebased. The commit has git's
+  configured identity and is signed when git signs commits. Commit hooks don't run; push hooks do.
+- **Rewritten:** the references the listing knows, the `Areas` column of the ideas backlog, wiki links that lead to the
+  item (`[[areas/Ops]]`, and `[[Ops]]` when no other Markdown file has that name, upper and lower case taken as the
+  same), and paths written out in Markdown (`projects/My Project/…`, `areas/Ops.md`, also with `%20`). Everything else
+  stays byte for byte. Where the old name is left, the output gives file and line (at most 1000 for each item).
+- **References to earlier renames** are rewritten too, when an older branch brought them in.
+- **A working link that would break** stops the run, with file, line and link.
+- **`--name <ID>=<new name>`** (repeatable) gives an item a name, also in place of a proposed one. The name has to be
+  valid and free on the landing branch.
+- **Left and reported:** an item without a proposed name, and one that is a link or a submodule.
+- **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
+  place is taken stays, and so does a git checkout of its own.
+- **The record.** `.cg/renames.json`, committed with the workspace, says which old name became which new one:
+
+  ```json
+  {
+    "renames": [
+      {"kind":"project","old":"My Project","new":"my-project"}
+    ]
+  }
+  ```
+
+  `kind` is `project` or `area`. An old name that isn't valid UTF-8 is in `oldHex` instead of `old`. An old name keeps
+  its first entry. Entries that aren't an old name with a valid new one have no effect, and are kept. When the file
+  can't be used (not valid JSON, a link, over 1 MiB or 1000 entries), `--apply` changes nothing.
+- **Exit codes:** 0 when it is done or there is nothing to do, also when items are left; 1 when it can't be done; for a
+  failed landing those of `cg worktree land` (4, 5, 6, 7). Until the landing succeeds, nothing has changed.
 
 Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start

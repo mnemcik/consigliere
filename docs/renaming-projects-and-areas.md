@@ -4,8 +4,12 @@ cg is getting a rule for project and area names. The version you have still acce
 that break the rule. **The next major version refuses them:** a session can't claim such a project or area, or resume
 it when it is paused, until it is renamed. cg never installs a major version by itself, so you choose when to do this.
 
-`cg migrate names` lists the names to change, in every worktree of the workspace, with a proposed new name and the
-places that use the old one. It changes nothing. This page describes the rename.
+```bash
+cg migrate names          # lists the names to change; changes nothing
+cg migrate names --apply  # renames them
+```
+
+This page describes what `--apply` does and what it leaves to you, then how to rename by hand.
 
 ## The rule
 
@@ -23,7 +27,50 @@ most 64 bytes long and isn't a Windows device name (`con`, `nul`, `com1`, …, a
 The name of a project is its folder in `projects/`; the name of an area is its file in `areas/`, without `.md`. Titles
 and headings aren't names and can stay as they are.
 
+## Rename with `cg migrate names --apply`
+
+It renames everything on the landing branch that has a proposed name, as one commit. You can run it from any worktree;
+you don't need to claim a project or area. The workspace has to be in git.
+
+**What it changes:** the folder or file, and what refers to it:
+
+- the project index, the areas index and the ideas backlog (the `Areas` column);
+- `areas:` fields, in frontmatter or a `## Meta` section;
+- Markdown links and wiki links that lead to it;
+- paths written out in Markdown files, such as `projects/My Project/notes.md`, in text and in code;
+- project keys in the `share` block of `.cg.json`. The project appears under its new name in the share repository at
+  the next publish.
+
+It also adds the rename to `.cg/renames.json`, the workspace's record of old and new names. Keep that file.
+
+**How it lands:** the way your workspace lands. A pull request renames nothing until you merge it. When a step before
+landing fails, nothing has changed: fix the cause the message gives and run it again.
+
+**What it leaves,** each named in the output:
+
+- the old name in ordinary text, in files that aren't Markdown and in data that extensions keep. Change those by hand
+  where they mean the project or area;
+- a project or area without a proposed name. Choose one and give it with the ID from the list:
+
+  ```bash
+  cg migrate names --apply --name p-3f2a=my-project
+  ```
+
+- one that is only on another branch. Run the command again once that branch has landed;
+- one that is a link or a submodule: rename it by hand;
+- files git doesn't track, when they can't be moved to the new folder.
+
+**Take it back** with `git revert` and the commit from the output. The next run renames again.
+
+**Branches made before the rename** still have the old folder, and can conflict with the rename when they land, or
+bring the old folder back. Land them first where you can, or bring them up to date as in step 7 below. A
+[paused project](#paused-projects) is such a branch. If a branch did bring the old folder back, the list says that the
+new name is taken: move the files to the new folder and delete the old one. When only references came back, run
+`cg migrate names --apply` again.
+
 ## What a rename touches
+
+The rest of this page is for renaming by hand.
 
 Change:
 
@@ -45,7 +92,7 @@ Leave alone:
 - badges (`.claude/session-context/`): old ones stay readable, and the next claim writes the new name;
 - links between files inside the project's own folder that don't spell its name.
 
-## Rename a project or an area
+## Rename a project or an area by hand
 
 You don't need to claim the project or area for any of this, so it also works after you have installed the major
 version.
@@ -205,8 +252,8 @@ how to change them.
 ## When a name has no proposal
 
 `cg migrate names` proposes nothing when the name leaves nothing usable (`###`), when the proposed name is taken, or
-when two names would become the same one (`My Project` and `my project`). It says which. Pick any valid name that is
-still free.
+when two names would become the same one (`My Project` and `my project`). It says which, and `--apply` leaves the item.
+Pick any valid name that is still free, and give it with `--name`, or rename by hand.
 
 Names are compared exactly as they are stored. An accented letter can be stored in two ways, so on macOS a name such
 as `Café` can appear as two items, or without the lines that use it. Give both the same new name, and rely on the
