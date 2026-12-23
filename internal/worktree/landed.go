@@ -74,12 +74,14 @@ var (
 // The branch's paths are
 //
 //   - every path in which tip differs from fork, the newest commit of the
-//     landing branch that the branch contains. In any other path the branch has
-//     what the landing branch had there. This also covers what merges of the
-//     landing branch brought in, and how they were resolved;
-//   - every path one of the branch's own commits changed. After such a commit
-//     put a file back, tip doesn't differ from fork there, but the landing
-//     branch may still have the change that was put back.
+//     landing branch that the branch contains;
+//   - every path one of the branch's own commits changed (ownChanges), also
+//     when tip doesn't differ from fork there: the commit put the file back,
+//     or its change has landed before. The landing branch may have another
+//     version now.
+//
+// In any other path, the branch only ever had versions from the landing
+// branch, so there is nothing of its own to miss.
 func sameFiles(ctx context.Context, dir, tip, landingRef string) (string, error) {
 	landing, err := gitx.RevParse(ctx, dir, landingRef+"^{commit}")
 	if err != nil {
@@ -96,7 +98,7 @@ func sameFiles(ctx context.Context, dir, tip, landingRef string) (string, error)
 	if len(paths) == 0 {
 		return "", errNothingNew
 	}
-	own, err := ownCommits(ctx, dir, tip, fork)
+	own, err := ownChanges(ctx, dir, tip, fork)
 	if err != nil {
 		return "", err
 	}
@@ -142,27 +144,43 @@ func forkPoint(ctx context.Context, dir, tip, landing string) (string, error) {
 	return fork, nil
 }
 
-// ownCommits returns the commits tip contains and fork doesn't, merges aside,
-// one per line.
-func ownCommits(ctx context.Context, dir, tip, fork string) (string, error) {
+// ownChanges returns what to compare to see what the branch's own commits
+// changed, those tip contains and fork doesn't: a commit and a parent per line,
+// as changedPaths takes them.
+//
+// A merge of the landing branch counts with all that differs from what it
+// merged: that is the branch's side, and whatever the merge itself changed. What
+// it brought in isn't the branch's own. A merge of other branches counts with
+// what differs from any parent.
+func ownChanges(ctx context.Context, dir, tip, fork string) (string, error) {
 	out, err := gitx.Run(ctx, dir, "rev-list", "--parents", "--end-of-options", tip, "^"+fork, "--")
 	if err != nil {
 		return "", err
 	}
-	var own strings.Builder
+	parents := map[string][]string{}
 	for l := range strings.Lines(out) {
-		switch ids := strings.Fields(l); len(ids) {
-		case 0, 1: // as in forkPoint
+		ids := strings.Fields(l)
+		if len(ids) < 2 { // as in forkPoint
 			return "", errNoHistory
-		case 2:
-			own.WriteString(ids[0] + "\n")
+		}
+		parents[ids[0]] = ids[1:]
+	}
+	var pairs strings.Builder
+	for commit, all := range parents {
+		// A parent that isn't the branch's own is the landing branch's.
+		against := slices.DeleteFunc(slices.Clone(all), func(p string) bool { return parents[p] != nil })
+		if len(against) == 0 {
+			against = all
+		}
+		for _, p := range against {
+			pairs.WriteString(commit + " " + p + "\n")
 		}
 	}
-	return own.String(), nil
+	return pairs.String(), nil
 }
 
 // changedPaths returns the paths `git diff-tree <what>` lists: two commits, or
-// --stdin with one commit per line, each against its parent. A rename is two
+// --stdin with a commit and a parent per line. A rename is two
 // paths. The raw format tells a path from a commit ID and from a line git
 // passes through because it can't read it.
 func changedPaths(ctx context.Context, dir, stdin string, what ...string) ([]string, error) {

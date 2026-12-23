@@ -29,8 +29,9 @@ landing branch, as it is now, has everything the branch has:
 
 1. *F* is the newest commit on the landing branch's first-parent line that the branch contains.
 2. The branch's paths are every path in which its tip differs from *F*, and every path that one of its own commits
-   changed (the commits it contains and *F* doesn't; merges aside, whose results the first half covers). A path's version is
-   its content and file mode, or that it is absent. A rename counts as a deletion and an addition.
+   changed (the commits it contains and *F* doesn't). A merge of the landing branch changed what differs from the commit it
+   merged; a merge of other branches, what differs from any parent. A path's version is its content and file mode, or that
+   it is absent. A rename counts as a deletion and an addition.
 3. The tip differs from *F* in at least one path.
 4. The landing branch's last commit has the tip's version of every one of the branch's paths.
 
@@ -41,8 +42,9 @@ gap can't be closed by comparing versions: the landing branch makes the same cha
 of the file, and then the change is undone. The file is then in a version it never had before, which looks like any newer
 one. With 4 the question doesn't arise: whatever happened in between, nothing the branch has is missing.
 
-The second half of 2 is for a branch whose work landed and that then put a file back as it was. Its tip no longer differs
-from *F* there, but the landing branch does.
+The second half of 2 is for a branch that put a file back as it was after its work landed, and for one whose change landed,
+came back with an update from the landing branch and was then undone there. Its tip doesn't differ from *F* in either
+case, but the landing branch does.
 
 **What it costs.** Once the landing branch has changed one of the files again, cg no longer recognises the branch by
 itself, and it takes `--merged-head`. Of the 316 merged pull requests of this repository and cg-extensions, cg recognises
@@ -63,7 +65,7 @@ all 316 right after the merge, 213 after one more merge, 141 after two, 58 after
   landing branch gets a file of that name later: then `--merged-head` is needed.)
 - **A7** WHEN the branch has only commits that change no path, or its commits cancel each other out, THEN it exits 2.
 - **A8** WHEN the branch was updated from the landing branch by a merge, THEN A1 to A7 hold the same way, also when the
-  merge resolved a conflict or dropped a change of the landing branch.
+  merge resolved a conflict, changed a file itself or dropped a change of the landing branch.
 - **A9** WHEN the worktree of a branch recognised this way has uncommitted or untracked files, THEN it exits 2 and names
   them.
 - **A10** `--merged-head <sha>` says: the caller verified that a pull request with this last commit is merged. WHEN it

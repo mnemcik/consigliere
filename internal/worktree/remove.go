@@ -69,8 +69,8 @@ type branchLeftError struct{ error }
 
 func (e branchLeftError) Unwrap() error { return e.error }
 
-// WorktreeGone reports whether RemoveWith left no worktree behind: it
-// succeeded, or failed only at the branch.
+// WorktreeGone reports whether RemoveWith, which returned err, got as far as
+// the branch: it deleted the worktree or found none.
 func WorktreeGone(err error) bool {
 	var left branchLeftError
 	return err == nil || errors.As(err, &left)

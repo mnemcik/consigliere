@@ -147,6 +147,14 @@ func TestJudgeLanded(t *testing.T) {
 		{"A8 put back after landing and a merge", start().on("b", "a=a1", "k=k1").on("main", "a=a1", "k=k1").merge("b", "main").on("b", "a=a0").on("main", "o=o1"), false, `"a"`},
 		{"A8 put back, merged from before the landing", start().on("main", "o=o1").on("b", "a=a1", "k=k1").merge("b", "main", "o=o1").on("main", "a=a1", "k=k1").on("b", "a=a0"), false, `"a"`},
 		{"A8 another branch merged in and put back", start().fork("x", "main").on("x", "a=a1").on("b", "k=k1").merge("b", "x").on("main", "a=a1", "k=k1"), false, `"a"`},
+		{"A12 made in a merge, landed, undone", start().on("b", "a=a1").on("main", "o=o1").merge("b", "main", "o=o1", "k=k1").
+			on("main", "a=a1", "k=k1").merge("b", "main").on("b", "n=n1").on("main", "k=k0").on("main", "n=n1"), false, `"k"`},
+		{"A12 dropped in a merge, landed, brought back", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main").
+			on("main", "a=a1", "k=k0").merge("b", "main").on("b", "n=n1").on("main", "k=k1").on("main", "n=n1"), false, `"k"`},
+		{"A12 made in a commit, landed, undone", start().on("b", "k=k1").on("main", "k=k1").merge("b", "main").
+			on("b", "n=n1").on("main", "k=k0").on("main", "n=n1"), false, `"k"`},
+		{"A8 what a merge brought in changes later", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main", "k=k1").
+			on("main", "k=k2").on("main", "a=a1"), true, ""},
 		{"A8 updated, then nothing left of its own", start().on("b", "a=a1").on("main", "k=k1").merge("b", "main", "k=k1", "a=a0").on("main", "o=o1"), false, "nothing shows"},
 		{"unrelated history merged in", start().on("u", "u=u1").merge("b", "u", "u=u1").on("main", "u=u1"), false, "isn't here"},
 		{"unrelated history", start().on("other", "a=a1").fork("b", "other").on("b", "a=a2").on("main", "a=a2"), false, "isn't here"},
@@ -565,6 +573,7 @@ type world struct {
 	onBranch   tree
 	fromMain   tree                         // what the branch last had from main
 	touched    [worldFiles][worldLines]bool // lines the branch changed since
+	wrote      [worldFiles][worldLines]bool // lines whose version the branch made, landed since or not
 	given      [worldFiles]bool             // files it changed, then took from main in an update
 	mainHad    []tree
 	branchHad  []tree
@@ -586,7 +595,7 @@ func newWorld(h *history, seed int) *world {
 	w.onBranch, w.fromMain = w.onMain, w.onMain
 	w.mainHad, w.branchHad = []tree{w.onMain}, []tree{w.onMain}
 	w.edit()
-	for range 2 + w.r.IntN(7) {
+	for range 2 + w.r.IntN(14) {
 		switch w.r.IntN(8) {
 		case 0, 1:
 			w.edit()
@@ -656,7 +665,7 @@ func (w *world) edit() {
 	for f := range to {
 		for l := range to[f] {
 			if to[f][l] != w.onBranch[f][l] {
-				w.touched[f][l] = true
+				w.touched[f][l], w.wrote[f][l] = true, true
 			}
 		}
 	}
@@ -674,7 +683,7 @@ func (w *world) others() {
 }
 
 // update merges main into the branch. Where both changed a file it takes one
-// side's, and now and then it drops main's change.
+// side's. Now and then it drops main's change, or makes one of its own.
 func (w *world) update() {
 	to := w.onBranch
 	for f := range to {
@@ -683,6 +692,19 @@ func (w *world) update() {
 			to[f] = w.onMain[f]
 			w.given[f] = w.given[f] || mine || w.touched[f] != [worldLines]bool{}
 			w.touched[f] = [worldLines]bool{}
+		}
+	}
+	if w.r.IntN(4) == 0 {
+		to = w.change(&to, w.branchHad, nil)
+	}
+	for f := range to {
+		for l := range to[f] {
+			switch {
+			case to[f][l] != w.onMain[f][l]:
+				w.wrote[f][l] = true
+			case to[f][l] != w.onBranch[f][l]:
+				w.wrote[f][l] = false // now main's version
+			}
 		}
 	}
 	w.put(w.b, w.main, &w.onBranch, &to)
@@ -711,13 +733,12 @@ func (w *world) land() {
 	w.mainHad = append(w.mainHad, to)
 }
 
-// missing names a line the branch contributed that main doesn't have now, or
-// "". The branch contributed a line that differs from what it last had from
-// main, and one it changed and put back.
+// missing names a line whose version the branch made and main doesn't have now,
+// or "".
 func (w *world) missing() string {
 	for f := range w.onBranch {
 		for l, v := range w.onBranch[f] {
-			if v != w.onMain[f][l] && (v != w.fromMain[f][l] || w.touched[f][l]) {
+			if v != w.onMain[f][l] && w.wrote[f][l] {
 				return fmt.Sprintf("line %d of f%d, %q", l, f, v)
 			}
 		}
