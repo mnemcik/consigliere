@@ -19,7 +19,8 @@ named.
 - **Ignored paths:** the `!!` entries of `git status --porcelain=v1 -z --ignored=matching --untracked-files=all`, as
   `gitx.IgnoredPaths` returns them, grouped: a directory (never the worktree's root) that holds no tracked file and no
   untracked file that isn't ignored is one path, the topmost such directory. git does that itself only when a rule matches
-  the directory. Tools such as pytest instead put a `.gitignore` with `*` inside, and then git lists the contents.
+  the directory. Tools such as pytest instead put a `.gitignore` with `*` inside, and then git lists the contents. An
+  entry named `.git` below the worktree's root counts as an ignored path too, because git never lists one.
 - **Decided / undecided:** see B2.
 
 ## Part A — cg recognises a squash merge (pull request 1, #339)
@@ -136,8 +137,10 @@ checks, only these paths stand in the way; the wrap relies on that.
 - **B12** WHEN a cache directory ignores its own contents (a `.gitignore` with `*` inside), THEN it is one path, and its
   `CACHEDIR.TAG` counts. WHEN a directory holds a tracked file, THEN a tag in it counts for nothing.
 - **B13** WHEN `--discard` is given without `--check-ignored`, or `--check-ignored` with `--keep-ignored`, THEN exit 1.
-- **B14** WHEN a plain `cg worktree remove` deletes ignored files, THEN it prints their paths. WHEN they can't be listed,
-  THEN it warns and goes on.
+- **B14** WHEN a plain `cg worktree remove` deletes ignored files, THEN it prints their paths, also when git fails
+  partway. WHEN they can't be listed, THEN it warns and goes on.
+- **B15** WHEN cg can't read a directory of the worktree that git doesn't list as ignored, THEN the ignored paths can't be
+  listed: B1 fails, and B6 refuses.
 - **Unchanged:** what a plain `cg worktree remove` accepts and deletes; `--keep-ignored`; `/wrap`.
 
 What cg prints here goes to stderr, except the list of B1.

@@ -6,7 +6,7 @@ after the other, in either order.
 | # | Branch | Title | Scenarios | Description says | Size | Needs |
 |---|---|---|---|---|---|---|
 | 1 | `gh-434-decide-ignored-files` (with this folder) | `feat: cg worktree remove recognises squash-merged branches` | A1–A13 | `Fixes #339`, part of #434 | M | – |
-| 2 | `gh-434-ignored-guard` | `feat: list a worktree's ignored files and refuse to delete unclear ones` | B1–B14 | Part of #434 | M | – |
+| 2 | `gh-434-ignored-guard` | `feat: list a worktree's ignored files and refuse to delete unclear ones` | B1–B15 | Part of #434 | M | – |
 | 3 | `gh-434-wrap-rule` | `feat: the wrap cleans up what is safe and asks once about the rest` | C1–C16, H1–H14 | `Fixes #434`, `Fixes #261`, `Fixes #428` | M | 1, 2 |
 | 4 | `gh-113-backup-branch` | `fix: delete a pause's backup branch once its work has landed` | D1–D6 | `Fixes #113` | S | 1 |
 
@@ -42,7 +42,7 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
 - `cmd/worktree.go`: `worktree ignored`, `--check-ignored`, `--discard` (repeatable, no comma splitting; on Windows `\`
   is accepted), the lists.
 - `docs/cg-subcommands.md`: the command, the flags and the classes.
-- Tests: B1–B14; links and special files are skipped on Windows where they can't be created, with the reason.
+- Tests: B1–B15; links and special files are skipped on Windows where they can't be created, with the reason.
 
 ## Pull request 3
 
