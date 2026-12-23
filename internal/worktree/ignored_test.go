@@ -225,6 +225,7 @@ func TestRemoveCheckIgnoredNestedRepository(t *testing.T) {
 	mustGit(t, ctx, "", "init", "--quiet", filepath.Join(wt, "new"))
 	putFile(t, wt, "new/file", "x")
 	putFile(t, wt, "new/a.env", "x")
+	putFile(t, wt, "new/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55")
 	opt.Force, opt.Discard = true, []string{"lib/.git"}
 	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, openFiles) || !strings.Contains(log, "undecided\tnew/\t") {
 		t.Errorf("message %q, log:\n%s", msg, log)

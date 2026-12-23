@@ -171,6 +171,20 @@ func TestClassifyLinks(t *testing.T) {
 }
 
 // A worktree inside the main checkout, or around it, is never its own copy.
+// A folder that is a repository of its own is never recreatable by its name or mark.
+func TestClassifyRepository(t *testing.T) {
+	wt := t.TempDir()
+	tree(t, wt, map[string]string{
+		"package.json": "{}", "node_modules/.git/HEAD": "x", "__pycache__/.git/HEAD": "x",
+		"cache/CACHEDIR.TAG": tag, "cache/.git": "gitdir: elsewhere",
+	})
+	for _, name := range []string{"node_modules/", "__pycache__/", "cache/"} {
+		if p := classifyOne(t, wt, "", name); p.Class != Undecided || !strings.Contains(p.Detail, ".git") {
+			t.Errorf("got %+v", p)
+		}
+	}
+}
+
 // A folder above the path that became a link since git listed it leads elsewhere, here
 // to the main checkout's own copy.
 func TestClassifyFolderReplaced(t *testing.T) {

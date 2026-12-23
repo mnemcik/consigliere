@@ -201,20 +201,12 @@ func (c *classifier) compare(rel string, info fs.FileInfo, inMain bool) (same bo
 
 func (c *classifier) directory(rel string, inMain, brief bool) (class Class, detail string) {
 	dir := at(c.worktree, rel)
-	if path.Base(rel) == "__pycache__" {
-		return Recreatable, "Python's cache"
-	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return Undecided, "can't read it: " + reason(err)
 	}
-	if path.Base(rel) == "node_modules" {
-		if beside, err := os.ReadDir(filepath.Dir(dir)); err == nil && hasFile(beside, "package.json") {
-			return Recreatable, "installed from package.json"
-		}
-	}
-	if hasFile(entries, "CACHEDIR.TAG") && tagged(filepath.Join(dir, "CACHEDIR.TAG")) {
-		return Recreatable, "marked as a cache by its CACHEDIR.TAG"
+	if why := madeByTool(dir, entries); why != "" {
+		return Recreatable, why
 	}
 	inMain = inMain && c.hasDir(rel)
 	var undecided []string
@@ -245,6 +237,28 @@ func (c *classifier) directory(rel string, inMain, brief bool) (class Class, det
 		return Recreatable, "an empty folder"
 	}
 	return Recreatable, "everything in it is recreatable or in the main checkout"
+}
+
+// madeByTool says why a tool makes the folder dir with these entries again, or "". A
+// repository can hold work of its own, whatever its folder is called or marked as.
+func madeByTool(dir string, entries []fs.DirEntry) string {
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), ".git") {
+			return ""
+		}
+	}
+	switch filepath.Base(dir) {
+	case "__pycache__":
+		return "Python's cache"
+	case "node_modules":
+		if beside, err := os.ReadDir(filepath.Dir(dir)); err == nil && hasFile(beside, "package.json") {
+			return "installed from package.json"
+		}
+	}
+	if hasFile(entries, "CACHEDIR.TAG") && tagged(filepath.Join(dir, "CACHEDIR.TAG")) {
+		return "marked as a cache by its CACHEDIR.TAG"
+	}
+	return ""
 }
 
 // hasFile reports whether entries has a regular file of exactly that name, which a

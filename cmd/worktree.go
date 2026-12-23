@@ -784,6 +784,7 @@ The classes:
                file
   undecided    everything else, also what cg can't read or compare
 
+A folder that is a git repository of its own is never recreatable.
 Any other folder is undecided as soon as something in it is; its detail names
 up to five of those entries. Names such as build, dist or tmp decide nothing.
 

@@ -180,16 +180,17 @@ can't read a folder that isn't in the list, the command fails.
 | `recreatable` | A `node_modules` folder beside a `package.json` file, a `__pycache__` folder, a folder with a valid [`CACHEDIR.TAG`](https://bford.info/cachedir/) file, a `.DS_Store` file. Names match exactly. |
 | `undecided` | Everything else, also what cg can't read or compare. |
 
-cg doesn't look into a `recreatable` folder any further, also not for a repository in
-it. Any other folder is `undecided` as soon as something in it is, `identical` when
-everything in it is, and else `recreatable`. Names such as `build`, `dist` or `tmp`
-decide nothing. The detail of an undecided folder names up to five undecided entries
-directly in it.
+A folder that is a git repository of its own is never `recreatable`. cg doesn't look
+into a `recreatable` folder any further, also not for a repository deeper inside. Any
+other folder is `undecided` as soon as something in it is, `identical` when everything
+in it is, and else `recreatable`. Names such as `build`, `dist` or `tmp` decide nothing.
+The detail of an undecided folder names up to five undecided entries directly in it.
 
-`cg worktree remove --check-ignored` lists and sorts the files itself, after the
-checks for unlanded and uncommitted work and right before deleting. It can't notice a
-change made in either checkout after that, so don't delete or change the main
-checkout's copies at the same time. It refuses (exit 2) in this order, also with `--force`, and then deletes nothing:
+`cg worktree remove --check-ignored` lists and sorts the files itself, after the checks
+for unlanded and uncommitted work and right before deleting. It can't notice a change
+made in either checkout after that, so don't delete or change the main checkout's copies
+at the same time. It refuses (exit 2) in this order, also with `--force`, and then
+deletes nothing:
 
 1. The worktree is locked.
 2. It has a submodule with files, or submodule repositories of its own. git doesn't
