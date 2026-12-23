@@ -417,3 +417,8 @@ func resolveExisting(p string) (string, error) {
 		p = parent
 	}
 }
+
+// Move moves the file, link or folder at rel from one root to the same path in
+// the other, as Keep does: it never replaces an entry there, and follows no
+// link out of either root.
+func Move(from, to *os.Root, rel string) error { return keepOne(from, to, rel) }

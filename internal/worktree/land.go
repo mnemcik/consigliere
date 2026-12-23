@@ -342,7 +342,14 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 			fmt.Errorf("push succeeded; could not read the landed commit: %w", err))
 	}
 
-	// Defense-in-depth: confirm HEAD actually landed on the remote branch. The
+	return confirmPushed(ctx, dir, landed, landingBranch, logf)
+}
+
+// confirmPushed checks that the commit landed, which was just pushed, is on
+// the landing branch at origin, and brings the local landing branch up to it.
+func confirmPushed(ctx context.Context, dir, landed, landingBranch string, logf func(string, ...any)) (LandResult, error) {
+	landingRef := "origin/" + landingBranch
+	// Defense-in-depth: confirm the commit actually landed on the remote branch. The
 	// push has already succeeded, so a failure here must not read as a failed
 	// land: it means only that the remote could not be re-read.
 	if err := fetchToVerify(ctx, dir, landingBranch, logf); err != nil {
@@ -578,7 +585,7 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 			return LandResult{}, err
 		}
 		logf("attempt %d: moving %s to %s\n", attempt, landingBranch, short(head))
-		err = advanceLanding(ctx, dir, landingBranch, head, logf)
+		err = advanceLanding(ctx, dir, landingBranch, head, "cg worktree land", logf)
 		if err == nil {
 			break
 		}
@@ -620,7 +627,9 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 // Checked out nowhere: a compare-and-swap update-ref, refused while any
 // worktree is mid-rebase of the branch. A checked-out branch is never moved
 // with update-ref, which would leave its checkout silently stale.
-func advanceLanding(ctx context.Context, dir, landingBranch, sha string, logf func(string, ...any)) error {
+//
+// command is what the user runs again after a refusal.
+func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, logf func(string, ...any)) error {
 	branchRef := "refs/heads/" + landingBranch
 	trees, err := gitx.WorktreeList(ctx, dir)
 	if err != nil {
@@ -628,8 +637,8 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha string, logf fu
 	}
 	blocked := func(path, why, advice string) error {
 		return cgerr.New(cgerr.ExitLandingBlocked,
-			"%s (%s) cannot move to the landed commit: %s — %s, then re-run 'cg worktree land'",
-			path, landingBranch, why, advice)
+			"%s (%s) cannot move to the landed commit: %s — %s, then re-run '%s'",
+			path, landingBranch, why, advice, command)
 	}
 	for _, w := range trees {
 		if w.Branch == landingBranch {
@@ -664,7 +673,7 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha string, logf fu
 	if !gitx.IsAncestor(ctx, dir, old, sha) {
 		return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
 	}
-	if _, err := gitx.Run(ctx, dir, "update-ref", "-m", "cg worktree land", branchRef, sha, old); err != nil {
+	if _, err := gitx.Run(ctx, dir, "update-ref", "-m", command, branchRef, sha, old); err != nil {
 		return fmt.Errorf("%w: %s", errLandRaced, gitError(err))
 	}
 	logf("moved local %s to %s\n", landingBranch, short(sha))
@@ -694,7 +703,7 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, logf func(st
 	}
 	// Open (or surface the existing) PR. `gh pr create` prints the URL; if a PR
 	// already exists for this head it errors, so fall back to `gh pr view`.
-	url, err := ghPRCreateOrView(ctx, dir, branch, landingBranch)
+	url, err := ghPRCreateOrView(ctx, dir, branch, landingBranch, "--fill")
 	if err != nil {
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "opening pull request: %v", err)
 	}
@@ -704,10 +713,11 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, logf func(st
 
 // ghPRCreateOrView opens a PR for branch against landingBranch and returns its
 // URL, falling back to the existing PR's URL when one is already open.
-func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string) (string, error) {
+// text is gh's options for the title and description.
+func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string, text ...string) (string, error) {
 	// #nosec G204 -- "gh" is a fixed binary; branch/landingBranch are internal.
-	create := exec.CommandContext(ctx, "gh", "pr", "create",
-		"--base="+landingBranch, "--head="+branch, "--fill")
+	create := exec.CommandContext(ctx, "gh", append([]string{"pr", "create",
+		"--base=" + landingBranch, "--head=" + branch}, text...)...)
 	create.Dir = dir
 	out, createErr := create.Output()
 	if createErr == nil {
