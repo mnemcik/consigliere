@@ -28,8 +28,12 @@ func TestActiveProjectsSkipsFIFOBadge(t *testing.T) {
 		err error
 	}
 	done := make(chan result, 1)
+	var unread []string // read once done has a result
 	go func() {
-		got, err := ActiveProjects(root, ActiveOptions{Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour, All: true})
+		got, err := ActiveProjects(root, ActiveOptions{
+			Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour, All: true,
+			Unreadable: func(id string, _ error) { unread = append(unread, id) },
+		})
 		done <- result{got, err}
 	}()
 	select {
@@ -39,6 +43,9 @@ func TestActiveProjectsSkipsFIFOBadge(t *testing.T) {
 		}
 		if len(r.got) != 1 || r.got[0].SessionID != "real" {
 			t.Fatalf("got %+v, want only the regular badge", r.got)
+		}
+		if len(unread) != 1 || unread[0] != "fifo" {
+			t.Errorf("reported as unreadable: %q, want the FIFO", unread)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("ActiveProjects blocked on a FIFO named like a badge")

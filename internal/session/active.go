@@ -55,8 +55,9 @@ type ActiveOptions struct {
 	// is excluded. Paused detection is unchanged, and only a live or paused
 	// badge covers its project's paused entry.
 	All bool
-	// Unreadable, when set, gets each badge that is there but can't be read, so
-	// the caller knows that the listing isn't complete.
+	// Unreadable, when set, gets each badge that is there but can't be read, also
+	// a link or a folder in a badge's place, so the caller knows that the listing
+	// isn't complete.
 	Unreadable func(sessionID string, err error)
 }
 
@@ -84,7 +85,8 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 			continue
 		}
 		c, mtime, rerr := readContextAt(root, sid)
-		if rerr != nil && opts.Unreadable != nil && ValidSessionID(sid) && !errors.Is(rerr, fs.ErrNotExist) {
+		if rerr != nil && opts.Unreadable != nil && ValidSessionID(sid) &&
+			(!errors.Is(rerr, fs.ErrNotExist) || errors.Is(rerr, errNotBadgeFile)) {
 			opts.Unreadable(sid, rerr)
 		}
 		if rerr != nil || (c.Project == "" && !opts.All) {
