@@ -371,6 +371,13 @@ type Worktree struct {
 	Branch   string // short branch name; empty when detached
 	Head     string // commit object id
 	Detached bool
+	Bare     bool // the repository's own folder, with nothing checked out
+	Prunable bool // git finds no worktree there: usually deleted, but it can also be out of reach
+	Locked   bool // it can be on a drive that isn't mounted
+	// Misread is set when Path isn't all of the worktree's path, and so can be
+	// another folder's: git prints a path as it is, and this one has a line
+	// break or ends in a space.
+	Misread bool
 }
 
 // WorktreeList returns every worktree registered for the repository containing
@@ -384,18 +391,35 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 	var (
 		list []Worktree
 		cur  *Worktree
+		// What git prints after a path: HEAD or bare comes first, once, and
+		// an empty line ends the entry.
+		started, ended bool
 	)
 	flush := func() {
 		if cur != nil {
+			cur.Misread = cur.Misread || !started
 			list = append(list, *cur)
 			cur = nil
 		}
 	}
 	for _, line := range strings.Split(out, "\n") {
-		switch {
-		case strings.HasPrefix(line, "worktree "):
+		if path, found := strings.CutPrefix(line, "worktree "); found {
 			flush()
-			cur = &Worktree{Path: OSPath(strings.TrimSpace(strings.TrimPrefix(line, "worktree ")))}
+			cur = &Worktree{Path: OSPath(strings.TrimSpace(path)), Misread: strings.TrimSpace(path) != path}
+			started, ended = false, false
+			continue
+		}
+		if cur != nil {
+			first := line == "bare" || strings.HasPrefix(line, "HEAD ")
+			if first == started || ended && line != "" {
+				cur.Misread = true
+			}
+			started, ended = started || first, ended || line == ""
+			if first { // what came before it was still the path
+				cur.Bare, cur.Prunable, cur.Locked = line == "bare", false, false
+			}
+		}
+		switch {
 		case cur == nil:
 			// ignore lines before the first worktree block
 		case strings.HasPrefix(line, "HEAD "):
@@ -405,6 +429,10 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
 		case line == "detached":
 			cur.Detached = true
+		case line == "prunable", strings.HasPrefix(line, "prunable "):
+			cur.Prunable = true
+		case line == "locked", strings.HasPrefix(line, "locked "):
+			cur.Locked = true
 		}
 	}
 	flush()

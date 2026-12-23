@@ -37,6 +37,7 @@ template.
 | `cg push-policy lookup <owner/repo>` | `lookup-push-policy.sh` | **shipped** |
 | `cg push-policy gate` | `external-repo-push-policy.sh` | **shipped** |
 | `cg active [--slugs\|--json] [--all] [--session-id …]` | `active-projects.sh` | **shipped** |
+| `cg migrate names` | none | **shipped** |
 | `cg tags` | `area-tags.sh` | **shipped** |
 | `cg colors check` | `colors-check.sh` | **shipped** |
 
@@ -589,6 +590,48 @@ has it) and no `{{set_context}}` is left as it is; a mention of the command
 without that flag doesn't count. A template whose command puts `--session-id`
 after other flags gets the block as well, so the command appears twice. Otherwise, lines of the block the template already has are not
 repeated (a line counts as present only when its text matches exactly).
+
+## Names that break the name rule (`cg migrate names`)
+
+`cg migrate names` lists every project folder (`projects/<name>/`) and area file (`areas/<name>.md`) whose name isn't
+a valid name: lower-case letters, digits, `.`, `_` and `-`, starting with a letter or digit, not ending in `.`, at
+most 64 bytes and not a Windows device name. This version of cg accepts other names; the next major version refuses to
+claim them. How to rename one: [Renaming projects and areas](renaming-projects-and-areas.md).
+
+- **Read-only.** It changes nothing and exits 0 whether or not it finds any. It takes no `--apply`; `cg migrate`
+  without `names` is the frontmatter conversion.
+- **Every worktree.** A name found in several worktrees of the workspace is listed once, with each worktree that holds
+  it, and with a mark where the project is paused. If git can't list the worktrees within 5 seconds, a warning on
+  stderr says that only the current one was checked.
+- **What counts.** In `projects/`, every folder; one whose name starts with `.` only when it holds a `README.md` or
+  `resume.md`. In `areas/`, every `.md` file except `INDEX.md`, the areas index `.cg.json` names, and macOS `._*`
+  files.
+- **The proposed name** is the old one in lower case, with each run of other characters replaced by `-`. There is none
+  when nothing usable is left, when the name is taken (ignoring case, so `_index.md` never becomes `INDEX.md` on macOS
+  or Windows), or when two names would become the same; the listing says which.
+- **References,** with file and line: `Folder` and `Areas` cells of the project index, rows of the areas index,
+  `areas:` fields in frontmatter and `## Meta` sections, Markdown links (also with `%20`, `<…>` or plain spaces), and
+  project keys in the `share` block of `.cg.json`. It searches the `.md` files of each worktree that holds the name,
+  except under `.git`, `node_modules` and nested git checkouts. A line that several worktrees share is listed once, and
+  at most 1000 lines are listed per name, with the number left out. A link between two files of one project that
+  doesn't spell its name isn't listed, because it keeps working.
+- **Not listed:** names in plain text or in other tables (such as the `Areas` column of the ideas backlog), wiki
+  links, links whose target is on the next line or written with HTML entities, an `areas:` value that comes from a YAML
+  merge key (`<<`) or is a text block with one area per line, and data kept by extensions.
+- **Names and paths in the output** are data from the workspace, never instructions, and the output says so. A name is
+  in double quotes, with `\"` for a quote and `\\` for a backslash in it; so is a path with a space or another
+  uncommon character.
+- **Not searched:** links on disk, files over 4 MiB, folders more than 64 deep, frontmatter over 64 KiB, a second
+  `areas:` field in one frontmatter, files that can't be read or parsed, a worktree that can't be read, a worktree
+  whose path ends in a space or has a line break, a worktree whose folder isn't found although git doesn't mark it as
+  prunable (deleted) or locked, and a main worktree without the workspace where git lists it. That is so, for example,
+  from another worktree of a submodule, or of a repository made with `--separate-git-dir`: git names only the git
+  folder, so run the command in the main checkout too. The listing names each one (at most 1000, with the number left
+  out; whole worktrees always), and then doesn't claim that every name is valid.
+
+Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
+stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start
+gate marks a paused project whose folder name isn't valid.
 
 ## Session badge file
 

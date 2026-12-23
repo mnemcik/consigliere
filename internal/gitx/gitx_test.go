@@ -89,6 +89,32 @@ func TestWorktreePaths(t *testing.T) {
 	}
 }
 
+// WorktreeList reads what comes after an ordinary path, which isn't Misread, with
+// a bare main worktree too.
+func TestWorktreeListFields(t *testing.T) {
+	ctx, dir := initRepo(t)
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	wt := filepath.Join(t.TempDir(), "wt")
+	for _, c := range [][]string{
+		{dir, "clone", "--quiet", "--bare", dir, bare},
+		{bare, "worktree", "add", "--quiet", "--detach", wt},
+		{bare, "worktree", "lock", wt},
+	} {
+		if _, err := Run(ctx, c[0], c[1:]...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := WorktreeList(ctx, bare)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("got %+v, %v", list, err)
+	}
+	if b, w := list[0], list[1]; filepath.Base(b.Path) != "bare.git" || b.Head != "" || b.Misread || w.Misread ||
+		filepath.Base(w.Path) != "wt" || len(w.Head) < 40 || !w.Detached || !w.Locked ||
+		!b.Bare || w.Bare || w.Prunable {
+		t.Errorf("got %+v", list)
+	}
+}
+
 func TestWorktreeAddNew(t *testing.T) {
 	ctx, dir := initRepo(t)
 	wt := dir + "--feature"

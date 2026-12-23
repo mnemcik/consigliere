@@ -367,6 +367,9 @@ of the workspace), this session is resuming it, so the pausing session's claim
 is released, and the path of each resume.md is printed, with the worktree that
 holds the paused work.
 
+A project or area that isn't a valid name is recorded with a warning on stderr;
+the next major version of cg refuses it. cg migrate names lists such names.
+
 --worktree records the session's worktree, so the workspace's extension
 commands write there when the session runs them from other directories. cg
 worktree create records it already; use this when the workspace's own scripts
@@ -562,6 +565,9 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 
 	if err := session.WriteContext(root, id, session.Claim{Area: setContextArea, Project: setContextProject}); err != nil {
 		return err
+	}
+	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), w)
 	}
 	// Right after the claim, before the hand-over steps that may fail.
 	if err := recordWorktree(); err != nil {

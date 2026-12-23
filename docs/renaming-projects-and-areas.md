@@ -1,0 +1,213 @@
+# Renaming projects and areas
+
+cg is getting a rule for project and area names. The version you have still accepts any name and warns about the ones
+that break the rule. **The next major version refuses them:** a session can't claim such a project or area, or resume
+it when it is paused, until it is renamed. cg never installs a major version by itself, so you choose when to do this.
+
+`cg migrate names` lists the names to change, in every worktree of the workspace, with a proposed new name and the
+places that use the old one. It changes nothing. This page describes the rename.
+
+## The rule
+
+A name is lower-case letters, digits, `.`, `_` and `-`. It starts with a letter or digit, doesn't end in `.`, is at
+most 64 bytes long and isn't a Windows device name (`con`, `nul`, `com1`, …, also with an extension, such as
+`nul.txt`). It is the same on Linux, macOS and Windows.
+
+| Name | Valid | Proposed |
+|---|---|---|
+| `api-gateway` | yes | |
+| `My Project` | no: upper case and a space | `my-project` |
+| `Ops` | no: upper case | `ops` |
+| `_archive` | no: starts with `_` | `archive` |
+
+The name of a project is its folder in `projects/`; the name of an area is its file in `areas/`, without `.md`. Titles
+and headings aren't names and can stay as they are.
+
+## What a rename touches
+
+Change:
+
+- the folder `projects/<name>/` or the file `areas/<name>.md`;
+- the project index (`projects/TODO.md`): the `Folder` column for a project, the `Areas` column for an area;
+- for an area, the areas index (`areas/INDEX.md`) and every `areas:` field, in frontmatter or a `## Meta` section;
+- Markdown links to the folder, to a file in it, or to the area file;
+- project keys in the `share` block of `.cg.json`;
+- the `Areas` column of the ideas backlog (`ideas/BACKLOG.md`), and any other table that names an area;
+- data that extensions keep ([below](#data-kept-by-extensions)).
+
+`cg migrate names` lists all of these except the last two. It doesn't list the name in plain text or in wiki links
+(`[[name]]`) either, nor a link whose target is on the next line or written with HTML entities (`R&amp;D`). So search
+for the old name as well.
+
+Leave alone:
+
+- session worktrees and their `session/<slug>` branches: cg has always given them valid names;
+- badges (`.claude/session-context/`): old ones stay readable, and the next claim writes the new name;
+- links between files inside the project's own folder that don't spell its name.
+
+## Rename a project or an area
+
+You don't need to claim the project or area for any of this, so it also works after you have installed the major
+version.
+
+1. **Save the list.** Once an item is renamed, `cg migrate names` no longer lists it or its references.
+
+   ```bash
+   cg migrate names > ~/names-to-change.txt
+   ```
+
+2. **Check that nobody is working on it.** `cg active --all` lists the sessions with a claim. Finish the ones on this
+   project or area first: a rename that lands while another branch edits the old folder can conflict there, or leave
+   a file behind in the old folder. If the list says the project is paused, read [Paused projects](#paused-projects)
+   first.
+
+3. **Rename it in a session worktree.** `cg worktree create` prints the worktree's path; change to it before the
+   rename. If a worktree of that name was left from earlier, the command reuses it, so check that the
+   `git status` command below prints nothing.
+
+   A new worktree starts from the landing branch. If the list names the item only in another worktree, whose branch
+   hasn't landed, rename it in that worktree instead, or land that branch first.
+
+   ```bash
+   cg worktree create rename-my-project
+   git status --porcelain --untracked-files=all
+   git mv 'projects/My Project' projects/my-project
+   ```
+
+   For an area, `git mv 'areas/Ops.md' areas/ops.md`. When only upper and lower case change in the name of a *folder*,
+   see [Only the case changes](#only-the-case-changes).
+
+   Keep the single quotes around the old name in every command on this page: in double quotes, a shell would act on a
+   `$` or a backtick in it. Write a single quote in the name as `'\''`. The commands also work in PowerShell, but not
+   in `cmd.exe`. PowerShell takes curly single quotes (`‘ ’ ‚ ‛`) for quotes as well: there, write each single quote in
+   the name twice, straight or curly. In the listing, `\"` stands for a double quote and `\\` for a backslash in the
+   name. When the listing notes that a `?` in a name can stand for a character that can't be shown, don't copy the name
+   from it: let the shell complete the name in the command instead (type its first letters, then Tab).
+
+4. **Fix the references** in the saved list, file by file. In a link, a space may be written `%20`. A file inside the
+   renamed folder is now under the new name.
+
+5. **Search for what the list doesn't cover,** and fix what should change:
+
+   ```bash
+   git grep -n -i -F -e 'My Project' -e 'My%20Project'
+   ```
+
+6. **Commit the rename and the references together, and land them.** The worktree had no other changes (step 3), so
+   `git add -A` adds nothing else.
+
+   ```bash
+   git add -A
+   git commit -m 'Rename project My Project to my-project'
+   cg worktree land
+   ```
+
+   If you renamed the item in another worktree, with work of its own that isn't finished, stage only the rename and the
+   references, by name, and don't land yet: the rename lands with that work.
+
+7. **Bring the rename everywhere else.** Pull it in every other clone. In each other worktree that still has the old
+   folder, merge the landing branch (`git merge main`), or remove the worktree if you are done with it. First check
+   that your [local `main` has the rename](#when-your-local-main-is-behind).
+
+   Git leaves a folder behind when it holds files git doesn't track, such as `.DS_Store`. The list then still shows the
+   old name there, and says that the new one is taken. Look at what is in the folder
+   (`ls -A 'projects/My Project'`, or in PowerShell `Get-ChildItem -Force -LiteralPath 'projects/My Project'`), move
+   what you need to the new folder and delete the old one.
+
+8. **Check.** `cg migrate names` no longer lists the item. Look again after branches that were open during the rename
+   have landed: a file they added can bring the old folder back. Move such a file to the new folder.
+
+### When your local `main` is behind
+
+The commands on this page take the landed rename from your local `main`. It can lack it: when the workspace lands
+through a pull request that isn't merged yet, or when the main checkout had uncommitted changes, so that landing
+couldn't update it. Check with `git ls-tree --name-only main projects/ areas/`, run at the top of the workspace, and
+look for the new name. If the workspace lands by pushing, you can take the rename from the remote instead:
+run `git fetch origin` and write `origin/main` for `main`. If its landing branch has another name, use that name.
+
+## Only the case changes
+
+On macOS and Windows, `Ops` and `ops` are usually the same folder to the file system, and `git mv` can't rename a
+folder to itself. Go through a temporary name; this works on every system:
+
+```bash
+git mv projects/Ops projects/ops-tmp
+git mv projects/ops-tmp projects/ops
+```
+
+A file (`git mv 'areas/Ops.md' areas/ops.md`) needs only one step.
+
+When you merge or pull such a rename, a folder that holds files git doesn't track can keep its old spelling on disk.
+`cg migrate names` then still lists it there. Rename it on disk, again through a temporary name:
+
+```bash
+mv projects/Ops projects/ops-tmp
+mv projects/ops-tmp projects/ops
+```
+
+## Paused projects
+
+A project paused with `/wrap pause` has its `resume.md` in its own worktree, on a branch that hasn't landed.
+`cg migrate names` marks that worktree with "paused there". Rename the project there as well, before you resume it:
+
+**The project's folder is in the main checkout too** (the list names it as well):
+
+1. Rename the project in a session worktree and land it, as above. Check that your
+   [local `main` has the rename](#when-your-local-main-is-behind).
+2. In the paused worktree (the list gives its path), commit what is left and rebase onto the landed rename. That
+   renames the folder there too, `resume.md` included, and brings in the fixed references.
+
+   ```bash
+   git commit -a -m 'Pause notes'
+   git -c merge.directoryRenames=true rebase main
+   ```
+
+   If the first command says that there is nothing to commit, go on. If the rebase stops with a conflict in the
+   project index, both branches changed the project's row: keep the new folder name and the paused branch's other
+   values (its status, for example), then go on with the rebase, with the same option as before:
+
+   ```bash
+   git add projects/TODO.md
+   git -c merge.directoryRenames=true rebase --continue
+   ```
+
+   If the branch is also on `origin` (`/wrap pause` pushes it when the workspace lands by pushing), replace the copy
+   there, or the next pause can't push:
+
+   ```bash
+   git push --force-with-lease origin HEAD
+   ```
+
+   Don't repeat the rename by hand instead: git would then stop on `resume.md` when the branch lands. References in
+   lines that only this branch has still need the fix; run `cg migrate names` before the rebase to see them.
+
+**The paused worktree is the only place that has the folder:** rename it there, fix the references the list shows and
+commit. There is nothing to land first.
+
+```bash
+git mv 'projects/My Project' projects/my-project
+git commit -a -m 'Rename project My Project to my-project'
+```
+
+In both cases, don't land the paused branch itself: it still holds paused work. Then resume the project under its new
+name, as usual.
+
+The session that paused the project keeps its claim on the old name, because resuming under the new name doesn't release
+it. `cg active` can go on listing it for a while. To remove it, take the session's ID from `cg active --json` and run
+`cg session release --session-id '<id>'`.
+
+## Data kept by extensions
+
+An extension can keep a project's or an area's name in files of its own, such as reminders or a shopping list. cg
+doesn't know those formats and doesn't list them. The search in step 5 finds them; each extension's documentation says
+how to change them.
+
+## When a name has no proposal
+
+`cg migrate names` proposes nothing when the name leaves nothing usable (`###`), when the proposed name is taken, or
+when two names would become the same one (`My Project` and `my project`). It says which. Pick any valid name that is
+still free.
+
+Names are compared exactly as they are stored. An accented letter can be stored in two ways, so on macOS a name such
+as `Café` can appear as two items, or without the lines that use it. Give both the same new name, and rely on the
+search in step 5.
