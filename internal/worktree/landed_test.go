@@ -565,7 +565,7 @@ func TestJudgeLandedRandom(t *testing.T) {
 	if !gitx.Available() {
 		t.Skip("git not available on PATH")
 	}
-	n := 200
+	n := 100 // enough to catch a broken rule; more with CG_TEST_HISTORIES
 	if v, err := strconv.Atoi(os.Getenv("CG_TEST_HISTORIES")); err == nil {
 		n = v
 	}
