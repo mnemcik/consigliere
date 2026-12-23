@@ -12,15 +12,24 @@ import (
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
-// checkDestinations refuses, before anything is applied, incoming extensions
+// checkDestinations refuses, before anything is applied, extensions (items)
 // with a file that may not be installed or changed where it is, or that another
 // extension of the resulting set has there too: a hook install path (#415), a
 // note, a template or a skill. --force doesn't skip it, and neither does
 // identical content: the path would still have two owners. targets are the
 // skill targets. update adds the hint for an extension the update leaves alone.
-func checkDestinations(root string, installed []workspace.ExtensionRef, incoming []*extension.Manifest, targets []string, update bool) error {
+func checkDestinations(root string, installed []workspace.ExtensionRef, items []preflightItem, targets []string, update bool) error {
 	index := notesIndexRel(root)
-	for _, m := range incoming {
+	incoming := make([]*extension.Manifest, len(items))
+	skillFiles := map[string][]string{}
+	for i, it := range items {
+		m := it.m
+		incoming[i] = m
+		files, err := extension.SkillFiles(it.manifestDir, m, targets)
+		if err != nil {
+			return cgerr.New(cgerr.ExitUsage, "extension %q: %v", m.Name, err)
+		}
+		skillFiles[m.Name] = append(skillFiles[m.Name], files...)
 		old, err := extension.LoadLedger(root, m.Name)
 		if err != nil {
 			old = nil // reported when the extension is applied
@@ -33,7 +42,7 @@ func checkDestinations(root string, installed []workspace.ExtensionRef, incoming
 	if err := checkHooks(root, recorded, incoming, update); err != nil {
 		return err
 	}
-	conflicts := extension.CheckFiles(root, recorded, incoming, targets)
+	conflicts := extension.CheckFiles(root, recorded, incoming, skillFiles, targets)
 	if len(conflicts) == 0 {
 		return nil
 	}
@@ -148,7 +157,7 @@ func (r *keptFilesReport) print(k keptFrom) {
 		// nothing records it any more.
 		verb = "may have"
 		remove := "delete it"
-		if strings.HasPrefix(k.Path, ".claude/") { // a git-hook script has no entry, and doesn't run unapproved
+		if strings.HasPrefix(k.Path, ".claude/hooks/") { // a git-hook script has no entry, and doesn't run unapproved
 			remove = "delete it and its entries in .claude/settings.json, or it stays active"
 		}
 		fix = fmt.Sprintf("restore %s, which can't be read (for example from git), then %s; if %q doesn't ship the file, %s",

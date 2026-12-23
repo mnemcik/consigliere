@@ -190,30 +190,95 @@ func TestUpdateRefusesASkillFileThatBecomesANote(t *testing.T) {
 	}
 }
 
+// A file a new version adds to a skill is compared with other extensions' notes
+// by where it leads, also when the extension already has the skill's folder.
+func TestUpdateComparesNewSkillFiles(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	a := makeExtRepo(t, skillsManifest("a", "1.0.0", "digest"))
+	mustRunExt(t, cfgHome, ws, "install", a)
+	if err := os.Symlink(filepath.Join(".claude", "skills", "digest"), filepath.Join(ws, "docs")); err != nil {
+		t.Skipf("no symbolic links: %v", err)
+	}
+	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# Same\n", "docs/extra.md"))
+	commitFile(t, a, "skills/digest/extra.md", "# Same\n")
+	updateExtRepo(t, a, skillsManifest("a", "1.1.0", "digest"), "")
+	_, err := runExtCfg(t, cfgHome, ws, "update")
+	if err == nil || !strings.Contains(err.Error(), "digest/extra.md") || !strings.Contains(err.Error(), "no extension was applied") {
+		t.Errorf("err = %v", err)
+	}
+	mustRunExt(t, cfgHome, ws, "remove", "a")
+	if got := readWS(t, ws, "docs/extra.md"); got != "# Same\n" {
+		t.Errorf("b's note is %q", got)
+	}
+}
+
+// A skill file another extension has too, from an older cg, stays when its
+// extension drops the skill or is removed.
+func TestSharedSkillFileKept(t *testing.T) {
+	requireGit(t)
+	const file = ".claude/skills/digest/extra.md"
+	for _, how := range []string{"update", "remove"} {
+		t.Run(how, func(t *testing.T) {
+			cfgHome, ws := t.TempDir(), newWorkspace(t)
+			a := makeExtRepo(t, skillsManifest("a", "1.0.0", "digest"))
+			commitFile(t, a, "skills/digest/extra.md", "# Same\n")
+			mustRunExt(t, cfgHome, ws, "install", a)
+			hidden := hideExt(t, ws, "a")
+			mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# Same\n", file))
+			hidden()
+			if how == "update" {
+				updateExtRepo(t, a, skillsManifest("a", "1.1.0"), "")
+			}
+			out := mustRunExt(t, cfgHome, ws, how, "a")
+			if got := readWS(t, ws, file); got != "# Same\n" {
+				t.Errorf("the file is %q", got)
+			}
+			if !strings.Contains(out, "kept "+file) {
+				t.Errorf("not reported:\n%s", out)
+			}
+			if _, err := os.Stat(filepath.Join(ws, ".claude", "skills", "digest", "SKILL.md")); !os.IsNotExist(err) {
+				t.Errorf("SKILL.md is still there (%v)", err)
+			}
+		})
+	}
+}
+
+// hideExt takes name's entry out of the workspace, so that an install that would
+// refuse goes through, and returns what puts it back.
+func hideExt(t *testing.T, ws, name string) (back func()) {
+	t.Helper()
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := *findRef(cfg.Extensions, name)
+	cfg.RemoveExtension(name)
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		cfg, err := workspace.Detect(ws)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.UpsertExtension(&ref)
+		if err := cfg.Save(ws); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A note two extensions share, from an older cg, doesn't block an update
 // or cg init, and removing one of them keeps it for the other.
 func TestSharedNoteKeptOnRemove(t *testing.T) {
 	requireGit(t)
 	cfgHome, ws := t.TempDir(), newWorkspace(t)
 	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "a", "# Same\n", "notes/x.md"))
-	// Hide a from b's install, which would refuse.
-	cfg, err := workspace.Detect(ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := *findRef(cfg.Extensions, "a")
-	cfg.RemoveExtension("a")
-	if err := cfg.Save(ws); err != nil {
-		t.Fatal(err)
-	}
+	back := hideExt(t, ws, "a")
 	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# Same\n", "notes/x.md", "notes/b.md"))
-	if cfg, err = workspace.Detect(ws); err != nil {
-		t.Fatal(err)
-	}
-	cfg.UpsertExtension(&a)
-	if err := cfg.Save(ws); err != nil {
-		t.Fatal(err)
-	}
+	back()
 	mustRunExt(t, cfgHome, ws, "update")
 	for _, missing := range [][]string{{"b"}, {"a", "b"}} { // cg init restores them too
 		for _, n := range missing {

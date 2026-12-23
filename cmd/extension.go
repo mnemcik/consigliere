@@ -152,11 +152,12 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkDestinations(root, cfg.Extensions, []*extension.Manifest{m}, targets, false); err != nil {
+	run := skillRun{ctx: cmd.Context(), repo: repo, targets: targets}
+	items := []preflightItem{{m: m, manifestDir: filepath.Join(dest, path), prev: prev, prevCertain: prevCertain, force: extInstallForce, run: run}}
+	if err := checkDestinations(root, cfg.Extensions, items, targets, false); err != nil {
 		return err
 	}
-	run := skillRun{ctx: cmd.Context(), repo: repo, targets: targets}
-	if err := preflightSkills(root, []preflightItem{{m: m, manifestDir: filepath.Join(dest, path), prev: prev, prevCertain: prevCertain, force: extInstallForce, run: run}}); err != nil {
+	if err := preflightSkills(root, cfg.Extensions, items); err != nil {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
@@ -237,6 +238,7 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 	if err != nil {
 		return res, err
 	}
+	opts.Others = extension.RecordedPaths(root, installed)
 	old := opts.Old
 	// A broken block in the old index would fail its reversal after the new
 	// files are written; refuse while nothing has changed.
@@ -253,8 +255,10 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 		old.Files = opts.LegacyBases
 		res.KeptUnknown = old.Files == nil
 	}
+	res.KeptFiles = res.Skills.KeptFiles
 	if orphan := extension.OrphanLedger(old, ledger); orphan != nil {
-		orphan, res.KeptFiles = extension.KeepOthersFiles(root, orphan, extension.RecordedPaths(root, installed))
+		orphan, keptFiles := extension.KeepOthersFiles(root, orphan, opts.Others)
+		res.KeptFiles = append(res.KeptFiles, keptFiles...)
 		kept, rerr := extension.Reverse(root, orphan)
 		if rerr != nil {
 			return res, fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr)
@@ -573,10 +577,10 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 	}
 	// With the recorded files of those it restores too: two of them may share
 	// one, from an older cg.
-	if err := checkDestinations(root, out, ms, targets, false); err != nil {
+	if err := checkDestinations(root, out, items, targets, false); err != nil {
 		return out, nil, err
 	}
-	if err := preflightSkills(root, items); err != nil {
+	if err := preflightSkills(root, out, items); err != nil {
 		return out, nil, err
 	}
 	printCommandWarnings(commandErr(cmd), append(warnings, skillWarnings...))
@@ -976,11 +980,12 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		// Skill files first: an uncommitted edit stops the remove before
 		// anything is deleted (S35).
 		var skills extension.SkillReport
-		if err := extension.RemoveSkills(root, ledger, &extension.ApplyOptions{Context: cmd.Context(), ExtensionName: name}, &skills); err != nil {
+		others := extension.RecordedPaths(root, cfg.Extensions)
+		if err := extension.RemoveSkills(root, ledger, &extension.ApplyOptions{Context: cmd.Context(), ExtensionName: name, Others: others}, &skills); err != nil {
 			return cgerr.New(cgerr.ExitUsage, "removing skills of %q: %v", name, err)
 		}
 		printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &skills)
-		ledger, keptFiles := extension.KeepOthersFiles(root, ledger, extension.RecordedPaths(root, cfg.Extensions))
+		ledger, keptFiles := extension.KeepOthersFiles(root, ledger, others)
 		kept, rerr := extension.Reverse(root, ledger)
 		if rerr != nil {
 			return fmt.Errorf("reversing contributions for %q: %w", name, rerr)
@@ -988,7 +993,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		for _, k := range kept {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  kept %s: you changed it since install; delete it yourself if it's not needed\n", session.Neutralise(k))
 		}
-		newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(name, keptFiles)
+		newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(name, append(skills.KeptFiles, keptFiles...))
 		if rmErr := extension.RemoveLedger(root, name); rmErr != nil {
 			return fmt.Errorf("removing ledger for %q: %w", name, rmErr)
 		}
@@ -1090,10 +1095,10 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
-	if err := checkDestinations(root, cfg.Extensions, ms, skillTargets, true); err != nil {
+	if err := checkDestinations(root, cfg.Extensions, items, skillTargets, true); err != nil {
 		return err
 	}
-	if err := preflightSkills(root, items); err != nil {
+	if err := preflightSkills(root, cfg.Extensions, items); err != nil {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))

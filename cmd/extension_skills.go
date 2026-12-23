@@ -433,13 +433,15 @@ func checkSkillMoves(c *skillCheck, old map[string]extSkills) error {
 // skills, targets, paths, unowned files, uncommitted edits) before the first
 // is applied. Uncommitted edits are collected over all of them (S31); any
 // other refusal stops at the first.
-func preflightSkills(root string, items []preflightItem) error {
+func preflightSkills(root string, installed []workspace.ExtensionRef, items []preflightItem) error {
 	stop := &extension.SkillEditError{}
+	others := extension.RecordedPaths(root, installed)
 	for _, it := range items {
 		opts, err := applyOptionsFor(root, it.m, it.prev, it.prevCertain, it.force, it.run, nil)
 		if err != nil {
 			return err
 		}
+		opts.Others = others
 		err = extension.CheckSkills(root, it.manifestDir, it.m, &opts)
 		var e *extension.SkillEditError
 		if errors.As(err, &e) {

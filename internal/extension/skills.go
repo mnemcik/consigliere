@@ -421,6 +421,9 @@ const (
 type SkillReport struct {
 	Notices  []string // per-file outcomes (S30, S33b, S36)
 	Warnings []string // S12b, S26
+	// KeptFiles are files the run would have deleted, but another extension
+	// has them too.
+	KeptFiles []KeptFile
 }
 
 func (r *SkillReport) notice(format string, a ...any) {
@@ -559,6 +562,30 @@ func CheckSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions) erro
 	return err
 }
 
+// SkillFiles returns the workspace-relative paths of the files that m's skills,
+// read from manifestDir, have under targets.
+func SkillFiles(manifestDir string, m *Manifest, targets []string) ([]string, error) {
+	if len(m.Contributes.Skills) == 0 {
+		return nil, nil
+	}
+	if err := CheckSkillTargets(targets); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, sc := range m.Contributes.Skills {
+		s, err := readSkill(manifestDir, sc)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range targets {
+			for _, f := range s.files {
+				out = append(out, SkillDir(t, s.name)+"/"+f.rel)
+			}
+		}
+	}
+	return out, nil
+}
+
 // planSkills decides what to do with every managed path of m's skills (and of
 // the old ledger's) under the run's targets. report receives warnings; it may
 // be nil.
@@ -653,6 +680,14 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		dropped = append(dropped, dest)
 	}
 	sort.Strings(dropped)
+	at := newPlaces(root)
+	dropped = slices.DeleteFunc(dropped, func(dest string) bool {
+		kept := othersWith(at, opts.Others, opts.ExtensionName, dest)
+		if report != nil {
+			report.KeptFiles = append(report.KeptFiles, kept...)
+		}
+		return len(kept) > 0
+	})
 	if old != nil {
 		for _, s := range old.Skills {
 			for _, t := range s.Targets {

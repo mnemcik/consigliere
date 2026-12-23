@@ -60,6 +60,11 @@ type ApplyOptions struct {
 	// (see indexrows.go). Empty writes no rows.
 	NotesIndex string
 
+	// Others are the files the workspace's extensions record (RecordedPaths). A
+	// skill file the run drops stays when another extension than ExtensionName
+	// has it.
+	Others map[string]InstallPaths
+
 	// SkillTargets are the agent tools skills are installed for (.cg.json
 	// skills.targets); nil means the default.
 	SkillTargets []string

@@ -171,6 +171,10 @@ func (c *destChecker) checkTextPlace(rel string) error {
 	if err != nil {
 		return err
 	}
+	if place != "" && c.isReservedName(rel) {
+		return fmt.Errorf("%s, which .cg.json sets as the notes index, is in a reserved place (%s), where cg doesn't add an extension's text; set indexes.notes in .cg.json to a file in another place and run the command again",
+			session.Neutralise(rel), place)
+	}
 	if place != "" {
 		return fmt.Errorf("%s leads into a reserved place (%s), where cg doesn't add an extension's text; use a real file in another place and run the command again",
 			session.Neutralise(rel), place)
@@ -182,6 +186,13 @@ func (c *destChecker) checkTextPlace(rel string) error {
 // where it leads, or "". It fails when it can't tell.
 func (c *destChecker) reservedAt(rel string) (string, error) {
 	return c.placeAt(rel, c.reservedPlaces)
+}
+
+// isReservedName reports whether rel is in a reserved place as written, without
+// a link.
+func (c *destChecker) isReservedName(rel string) bool {
+	written := destKey(CleanDest(rel))
+	return slices.ContainsFunc(c.reservedPlaces, func(p reservedPlace) bool { return keyWithin(destKey(p.rel), written) })
 }
 
 // placeAt is reservedAt for some of the reserved places.
@@ -488,15 +499,16 @@ type FileConflict struct {
 // skill file may not: its old owner would delete it. A destination
 // the extension already records isn't reported: an older cg let two extensions
 // share a file, and refusing it would block every update of either. Two skills
-// of one name are the skill checks' to refuse. targets are the skill targets.
-func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Manifest, targets []string) []FileConflict {
+// of one name are the skill checks' to refuse. targets are the skill targets, and
+// skillFiles the files of each incoming extension's skills (SkillFiles).
+func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Manifest, skillFiles map[string][]string, targets []string) []FileConflict {
 	final := maps.Clone(recorded)
 	if final == nil {
 		final = map[string]InstallPaths{}
 	}
 	incoming := map[string]bool{}
 	for _, m := range manifests {
-		h := InstallPaths{name: m.Name}
+		h := InstallPaths{name: m.Name, skills: skillFiles[m.Name]}
 		if incoming[m.Name] {
 			h = final[m.Name]
 		}
@@ -518,17 +530,25 @@ func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Mani
 					out = append(out, c)
 				}
 			}
-			for _, dest := range copyDests(m) {
-				if !at.has(own.copies, dest) && !at.has(own.skills, dest) {
-					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)
-					add(dest, skill || at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest), skill)
-				}
-			}
 			for _, s := range m.Contributes.Skills {
 				for _, t := range targets {
 					if dir := SkillDir(t, SkillName(s)); !at.hasIn(own.skills, dir) {
 						add(dir, at.mayHaveIn(h.copies, dir), false)
 					}
+				}
+			}
+			files := copyDests(m)
+			for _, dest := range skillFiles[m.Name] {
+				if !slices.ContainsFunc(out, func(c FileConflict) bool {
+					return c.Name == m.Name && c.Other == other && strings.HasPrefix(dest, c.Path+"/")
+				}) {
+					files = append(files, dest)
+				}
+			}
+			for _, dest := range files {
+				if !at.has(own.copies, dest) && !at.has(own.skills, dest) {
+					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)
+					add(dest, skill || at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest), skill)
 				}
 			}
 		}

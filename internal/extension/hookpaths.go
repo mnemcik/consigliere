@@ -177,6 +177,23 @@ type KeptFile struct {
 	Unreadable bool
 }
 
+// othersWith returns an entry for each extension in recorded, other than name,
+// that has a file at p, by where it leads. One whose ledger can't be read may
+// have any file that exists.
+func othersWith(at *places, recorded map[string]InstallPaths, name, p string) []KeptFile {
+	var out []KeptFile
+	for _, other := range slices.Sorted(maps.Keys(recorded)) {
+		h := recorded[other]
+		if other == name {
+			continue
+		}
+		if h.has(CleanDest(p)) || at.has(h.paths, p) || at.has(h.copies, p) || at.has(h.skills, p) || (h.Unreadable && onDisk(at.root, p)) {
+			out = append(out, KeptFile{Path: p, Other: other, Unreadable: h.Unreadable})
+		}
+	}
+	return out
+}
+
 // KeepOthersFiles returns l without the hook paths, notes and templates another
 // extension in recorded has, so that reversing the result deletes and
 // unregisters none of them, and the paths it left out. l itself isn't changed.
@@ -202,16 +219,9 @@ func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths) (
 	at := newPlaces(root)
 	others := func(copies []string) []string {
 		return slices.DeleteFunc(slices.Clone(copies), func(p string) bool {
-			keep := false
-			for _, other := range slices.Sorted(maps.Keys(recorded)) {
-				h := recorded[other]
-				if other == l.Name || (!h.has(CleanDest(p)) && !at.has(h.paths, p) && !at.has(h.copies, p) && !at.has(h.skills, p)) {
-					continue
-				}
-				keep = true
-				kept = append(kept, KeptFile{Path: p, Other: other, Unreadable: h.Unreadable})
-			}
-			return keep
+			with := othersWith(at, recorded, l.Name, p)
+			kept = append(kept, with...)
+			return len(with) > 0
 		})
 	}
 	out := *l

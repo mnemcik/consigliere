@@ -235,7 +235,7 @@ func TestCheckFilesOwnRecordInAnotherCase(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "notes", "X.md")); err == nil {
 		want = 0 // this file system ignores case
 	}
-	if got := CheckFiles(root, recorded, []*Manifest{noteManifest("b", "notes/x.md")}, nil); len(got) != want {
+	if got := CheckFiles(root, recorded, []*Manifest{noteManifest("b", "notes/x.md")}, nil, nil); len(got) != want {
 		t.Errorf("got %+v, want %d", got, want)
 	}
 }
@@ -283,7 +283,7 @@ func BenchmarkCheckFiles(b *testing.B) {
 		ms = append(ms, noteManifest(name, dests...))
 	}
 	for b.Loop() {
-		if got := CheckFiles(root, recorded, ms, nil); len(got) != 0 {
+		if got := CheckFiles(root, recorded, ms, nil, nil); len(got) != 0 {
 			b.Fatal(got)
 		}
 	}
@@ -369,7 +369,7 @@ func TestApplyRefusesEditedFilesInReservedPlaces(t *testing.T) {
 		before := tree(t, root)
 		m := editManifest()
 		_, err := ApplyWith(root, makeClone(t, m), m, ApplyOptions{NotesIndex: tt.index, Force: true})
-		if err == nil || !strings.Contains(err.Error(), "leads into a reserved place") {
+		if err == nil || !strings.Contains(err.Error(), "a reserved place") {
 			t.Errorf("%+v: err = %v", tt, err)
 		}
 		if got := tree(t, root); !reflect.DeepEqual(got, before) {
@@ -385,6 +385,9 @@ func TestCheckDestinationsOfAMissingNotesIndex(t *testing.T) {
 	root := t.TempDir()
 	putLink(t, filepath.Join(t.TempDir(), "gone.md"), root, "notes/away.md")
 	m := noteManifest("demo", "notes/x.md")
+	if err := CheckDestinations(root, m, nil, settingsRel); err == nil || !strings.Contains(err.Error(), "indexes.notes in .cg.json") {
+		t.Errorf("the message doesn't name the setting: %v", err)
+	}
 	for index, refused := range map[string]bool{
 		settingsRel:            true,
 		".claude/hooks/a-x.sh": true,
@@ -392,7 +395,7 @@ func TestCheckDestinationsOfAMissingNotesIndex(t *testing.T) {
 		"notes/away.md":        false,
 	} {
 		err := CheckDestinations(root, m, nil, index)
-		if got := err != nil && strings.Contains(err.Error(), "leads into a reserved place"); got != refused || (err != nil && !refused) {
+		if got := err != nil && strings.Contains(err.Error(), "in a reserved place"); got != refused || (err != nil && !refused) {
 			t.Errorf("%s: err = %v, want refused = %v", index, err, refused)
 		}
 	}
@@ -742,7 +745,7 @@ func TestCheckFiles(t *testing.T) {
 		{"already shared", map[string]InstallPaths{"a": recorded["a"], "b": {name: "b", copies: []string{"notes/shared.md"}}},
 			[]*Manifest{noteManifest("b", "notes/shared.md")}, nil},
 	} {
-		if got := CheckFiles(root, tt.recorded, tt.in, []string{"claude"}); !reflect.DeepEqual(got, tt.want) {
+		if got := CheckFiles(root, tt.recorded, tt.in, nil, []string{"claude"}); !reflect.DeepEqual(got, tt.want) {
 			t.Errorf("%s: got %+v, want %+v", tt.name, got, tt.want)
 		}
 	}
@@ -763,11 +766,11 @@ func TestCheckFilesThroughLinks(t *testing.T) {
 		"other case":  noteManifest("b", "Notes/Gone.md"),
 		"skill":       skill,
 	} {
-		if got := CheckFiles(root, recorded, []*Manifest{m}, []string{"claude"}); len(got) != 1 {
+		if got := CheckFiles(root, recorded, []*Manifest{m}, nil, []string{"claude"}); len(got) != 1 {
 			t.Errorf("%s: got %+v", name, got)
 		}
 	}
-	if got := CheckFiles(root, nil, []*Manifest{noteManifest("b", "docs/n.md"), noteManifest("c", "notes/n.md")}, nil); len(got) != 2 {
+	if got := CheckFiles(root, nil, []*Manifest{noteManifest("b", "docs/n.md"), noteManifest("c", "notes/n.md")}, nil, nil); len(got) != 2 {
 		t.Errorf("two new: got %+v", got)
 	}
 }
@@ -784,5 +787,19 @@ func TestKeepOthersCopies(t *testing.T) {
 	}
 	if want := []KeptFile{{Path: "./notes/x.md", Other: "a"}, {Path: ".claude/hooks/a-x.sh", Other: "a"}}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept %+v, want %+v", kept, want)
+	}
+}
+
+// An extension whose ledger can't be read may have any note that exists.
+func TestKeepNotesOfAnUnreadableLedger(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "notes/x.md", "")
+	l := &Ledger{Name: "b", Notes: []string{"notes/x.md", "notes/gone.md"}}
+	got, kept := KeepOthersFiles(root, l, map[string]InstallPaths{"a": {name: "a", Unreadable: true}})
+	if want := []KeptFile{{Path: "notes/x.md", Other: "a", Unreadable: true}}; !reflect.DeepEqual(kept, want) {
+		t.Errorf("kept %+v, want %+v", kept, want)
+	}
+	if !reflect.DeepEqual(got.Notes, []string{"notes/gone.md"}) {
+		t.Errorf("notes left: %v", got.Notes)
 	}
 }
