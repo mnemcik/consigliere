@@ -507,7 +507,8 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		}
 	}
 	path := recordPath(opts.Path(args[0]))
-	if err := worktree.RemoveWith(ctx, args[0], &opts, cmd.ErrOrStderr()); err != nil {
+	err = worktree.RemoveWith(ctx, args[0], &opts, cmd.ErrOrStderr())
+	if !worktree.WorktreeGone(err) {
 		return err
 	}
 	// Every session's record of this worktree goes with it (S37), so a
@@ -524,7 +525,7 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear external worktree records of %s: %v\n", session.Neutralise(path), err)
 		}
 	}
-	return nil
+	return err
 }
 
 // keptFilesRoot is keptfiles.Root; tests point it at a temporary directory so

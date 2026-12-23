@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -60,6 +61,19 @@ type RemoveOptions struct {
 	// meanwhile, or git, can still refuse then. It doesn't run when there is no
 	// worktree to delete.
 	Before Before
+}
+
+// branchLeft is an error from after the worktree went: only the branch, if any,
+// is left.
+type branchLeft struct{ error }
+
+func (e branchLeft) Unwrap() error { return e.error }
+
+// WorktreeGone reports whether RemoveWith left no worktree behind: it
+// succeeded, or failed only at the branch.
+func WorktreeGone(err error) bool {
+	var left branchLeft
+	return err == nil || errors.As(err, &left)
 }
 
 // RemoveWith is RemoveOn with every option a removal takes.
@@ -192,23 +206,30 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	// Delete the branch if present. Never git's own "is it merged" check (-d):
 	// the real one already ran above, and git's would spuriously refuse when
 	// the local landing branch lags origin (observed 2026-04-24).
-	if err := unmoved(); err != nil {
+	moved := func() error {
+		if unmoved() == nil {
+			return nil
+		}
+		return branchLeft{cgerr.New(cgerr.ExitDirty,
+			"branch %s changed or disappeared during the removal, so cg didn't delete it; its worktree is gone", branch)}
+	}
+	if err := moved(); err != nil {
 		return err
 	}
 	switch {
 	case judged != "":
 		logf("deleting branch %s\n", branch)
 		if err := gitx.BranchDeleteAt(ctx, opt.Root, branch, judged); err != nil {
-			// It may have moved since unmoved: git then deleted nothing.
-			if merr := unmoved(); merr != nil {
+			// It may have moved since that check: git then deleted nothing.
+			if merr := moved(); merr != nil {
 				return merr
 			}
-			return err
+			return branchLeft{err}
 		}
 	case gitx.RefExists(ctx, opt.Root, branchRef): // --force
 		logf("deleting branch %s\n", branch)
 		if err := gitx.BranchDelete(ctx, opt.Root, branch); err != nil {
-			return err
+			return branchLeft{err}
 		}
 	default:
 		logf("no branch %s (already deleted or never created)\n", branch)

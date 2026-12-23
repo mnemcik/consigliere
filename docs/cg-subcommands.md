@@ -147,7 +147,8 @@ puts the file back.
 
 None of this skips the check for uncommitted and untracked files; only
 `--force` does. When the branch changes while the removal runs, for example
-through a commit from another session, cg stops and exits **2** too.
+through a commit from another session, cg stops, keeps the branch and exits
+**2** too. The message says when the worktree is already gone.
 
 The pull request's last commit, with GitHub's CLI:
 

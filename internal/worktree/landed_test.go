@@ -358,7 +358,11 @@ func TestRemoveBranchMoves(t *testing.T) {
 				commitFile(t, ctx, path, "late.txt", "late\n", "late")
 				return func() error { undone = true; return nil }, nil
 			}}
-			wantKept(t, RemoveWith(ctx, "mv", &opt, &bytes.Buffer{}), wt)
+			err := RemoveWith(ctx, "mv", &opt, &bytes.Buffer{})
+			wantKept(t, err, wt)
+			if WorktreeGone(err) {
+				t.Error("WorktreeGone says there is no worktree")
+			}
 			if !undone {
 				t.Error("the step before the removal wasn't undone")
 			}
@@ -403,7 +407,10 @@ func TestRemoveBranchMovesLate(t *testing.T) {
 			mustGit(t, ctx, root, "worktree", "remove", wt)
 			moved := &onLine{prefix: c.line, do: func() { mustGit(t, ctx, root, c.git...) }}
 			err := Remove(ctx, "late", defaultOpts(root), moved)
-			wantExitMsg(t, err, cgerr.ExitDirty, "changed or disappeared")
+			wantExitMsg(t, err, cgerr.ExitDirty, "its worktree is gone")
+			if !WorktreeGone(err) {
+				t.Error("WorktreeGone says there is a worktree")
+			}
 			if moved.do != nil || gitx.RefExists(ctx, root, "refs/heads/session/late") != c.kept {
 				t.Errorf("the branch wasn't changed, or its presence isn't %v", c.kept)
 			}
