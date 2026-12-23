@@ -469,7 +469,7 @@ func TestOwnFilesInGitWithoutNewHooks(t *testing.T) {
 	if err := CheckDestinations(root, noteManifest("b", "notes/b.md"), old, ""); err == nil || !strings.Contains(err.Error(), "leads into .git") {
 		t.Errorf("update: err = %v", err)
 	}
-	if err := CheckRecorded(root, old); err != nil {
+	if err := CheckRecorded(root, old); err == nil || !strings.Contains(err.Error(), "leads into .git") {
 		t.Errorf("removal: err = %v", err)
 	}
 	if err := CheckLedger(root, "b"); err != nil {
@@ -479,6 +479,173 @@ func TestOwnFilesInGitWithoutNewHooks(t *testing.T) {
 	putLink(t, filepath.Join(root, ".git", "l.json"), root, ledgerFile("b"))
 	if err := CheckLedger(root, "b"); err == nil || !strings.Contains(err.Error(), "leads into .git") {
 		t.Errorf("ledger: err = %v", err)
+	}
+}
+
+// A hook or git-hook script isn't installed in a folder that leads into .git/,
+// the workspace's or a subfolder's, and nothing is written.
+func TestApplyRefusesHookFoldersInGit(t *testing.T) {
+	for _, link := range []string{".claude", ".claude/hooks", ".cg", ".cg/git-hooks", ".cg/git-hooks/post-commit.d"} {
+		for _, git := range []string{".git", "sub/.git", "a/b/.GIT"} {
+			t.Run(link+" to "+git, func(t *testing.T) {
+				root := t.TempDir()
+				putFile(t, root, git+"/hooks/keep", "")
+				putLink(t, filepath.Join(root, filepath.FromSlash(git), "hooks"), root, link)
+				before := tree(t, root)
+				m := oneHookManifest()
+				if _, err := Apply(root, makeClone(t, m), m); err == nil || !strings.Contains(err.Error(), "leads into .git") {
+					t.Errorf("err = %v", err)
+				}
+				if got := tree(t, root); !reflect.DeepEqual(got, before) {
+					t.Errorf("workspace changed: %v, was %v", got, before)
+				}
+			})
+		}
+	}
+}
+
+// A hooks folder that .git/hooks itself links to is in .git/ too, at the top and
+// in a subfolder.
+func TestApplyRefusesHookFoldersGitLinksTo(t *testing.T) {
+	for _, git := range []string{".git", "sub/.git"} {
+		root := t.TempDir()
+		putFile(t, root, git+"/config", "")
+		putFile(t, root, ".claude/hooks/mine.sh", "")
+		putLink(t, filepath.Join(root, ".claude", "hooks"), root, git+"/hooks")
+		m := oneHookManifest()
+		if _, err := Apply(root, makeClone(t, m), m); err == nil || !strings.Contains(err.Error(), "leads into "+git) {
+			t.Errorf("%s: err = %v", git, err)
+		}
+	}
+}
+
+// An ordinary repository, or one in a subfolder, is no reason to refuse hooks,
+// and removing them works.
+func TestHooksBesideGit(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{".git/hooks/post-commit", "sub/.git/hooks/post-commit", "sub/.claude/hooks/x.sh", "shared/keep"} {
+		putFile(t, root, rel, "mine\n")
+	}
+	putLink(t, filepath.Join("..", "shared"), root, ".claude/hooks")
+	before := tree(t, root)
+	m := oneHookManifest()
+	l, err := Apply(root, makeClone(t, m), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "shared", "demo-x.sh")); err != nil {
+		t.Error(err)
+	}
+	if _, err := Reverse(root, l); err != nil {
+		t.Fatal(err)
+	}
+	for p, body := range before {
+		if got := tree(t, root)[p]; got != body {
+			t.Errorf("%s = %q, was %q", p, got, body)
+		}
+	}
+}
+
+// Removing an extension changes neither its ledger nor the settings when they
+// lead into .git/, but takes out a hook file an older cg installed there.
+func TestReverseWithFilesInGit(t *testing.T) {
+	for _, git := range []string{".git", "sub/.git"} {
+		for _, link := range []string{settingsRel, ledgerFile("demo"), ".claude/hooks"} {
+			t.Run(link+" to "+git, func(t *testing.T) {
+				root := t.TempDir()
+				putFile(t, root, git+"/keep", "")
+				m := oneHookManifest()
+				l, err := Apply(root, makeClone(t, m), m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := l.Save(root); err != nil {
+					t.Fatal(err)
+				}
+				linkAway(t, root, filepath.Join(root, filepath.FromSlash(git)), link)
+				before := tree(t, root)
+				_, err = Reverse(root, l)
+				if link == ".claude/hooks" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(git), "moved", "demo-x.sh")); !os.IsNotExist(err) {
+						t.Errorf("the hook file stays: %v", err)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "leads into .git") {
+					t.Errorf("err = %v", err)
+				}
+				if got := tree(t, root); !reflect.DeepEqual(got, before) {
+					t.Errorf("workspace changed: %v, was %v", got, before)
+				}
+			})
+		}
+	}
+}
+
+// The target of a link at a subfolder's reserved place is reserved too.
+func TestReservedPlacesInSubfoldersThatAreLinks(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "conf/keep", "")
+	putFile(t, root, "s2/.claude/keep", "")
+	putFile(t, root, "s3/.git/keep", "")
+	putLink(t, filepath.Join("..", "conf"), root, "s1/.claude")
+	putLink(t, filepath.Join("..", "..", "scripts"), root, "s2/.claude/hooks") // to nothing yet
+	putLink(t, filepath.Join("..", "..", "my.json"), root, "s2/.claude/settings.json")
+	putLink(t, filepath.Join("..", "..", "githooks"), root, "s3/.git/hooks")
+	putLink(t, filepath.Join("..", "..", "repo"), root, "a/s4/.git")
+	putLink(t, ".git", root, "a/s5/.git") // to itself: no one can use it
+	for dest, want := range map[string]struct{ note, skill bool }{
+		"conf/settings.json":       {true, false},
+		"conf/Settings.Local.json": {true, false},
+		"conf/hooks/x.sh":          {true, false},
+		"conf/n.md":                {false, false},
+		"scripts/x.sh":             {true, false},
+		"my.json":                  {true, false},
+		"githooks/pre-commit":      {true, true},
+		"repo/config":              {true, true},
+		"repo/hooks/pre-commit":    {true, true},
+		"notes/n.md":               {false, false},
+	} {
+		c, err := newDestChecker(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.check(dest, destCopy); (err != nil) != want.note {
+			t.Errorf("note at %q: err = %v, want refused %v", dest, err, want.note)
+		}
+		if err := c.check(dest, destSkill); (err != nil) != want.skill {
+			t.Errorf("skill file at %q: err = %v, want refused %v", dest, err, want.skill)
+		}
+	}
+}
+
+// What else cg writes or deletes for an extension isn't let into the .git/ of a
+// repository in a subfolder either.
+func TestFilesInASubfoldersGit(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "sub/.git/info/exclude", "")
+	putFile(t, root, "sub/.git/s/SKILL.md", "")
+	putFile(t, root, "notes/INDEX.md", "")
+	putLink(t, filepath.Join("sub", ".git", "info", "exclude"), root, ".gitignore")
+	putLink(t, filepath.Join("..", "..", "sub", ".git", "s"), root, ".claude/skills/s")
+	c, err := newDestChecker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"text":         c.checkEdited(".gitignore"),
+		"skill":        c.check(".claude/skills/s/SKILL.md", destSkill),
+		"skill delete": c.checkSkillDelete(".claude/skills/s"),
+	} {
+		if err == nil || !strings.Contains(err.Error(), ".git/") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if err := c.checkEdited("notes/INDEX.md"); err != nil {
+		t.Error(err)
 	}
 }
 

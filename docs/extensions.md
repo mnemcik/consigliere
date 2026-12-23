@@ -430,8 +430,10 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 - **a hook wrapper or git-hook script** whose destination is a symbolic link or
   anything else but a regular file, or lies in a folder that leads outside the
   workspace through a link (on Windows, a junction too). A hooks folder that
-  links to another folder of the workspace works. To keep hooks elsewhere,
-  replace the link with a real folder.
+  links to another folder of the workspace works, but not one that leads into
+  `.git/`, or that `.git/` itself links to. If yours does, replace the link with
+  a real folder. Git hooks go through the approved dispatcher
+  (see `git-hooks` above), which this doesn't affect.
 - **any other file that a link leads outside the workspace**: a note or
   template, and what the install edits: `CLAUDE.md`, `.gitignore`,
   `.claude/settings.json`, the notes index and the ledger. A link that stays
@@ -441,13 +443,17 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 - **a note, template or skill file** in a reserved place: `.claude/hooks/`,
   `.claude/settings.json`, `.claude/settings.local.json`, `.cg.json`, or
   anywhere in `.cg/` or `.git/`. For a note or template, the `.git/` and
-  `.claude/` places count in every subfolder too. Only `hooks` and `git-hooks`
-  entries put files there. Letter case, other spellings of the path and links
-  that lead there count too.
+  `.claude/` places count in every subfolder too; for a skill file, only
+  `.git/` does. Only `hooks` and `git-hooks` entries put files there. Letter
+  case, other spellings of the path and links that lead there count too, and so
+  does the place that a link in a subfolder leads to: with `sub/.claude` linked
+  to `conf`, a note can't be `conf/settings.json`. To find such links cg reads
+  the workspace's folders, without following links.
 - **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
-  index** when that file leads into one of these reserved places.
-- **an extension whose ledger leads into `.git/`**, or one with hooks, now or
-  before the update, when `.claude/settings.json` does.
+  index** when that file leads into one of these reserved places, or into the
+  `.git/` of a subfolder.
+- **an extension whose ledger leads into `.git/`**, also a subfolder's, or one
+  with hooks, now or before the update, when `.claude/settings.json` does.
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
   content is identical. Paths are compared by where they lead, without regard
@@ -462,7 +468,9 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 
 `cg extension update` and `cg extension remove` refuse in the same way, before
 changing anything, when a file they would edit or delete leads outside the
-workspace, or a skill file they would delete leads into `.git/`.
+workspace, or when `.claude/settings.json`, the ledger or a skill file they would
+change leads into `.git/`. A hook file that an older cg put in `.git/` can still
+be removed.
 `cg extension resolve --merge` and `--take` make the checks for
 reserved places and for links too; `--keep` leaves the file as it is.
 All three refuse when the ledger, which they update, leads outside or into
