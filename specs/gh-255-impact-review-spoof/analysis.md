@@ -12,7 +12,7 @@ verdict: proceed (decided 2026-11-27)
 - **Size:** full (several decisions; touches branch protection in three repos, two workflows, CONTRIBUTING and the
   maintainer-side tooling)
 - **Status:** decided 2026-11-27 (decisions 1-5 and 7-10 as recommended, 6 amended; see the Q→A log). The interim
-  change (decision 6) is specified in [spec-interim.md](spec-interim.md).
+  change (decision 6) is specified in [spec-interim.md](spec-interim.md), the App part in [spec.md](spec.md).
 - **Evidence base:** consigliere `origin/main` at `5c4aa50` (2026-11-27); cg-extensions
   `.github/workflows/impact-review.yml` on `main` (read 2026-11-27 via the contents API); branch protection, Actions
   fork-approval policy, repo settings and collaborators of all three repos read with `gh api` on 2026-11-27; the
