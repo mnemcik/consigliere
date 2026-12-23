@@ -14,8 +14,8 @@ the results, documentation only). The item stays L and open.
 | 7 | Clean up (D), and compare the settings with step 1's | trial session; owner in the browser | AC3, AC6 |
 | 8 | `trial.md`, own review, the pull request; the table and the question on #456 | trial session | AC1, AC2, AC5; merged |
 
-- **Step 3 is the only wait on the owner before the end.** T13, T16 and T18 need nothing from him, so they run while he
-  does it.
+- **Step 3 is the only wait on the owner before the end.** T13, T16 and T18 need nothing from the owner, so they run
+  meanwhile.
 - **Stop early** when T1, T2, T3 or T8 fails: the rest of the GitHub checks would test an approach that has to go
   back to the owner first. The sandbox checks go on, because both options need them. Step 7 and 8 follow, with "not
   checked: stopped after T…" in the rows left.
