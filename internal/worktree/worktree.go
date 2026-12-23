@@ -93,9 +93,12 @@ func (o Options) fetchLanding(ctx context.Context) error {
 // With a remote, the commit is the one origin names for exactly that branch, not
 // what a ref of this clone says: by a name, git can find a tag here or on the
 // remote, or a remote-tracking branch the fetch didn't update.
-func (o Options) landingCommit(ctx context.Context) (string, error) {
+//
+// localRef is what localLandingRef returned, so that the branch compared with
+// the one to remove is also the one judged against.
+func (o Options) landingCommit(ctx context.Context, localRef string) (string, error) {
 	if o.Local {
-		return gitx.RefCommit(ctx, o.Root, o.localLandingRef(ctx))
+		return gitx.RefCommit(ctx, o.Root, localRef)
 	}
 	if err := requireOrigin(ctx, o.Root, "a remote strategy"); err != nil {
 		return "", err
@@ -108,13 +111,20 @@ func (o Options) landingCommit(ctx context.Context) (string, error) {
 }
 
 // localLandingRef returns the ref the local landing branch is: another one than
-// its name says when it is an alias (a symbolic ref, as after a rename).
-func (o Options) localLandingRef(ctx context.Context) string {
+// its name says when it is an alias (a symbolic ref, as after a rename). An alias
+// of anything but a branch is an error.
+func (o Options) localLandingRef(ctx context.Context) (string, error) {
 	ref := "refs/heads/" + o.LandingBranch
-	if to, err := gitx.Run(ctx, o.Root, "symbolic-ref", "--quiet", ref); err == nil {
-		return to
+	// Raw: Run trims, and a name can end with a Unicode space.
+	out, err := gitx.RunRaw(ctx, o.Root, "symbolic-ref", "--quiet", ref)
+	if err != nil {
+		return ref, nil // no alias, or no such ref: reading it tells
 	}
-	return ref
+	to := strings.TrimSuffix(string(out), "\n")
+	if name, ok := strings.CutPrefix(to, "refs/heads/"); !ok || !plainBranchName(ctx, o.Root, name) {
+		return "", fmt.Errorf("%s is an alias of %q, which is not a branch", ref, to)
+	}
+	return to, nil
 }
 
 // remoteFailure gives a remote failure gitx classified (unreachable, or the

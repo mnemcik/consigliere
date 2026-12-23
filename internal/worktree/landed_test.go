@@ -632,24 +632,29 @@ func TestRemoveRefusesUnreadableLandingBranch(t *testing.T) {
 	}
 	opt := defaultOpts(root)
 	opt.Local = true
-	var log bytes.Buffer
-	wantKept(t, Remove(ctx, "ul", opt, &log), wt)
-	if !strings.Contains(log.String(), "can't read the landing branch") {
-		t.Errorf("log:\n%s", log.String())
+	for _, opt.Force = range []bool{false, true} {
+		var log bytes.Buffer
+		wantKept(t, Remove(ctx, "ul", opt, &log), wt)
+		if !strings.Contains(log.String(), "can't read the landing branch") {
+			t.Errorf("log:\n%s", log.String())
+		}
 	}
 }
 
 // create and remove take the same prefixes.
-func TestRemoveTakesUnicodeSpaceInPrefix(t *testing.T) {
+func TestRemoveTakesUnusualPrefix(t *testing.T) {
 	ctx, root := setupWorkspace(t)
 	opt := defaultOpts(root)
-	opt.BranchPrefix = "\u00a0s/"
-	if _, err := Create(ctx, "us", opt, &bytes.Buffer{}); err != nil {
-		t.Fatal(err)
-	}
-	var log bytes.Buffer
-	if err := Remove(ctx, "us", opt, &log); err != nil {
-		t.Errorf("%v\n%s", err, log.String())
+	mustGit(t, ctx, root, "branch", "session/other")
+	// Session/ next to session/: one folder where the disk ignores case.
+	for _, opt.BranchPrefix = range []string{"\u00a0s/", "Session/"} {
+		if _, err := Create(ctx, "us", opt, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		var log bytes.Buffer
+		if err := Remove(ctx, "us", opt, &log); err != nil {
+			t.Errorf("%q: %v\n%s", opt.BranchPrefix, err, log.String())
+		}
 	}
 }
 
@@ -1001,6 +1006,55 @@ func TestRemoveRefusesLandingBranch(t *testing.T) {
 			if !gitx.RefExists(ctx, root, "refs/heads/session/lb") {
 				t.Errorf("%s, force %v: the branch is gone", landing, force)
 			}
+		}
+	}
+}
+
+// A local landing branch whose name ends with a Unicode space, named or as an
+// alias, is read as any other.
+func TestRemoveWithUnicodeSpaceInLanding(t *testing.T) {
+	for _, alias := range []bool{false, true} {
+		ctx, root := setupWorkspace(t)
+		opt := defaultOpts(root)
+		opt.Local = true
+		mustGit(t, ctx, root, "branch", "-m", "main", "trunk\u00a0")
+		if alias {
+			mustGit(t, ctx, root, "symbolic-ref", "refs/heads/main", "refs/heads/trunk\u00a0")
+		} else {
+			opt.LandingBranch = "trunk\u00a0"
+		}
+		if _, err := Create(ctx, "sp", opt, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		var log bytes.Buffer
+		if err := Remove(ctx, "sp", opt, &log); err != nil {
+			t.Errorf("alias %v: %v\n%s", alias, err, log.String())
+		}
+	}
+}
+
+// Nor is it removed under the name it has as an alias, or when it is an alias of
+// something that isn't a plain branch.
+func TestRemoveRefusesLandingAliasItself(t *testing.T) {
+	for _, c := range []struct{ landing, to string }{
+		{"session/la", "refs/heads/trunk"},
+		{"main", "refs/worktree/x"},
+		{"main", "refs/heads/session/la"},
+		{"main", "refs/heads/Session/LA"},
+	} {
+		for _, force := range []bool{false, true} {
+			ctx, root := setupWorkspace(t)
+			opt := defaultOpts(root)
+			wt, err := Create(ctx, "la", opt, &bytes.Buffer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+			mustGit(t, ctx, root, "switch", "--quiet", "--detach")
+			mustGit(t, ctx, root, "branch", "trunk")
+			mustGit(t, ctx, root, "symbolic-ref", "refs/heads/"+c.landing, c.to)
+			opt.Local, opt.LandingBranch, opt.Force = true, c.landing, force
+			wantKept(t, Remove(ctx, "la", opt, &bytes.Buffer{}), wt)
 		}
 	}
 }

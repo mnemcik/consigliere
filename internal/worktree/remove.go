@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
@@ -101,14 +100,25 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		return cgerr.New(cgerr.ExitUsage, "%q is not a branch name cg accepts", branch)
 	}
 	branchRef := "refs/heads/" + branch
-	landingRef := "refs/heads/" + opt.LandingBranch
+	// cg never removes the landing branch. Where it can't tell which one that is,
+	// it removes nothing, also not with --force.
+	named := "refs/heads/" + opt.LandingBranch
+	landingRef := named
 	if opt.Local {
-		landingRef = opt.localLandingRef(ctx)
+		var err error
+		if landingRef, err = opt.localLandingRef(ctx); err != nil {
+			return cgerr.Wrap(cgerr.ExitDirty, err)
+		}
 	}
-	// Without case: where the disk ignores it, both names open the same ref.
-	if strings.EqualFold(branchRef, landingRef) {
-		return cgerr.New(cgerr.ExitDirty, "%s is the landing branch, which cg never removes — check worktree.landingBranch in %s",
-			branch, workspace.ConfigFile)
+	for _, ref := range []string{landingRef, named} {
+		same, err := gitx.SameRef(ctx, opt.Root, branchRef, ref)
+		if err != nil {
+			return err
+		}
+		if same {
+			return cgerr.New(cgerr.ExitDirty, "%s is the landing branch, which cg never removes — check worktree.landingBranch in %s",
+				branch, workspace.ConfigFile)
+		}
 	}
 
 	// Refuse to remove the worktree we're standing in.
@@ -127,14 +137,13 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		logf("WARNING: can't read branch %s: %v\n", branch, err)
 	}
 
-	landing, err := opt.landingCommit(ctx)
-	switch {
-	case err == nil:
-	case !opt.Local:
+	landing, err := opt.landingCommit(ctx, landingRef)
+	if err != nil {
+		if opt.Local {
+			logf("can't read the landing branch %s; repair it first, or correct worktree.landingBranch in %s\n", opt.LandingBranch, workspace.ConfigFile)
+			return cgerr.Wrap(cgerr.ExitDirty, err)
+		}
 		return err
-	case !opt.Force:
-		logf("can't read the landing branch, so nothing shows whether branch %s has landed; re-run with --force to discard it\n", branch)
-		return cgerr.Wrap(cgerr.ExitDirty, err)
 	}
 
 	// Safety: block on unlanded commits unless forced. A forced removal goes

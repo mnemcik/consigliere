@@ -347,20 +347,47 @@ func RefCommit(ctx context.Context, dir, ref string) (string, error) {
 	}
 	out, err := Run(ctx, dir, "show-ref", "--verify", "--hash", ref)
 	if err == nil {
-		// Where the disk ignores case, a ref also opens under another spelling.
-		name, lerr := Run(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", ref)
-		if lerr == nil && name != ref {
-			lerr = fmt.Errorf("git has no ref spelled %s", ref)
-		}
-		if lerr != nil {
-			return "", lerr
-		}
 		return out, nil
 	}
 	if refAbsent(ctx, dir, ref) {
 		return "", nil
 	}
 	return "", err
+}
+
+// SameRef reports whether two whole ref names mean the same ref in dir's
+// repository: they differ at most in case, or both open the same file, as names
+// do that the disk doesn't tell apart (other Unicode forms on macOS).
+func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
+	if strings.EqualFold(a, b) {
+		return true, nil
+	}
+	common, err := commonDir(ctx, dir)
+	if err != nil {
+		return false, err
+	}
+	// A ref without a file of its own is in git's list of packed refs, which
+	// tells every spelling apart.
+	fa, err := os.Stat(filepath.Join(common, filepath.FromSlash(a)))
+	if err != nil {
+		return false, nil
+	}
+	fb, err := os.Stat(filepath.Join(common, filepath.FromSlash(b)))
+	return err == nil && os.SameFile(fa, fb), nil
+}
+
+// commonDir returns the git directory that every worktree of dir's repository
+// shares.
+func commonDir(ctx context.Context, dir string) (string, error) {
+	common, err := Run(ctx, dir, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	common = OSPath(common)
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	return common, nil
 }
 
 // refAbsent reports whether git is sure that no ref of exactly this name exists;
@@ -595,13 +622,9 @@ func branchUnused(ctx context.Context, dir, ref string) error {
 			return fmt.Errorf("cannot delete branch %s: worktree %s has it checked out", short, w.Path)
 		}
 	}
-	common, err := Run(ctx, dir, "rev-parse", "--git-common-dir")
+	common, err := commonDir(ctx, dir)
 	if err != nil {
 		return err
-	}
-	common = OSPath(common)
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(dir, common)
 	}
 	gitDirs := []string{common}
 	linked, err := os.ReadDir(filepath.Join(common, "worktrees"))

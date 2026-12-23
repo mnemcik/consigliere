@@ -420,8 +420,9 @@ Refuses (exit 2) in two independent cases, both of which --force overrides:
     untracked files; --force deletes them.
 
 Both list what they found before exiting. It also refuses when git can't read
-the branch or a local landing branch, and when the branch changes during the
-removal.
+the branch, and when the branch changes during the removal. It never removes the
+landing branch, and nothing at all when it can't read a local one; --force
+doesn't override that.
 
 A branch has landed when its last commit is on the landing branch, or when
 every file it changed is on the landing branch now exactly as the branch has

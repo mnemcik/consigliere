@@ -62,7 +62,7 @@ these. Defined in `internal/cgerr`:
 | Code | Name | Meaning |
 |------|------|---------|
 | 1 | `ExitUsage` | argument / usage error |
-| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` can't read the branch or a local landing branch |
+| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read it or the session's branch |
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
 | 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
@@ -146,6 +146,7 @@ A commit made after the merge that changes a file refuses, also when it only
 puts the file back.
 
 cg never removes the landing branch itself, also not with `--force` (exit **2**).
+Nor does it remove anything while it can't read a local landing branch.
 
 None of this skips the check for uncommitted and untracked files; only
 `--force` does. When the branch changes while the removal runs, for example
