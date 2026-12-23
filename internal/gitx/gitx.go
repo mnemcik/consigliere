@@ -321,12 +321,13 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 	return ok(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
 }
 
-// FetchBranch updates the remote-tracking branch of remote's branch, whatever
-// the clone's fetch configuration says, and nothing else. Without --no-tags, git
-// would fetch tags along with it, and fail when one can't be created here.
+// FetchBranch fetches the commits of remote's branch and changes no ref,
+// whatever the clone's fetch configuration says: a configured destination could
+// be any branch, also through a symbolic ref, and a tag that can't be created
+// here would fail the fetch.
 func FetchBranch(ctx context.Context, dir, remote, branch string) error {
-	_, err := Run(ctx, dir, "fetch", "--quiet", "--no-tags", "--end-of-options", remote,
-		"+refs/heads/"+branch+":refs/remotes/"+remote+"/"+branch)
+	_, err := Run(ctx, dir, "fetch", "--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--refmap=",
+		"--end-of-options", remote, "refs/heads/"+branch)
 	return err
 }
 
@@ -334,18 +335,42 @@ func FetchBranch(ctx context.Context, dir, remote, branch string) error {
 // points to, "" when there is no such ref, or an error when git can't tell or
 // can't read it. RevParse and most git commands look a name up instead, and can
 // find a tag that is called the same, also when they are given a whole name and
-// no such ref exists.
+// no such ref exists. A symbolic ref is an error too: it is another ref's name.
 func RefCommit(ctx context.Context, dir, ref string) (string, error) {
+	// ref goes into a list of commands below, where a line break would start
+	// another one.
+	if strings.ContainsFunc(ref, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		return "", fmt.Errorf("%q is not a ref name", ref)
+	}
+	if to, err := Run(ctx, dir, "symbolic-ref", "--quiet", ref); err == nil {
+		return "", fmt.Errorf("%s is a symbolic ref to %s", ref, to)
+	}
 	out, err := Run(ctx, dir, "show-ref", "--verify", "--hash", ref)
 	if err == nil {
 		return out, nil
 	}
-	// show-ref fails the same way for a missing and for a broken ref. A verify
-	// without a value succeeds only when the ref doesn't exist.
-	if _, verr := RunInput(ctx, dir, strings.NewReader("verify "+ref+"\n"), "update-ref", "--stdin"); verr != nil {
-		return "", err
+	if refAbsent(ctx, dir, ref) {
+		return "", nil
 	}
-	return "", nil
+	return "", err
+}
+
+// refAbsent reports whether git is sure that no ref of exactly this name exists;
+// a broken one does. (show-ref --exists would say so too, but needs git 2.43 and
+// fails when a loose ref/x is asked about next to a ref.)
+func refAbsent(ctx context.Context, dir, ref string) bool {
+	// A ref and one below it can't both exist.
+	for i := strings.LastIndexByte(ref, '/'); i > 0; i = strings.LastIndexByte(ref[:i], '/') {
+		if ok(ctx, dir, "show-ref", "--verify", "--quiet", ref[:i]) {
+			return true
+		}
+	}
+	if below, err := Run(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", ref+"/"); err == nil && below != "" {
+		return true
+	}
+	// A verify without a value succeeds only when the ref doesn't exist.
+	_, err := RunInput(ctx, dir, strings.NewReader("verify "+ref+"\n"), "update-ref", "--stdin")
+	return err == nil
 }
 
 var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)

@@ -500,6 +500,73 @@ func TestRemoveIgnoresTags(t *testing.T) {
 	}
 }
 
+// A name from the configuration can't add commands to the ones cg gives git.
+func TestRemoveRefusesBranchNameWithLineBreak(t *testing.T) {
+	ctx, root, _ := squashFixture(t, "lb")
+	mustGit(t, ctx, root, "branch", "other")
+	opt := defaultOpts(root)
+	opt.BranchPrefix = "x\ndelete refs/heads/other\nverify refs/heads/"
+	var coded *cgerr.CodedError
+	if err := Remove(ctx, "none", opt, &bytes.Buffer{}); !errors.As(err, &coded) || coded.ExitCode() != cgerr.ExitUsage {
+		t.Errorf("got %v, want ExitUsage", err)
+	}
+	if _, err := gitx.RefCommit(ctx, root, "refs/heads/"+opt.BranchPrefix+"none"); err == nil {
+		t.Error("RefCommit accepted the name")
+	}
+	if !gitx.RefExists(ctx, root, "refs/heads/other") {
+		t.Error("the other branch is gone")
+	}
+}
+
+// Nothing the clone is set up with makes a removal lose work that didn't land:
+// a fetch that writes to the branch, a landing branch that is only another name
+// for it, or a replacement of the landing commit.
+func TestRemoveIgnoresCloneSetup(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		local bool
+		setup func(t *testing.T, ctx context.Context, root string)
+	}{
+		{"tracking branch is symbolic", false, func(t *testing.T, ctx context.Context, root string) {
+			mustGit(t, ctx, root, "symbolic-ref", "refs/remotes/origin/main", "refs/heads/session/cs")
+		}},
+		{"fetch configuration", false, func(t *testing.T, ctx context.Context, root string) {
+			mustGit(t, ctx, root, "config", "remote.origin.fetch", "+refs/heads/main:refs/heads/session/cs")
+		}},
+		{"landing branch is symbolic", true, func(t *testing.T, ctx context.Context, root string) {
+			mustGit(t, ctx, root, "switch", "--quiet", "--detach")
+			mustGit(t, ctx, root, "symbolic-ref", "refs/heads/main", "refs/heads/session/cs")
+		}},
+		{"replaced commit", false, func(t *testing.T, ctx context.Context, root string) {
+			commitFile(t, ctx, root, "two.txt", "2\n", "two")
+			mustGit(t, ctx, root, "push", "--quiet", "origin", "main")
+			mustGit(t, ctx, root, "replace", "main", "session/cs")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, root := setupWorkspace(t)
+			opt := defaultOpts(root)
+			wt, err := Create(ctx, "cs", opt, &bytes.Buffer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			commitFile(t, ctx, wt, "one.txt", "1\n", "one")
+			mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+			tip, err := gitx.RefCommit(ctx, root, "refs/heads/session/cs")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.setup(t, ctx, root)
+			opt.Local = c.local
+			var log bytes.Buffer
+			wantKept(t, Remove(ctx, "cs", opt, &log), wt)
+			if now, err := gitx.RefCommit(ctx, root, "refs/heads/session/cs"); err != nil || now != tip {
+				t.Errorf("branch at %q (%v), want %s\n%s", now, err, tip, log.String())
+			}
+		})
+	}
+}
+
 // A tag on the remote that can't exist next to a local one doesn't matter.
 func TestRemoveFetchesNoTags(t *testing.T) {
 	ctx, root, _ := squashFixture(t, "ft")
@@ -548,14 +615,29 @@ func TestRemoveRefusesUnreadableBranch(t *testing.T) {
 			opt := defaultOpts(root)
 			for _, opt.Local = range []bool{false, true} {
 				var log bytes.Buffer
-				if err := Remove(ctx, "ur", opt, &log); err == nil {
-					t.Errorf("local %v: removed\n%s", opt.Local, log.String())
-				}
-				if _, err := os.Stat(wt); err != nil {
-					t.Fatalf("local %v: the worktree is gone: %v", opt.Local, err)
+				wantKept(t, Remove(ctx, "ur", opt, &log), wt)
+				if !strings.Contains(log.String(), "can't read branch session/ur") {
+					t.Errorf("local %v: log:\n%s", opt.Local, log.String())
 				}
 			}
 		})
+	}
+}
+
+// A branch called session keeps git from creating session/x, and is no reason to
+// say that session/x can't be read.
+func TestRemoveNextToConflictingBranch(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		ctx, root, wt := squashFixture(t, "df")
+		mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+		mustGit(t, ctx, root, "branch", "-D", "session/df")
+		mustGit(t, ctx, root, "branch", "session")
+		opt := defaultOpts(root)
+		opt.Force = force
+		var log bytes.Buffer
+		if err := Remove(ctx, "df", opt, &log); err != nil || !strings.Contains(log.String(), "no branch session/df") {
+			t.Errorf("force %v: %v\n%s", force, err, log.String())
+		}
 	}
 }
 

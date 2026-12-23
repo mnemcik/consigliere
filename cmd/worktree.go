@@ -412,7 +412,8 @@ var worktreeRemoveCmd = &cobra.Command{
 	Short: "Remove a session worktree and delete its branch",
 	Long: `Remove the worktree for <slug> and delete its local branch.
 
-Refuses (exit 2) in two independent cases, both of which --force overrides:
+Refuses (exit 2) in two independent cases, both of which --force overrides, and
+also when git can't read the branch, or changes to it during the removal:
 
   * unlanded commits — the branch has commits not on the landing branch;
     --force discards them.

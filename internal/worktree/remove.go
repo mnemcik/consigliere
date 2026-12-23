@@ -95,6 +95,9 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	if branch == "" {
 		branch = opt.branch(slug)
 	}
+	if !plainBranchName(ctx, opt.Root, branch) {
+		return cgerr.New(cgerr.ExitUsage, "%q is not a branch name cg accepts", branch)
+	}
 	branchRef := "refs/heads/" + branch
 
 	// Refuse to remove the worktree we're standing in.
@@ -103,14 +106,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			"cwd is inside the worktree to be removed (%s) — cd elsewhere first", worktreePath)
 	}
 
-	landing, err := opt.landingCommit(ctx)
-	if err != nil && (!opt.Force || !opt.Local) {
-		return err
-	}
-
-	// Safety: block on unlanded commits unless forced. A forced removal goes
-	// ahead either way, so it only asks whether the tip is an ancestor.
-	judged := "" // the branch's last commit as judged; "" when there is no branch
+	// Before the fetch, so that nothing it does can change what is judged.
 	tip, err := gitx.RefCommit(ctx, opt.Root, branchRef)
 	if err != nil {
 		if !opt.Force {
@@ -119,6 +115,20 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		}
 		logf("WARNING: can't read branch %s: %v\n", branch, err)
 	}
+
+	landing, err := opt.landingCommit(ctx)
+	switch {
+	case err == nil:
+	case !opt.Local:
+		return err
+	case !opt.Force:
+		logf("can't read the landing branch, so nothing shows whether branch %s has landed; re-run with --force to discard it\n", branch)
+		return cgerr.Wrap(cgerr.ExitDirty, err)
+	}
+
+	// Safety: block on unlanded commits unless forced. A forced removal goes
+	// ahead either way, so it only asks whether the tip is an ancestor.
+	judged := "" // the branch's last commit as judged; "" when there is no branch
 	if tip != "" {
 		if opt.Force {
 			if landing == "" || !gitx.IsAncestor(ctx, opt.Root, tip, landing) {

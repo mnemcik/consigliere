@@ -37,7 +37,7 @@ type verdict struct {
 //
 // It takes commit IDs, never names: git could find another ref by a name.
 func judgeLanded(ctx context.Context, dir, tip, landing, mergedHead string) verdict {
-	if landing != "" && gitx.IsAncestor(ctx, dir, tip, landing) {
+	if landing != "" && isAncestor(ctx, dir, tip, landing) {
 		return verdict{landed: true}
 	}
 	if mergedHead == tip {
@@ -55,6 +55,15 @@ func judgeLanded(ctx context.Context, dir, tip, landing, mergedHead string) verd
 		why = fmt.Sprintf("its last commit is %s, not the one named with --merged-head; %s", tip, why)
 	}
 	return verdict{why: why}
+}
+
+// realObjects makes git ignore replacements (git replace), so that a commit ID
+// means that commit, with its own files and parents.
+const realObjects = "--no-replace-objects"
+
+func isAncestor(ctx context.Context, dir, a, b string) bool {
+	_, err := gitx.Run(ctx, dir, realObjects, "merge-base", "--is-ancestor", a, b)
+	return err == nil
 }
 
 var (
@@ -127,7 +136,7 @@ func sameFiles(ctx context.Context, dir, tip, landing string) error {
 // forkPoint returns the newest commit on landing's first-parent line that tip
 // contains.
 func forkPoint(ctx context.Context, dir, tip, landing string) (string, error) {
-	out, err := gitx.Run(ctx, dir, "rev-list", "--first-parent", "--parents", "--end-of-options", landing, "^"+tip, "--")
+	out, err := gitx.Run(ctx, dir, realObjects, "rev-list", "--first-parent", "--parents", "--end-of-options", landing, "^"+tip, "--")
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +161,7 @@ func forkPoint(ctx context.Context, dir, tip, landing string) (string, error) {
 // it brought in isn't the branch's own. A merge of other branches counts with
 // what differs from any parent.
 func ownChanges(ctx context.Context, dir, tip, fork string) (string, error) {
-	out, err := gitx.Run(ctx, dir, "rev-list", "--parents", "--end-of-options", tip, "^"+fork, "--")
+	out, err := gitx.Run(ctx, dir, realObjects, "rev-list", "--parents", "--end-of-options", tip, "^"+fork, "--")
 	if err != nil {
 		return "", err
 	}
@@ -183,7 +192,7 @@ func ownChanges(ctx context.Context, dir, tip, fork string) (string, error) {
 // paths. The raw format tells a path from a commit ID and from a line git
 // passes through because it can't read it.
 func changedPaths(ctx context.Context, dir, stdin string, what ...string) ([]string, error) {
-	out, err := gitx.RunInput(ctx, dir, strings.NewReader(stdin), append([]string{"diff-tree", "-r", "-z", "--raw",
+	out, err := gitx.RunInput(ctx, dir, strings.NewReader(stdin), append([]string{realObjects, "diff-tree", "-r", "-z", "--raw",
 		"--no-renames", "--no-abbrev", "--ignore-submodules=none"}, what...)...)
 	if err != nil {
 		return nil, err
