@@ -350,6 +350,34 @@ var linkedFiles = map[string]string{
 	".cg/ext/demo.json": `{"name":"demo","version":"1.0.0"}`,
 }
 
+// Text isn't added to a file that leads into a reserved place, by a link or, for
+// the notes index, as set.
+func TestApplyRefusesEditedFilesInReservedPlaces(t *testing.T) {
+	for _, tt := range []struct{ link, to, index string }{
+		{claudeMDName, ".git/config", ""},
+		{gitignoreName, ".git/config", ""},
+		{gitignoreName, ".git/info/exclude", ""},
+		{claudeMDName, ".claude/hooks/x.sh", ""},
+		{"notes/INDEX.md", ".cg.json", "notes/INDEX.md"},
+		{"", ".claude/hooks/x.sh", ".claude/hooks/x.sh"},
+	} {
+		root := t.TempDir()
+		putFile(t, root, tt.to, "mine\n")
+		if tt.link != "" {
+			putLink(t, filepath.Join(root, filepath.FromSlash(tt.to)), root, tt.link)
+		}
+		before := tree(t, root)
+		m := editManifest()
+		_, err := ApplyWith(root, makeClone(t, m), m, ApplyOptions{NotesIndex: tt.index, Force: true})
+		if err == nil || !strings.Contains(err.Error(), "leads into a reserved place") {
+			t.Errorf("%+v: err = %v", tt, err)
+		}
+		if got := tree(t, root); !reflect.DeepEqual(got, before) {
+			t.Errorf("%+v: workspace changed: %v, was %v", tt, got, before)
+		}
+	}
+}
+
 // linkAway moves what is at rel in the workspace at root to dir (a new folder
 // below it), and leaves a link to it.
 func linkAway(t *testing.T, root, dir, rel string) {

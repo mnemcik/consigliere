@@ -443,6 +443,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   anywhere in `.cg/` or `.git/`.
   Only `hooks` and `git-hooks` entries put files there. Letter case, other
   spellings of the path and links that lead there count too.
+- **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
+  index** when that file leads into one of these reserved places.
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
   content is identical. Paths are compared by where they lead, without regard

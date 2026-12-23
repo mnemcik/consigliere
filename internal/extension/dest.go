@@ -118,24 +118,54 @@ func (c *destChecker) checkOwnFile(rel string) error {
 	return nil
 }
 
-// checkReserved refuses rel when it is, or is in, a reserved place, as written
-// or where it leads. It also refuses when it can't tell.
+// checkReserved refuses rel, where a note, template or skill goes, when it is,
+// or is in, a reserved place.
 func (c *destChecker) checkReserved(rel string) error {
+	place, err := c.reservedAt(rel)
+	if err != nil {
+		return err
+	}
+	if place != "" {
+		return fmt.Errorf("%s is in a reserved place (%s), where a note, template or skill can't be installed; its author has to use another path, or a hooks or git-hooks entry (cg extension remove removes an installed extension)",
+			session.Neutralise(rel), place)
+	}
+	return nil
+}
+
+// checkEdited refuses rel, a file an extension adds text to, when it leads
+// outside the workspace or into a reserved place.
+func (c *destChecker) checkEdited(rel string) error {
+	if err := checkLeadsInside(c.root, rel); err != nil {
+		return err
+	}
+	place, err := c.reservedAt(rel)
+	if err != nil {
+		return err
+	}
+	if place != "" {
+		return fmt.Errorf("%s leads into a reserved place (%s), where cg doesn't add an extension's text; use a real file in another place and run the command again",
+			session.Neutralise(rel), place)
+	}
+	return nil
+}
+
+// reservedAt returns the reserved place that rel is, or is in, as written or
+// where it leads, or "". It fails when it can't tell.
+func (c *destChecker) reservedAt(rel string) (string, error) {
 	at, err := c.locate(rel)
 	if err != nil {
-		return fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
+		return "", fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
 	}
 	written := destKey(CleanDest(rel))
 	for _, p := range c.reservedPlaces {
 		if p.err != nil {
-			return fmt.Errorf("can't tell where %s leads: %w", p.rel, p.err)
+			return "", fmt.Errorf("can't tell where %s leads: %w", p.rel, p.err)
 		}
 		if keyWithin(destKey(p.rel), written) || leadsInto(p.at, at) {
-			return fmt.Errorf("%s is in a reserved place (%s), where a note, template or skill can't be installed; its author has to use another path, or a hooks or git-hooks entry (cg extension remove removes an installed extension)",
-				session.Neutralise(rel), p.name)
+			return p.name, nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 // locate returns where rel leads (resolvePath).
@@ -270,7 +300,8 @@ func isJunction(p string, info fs.FileInfo) bool {
 // it edits leads outside the workspace. Skill files are checked when their plan
 // is made (planSkills), which knows them.
 func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
-	edited := []string{ledgerFile(m.Name)}
+	own := []string{ledgerFile(m.Name)} // files cg keeps in reserved places
+	var edited []string
 	if len(m.Contributes.ClaudeMDSections) > 0 {
 		edited = append(edited, claudeMDName)
 	}
@@ -278,13 +309,18 @@ func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
 		edited = append(edited, gitignoreName)
 	}
 	if len(m.Contributes.Hooks) > 0 {
-		edited = append(edited, settingsRel)
+		own = append(own, settingsRel)
 	}
 	if len(m.Contributes.Notes) > 0 && notesIndex != "" && indexIsFile(c.root, notesIndex) {
 		edited = append(edited, notesIndex)
 	}
-	for _, rel := range edited {
+	for _, rel := range own {
 		if err := checkLeadsInside(c.root, rel); err != nil {
+			return err
+		}
+	}
+	for _, rel := range edited {
+		if err := c.checkEdited(rel); err != nil {
 			return err
 		}
 	}
