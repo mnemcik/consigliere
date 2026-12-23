@@ -78,6 +78,7 @@ func TestClassify(t *testing.T) {
 		{"pycache, other case", map[string]string{"__PyCache__/a.pyc": "1"}, nil, "__PyCache__/", Undecided},
 		{"tagged cache", map[string]string{"c/CACHEDIR.TAG": tag, "c/x": "1"}, nil, "c/", Recreatable},
 		{"tag without signature", map[string]string{"c/CACHEDIR.TAG": "Signature: 0", "c/x": "1"}, nil, "c/", Undecided},
+		{"long tag without signature", map[string]string{"c/CACHEDIR.TAG": strings.Repeat("x", 99)}, nil, "c/", Undecided},
 		{"empty tag", map[string]string{"c/CACHEDIR.TAG": ""}, nil, "c/", Undecided},
 		{"tag in another case", map[string]string{"c/cachedir.tag": tag}, nil, "c/", Undecided},
 		{"tag below", map[string]string{"c/x": "1", "c/d/CACHEDIR.TAG": tag}, nil, "c/", Undecided},
@@ -91,7 +92,7 @@ func TestClassify(t *testing.T) {
 		{"mixed folder", map[string]string{"d/a": "1", "d/.DS_Store": "2"}, map[string]string{"d/a": "1"}, "d/", Recreatable},
 		{"one unclear, deep", map[string]string{"d/a": "1", "d/e/f/note": "2"}, map[string]string{"d/a": "1"}, "d/", Undecided},
 		{"gone", nil, nil, "gone", Undecided},
-		{"outside", map[string]string{"a": "1"}, map[string]string{"a": "1"}, "../wt/a", Undecided},
+		{"outside", map[string]string{"../a": "1"}, nil, "../a", Undecided},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
@@ -115,7 +116,7 @@ func TestClassifyIgnoresPermissions(t *testing.T) {
 	wt, main := filepath.Join(base, "wt"), filepath.Join(base, "main")
 	tree(t, wt, map[string]string{"run": "1"})
 	tree(t, main, map[string]string{"run": "1"})
-	if err := os.Chmod(filepath.Join(wt, "run"), 0o700); err != nil {
+	if err := os.Chmod(filepath.Join(wt, "run"), 0o400); err != nil {
 		t.Fatal(err)
 	}
 	if got := classifyOne(t, wt, main, "run"); got.Class != Identical {
@@ -143,8 +144,8 @@ func TestClassifyDetail(t *testing.T) {
 func TestClassifyLinks(t *testing.T) {
 	base := t.TempDir()
 	wt, main := filepath.Join(base, "wt"), filepath.Join(base, "main")
-	tree(t, wt, map[string]string{"file": "1", "dir/a": "1", "back/a": "1", "deep/in/a": "1", "cache/x": "1", "real.tag": tag})
-	tree(t, main, map[string]string{"target": "1", "elsewhere/a": "1", "deep/": ""})
+	tree(t, wt, map[string]string{"file": "1", "dir/a": "1", "back/a": "1", "deep/in/a": "1", "up/sub/a": "1", "cache/x": "1", "real.tag": tag})
+	tree(t, main, map[string]string{"target": "1", "elsewhere/a": "1", "elsewhere/sub/a": "1", "deep/": ""})
 	symlink(t, "target", filepath.Join(wt, "same"))
 	symlink(t, "target", filepath.Join(main, "same"))
 	symlink(t, "target", filepath.Join(wt, "other"))
@@ -153,13 +154,15 @@ func TestClassifyLinks(t *testing.T) {
 	symlink(t, filepath.Join(main, "target"), filepath.Join(wt, "target"))
 	symlink(t, "target", filepath.Join(main, "file"))
 	symlink(t, "elsewhere", filepath.Join(main, "dir"))
+	symlink(t, "elsewhere", filepath.Join(main, "up"))
+	symlink(t, "file", filepath.Join(wt, ".DS_Store"))
 	symlink(t, filepath.Join(wt, "back"), filepath.Join(main, "back"))
 	symlink(t, filepath.Join(wt, "deep", "in"), filepath.Join(main, "deep", "in"))
 	symlink(t, filepath.Join("..", "real.tag"), filepath.Join(wt, "cache", "CACHEDIR.TAG"))
 	for name, want := range map[string]Class{
 		"same": Identical, "other": Undecided, "alone": Undecided, "target": Undecided, "file": Undecided,
 		"dir/": Undecided, "dir/a": Undecided, "back/": Undecided, "back/a": Undecided,
-		"deep/in/a": Undecided, "deep/": Undecided, "cache/": Undecided,
+		"deep/in/a": Undecided, "up/sub/a": Undecided, ".DS_Store": Undecided, "deep/": Undecided, "cache/": Undecided,
 	} {
 		if got := classifyOne(t, wt, main, name); got.Class != want {
 			t.Errorf("%s = %s (%s), want %s", name, got.Class, got.Detail, want)
@@ -197,7 +200,7 @@ func TestClassifyUnreadable(t *testing.T) {
 		if err := os.Chmod(p, 0); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = os.Chmod(p, 0o700) })
+		t.Cleanup(func() { _ = os.Chmod(p, 0o700) }) //nolint:gosec // a folder needs x to be deleted
 	}
 	for _, name := range []string{"f", "d/"} {
 		if got := classifyOne(t, wt, main, name); got.Class != Undecided || !strings.Contains(got.Detail, "permission denied") {
