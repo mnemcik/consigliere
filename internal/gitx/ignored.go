@@ -25,10 +25,14 @@ type IgnoredFiles struct {
 	// Submodule, when not empty, says which submodule files Paths can't include:
 	// git lists no ignored files inside a submodule.
 	Submodule string
+	// Uncommitted holds the paths git status reports without ignoring them.
+	Uncommitted []string
 }
 
 // WorktreeIgnored lists the ignored files of the worktree whose top level is dir.
-// It takes no lock and writes nothing, also not git's index.
+// It takes no lock and writes nothing, also not git's index. It reads the same git
+// settings and variables as StatusPorcelain and WorktreeRemove, so that no file is
+// ignored for one of them and not for another.
 //
 // git status alone names a directory only when a rule matches the directory. For a
 // cache that carries its own .gitignore with "*", it lists the contents instead.
@@ -38,18 +42,18 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 	var res IgnoredFiles
 	// Without a working .git file of its own, a worktree inside another
 	// repository would get that repository's answers.
-	top, err := RunCleanRaw(ctx, dir, "rev-parse", "--show-toplevel")
+	top, err := RunRaw(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return res, err
 	}
 	if same, err := sameFile(OSPath(strings.TrimRight(string(top), "\r\n")), dir); err != nil || !same {
 		return res, fmt.Errorf("%s is not the top level of a git worktree", dir)
 	}
-	index, err := RunCleanRaw(ctx, dir, "ls-files", "--stage", "-z")
+	index, err := RunRaw(ctx, dir, "-c", "core.fsmonitor=false", "ls-files", "--stage", "-z")
 	if err != nil {
 		return res, err
 	}
-	status, err := RunCleanRaw(ctx, dir, "--no-optional-locks", "status", "--porcelain=v1", "-z",
+	status, err := RunRaw(ctx, dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z",
 		"--ignored=matching", "--untracked-files=all", "--ignore-submodules=all")
 	if err != nil {
 		return res, err
@@ -72,7 +76,7 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 		}
 	}
 	if res.Submodule == "" {
-		own, err := RunCleanRaw(ctx, dir, "rev-parse", "--absolute-git-dir")
+		own, err := RunRaw(ctx, dir, "rev-parse", "--absolute-git-dir")
 		if err != nil {
 			return res, err
 		}
@@ -84,6 +88,7 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 	for _, e := range entries {
 		if !e.ignored {
 			occupy(occupied, e.path)
+			res.Uncommitted = append(res.Uncommitted, e.path)
 		}
 		// An untracked directory is one with a repository in it: git names the
 		// directory, but not its .git entry.
@@ -133,13 +138,12 @@ func nestedGit(root, rel string, known map[string]bool) ([]string, error) {
 	for _, e := range entries {
 		p := path.Join(rel, e.Name())
 		switch {
+		case rel == "" && ownGit(root, e):
 		case strings.EqualFold(e.Name(), ".git"):
-			if rel != "" {
-				if e.IsDir() {
-					p += "/"
-				}
-				found = append(found, p)
+			if e.IsDir() {
+				p += "/"
 			}
+			found = append(found, p)
 		case e.IsDir() && !known[diskName(p)]:
 			below, err := nestedGit(root, p, known)
 			if err != nil {
@@ -149,6 +153,24 @@ func nestedGit(root, rel string, known map[string]bool) ([]string, error) {
 		}
 	}
 	return found, nil
+}
+
+// ownGit reports whether e, an entry of the worktree at root, is the worktree's own
+// .git. A disk that ignores case may spell it in another way; on one that doesn't, a
+// .GIT is something else.
+func ownGit(root string, e fs.DirEntry) bool {
+	if e.Name() == ".git" {
+		return true
+	}
+	if !strings.EqualFold(e.Name(), ".git") {
+		return false
+	}
+	own, err := os.Lstat(filepath.Join(root, ".git"))
+	if err != nil {
+		return false
+	}
+	info, err := e.Info()
+	return err == nil && os.SameFile(own, info)
 }
 
 // occupy marks every directory above name, and name itself when it is one.

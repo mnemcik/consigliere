@@ -71,6 +71,43 @@ func TestWorktreeIgnoredOtherGitDir(t *testing.T) {
 	}
 }
 
+// Settings that only the environment carries don't hide a file from the check: here
+// one that git then doesn't ignore.
+func TestWorktreeRemoveCheckIgnoredEnvRule(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, "a.secret"), "1")
+	rules := filepath.Join(t.TempDir(), "rules")
+	writeKeepFile(t, rules, "*.secret\n")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.excludesFile")
+	t.Setenv("GIT_CONFIG_VALUE_0", rules)
+	_, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "remove", "--check-ignored", "--repo", repo, "--", "one")
+	if exitCode(err) != 2 || !strings.Contains(stderr, "a.secret") {
+		t.Errorf("%v, stderr %q", err, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "a.secret")); err != nil {
+		t.Error(err)
+	}
+}
+
+// B1: a note on stderr says that a submodule makes the check refuse.
+func TestWorktreeIgnoredSubmoduleNote(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	head, err := gitx.RevParse(t.Context(), wt, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitx.RunClean(t.Context(), wt, "update-index", "--add", "--cacheinfo", "160000,"+head+",lib/sub"); err != nil {
+		t.Fatal(err)
+	}
+	writeKeepFile(t, filepath.Join(wt, "lib", "sub", "file"), "1")
+	stdout, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "ignored", "--repo", repo, "--", "one")
+	want := "note: git doesn't list ignored files in submodules, so cg worktree remove --check-ignored refuses the worktree: submodule lib/sub has files\n"
+	if err != nil || stdout != "" || stderr != want {
+		t.Errorf("%v, stdout %q, stderr %q", err, stdout, stderr)
+	}
+}
+
 // failWriter fails like a full disk.
 type failWriter struct{}
 

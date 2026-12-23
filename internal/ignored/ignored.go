@@ -75,10 +75,13 @@ func Classify(worktree, main string, names []string) ([]Path, error) {
 	for _, name := range names {
 		rel := strings.TrimSuffix(name, "/")
 		p := Path{Name: name}
-		if fs.ValidPath(rel) && rel != "." && filepath.IsLocal(filepath.FromSlash(rel)) {
-			p.Class, p.Detail = c.classify(rel, c.reaches(path.Dir(rel)), false)
-		} else {
+		switch {
+		case !fs.ValidPath(rel) || rel == "." || !filepath.IsLocal(filepath.FromSlash(rel)):
 			p.Class, p.Detail = Undecided, "not a path cg can look at"
+		case !c.inFolders(rel):
+			p.Class, p.Detail = Undecided, "not in a real folder of the worktree"
+		default:
+			p.Class, p.Detail = c.classify(rel, c.reaches(path.Dir(rel)), false)
 		}
 		if !session.Printable(name) {
 			p.Detail = "--discard can't name it (its name has characters cg doesn't print); " + p.Detail
@@ -107,6 +110,17 @@ func (c *classifier) outside(dir string) bool {
 		}
 		dir = up
 	}
+}
+
+// inFolders reports whether everything above rel in the worktree is a real folder.
+// git listed it as such, but it may have been replaced since.
+func (c *classifier) inFolders(rel string) bool {
+	for d := path.Dir(rel); d != "."; d = path.Dir(d) {
+		if info, err := os.Lstat(at(c.worktree, d)); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 // reaches reports whether the main checkout has the folder rel, reached through

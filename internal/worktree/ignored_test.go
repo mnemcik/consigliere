@@ -248,6 +248,51 @@ func TestRemoveCheckIgnoredWithBefore(t *testing.T) {
 	}
 }
 
+// ignoreFromEnv ignores *.secret by a setting that only the environment carries, as
+// git passes one from its own command line on.
+func ignoreFromEnv(t *testing.T) {
+	t.Helper()
+	rules := filepath.Join(t.TempDir(), "rules")
+	if err := os.WriteFile(rules, []byte("*.secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "core.excludesFile")
+	t.Setenv("GIT_CONFIG_VALUE_0", rules)
+}
+
+// B6, B14: the listing sees the same rules as the check for uncommitted work, so a
+// file that is ignored for one is ignored for both.
+func TestRemoveIgnoredByEnvironment(t *testing.T) {
+	ctx, _, wt, opt := guardFixture(t)
+	putFile(t, wt, "a.secret", "x")
+	ignoreFromEnv(t)
+	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, openFiles) || !strings.Contains(log, "undecided\ta.secret\t") {
+		t.Errorf("message %q, log:\n%s", msg, log)
+	}
+	opt.CheckIgnored = false
+	if log := removed(t, ctx, wt, opt); !strings.Contains(log, "ignored files that go with it:\n  a.secret\n") {
+		t.Errorf("log:\n%s", log)
+	}
+}
+
+// B6: a file that appears after the check for uncommitted work, and isn't ignored,
+// stops the removal too, unless --force lets such files go.
+func TestRemoveCheckIgnoredLateUncommitted(t *testing.T) {
+	ctx, _, wt, opt := guardFixture(t)
+	saved := listIgnored
+	t.Cleanup(func() { listIgnored = saved })
+	listIgnored = func(ctx context.Context, dir string) (gitx.IgnoredFiles, error) {
+		putFile(t, dir, "late", "x")
+		return saved(ctx, dir)
+	}
+	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, "uncommitted changes in worktree") || !strings.Contains(log, "\nlate\n") {
+		t.Errorf("message %q, log:\n%s", msg, log)
+	}
+	opt.Force = true
+	removed(t, ctx, wt, opt)
+}
+
 // B14: a removal without the check deletes ignored files as before, and names them.
 func TestRemovePlainNamesIgnored(t *testing.T) {
 	ctx, _, wt, opt := guardFixture(t)

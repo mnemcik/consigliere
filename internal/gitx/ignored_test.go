@@ -135,6 +135,50 @@ func TestWorktreeIgnoredNestedGitOtherCase(t *testing.T) {
 	}
 }
 
+// Only the worktree's own .git is left out at the top level.
+func TestWorktreeIgnoredTopLevelOtherCase(t *testing.T) {
+	ctx, dir := ignoredRepo(t)
+	if _, err := os.Lstat(filepath.Join(dir, ".GIT")); err == nil {
+		t.Skip("this disk ignores case")
+	}
+	put(t, dir, ".GIT/note")
+	if _, err := RunClean(ctx, dir, "config", "core.ignorecase", "true"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := WorktreeIgnored(ctx, dir)
+	if err != nil || !slices.Equal(got.Paths, []string{".GIT/"}) {
+		t.Errorf("got %q, %v", got.Paths, err)
+	}
+}
+
+// The listing starts no program that the repository's config names.
+func TestWorktreeIgnoredNoMonitor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script")
+	}
+	ctx, dir := ignoredRepo(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	monitor := filepath.Join(t.TempDir(), "monitor")
+	if err := os.WriteFile(monitor, []byte("#!/bin/sh\n: >'"+ran+"'\nexit 1\n"), 0o700); err != nil { //nolint:gosec // a script
+		t.Fatal(err)
+	}
+	if _, err := RunClean(ctx, dir, "config", "core.fsmonitor", monitor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StatusPorcelain(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ran); err != nil {
+		t.Fatalf("a plain git status didn't start it: %v", err)
+	}
+	if _, err := WorktreeIgnored(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the listing started the file monitor")
+	}
+}
+
 // git skips a folder it can't read; cg doesn't say then that it listed everything.
 // One that is ignored as a whole is listed.
 func TestWorktreeIgnoredUnreadable(t *testing.T) {

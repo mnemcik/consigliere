@@ -171,6 +171,17 @@ func TestClassifyLinks(t *testing.T) {
 }
 
 // A worktree inside the main checkout, or around it, is never its own copy.
+// A folder above the path that became a link since git listed it leads elsewhere, here
+// to the main checkout's own copy.
+func TestClassifyFolderReplaced(t *testing.T) {
+	wt, main := t.TempDir(), t.TempDir()
+	tree(t, main, map[string]string{"d/in/a.env": "x"})
+	symlink(t, filepath.Join(main, "d"), filepath.Join(wt, "d"))
+	if p := classifyOne(t, wt, main, "d/in/a.env"); p.Class != Undecided {
+		t.Errorf("got %+v", p)
+	}
+}
+
 func TestClassifyNestedCheckouts(t *testing.T) {
 	main := t.TempDir()
 	wt := filepath.Join(main, "trees", "one")

@@ -48,7 +48,9 @@ func ignoredReport(ctx context.Context, slug string, opt *Options) (IgnoredRepor
 		return r, cgerr.New(cgerr.ExitUsage, "no worktree at %s", r.Worktree)
 	}
 	r.Locked = own.Locked
-	r.Paths, r.Submodule, err = sortIgnored(ctx, r.Worktree, main)
+	var files gitx.IgnoredFiles
+	r.Paths, files, err = sortIgnored(ctx, r.Worktree, main)
+	r.Submodule = files.Submodule
 	return r, err
 }
 
@@ -72,13 +74,12 @@ func (o *Options) checkouts(ctx context.Context, path string) (main string, own 
 	return main, own, nil
 }
 
-func sortIgnored(ctx context.Context, path, main string) (paths []ignored.Path, submodule string, err error) {
-	files, err := listIgnored(ctx, path)
-	if err != nil {
-		return nil, "", err
+func sortIgnored(ctx context.Context, path, main string) (paths []ignored.Path, files gitx.IgnoredFiles, err error) {
+	if files, err = listIgnored(ctx, path); err != nil {
+		return nil, files, err
 	}
 	paths, err = ignored.Classify(path, main, files.Paths)
-	return paths, files.Submodule, err
+	return paths, files, err
 }
 
 // ignoredLines is paths as `cg worktree ignored` prints them.
@@ -125,13 +126,19 @@ func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func
 	}
 	var paths []ignored.Path
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) { // a folder that is gone holds nothing
-		var submodule string
-		if paths, submodule, err = sortIgnored(ctx, path, main); err != nil {
+		var files gitx.IgnoredFiles
+		if paths, files, err = sortIgnored(ctx, path, main); err != nil {
 			logf("can't list the ignored files of worktree %s, so nothing shows what would be lost\n", path)
 			return nil, cgerr.Wrap(cgerr.ExitDirty, err)
 		}
-		if submodule != "" {
-			return nil, cgerr.New(cgerr.ExitDirty, "worktree %s has a submodule, whose ignored files git doesn't list: %s", path, submodule)
+		// Checked before, but a file that appeared since is in no list of
+		// ignored files either.
+		if len(files.Uncommitted) > 0 && !o.Force {
+			logf("worktree %s has uncommitted changes:\n%s\n", path, textLines(strings.Join(files.Uncommitted, "\n")))
+			return nil, cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", path)
+		}
+		if files.Submodule != "" {
+			return nil, cgerr.New(cgerr.ExitDirty, "worktree %s has a submodule, whose ignored files git doesn't list: %s", path, files.Submodule)
 		}
 	}
 
