@@ -88,7 +88,7 @@ Change:
 - the folder `projects/<name>/` or the file `areas/<name>.md`;
 - the project index (`projects/TODO.md`): the `Folder` column for a project, the `Areas` column for an area;
 - for an area, the areas index (`areas/INDEX.md`) and every `areas:` field, in frontmatter or a `## Meta` section;
-- Markdown links and links in HTML tags (`src`, `href`) to the folder, to a file in it, or to the area file;
+- Markdown links and links in HTML tags (`src`, `href`, `srcset`, `poster`, `data`) to the folder, to a file in it, or to the area file;
 - project keys in the `share` block of `.cg.json`;
 - the `Areas` column of the ideas backlog (`ideas/BACKLOG.md`), and any other table that names an area;
 - data that extensions keep ([below](#data-kept-by-extensions)).

@@ -54,9 +54,9 @@ func Links(data []byte) []Link {
 }
 
 var htmlAttrRe = regexp.MustCompile(`(?i)(?:^|[\s"'])(src|href|poster|data|srcset)\s*=\s*` +
-	// A quoted value can go on over lines, but not over an empty one: that is a
-	// quote without its end.
-	`(?:"((?:[^"<>\n]|\n[ \t\r]*[^"<>\s])*(?:\n[ \t\r]*)?)"|'((?:[^'<>\n]|\n[ \t\r]*[^'<>\s])*(?:\n[ \t\r]*)?)'|([^\s"'<>=` + "`" + `]+))`)
+	// A quoted value can go on over lines, in a block quote with its marks at
+	// their start, but not over an empty one: that is a quote without its end.
+	`(?:\n[ \t>]*)?(?:"((?:[^"<>\n]|\n[ \t\r>]*[^"<>\s])*(?:\n[ \t\r>]*)?)"|'((?:[^'<>\n]|\n[ \t\r>]*[^'<>\s])*(?:\n[ \t\r>]*)?)'|([^\s"'<>=` + "`" + `]+))`)
 
 // htmlTargets calls fn with the link targets in the attributes of HTML tags, and
 // the line (from 0) each is on.
@@ -70,12 +70,12 @@ func (s *scan) htmlTargets(fn func(t text, n int)) {
 		}
 		found := func(t text) { fn(t, sort.SearchInts(s.start, t.base-s.skip+1)-1) }
 		if !strings.EqualFold(s.data[m[2]:m[3]], "srcset") {
-			found(v.trim(blanks))
+			found(v.trim(blanks + ">"))
 			continue
 		}
 		// Each target ends at a blank, and a comma in it is part of it. Then
 		// comes its size, up to a comma.
-		for v = v.trimLeft(blanks + ","); v.s != ""; v = v.trimLeft(blanks + ",") {
+		for v = v.trimLeft(blanks + ",>"); v.s != ""; v = v.trimLeft(blanks + ",>") {
 			end := strings.IndexAny(v.s, blanks)
 			if end < 0 {
 				end = len(v.s)
