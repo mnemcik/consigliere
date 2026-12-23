@@ -134,7 +134,9 @@ func (l *CommitLander) Land(ctx context.Context, commit, parent, title, body str
 
 // keepIgnored makes git refuse to replace an ignored file, which it does without
 // a word by default: a new folder can be where the user has files of their own.
-var keepIgnored = []string{"--no-overwrite-ignore"}
+// It also keeps git from putting the user's changes into a stash first
+// (merge.autoStash), where they would stay when the branch is locked.
+var keepIgnored = []string{"--no-overwrite-ignore", "--no-autostash"}
 
 func (l *CommitLander) landLocal(ctx context.Context, commit, parent string, logf func(string, ...any)) (LandResult, error) {
 	release, err := acquireLandLock(ctx, l.Dir, logf)

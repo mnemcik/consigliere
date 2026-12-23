@@ -332,6 +332,11 @@ func TestMigrateNamesApplyAfterALock(t *testing.T) {
 	writeFile(t, repo, "projects/My Project/.DS_Store", "x")
 	writeFile(t, repo, "staged", "mine")
 	mustGit(t, ctx, repo, "add", "staged")
+	writeFile(t, repo, "other", "one")
+	mustGit(t, ctx, repo, "add", "other")
+	mustGit(t, ctx, repo, "commit", "--quiet", "-m", "other", "--", "other")
+	writeFile(t, repo, "other", "two")
+	mustGit(t, ctx, repo, "config", "merge.autoStash", "true")
 	before := gitOut(t, repo, "status", "--porcelain")
 	lock := filepath.Join(repo, ".git", "refs", "heads", "main.lock")
 	if err := os.WriteFile(lock, nil, 0o600); err != nil {
@@ -349,9 +354,44 @@ func TestMigrateNamesApplyAfterALock(t *testing.T) {
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	wantRenamed(t, repo, "main")
-	if got := gitOut(t, repo, "status", "--porcelain", "staged"); got != "A  staged" {
-		t.Errorf("the staged file: %q", got)
+	if gitOut(t, repo, "ls-tree", "--name-only", "main", "projects/my-project") == "" {
+		t.Error("nothing was renamed")
+	}
+	if got := gitOut(t, repo, "status", "--porcelain", "staged", "other"); got != "M other\nA  staged" {
+		t.Errorf("the user's own changes: %q", got)
+	}
+}
+
+// When git can't write a folder it stops half-way. That isn't tried again, and
+// the message says that something is left.
+func TestMigrateNamesApplyCannotWrite(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs permissions that hold")
+	}
+	repo, _ := applyWorkspace(t, "")
+	projects := filepath.Join(repo, "projects")
+	if err := os.Chmod(projects, 0o555); err != nil { //nolint:gosec // the test's own folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(projects, 0o755) }) //nolint:gosec // so that it can be removed
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), "it stopped half-way") {
+		t.Error(err)
+	}
+}
+
+// A repository of another user is used when the environment says it is safe.
+func TestMigrateNamesApplySafeDirectoryFromEnvironment(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, "projects/My Project/untracked", "x")
+	env := map[string]string{"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "projects", "my-project", "untracked")); err != nil {
+		t.Errorf("the untracked file stayed behind: %v", err)
 	}
 }
 
@@ -399,6 +439,7 @@ func TestMigrateNamesApplyBareRepository(t *testing.T) {
 	mustGit(t, ctx, bare, "config", "user.name", "Someone Else")
 	mustGit(t, ctx, bare, "config", "user.email", "someone@example.com")
 	mustGit(t, ctx, bare, "config", "commit.gpgsign", "false")
+	mustGit(t, ctx, bare, "config", "core.bare", "yes")
 	mustGit(t, ctx, bare, "worktree", "add", "--quiet", tree, "main")
 	tip := gitOut(t, origin, "rev-parse", "main")
 	if _, _, err := runCgSplit(t, tree, "migrate", "names", "--apply"); err != nil {

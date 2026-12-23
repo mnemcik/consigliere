@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -172,11 +173,12 @@ func CheckMainCheckout(ctx context.Context, root string) error {
 	return nil
 }
 
-// ownSetting reads a setting from git's files, and the repository's come last.
-// git also shows those from the environment (git -c), but it doesn't take from
+// ownSetting reads a setting from git's files of the scopes given. git also shows
+// those from the environment (git -c, scope command), but it doesn't take from
 // there where a repository is.
-func ownSetting(ctx context.Context, gitDir, key string) (value string, set bool, err error) {
-	out, err := gitx.Run(ctx, gitDir, "--git-dir", gitDir, "config", "-z", "--show-scope", "--get-all", key)
+func ownSetting(ctx context.Context, gitDir, key string, scopes []string, more ...string) (value string, set bool, err error) {
+	args := append([]string{"--git-dir", gitDir, "config", "-z", "--show-scope"}, more...)
+	out, err := gitx.Run(ctx, gitDir, append(args, "--get-all", key)...)
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 { // not set
@@ -186,7 +188,7 @@ func ownSetting(ctx context.Context, gitDir, key string) (value string, set bool
 	}
 	fields := strings.Split(out, "\x00")
 	for n := 0; n+1 < len(fields); n += 2 {
-		if fields[n] != "command" {
+		if slices.Contains(scopes, fields[n]) {
 			value, set = fields[n+1], true
 		}
 	}
@@ -199,7 +201,7 @@ func bareRepository(ctx context.Context, root string) bool {
 	if err != nil {
 		return false
 	}
-	bare, _, err := ownSetting(ctx, gitx.OSPath(common), "core.bare")
+	bare, _, err := ownSetting(ctx, gitx.OSPath(common), "core.bare", []string{"local", "worktree"}, "--type=bool")
 	return err == nil && bare == "true"
 }
 
@@ -215,7 +217,7 @@ func confirmedMain(ctx context.Context, root, main string) bool {
 		return false
 	}
 	// Its files aren't somewhere else.
-	if _, set, err := ownSetting(ctx, git, "core.worktree"); err != nil || set {
+	if _, set, err := ownSetting(ctx, git, "core.worktree", []string{"system", "global", "local", "worktree"}); err != nil || set {
 		return false
 	}
 	// The workspace is there, if git has it checked out there. It hasn't on a

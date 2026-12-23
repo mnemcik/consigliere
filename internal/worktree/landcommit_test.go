@@ -238,3 +238,49 @@ func TestCommitLanderLocked(t *testing.T) {
 		}
 	}
 }
+
+// The user has staged the same change, and has an ignored file where it removes
+// one. git refuses to update the checkout, and nothing takes that file away.
+func TestCommitLanderKeepsIgnoredFileInOldPlace(t *testing.T) {
+	saved := landRetryDelay
+	landRetryDelay = time.Millisecond
+	t.Cleanup(func() { landRetryDelay = saved })
+	ctx := context.Background()
+	l, _ := landCommitFixture(t)
+	l.Strategy, l.Log = workspace.StrategyLocal, io.Discard
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := gitx.Run(ctx, l.Dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	file := filepath.Join(l.Dir, "old")
+	if err := os.WriteFile(file, []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "old")
+	git("commit", "--quiet", "-m", "old")
+	tip, err := l.Tip(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git("mv", "old", "new")
+	c, err := gitx.CommitTree(ctx, l.Dir, git("write-tree"), tip, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.Dir, ".git", "info", "exclude"), []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = l.Land(ctx, c, tip, "t", "b"); err == nil {
+		t.Error("git didn't refuse, so this shows nothing")
+	}
+	if b, rerr := os.ReadFile(file); rerr != nil || string(b) != "mine" { //nolint:gosec // the test's own file
+		t.Errorf("the ignored file has %q, %v", b, rerr)
+	}
+}

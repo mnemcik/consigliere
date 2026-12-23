@@ -488,11 +488,23 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 			skip(w.Path, "it has uncommitted changes", pull+" once they are committed or stashed")
 			return
 		}
+		var before string
+		var errBefore error
+		if len(merge) > 0 {
+			if lock := branchLock(ctx, w.Path, landingBranch); lock != "" {
+				skip(w.Path, lockedBy(lock), "once that is cleared up, "+pull)
+				return
+			}
+			before, errBefore = checkoutStatus(ctx, w.Path)
+		}
 		// LC_ALL=C keeps git's messages in English, which gitError parses.
 		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
 			why := gitError(err)
 			if len(merge) > 0 {
-				why, pull = mergeRefused+undoRefused(ctx, w.Path, landingRef), "once that is cleared up, "+pull
+				why, pull = mergeRefused, "once that is cleared up, "+pull
+				if !unchangedSince(ctx, w.Path, before, errBefore) {
+					why += mergeLeft
+				}
 			}
 			skip(w.Path, why, pull)
 			return
@@ -660,10 +672,22 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 			if !gitx.IsAncestor(ctx, dir, w.Head, sha) {
 				return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
 			}
+			var before string
+			var errBefore error
+			if len(merge) > 0 {
+				if lock := branchLock(ctx, w.Path, landingBranch); lock != "" {
+					return refusedUpdateError{blocked(w.Path, lockedBy(lock), "let that command finish")}
+				}
+				before, errBefore = checkoutStatus(ctx, w.Path)
+			}
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
 			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
 				if len(merge) > 0 {
-					return refusedUpdateError{blocked(w.Path, mergeRefused+undoRefused(ctx, w.Path, sha), "move the files away or let that command finish")}
+					const advice = "move the files away or let that command finish"
+					if !unchangedSince(ctx, w.Path, before, errBefore) {
+						return blocked(w.Path, mergeRefused+mergeLeft, advice)
+					}
+					return refusedUpdateError{blocked(w.Path, mergeRefused, advice)}
 				}
 				msg := gitError(err)
 				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
@@ -696,45 +720,42 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 // message has names of files in it, which can be anything, so it isn't read
 // either: nothing in it says reliably which of the two it was.
 const mergeRefused = "git couldn't update it: files are in the way ('git status --short --ignored' there lists changed, untracked " +
-	"and ignored ones), or another git command has it locked (if none is running, delete the .lock file in the git folder)"
+	"and ignored ones), another git command has it locked (if none is running, delete the .lock file in the git folder), or it can't write there"
 
-// undoRefused takes back what a refused fast-forward to sha left in the checkout
-// at dir. When the branch is locked, git has already written the files and the
-// index by the time it finds out. What the user changed or staged stays. It
-// returns what to add to the message when it can't.
-func undoRefused(ctx context.Context, dir, sha string) string {
-	const left = "; it left this change staged there, so don't commit it"
-	names := func(args ...string) (map[string]bool, error) {
-		out, err := gitx.RunRaw(ctx, dir, append(args, "-z", "--no-renames", "--name-only")...)
-		m := map[string]bool{}
-		for _, p := range strings.Split(string(out), "\x00") {
-			if p != "" {
-				m[p] = true
-			}
+// branchLock is the file that locks the branch checked out at dir, or "". A merge
+// finds such a lock only when it has already written the files and the index.
+func branchLock(ctx context.Context, dir, branch string) string {
+	for _, ref := range []string{"HEAD", "refs/heads/" + branch} {
+		p, err := gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", ref+".lock")
+		if err != nil {
+			continue // the merge will say what is wrong
 		}
-		return m, err
-	}
-	changed, err := names("diff-tree", "-r", "HEAD", sha)
-	if err != nil {
-		return left
-	}
-	differs, err := names("diff-index", "--cached", sha)
-	if err != nil {
-		return left
-	}
-	for p := range changed {
-		if differs[p] {
-			return "" // git refused before it changed anything
+		if _, err := os.Lstat(gitx.OSPath(p)); err == nil {
+			return gitx.OSPath(p)
 		}
-	}
-	if len(changed) == 0 {
-		return ""
-	}
-	if _, err := gitx.Run(ctx, dir, "read-tree", "-m", "-u", sha, "HEAD"); err != nil {
-		return left
 	}
 	return ""
 }
+
+func lockedBy(file string) string {
+	return "another git command has it locked (if none is running, delete the .lock file " + session.QuotePath(file) + ")"
+}
+
+// checkoutStatus is what git status says about the checkout at dir, to see
+// whether a merge that failed left something. What it left is only reported:
+// taking it back could replace a file of the user's.
+func checkoutStatus(ctx context.Context, dir string) (string, error) {
+	out, err := gitx.RunRaw(ctx, dir, "--no-optional-locks", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+	return string(out), err
+}
+
+func unchangedSince(ctx context.Context, dir, before string, err error) bool {
+	now, errNow := checkoutStatus(ctx, dir)
+	return err == nil && errNow == nil && now == before
+}
+
+// mergeLeft is added to mergeRefused when the checkout isn't as it was.
+const mergeLeft = "; it stopped half-way, and 'git status' there shows what it left: put that right first, and don't commit it"
 
 // refusedUpdateError is a refusal by git that can be a lock, so another try can help.
 type refusedUpdateError struct{ error }

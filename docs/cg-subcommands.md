@@ -731,9 +731,9 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
   its first entry. Entries that aren't an old name with a valid new one have no effect, and are kept. When the file
   can't be used (not valid JSON, a link, over 1 MiB or 1000 entries), `--apply` changes nothing.
 - **Exit codes:** 0 when it is done or there is nothing to do, also when items are left; 1 when it can't be done; for a
-  failed landing those of `cg worktree land` (4, 5, 6, 7). Until the landing succeeds, nothing has changed. When
-  git fails half-way because something has the landing branch locked, cg takes back what git did to the checkout, or
-  says that it couldn't.
+  failed landing those of `cg worktree land` (4, 5, 6, 7). Until the landing succeeds, nothing has changed. When git
+  stops half-way while it updates the checkout, for example because it can't write to a folder, the output says that the
+  checkout has leftovers.
 
 Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start
