@@ -92,7 +92,7 @@ func (c *destChecker) check(rel string, kind destKind) error {
 		return checkInsideWorkspace(c.root, c.rootReal, path.Dir(rel), "hooks")
 	}
 	if kind == destSkill {
-		if err := checkInsideWorkspace(c.root, c.rootReal, rel, "skill files"); err != nil {
+		if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
 			return err
 		}
 	} else if err := checkLeadsInside(c.root, rel); err != nil {
@@ -138,6 +138,11 @@ func (c *destChecker) checkEdited(rel string) error {
 	if err := checkLeadsInside(c.root, rel); err != nil {
 		return err
 	}
+	return c.checkTextPlace(rel)
+}
+
+// checkTextPlace is the part of checkEdited about reserved places.
+func (c *destChecker) checkTextPlace(rel string) error {
 	place, err := c.reservedAt(rel)
 	if err != nil {
 		return err
@@ -311,8 +316,13 @@ func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
 	if len(m.Contributes.Hooks) > 0 {
 		own = append(own, settingsRel)
 	}
-	if len(m.Contributes.Notes) > 0 && notesIndex != "" && indexIsFile(c.root, notesIndex) {
-		edited = append(edited, notesIndex)
+	if len(m.Contributes.Notes) > 0 && notesIndex != "" {
+		if indexIsFile(c.root, notesIndex) {
+			edited = append(edited, notesIndex)
+		} else if err := c.checkTextPlace(notesIndex); err != nil {
+			// Another extension of the same run may still make this file.
+			return err
+		}
 	}
 	for _, rel := range own {
 		if err := checkLeadsInside(c.root, rel); err != nil {
@@ -438,12 +448,15 @@ type FileConflict struct {
 	// may have one.
 	Other      string
 	Unreadable bool
+	// Skill says it is a skill file of Other's, which this run updates too.
+	Skill bool
 }
 
 // CheckFiles returns the destinations of incoming notes, templates and skills
 // at which another extension of the resulting set has a file. As in
 // CheckHooks, an incoming extension's new manifest stands for what it recorded,
-// so a file may move from one extension to another in one run. A destination
+// so a note or template may move from one extension to another in one run. A
+// skill file may not: its old owner would delete it. A destination
 // the extension already records isn't reported: an older cg let two extensions
 // share a file, and refusing it would block every update of either. Two skills
 // of one name are the skill checks' to refuse. targets are the skill targets.
@@ -469,22 +482,23 @@ func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Mani
 			if other == m.Name {
 				continue
 			}
-			add := func(dest string, has bool) {
+			add := func(dest string, has, skill bool) {
 				unreadable := !has && h.Unreadable && onDisk(root, dest)
-				c := FileConflict{Path: dest, Name: m.Name, Other: other, Unreadable: unreadable}
+				c := FileConflict{Path: dest, Name: m.Name, Other: other, Unreadable: unreadable, Skill: skill}
 				if (has || unreadable) && !slices.Contains(out, c) {
 					out = append(out, c)
 				}
 			}
 			for _, dest := range copyDests(m) {
 				if !at.has(own.copies, dest) && !at.has(own.skills, dest) {
-					add(dest, at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest))
+					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)
+					add(dest, skill || at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest), skill)
 				}
 			}
 			for _, s := range m.Contributes.Skills {
 				for _, t := range targets {
 					if dir := SkillDir(t, SkillName(s)); !at.hasIn(own.skills, dir) {
-						add(dir, at.mayHaveIn(h.copies, dir))
+						add(dir, at.mayHaveIn(h.copies, dir), false)
 					}
 				}
 			}

@@ -46,6 +46,9 @@ func checkDestinations(root string, installed []workspace.ExtensionRef, incoming
 			continue
 		}
 		lines[i] = fmt.Sprintf("  %s, which %q ships, holds a file of %q; remove one of them, or have its author use another path", path, c.Name, c.Other)
+		if c.Skill {
+			lines[i] += fmt.Sprintf("; if the new version of %q drops the skill, update that extension by itself first", c.Other)
+		}
 	}
 	return cgerr.New(cgerr.ExitUsage, "extension files conflict, so no extension was applied:\n%s", strings.Join(lines, "\n"))
 }

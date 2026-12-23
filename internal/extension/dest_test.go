@@ -378,6 +378,26 @@ func TestApplyRefusesEditedFilesInReservedPlaces(t *testing.T) {
 	}
 }
 
+// A notes index that doesn't exist yet is refused in a reserved place before a
+// run starts, since an extension applied earlier in it can make the file. It is
+// no problem anywhere else, as nothing is written to it.
+func TestCheckDestinationsOfAMissingNotesIndex(t *testing.T) {
+	root := t.TempDir()
+	putLink(t, filepath.Join(t.TempDir(), "gone.md"), root, "notes/away.md")
+	m := noteManifest("demo", "notes/x.md")
+	for index, refused := range map[string]bool{
+		settingsRel:            true,
+		".claude/hooks/a-x.sh": true,
+		"notes/INDEX.md":       false,
+		"notes/away.md":        false,
+	} {
+		err := CheckDestinations(root, m, nil, index)
+		if got := err != nil && strings.Contains(err.Error(), "leads into a reserved place"); got != refused || (err != nil && !refused) {
+			t.Errorf("%s: err = %v, want refused = %v", index, err, refused)
+		}
+	}
+}
+
 // linkAway moves what is at rel in the workspace at root to dir (a new folder
 // below it), and leaves a link to it.
 func linkAway(t *testing.T, root, dir, rel string) {

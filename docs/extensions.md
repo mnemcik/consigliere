@@ -448,11 +448,12 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
   content is identical. Paths are compared by where they lead, without regard
-  to letter case, since some file systems ignore it. A file may move from one
-  extension to another in one update; if its content changes with the move,
-  first update the extension that drops it. Two extensions that already share a
-  file, from an older cg, can still be updated and re-installed. When one of them is removed or drops the file, cg keeps it for the
-  other and says so. When another extension's ledger can't be read, a file
+  to letter case, since some file systems ignore it. A note or template may move
+  from one extension to another in one update; if its content changes with the
+  move, or it was a skill file, first update the extension that drops it. Two
+  extensions that already share a note or template, from an older cg, can still
+  be updated and re-installed. When one of them is removed or drops the file, cg
+  keeps it for the other and says so. When another extension's ledger can't be read, a file
   already at the destination counts as possibly its own.
 
 `cg extension update` and `cg extension remove` refuse in the same way, before

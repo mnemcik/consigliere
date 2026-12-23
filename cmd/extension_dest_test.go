@@ -155,6 +155,41 @@ func TestUpdateMovesANoteBetweenExtensions(t *testing.T) {
 	}
 }
 
+// A skill file that becomes another extension's note doesn't move in one
+// update, whichever is updated first: the old owner would delete it.
+func TestUpdateRefusesASkillFileThatBecomesANote(t *testing.T) {
+	requireGit(t)
+	const file = ".claude/skills/digest/SKILL.md"
+	for _, order := range [][]string{{"a", "b"}, {"b", "a"}} {
+		t.Run(strings.Join(order, " then "), func(t *testing.T) {
+			cfgHome, ws := t.TempDir(), newWorkspace(t)
+			repos := map[string]string{
+				"a": makeExtRepo(t, skillsManifest("a", "1.0.0", "digest")),
+				"b": notesRepo(t, "b", "# B\n", "notes/b.md"),
+			}
+			for _, n := range order {
+				mustRunExt(t, cfgHome, ws, "install", repos[n])
+			}
+			skill := readWS(t, ws, file)
+			updateExtRepo(t, repos["a"], skillsManifest("a", "1.1.0"), "")
+			commitFile(t, repos["b"], "notes/0.md", skill)
+			updateExtRepo(t, repos["b"], notesManifest("b", "1.1.0", file), "")
+			_, err := runExtCfg(t, cfgHome, ws, "update")
+			if err == nil || !strings.Contains(err.Error(), "no extension was applied") || !strings.Contains(err.Error(), "by itself first") {
+				t.Fatalf("err = %v", err)
+			}
+			if got := readWS(t, ws, file); got != skill {
+				t.Errorf("the file is %q", got)
+			}
+			mustRunExt(t, cfgHome, ws, "update", "a")
+			mustRunExt(t, cfgHome, ws, "update")
+			if got := readWS(t, ws, file); got != skill {
+				t.Errorf("after both updates the file is %q", got)
+			}
+		})
+	}
+}
+
 // A note two extensions share, from an older cg, doesn't block an update
 // or cg init, and removing one of them keeps it for the other.
 func TestSharedNoteKeptOnRemove(t *testing.T) {

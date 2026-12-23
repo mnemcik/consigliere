@@ -571,6 +571,30 @@ func TestRemoveSkills(t *testing.T) {
 	}
 }
 
+// Skills behind a link into a reserved place aren't installed again, but can be
+// removed.
+func TestRemoveSkillsInAReservedPlace(t *testing.T) {
+	clone := skillClone(t, "s", map[string]string{"a.md": "a"})
+	root := gitWorkspace(t)
+	l, _ := mustRunSkills(t, root, clone, oneSkill("s"), skillRunOpts{})
+	if err := os.MkdirAll(filepath.Join(root, ".cg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, ".claude", "skills"), filepath.Join(root, ".cg", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	putLink(t, filepath.Join("..", ".cg", "skills"), root, ".claude/skills")
+	if _, _, err := runSkills(t, root, clone, oneSkill("s"), skillRunOpts{old: l}); err == nil || !strings.Contains(err.Error(), "reserved place") {
+		t.Errorf("update: %v", err)
+	}
+	if err := RemoveSkills(root, l, &ApplyOptions{}, &SkillReport{}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(root, ".cg", "skills", "s")) {
+		t.Error("the skill is still there")
+	}
+}
+
 // S36: cg init leaves an edited file and says so; its base stays the
 // extension's.
 func TestSkillRestoreKeepsEdits(t *testing.T) {

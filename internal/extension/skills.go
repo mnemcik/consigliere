@@ -669,8 +669,14 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		return nil, err
 	}
 	rootReal := dests.rootReal
-	for _, dest := range append(append([]string(nil), order...), dropped...) {
+	for _, dest := range order {
 		if err := dests.check(dest, destSkill); err != nil {
+			return nil, err
+		}
+	}
+	// What the run only deletes may be in a reserved place.
+	for _, dest := range dropped {
+		if err := checkInsideWorkspace(root, rootReal, dest, skillFiles); err != nil {
 			return nil, err
 		}
 	}
@@ -818,7 +824,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 	}
 	for _, d := range plan.gone {
-		if err := dests.check(d.dir, destSkill); err != nil {
+		if err := checkInsideWorkspace(root, rootReal, d.dir, skillFiles); err != nil {
 			return nil, err
 		}
 	}
@@ -1041,6 +1047,9 @@ func modeDiffers(file string, mode os.FileMode) bool {
 	info, err := os.Stat(file)
 	return err == nil && info.Mode().Perm() != mode
 }
+
+// skillFiles names skill files in checkInsideWorkspace's messages.
+const skillFiles = "skill files"
 
 // checkInsideWorkspace refuses a managed path whose existing part resolves,
 // through a symbolic link, outside the workspace (S16b); what names the files
