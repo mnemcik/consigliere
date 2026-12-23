@@ -103,6 +103,27 @@ func TestWorktreeIgnoredNestedGit(t *testing.T) {
 	}
 }
 
+// An ignored folder doesn't hide another one whose name differs only in case, on a
+// disk that has both.
+func TestWorktreeIgnoredNestedGitOtherCase(t *testing.T) {
+	saved := foldsCase
+	foldsCase = true
+	t.Cleanup(func() { foldsCase = saved })
+	ctx, dir := ignoredRepo(t)
+	put(t, dir, "build/x")
+	if _, err := os.Lstat(filepath.Join(dir, "Build")); err == nil {
+		t.Skip("this disk ignores case")
+	}
+	put(t, dir, "Build/tracked", "Build/.git/note")
+	if _, err := RunClean(ctx, dir, "-c", "core.ignorecase=false", "add", "Build/tracked"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := WorktreeIgnored(ctx, dir)
+	if err != nil || !slices.Contains(got.Paths, "Build/.git/") {
+		t.Errorf("got %q, %v", got.Paths, err)
+	}
+}
+
 // git skips a folder it can't read; cg doesn't say then that it listed everything.
 // One that is ignored as a whole is listed.
 func TestWorktreeIgnoredUnreadable(t *testing.T) {

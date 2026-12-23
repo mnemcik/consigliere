@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -112,17 +113,23 @@ func logGone(gone []goneFile, logf func(string, ...any)) {
 }
 
 // logPartlyGone names what a removal that git didn't finish has deleted of the
-// ignored files. git unregisters the worktree even when it can't delete all of it;
-// while it is registered, git has deleted nothing.
+// ignored files. git unregisters the worktree even when it can't delete all of it.
+// While it is registered, git has usually deleted nothing, unless it was stopped.
 func logPartlyGone(ctx context.Context, root, path string, gone []goneFile, logf func(string, ...any)) {
-	if now, err := gitx.WorktreePaths(ctx, root); err == nil && containsPath(now, path) {
+	now, err := gitx.WorktreePaths(ctx, root)
+	unregistered := err == nil && !containsPath(now, path)
+	missing := func(g goneFile) bool {
+		_, err := os.Lstat(filepath.Join(path, filepath.FromSlash(g.name)))
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	if !unregistered && !slices.ContainsFunc(gone, missing) {
 		return
 	}
-	logf("git failed partway: some files of the worktree are deleted, and what is left stays in %s\n", path)
+	logf("git failed partway: files of the worktree are deleted, and what is left stays in %s\n", path)
 	var deleted []goneFile
 	for _, g := range gone {
-		switch _, err := os.Lstat(filepath.Join(path, filepath.FromSlash(g.name))); {
-		case errors.Is(err, fs.ErrNotExist):
+		switch {
+		case missing(g):
 			deleted = append(deleted, g)
 		case strings.HasSuffix(g.name, "/"):
 			g.note = "possibly only a part of it"

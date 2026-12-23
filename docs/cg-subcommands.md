@@ -179,7 +179,8 @@ can't be read, the command fails.
 | `recreatable` | A `node_modules` folder beside a `package.json` file, a `__pycache__` folder, a folder with a valid [`CACHEDIR.TAG`](https://bford.info/cachedir/) file, a `.DS_Store` file. Names match exactly. |
 | `undecided` | Everything else, also what cg can't read or compare. |
 
-Any other folder is `undecided` as soon as something in it is, `identical` when
+cg doesn't look into a `recreatable` folder any further, also not for a repository in
+it. Any other folder is `undecided` as soon as something in it is, `identical` when
 everything in it is, and else `recreatable`. Names such as `build`, `dist` or `tmp`
 decide nothing. The detail of an undecided folder names up to five undecided entries
 directly in it.

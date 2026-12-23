@@ -276,6 +276,25 @@ func TestRemoveFailsPartway(t *testing.T) {
 	}
 }
 
+// The same when git was stopped before it unregistered the worktree, and nothing when
+// it deleted nothing.
+func TestLogPartlyGoneRegistered(t *testing.T) {
+	ctx, root, wt, _ := guardFixture(t)
+	putFile(t, wt, "a.env", "x")
+	gone := []goneFile{{name: "a.env"}, {name: "b.env"}}
+	log := func(gone []goneFile) string {
+		var out bytes.Buffer
+		logPartlyGone(ctx, root, wt, gone, neutralLogf(&out))
+		return out.String()
+	}
+	if got := log(gone[:1]); got != "" {
+		t.Errorf("nothing is gone, log:\n%s", got)
+	}
+	if got := log(gone); !strings.Contains(got, "git failed partway") || !strings.HasSuffix(got, "deleted ignored files:\n  b.env\n") {
+		t.Errorf("b.env is gone, log:\n%s", got)
+	}
+}
+
 // B14, B6: when the ignored files can't be listed, a removal without the check
 // warns and goes on, and one with it refuses.
 func TestRemoveIgnoredNotListed(t *testing.T) {

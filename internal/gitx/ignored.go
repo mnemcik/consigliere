@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"golang.org/x/text/unicode/norm"
@@ -65,7 +66,7 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 		if !strings.HasPrefix(meta, "160000 ") {
 			continue
 		}
-		known[foldPath(name)] = true
+		known[diskName(name)] = true
 		if res.Submodule == "" && holdsFiles(filepath.Join(dir, filepath.FromSlash(name))) {
 			res.Submodule = "submodule " + name + " has files"
 		}
@@ -85,7 +86,7 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 			occupy(occupied, e.path)
 		}
 		if d, isDir := strings.CutSuffix(e.path, "/"); isDir {
-			known[foldPath(d)] = true
+			known[diskName(d)] = true
 		}
 	}
 	repos, err := nestedGit(dir, "", known)
@@ -134,7 +135,7 @@ func nestedGit(root, rel string, known map[string]bool) ([]string, error) {
 				}
 				found = append(found, p)
 			}
-		case e.IsDir() && !known[foldPath(p)]:
+		case e.IsDir() && !known[diskName(p)]:
 			below, err := nestedGit(root, p, known)
 			if err != nil {
 				return nil, err
@@ -162,6 +163,16 @@ func foldPath(p string) string {
 		return p
 	}
 	return strings.ToLower(norm.NFC.String(p))
+}
+
+// diskName is p in one Unicode encoding on macOS, where git encodes the names it
+// prints in another way than the disk may. Unlike foldPath it keeps names apart that
+// differ in case: a disk can do so too, and a folder taken for another isn't searched.
+func diskName(p string) string {
+	if runtime.GOOS != "darwin" {
+		return p
+	}
+	return norm.NFC.String(p)
 }
 
 // holdsFiles reports whether dir has an entry. One that can't be read may have.
