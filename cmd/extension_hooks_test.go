@@ -531,8 +531,8 @@ func TestStoppedRunReportsAKeptHook(t *testing.T) {
 
 // #415 K2: a failed run reports only what still waits: not a file whose other
 // extension was applied, before or after the file was kept.
-func TestKeptHooksReportFinish(t *testing.T) {
-	kept := []extension.KeptHook{{Path: sharedWrapper, Other: "a-b"}}
+func TestKeptFilesReportFinish(t *testing.T) {
+	kept := []extension.KeptFile{{Path: sharedWrapper, Other: "a-b"}}
 	run := []*extension.Manifest{{Name: "a"}, {Name: "a-b"}}
 	failed := errors.New("stopped")
 	for _, tc := range []struct {
@@ -547,7 +547,7 @@ func TestKeptHooksReportFinish(t *testing.T) {
 		{"run succeeded", []string{"a"}, nil, 0},
 	} {
 		var b strings.Builder
-		r := newKeptHooksReport(&b, t.TempDir(), run)
+		r := newKeptFilesReport(&b, t.TempDir(), run)
 		for _, n := range tc.apply {
 			if n == "a" {
 				r.add(n, kept)
@@ -563,9 +563,9 @@ func TestKeptHooksReportFinish(t *testing.T) {
 }
 
 // A name starting with "-" would be read as an option, so no command is given.
-func TestKeptHooksReportGivesNoCommandForADashName(t *testing.T) {
+func TestKeptFilesReportGivesNoCommandForADashName(t *testing.T) {
 	var b strings.Builder
-	newKeptHooksReport(&b, t.TempDir(), nil).add("a", []extension.KeptHook{{Path: ".claude/hooks/-b-x.sh", Other: "-b"}})
+	newKeptFilesReport(&b, t.TempDir(), nil).add("a", []extension.KeptFile{{Path: ".claude/hooks/-b-x.sh", Other: "-b"}})
 	if got := b.String(); strings.Contains(got, "`") || !strings.Contains(got, "no command is given") {
 		t.Errorf("report = %s", got)
 	}

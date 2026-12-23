@@ -114,7 +114,7 @@ func applyIndexRows(root, indexRel string, m *Manifest, plans []copyPlan) (*Ledg
 	if crlf {
 		updated = manifest.CRLF(updated)
 	}
-	return row, writeFileAtomic(indexPath, []byte(updated), 0o644)
+	return row, writeFile(root, indexRel, []byte(updated), 0o644)
 }
 
 // reverseIndexRows removes the index blocks recorded in l. A block or index
@@ -150,7 +150,7 @@ func reverseIndexRows(root string, l *Ledger) error {
 		if crlf {
 			next = manifest.CRLF(next)
 		}
-		if err := writeFileAtomic(p, []byte(next), 0o644); err != nil {
+		if err := writeFile(root, filepath.ToSlash(rel), []byte(next), 0o644); err != nil {
 			return err
 		}
 	}

@@ -221,6 +221,45 @@ func TestEnsureRefusesWithHooksPath(t *testing.T) {
 	}
 }
 
+// With core.hooksPath set, an approval that ended still goes, also when it
+// names the hooks folder the dispatcher is in; nothing is approved or installed.
+func TestEnsurePrunesApprovalsWithHooksPath(t *testing.T) {
+	ctx, root := repo(t)
+	log := filepath.Join(t.TempDir(), "log")
+	allow := filepath.Join(root, ".git", AllowFile)
+	git(t, ctx, root, "config", "core.hooksPath", filepath.Join(root, ".git", "hooks"))
+	if _, err := Ensure(ctx, root, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(allow); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("made an allow file: %v", err)
+	}
+	git(t, ctx, root, "config", "--unset", "core.hooksPath")
+
+	script(t, root, "post-commit", "a", log)
+	script(t, root, "post-commit", "b", log)
+	ensure(t, ctx, root)
+	git(t, ctx, root, "config", "core.hooksPath", filepath.Join(root, ".git", "hooks"))
+	script(t, root, "post-commit", "c", log)
+	trusted := trustAll(t, ctx, root)
+	delete(trusted, DirRel+"/post-commit.d/a")
+	res, err := Ensure(ctx, root, trusted)
+	if !errors.Is(err, ErrHooksPath) || len(res.Unapproved) != 1 {
+		t.Errorf("res = %+v, err = %v", res, err)
+	}
+	got := read(t, allow)
+	if strings.Contains(got, "post-commit.d/a\n") || !strings.Contains(got, "post-commit.d/b\n") || strings.Contains(got, "post-commit.d/c\n") || !strings.HasPrefix(got, "root ") {
+		t.Errorf("allow file:\n%s", got)
+	}
+	if _, err := Ensure(ctx, root, nil); err != nil {
+		t.Fatal(err)
+	}
+	git(t, ctx, root, "commit", "--allow-empty", "-m", "x")
+	if _, err := os.Stat(log); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a script ran after its approval ended:\n%s", read(t, log))
+	}
+}
+
 // A script that does not match an installed extension never runs: Ensure
 // reports it and installs no dispatcher for it, and one that arrives later
 // (by pull or checkout) under a hook that has a dispatcher is skipped with a
