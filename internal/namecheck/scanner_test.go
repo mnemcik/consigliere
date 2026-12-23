@@ -81,6 +81,7 @@ func TestRewrite(t *testing.T) {
 		{"html target after a line break in it", "projects/x/a.md", "<a href='\n ../My%20Project/b.md\n'>", "<a href='\n ../my-project/b.md\n'>"},
 		{"image set in a block quote", "projects/x/a.md", "> <img srcset=\"../A,B/a.png 1x,\n>   ../A,B/b.png 2x\n> \">", "> <img srcset=\"../a-b/a.png 1x,\n>   ../a-b/b.png 2x\n> \">"},
 		{"html targets in a block quote", "projects/x/a.md", "> > <a href=\"\r\n> > ../A,B/b.md\"> <a href=\n> '../A,B/c.md'>", "> > <a href=\"\r\n> > ../a-b/b.md\"> <a href=\n> '../a-b/c.md'>"},
+		{"html attribute right after the mark of a block quote", "projects/x/a.md", "> <img alt=\"x\"\n>src=\"../A,B/a.png\"> <a href\n> =\"../A,B/b.md\">", "> <img alt=\"x\"\n>src=\"../a-b/a.png\"> <a href\n> =\"../a-b/b.md\">"},
 		{"quote without its end in a block quote", "projects/x/a.md", "> a src=\"b\n>\n> <a href=\"../A,B/b.md\">", "> a src=\"b\n>\n> <a href=\"../a-b/b.md\">"},
 		{"quote without its end", "projects/x/a.md", "a src=\"b\n\n<a href=\"../My%20Project/b.md\">", "a src=\"b\n\n<a href=\"../my-project/b.md\">"},
 		{"path from the top in html", "notes/a.md", `<img src="projects/My Project/a.png">`, `<img src="projects/my-project/a.png">`},
@@ -178,7 +179,7 @@ func TestRewriteQuotesInYAML(t *testing.T) {
 func TestRewriteProperties(t *testing.T) {
 	pieces := []string{"projects/My Project", "projects/My%20Project/", "areas/Ops.md", "areas/R&D.md", "Ops", "My Project", "R&D",
 		"[[", "]]", "[", "](", "](../", ")", "<", ">", "|", "`", "\"", "'", "\\", "/", "../", "./", " ", "\n", "\r\n", "---\n", "areas: [", "]", ", ",
-		"## Meta\n", "- **Areas:** ", "<!--", "-->", "#", "%", "é", "\xff", "x", "[x](../projects/My Project/a.md)", "[[areas/Ops]]", " src=", " HREF = '", "../projects/My%20Project/a.md", " srcset=\"", "\n| a | Areas |\n|---|---|\n| b | Ops |\n"}
+		"## Meta\n", "- **Areas:** ", "<!--", "-->", "#", "%", "é", "\xff", "x", "[x](../projects/My Project/a.md)", "[[areas/Ops]]", " src=", " HREF = '", "../projects/My%20Project/a.md", " srcset=\"", "\n>", "\n| a | Areas |\n|---|---|\n| b | Ops |\n"}
 	files := []string{"notes/a.md", "projects/TODO.md", "areas/INDEX.md", "ideas/BACKLOG.md", ".cg.json"}
 	rng := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // the same cases in every run
 	before := map[string]bool{"projects/My Project": true, "projects/My Project/a.md": true, "areas/Ops.md": true, "areas/R&D.md": true}

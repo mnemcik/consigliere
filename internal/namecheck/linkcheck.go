@@ -53,7 +53,7 @@ func Links(data []byte) []Link {
 	return out
 }
 
-var htmlAttrRe = regexp.MustCompile(`(?i)(?:^|[\s"'])(src|href|poster|data|srcset)\s*=\s*` +
+var htmlAttrRe = regexp.MustCompile(`(?i)(?:^|[\s"'>])(src|href|poster|data|srcset)[\s>]*=\s*` +
 	// A quoted value can go on over lines, in a block quote with its marks at
 	// their start, but not over an empty one: that is a quote without its end.
 	`(?:\n[ \t>]*)?(?:"((?:[^"<>\n]|\n[ \t\r>]*[^"<>\s])*(?:\n[ \t\r>]*)?)"|'((?:[^'<>\n]|\n[ \t\r>]*[^'<>\s])*(?:\n[ \t\r>]*)?)'|([^\s"'<>=` + "`" + `]+))`)
