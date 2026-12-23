@@ -240,7 +240,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			err = gitx.WorktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
 		}
 		if err != nil {
-			if started {
+			if started && opt.Before == nil {
 				logPartlyGone(ctx, opt.Root, worktreePath, gone, logf)
 			}
 			// Undo only when the worktree is still there: a git that failed

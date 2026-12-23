@@ -121,6 +121,9 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 // directories, and fails when it can't read another one.
 func nestedGit(root, rel string, known map[string]bool) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
+	if rel != "" && errors.Is(err, fs.ErrNotExist) {
+		return nil, nil // deleted since its parent was read
+	}
 	if err != nil {
 		return nil, err
 	}

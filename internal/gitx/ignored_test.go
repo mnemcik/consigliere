@@ -103,6 +103,17 @@ func TestWorktreeIgnoredNestedGit(t *testing.T) {
 	}
 }
 
+// A folder that was deleted since its parent was read has nothing to list.
+func TestNestedGitGone(t *testing.T) {
+	dir := t.TempDir()
+	if got, err := nestedGit(dir, "gone", nil); err != nil || got != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if _, err := nestedGit(filepath.Join(dir, "gone"), "", nil); err == nil {
+		t.Error("a missing worktree lists nothing without an error")
+	}
+}
+
 // An ignored folder doesn't hide another one whose name differs only in case, on a
 // disk that has both.
 func TestWorktreeIgnoredNestedGitOtherCase(t *testing.T) {

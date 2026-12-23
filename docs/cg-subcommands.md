@@ -170,8 +170,8 @@ because a folder can't be read, it warns and goes on.
 `cg worktree ignored <slug>` lists them first, one path per line, with tabs between
 the class, the path and a detail. It changes nothing, uses no network, and works
 from any directory. A folder that holds only ignored files is one path. A `.git` entry
-below the worktree's root is listed too, because git never reports one. When a folder
-can't be read, the command fails.
+below the worktree's root is listed too, because git never reports one. When cg
+can't read a folder that isn't in the list, the command fails.
 
 | Class | Rule |
 |---|---|

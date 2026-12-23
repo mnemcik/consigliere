@@ -268,7 +268,7 @@ func TestRemoveFailsPartway(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(wt, "a.env")); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("check %v: git left a.env: %v", check, err)
 		}
-		for _, want := range []string{"what is left stays in " + wt + "\n", "deleted ignored files:\n  a.env", "\n  build/: possibly only a part of it\n"} {
+		for _, want := range []string{"what is left stays in " + wt + "\n", "deleted ignored files:\n  a.env", "these ignored folders may be incomplete:\n  build/\n"} {
 			if !strings.Contains(out.String(), want) {
 				t.Errorf("check %v: log lacks %q:\n%s", check, want, out.String())
 			}
@@ -276,22 +276,31 @@ func TestRemoveFailsPartway(t *testing.T) {
 	}
 }
 
-// The same when git was stopped before it unregistered the worktree, and nothing when
-// it deleted nothing.
+// The same while git still has the worktree registered, and nothing when it deleted
+// nothing.
 func TestLogPartlyGoneRegistered(t *testing.T) {
 	ctx, root, wt, _ := guardFixture(t)
 	putFile(t, wt, "a.env", "x")
-	gone := []goneFile{{name: "a.env"}, {name: "b.env"}}
-	log := func(gone []goneFile) string {
+	putFile(t, wt, "build/out", "x")
+	log := func(gone ...goneFile) string {
 		var out bytes.Buffer
 		logPartlyGone(ctx, root, wt, gone, neutralLogf(&out))
 		return out.String()
 	}
-	if got := log(gone[:1]); got != "" {
+	if got := log(goneFile{name: "a.env"}, goneFile{name: "build/"}); got != "" {
 		t.Errorf("nothing is gone, log:\n%s", got)
 	}
-	if got := log(gone); !strings.Contains(got, "git failed partway") || !strings.HasSuffix(got, "deleted ignored files:\n  b.env\n") {
-		t.Errorf("b.env is gone, log:\n%s", got)
+	want := "git failed partway: files of the worktree may be deleted, and what is left stays in " + wt +
+		"\ndeleted ignored files:\n  b.env: why\nthese ignored folders may be incomplete:\n  build/\n"
+	if got := log(goneFile{name: "a.env"}, goneFile{"b.env", "why"}, goneFile{name: "build/"}); got != want {
+		t.Errorf("b.env is gone, log:\n%s\nwant:\n%s", got, want)
+	}
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	want = "git deleted " + wt + " and failed after that\ndeleted ignored files:\n  build/\n"
+	if got := log(goneFile{name: "build/"}); got != want {
+		t.Errorf("the folder is gone, log:\n%s\nwant:\n%s", got, want)
 	}
 }
 

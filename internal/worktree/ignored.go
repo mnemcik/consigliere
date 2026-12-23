@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -112,31 +111,41 @@ func logGone(gone []goneFile, logf func(string, ...any)) {
 	}
 }
 
-// logPartlyGone names what a removal that git didn't finish has deleted of the
-// ignored files. git unregisters the worktree even when it can't delete all of it.
-// While it is registered, git has usually deleted nothing, unless it was stopped.
+// logPartlyGone says what a removal that git didn't finish has deleted, as far as
+// the disk shows it. git usually unregisters a worktree that it can't delete
+// completely, but not when it was stopped or can't delete its own records.
 func logPartlyGone(ctx context.Context, root, path string, gone []goneFile, logf func(string, ...any)) {
-	now, err := gitx.WorktreePaths(ctx, root)
-	unregistered := err == nil && !containsPath(now, path)
-	missing := func(g goneFile) bool {
-		_, err := os.Lstat(filepath.Join(path, filepath.FromSlash(g.name)))
+	missing := func(p string) bool {
+		_, err := os.Lstat(p)
 		return errors.Is(err, fs.ErrNotExist)
 	}
-	if !unregistered && !slices.ContainsFunc(gone, missing) {
-		return
-	}
-	logf("git failed partway: files of the worktree are deleted, and what is left stays in %s\n", path)
 	var deleted []goneFile
+	var folders []string
 	for _, g := range gone {
 		switch {
-		case missing(g):
+		case missing(filepath.Join(path, filepath.FromSlash(g.name))):
 			deleted = append(deleted, g)
 		case strings.HasSuffix(g.name, "/"):
-			g.note = "possibly only a part of it"
-			deleted = append(deleted, g)
+			folders = append(folders, g.name)
 		}
 	}
+	now, err := gitx.WorktreePaths(ctx, root)
+	unregistered := err == nil && !containsPath(now, path)
+	switch {
+	case missing(path):
+		logf("git deleted %s and failed after that\n", path)
+	case unregistered || len(deleted) > 0:
+		logf("git failed partway: files of the worktree may be deleted, and what is left stays in %s\n", path)
+	default:
+		return
+	}
 	logGone(deleted, logf)
+	if len(folders) > 0 {
+		logf("these ignored folders may be incomplete:\n")
+	}
+	for _, f := range folders {
+		logf("  %s\n", f)
+	}
 }
 
 // checkIgnored refuses the removal of the worktree at path (ExitDirty) unless every
