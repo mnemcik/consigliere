@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.0](https://github.com/mnemcik/consigliere/compare/v2.6.2...v2.7.0) (2026-12-23)
+
+
+### Features
+
+* cg worktree remove recognises squash-merged branches ([#448](https://github.com/mnemcik/consigliere/issues/448)) ([555811c](https://github.com/mnemcik/consigliere/commit/555811c31ccd7a10ec7332ebf92d5beebb9c0d2f))
+* list project and area names that break the name rule, and warn when one is claimed ([#436](https://github.com/mnemcik/consigliere/issues/436)) ([f8ff9b1](https://github.com/mnemcik/consigliere/commit/f8ff9b1698e125ab9bc2c780f6c0bf7e55dfb1da))
+
+
+### Bug Fixes
+
+* check install destinations before applying an extension ([#451](https://github.com/mnemcik/consigliere/issues/451)) ([967ac7d](https://github.com/mnemcik/consigliere/commit/967ac7d000aa368966613b5c9af82d43360c7c05))
+* pass /match-project prompts that start with - to cg match as text ([#453](https://github.com/mnemcik/consigliere/issues/453)) ([381fd3f](https://github.com/mnemcik/consigliere/commit/381fd3f4edf7296477862d117061b69020afb5c8))
+* refuse a hook install path another extension has ([#444](https://github.com/mnemcik/consigliere/issues/444)) ([5537866](https://github.com/mnemcik/consigliere/commit/5537866a5f929d6850ece588a34e01c62b0aa33d))
+
 ## [2.6.2](https://github.com/mnemcik/consigliere/compare/v2.6.1...v2.6.2) (2026-12-22)
 
 
