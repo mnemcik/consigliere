@@ -458,7 +458,7 @@ kept, no home directory is found, or the folder would be inside the
 worktree, the removal stops (exit 2) before the worktree is deleted, naming
 the path; what was already kept stays in the folder. Ignored files inside
 submodules aren't kept. When git then refuses to delete the worktree (a
-locked one), the kept paths move back.
+locked one), or the branch changed meanwhile, the kept paths move back.
 
 Every cg worktree create and remove run deletes the holding folders whose
 name's time is more than 14 days old. A failure there is a warning.

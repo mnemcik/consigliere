@@ -105,6 +105,7 @@ func TestJudgeLanded(t *testing.T) {
 		{"A2 main changed the files again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a2").on("main", "-a"), true, ""},
 		{"A2 main put a file back as it was", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0"), false, "no commit"},
 		{"A2 main put it back and brought it in again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a1").on("main", "a=a2"), true, ""},
+		{"A2 main put a file back as it was, then changed it", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a2"), false, "no commit"},
 		{"A12 main deleted the same file and undid it", start().on("b", "-k").on("main", "-k").on("main", "k=k0"), false, "no commit"},
 		{"A12 main deletes a file the branch added", start().on("b", "n=n1", "a=a1").on("main", "n=n1", "a=a1").on("main", "-n"), false, "no commit"},
 		{"A12 a mode change made and undone", start().on("b", "a!=a0").on("main", "a!=a0").on("main", "a=a0"), false, "no commit"},
@@ -315,8 +316,7 @@ func TestRemoveMergedHead(t *testing.T) {
 }
 
 // A3: a commit made while the removal runs is judged by nobody, so it stops the
-// removal: before the worktree goes, with the earlier step undone, or before
-// the branch goes.
+// removal before the worktree goes, with the earlier step undone.
 func TestRemoveBranchMoves(t *testing.T) {
 	for _, landed := range []string{"squash", "ancestor"} {
 		t.Run(landed, func(t *testing.T) {
@@ -344,6 +344,36 @@ func TestRemoveBranchMoves(t *testing.T) {
 				t.Error("the branch is gone")
 			}
 		})
+	}
+}
+
+// onLine is a log that runs do once, when a line starting with prefix is
+// written: between two steps of a removal.
+type onLine struct {
+	prefix string
+	do     func()
+}
+
+func (l *onLine) Write(p []byte) (int, error) {
+	if l.do != nil && strings.HasPrefix(string(p), l.prefix) {
+		do := l.do
+		l.do = nil
+		do()
+	}
+	return len(p), nil
+}
+
+// The same once the worktree is gone: the branch stays.
+func TestRemoveBranchMovesLate(t *testing.T) {
+	ctx, root, wt := squashFixture(t, "late")
+	mustGit(t, ctx, root, "worktree", "remove", wt)
+	moved := &onLine{prefix: "no worktree at", do: func() {
+		mustGit(t, ctx, root, "branch", "--force", "session/late", "main")
+	}}
+	err := Remove(ctx, "late", defaultOpts(root), moved)
+	wantExitMsg(t, err, cgerr.ExitDirty, "changed or disappeared")
+	if moved.do != nil || !gitx.RefExists(ctx, root, "refs/heads/session/late") {
+		t.Error("the branch wasn't moved, or is gone")
 	}
 }
 

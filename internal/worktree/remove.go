@@ -55,9 +55,10 @@ type RemoveOptions struct {
 	// request the caller verified as merged. A branch at exactly that commit
 	// counts as landed. It never skips the check for uncommitted work.
 	MergedHead string
-	// Before, when not nil, runs after every check that can refuse the removal
-	// has passed and right before the worktree is deleted. It doesn't run when
-	// there is no worktree to delete.
+	// Before, when not nil, runs after the checks for unlanded and uncommitted
+	// work and right before the worktree is deleted; only a branch that changed
+	// meanwhile, or git, can still refuse then. It doesn't run when there is no
+	// worktree to delete.
 	Before Before
 }
 
@@ -127,7 +128,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		if opt.Force || branchTip(ctx, opt.Root, branchRef) == judged {
 			return nil
 		}
-		return cgerr.New(cgerr.ExitDirty, "branch %s changed during the removal, so it was kept; run the command again", branch)
+		return cgerr.New(cgerr.ExitDirty, "branch %s changed or disappeared during the removal; run the command again", branch)
 	}
 
 	// Remove the worktree if it's still registered.

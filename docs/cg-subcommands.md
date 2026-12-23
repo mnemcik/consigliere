@@ -152,7 +152,8 @@ cg can't recognise a squash merge by itself, and needs `--merged-head`, when:
 A commit made after the merge that changes a file refuses, also when it only
 puts the file back.
 None of this skips the check for uncommitted and untracked files; only
-`--force` does. For the pull request's last commit with GitHub's CLI:
+`--force` does. When the branch changes while the removal runs, for example
+through a commit from another session, cg stops and exits **2** too. For the pull request's last commit with GitHub's CLI:
 
 ```bash
 gh pr view <branch> --json state,baseRefName,headRefOid
@@ -162,8 +163,8 @@ gh pr view <branch> --json state,baseRefName,headRefOid
 
 Ignored files (git's ignore rules: a local `.env`, notes, build output) don't
 make a worktree dirty, so `cg worktree remove` deletes them with the worktree.
-With `--keep-ignored` it moves them out first, after every check that can
-refuse the removal has passed and right before the worktree is deleted:
+With `--keep-ignored` it moves them out first, after the checks for unlanded
+and uncommitted work have passed and right before the worktree is deleted:
 
 - **What:** the `!!` entries of
   `git status --porcelain -z --ignored=matching --untracked-files=all` in the
@@ -210,8 +211,9 @@ refuse the removal has passed and right before the worktree is deleted:
   the folder and its original stays in the worktree. If the copy completed but
   deleting the original failed partway (a file held open on Windows), the path
   is listed as kept and the error says its original was only partly deleted.
-- **When git refuses** to delete the worktree after the keep (a locked
-  worktree, or one with submodules without `--force`), cg moves the kept paths
+- **When the worktree isn't deleted** after the keep (git refuses a locked
+  worktree, or one with submodules without `--force`, or the branch changed
+  meanwhile), cg moves the kept paths
   back into the worktree and deletes the emptied holding folder; if it can't,
   it says so on stderr, with the time after which retention deletes the
   folder, and the files stay in it. When git
