@@ -942,3 +942,31 @@ func TestCompleteFindsWhatGitLeftOut(t *testing.T) {
 		t.Error("a file that should be gone wasn't noticed")
 	}
 }
+
+func TestApplyAndFilesInTheWay(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	write := func(p string) {
+		p = filepath.Join(r.dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // test folder
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(p string) {
+		if err := os.RemoveAll(filepath.Join(r.dir, filepath.FromSlash(p))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.commit(map[string]any{"projects/My Project/a/README.md": "x", "areas/Ops.md": "x"})
+	for _, p := range []string{"projects/my-project/a/README.md", "projects/my-project/a", session.RenamesFile} {
+		write(p)
+		r.unchanged(session.QuotePath(p))
+		gone("projects/my-project")
+		gone(session.RenamesFile)
+	}
+	write("projects/my-project/other") // not where a file goes
+	r.mustApply()
+}

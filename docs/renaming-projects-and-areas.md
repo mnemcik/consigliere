@@ -44,7 +44,8 @@ you don't need to claim a project or area. The workspace has to be in git.
 It also adds the rename to `.cg/renames.json`, the workspace's record of old and new names. Keep that file.
 
 **How it lands:** the way your workspace lands. A pull request renames nothing until you merge it. When a step before
-landing fails, nothing has changed: fix the cause the message gives and run it again.
+landing fails, nothing has changed: fix the cause the message gives and run it again. One such cause is a file that git
+doesn't track where a new folder goes: move it away, or choose another name.
 
 **What it leaves,** each named in the output:
 

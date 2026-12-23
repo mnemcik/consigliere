@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -108,5 +111,59 @@ func TestRenameLock(t *testing.T) {
 	release()
 	if err := <-got; err != nil {
 		t.Error(err)
+	}
+}
+
+// A file that comes to be in the way after the caller's check: git keeps it, and
+// no message names it, also when its name looks like one of git's errors.
+func TestCommitLanderKeepsFilesInTheWay(t *testing.T) {
+	const name = "cannot lock ref index.lock"
+	for _, strategy := range []string{workspace.StrategyLocal, workspace.StrategyDirectToMain} {
+		for _, ignored := range []bool{false, true} {
+			ctx := context.Background()
+			l, _ := landCommitFixture(t)
+			var log strings.Builder
+			l.Strategy, l.Log = strategy, &log
+			tip, err := l.Tip(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids, err := gitx.WriteBlobs(ctx, l.Dir, t.TempDir(), [][]byte{[]byte("theirs")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tree, err := gitx.EditTree(ctx, l.Dir, filepath.Join(t.TempDir(), "index"), tip, nil, []gitx.TreeEntry{{Mode: "100644", ID: ids[0], Path: name}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := gitx.CommitTree(ctx, l.Dir, tree, tip, "x")
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(l.Dir, name)
+			if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if ignored {
+				if err := os.WriteFile(filepath.Join(l.Dir, ".git", "info", "exclude"), []byte("cannot*\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err = l.Land(ctx, c, tip, "t", "b")
+			said := log.String()
+			if err != nil {
+				said += err.Error()
+			}
+			var coded *cgerr.CodedError
+			if blocked := errors.As(err, &coded) && coded.Code == cgerr.ExitLandingBlocked; blocked != (strategy == workspace.StrategyLocal) {
+				t.Errorf("%s: err %v", strategy, err)
+			}
+			if strings.Contains(said, "cannot lock") {
+				t.Errorf("%s: names the file: %s", strategy, said)
+			}
+			if b, err := os.ReadFile(file); err != nil || string(b) != "mine" { //nolint:gosec // the test's own file
+				t.Errorf("%s: the file has %q, %v", strategy, b, err)
+			}
+		}
 	}
 }

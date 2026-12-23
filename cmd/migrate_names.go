@@ -224,7 +224,7 @@ func applyNames(cmd *cobra.Command, root string, cfg *workspace.Config, checkout
 	}
 	defer release()
 	rep, err := rename.Apply(ctx, &rename.ApplyOptions{Root: root, Checkouts: checkouts, Indexes: cfg.Indexes,
-		ParseIndex: parseNameRows, Names: names, Lander: l})
+		ParseIndex: parseNameRows, Names: names, Lander: l, LandingBranch: l.LandingBranch})
 	if err != nil {
 		return ownCode(err)
 	}

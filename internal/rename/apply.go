@@ -50,6 +50,8 @@ type ApplyOptions struct {
 	ParseIndex func(io.Reader) ([]namecheck.IndexRow, error)
 	Names      []Named // names the user chose
 	Lander     Lander
+	// LandingBranch is its name: a checkout of it gets the rename.
+	LandingBranch string
 }
 
 // Named is a name the user chose for the item with an ID.
@@ -207,6 +209,9 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 	}
 	if broken := c.BrokenLinks(); len(broken) > 0 {
 		return nil, brokenError(broken)
+	}
+	if err := c.inTheWay(ctx, o.Root, o.LandingBranch); err != nil {
+		return nil, err
 	}
 	rep.Refs, rep.Files = c.Refs, c.Files
 	for key, p := range on.Configured {

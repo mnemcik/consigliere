@@ -143,28 +143,28 @@ func TestMigrateNamesApplyBlocked(t *testing.T) {
 	}
 }
 
-// An ignored file where the new folder goes isn't replaced.
+// An ignored file where the new folder goes stops the run before it lands: any
+// later update of the checkout would replace it.
 func TestMigrateNamesApplyKeepsIgnoredFiles(t *testing.T) {
-	for _, strategy := range []string{"", "direct" + "-to-main"} {
-		repo, _ := applyWorkspace(t, strategy)
+	for _, strategy := range []string{"", "direct" + "-to-main", "pr"} {
+		repo, origin := applyWorkspace(t, strategy)
+		cgFakeGh(t)
 		writeFile(t, repo, ".gitignore", "projects/mine/\n")
 		commitAll(t, repo)
 		if strategy != "" {
 			mustGit(t, context.Background(), repo, "push", "--quiet")
 		}
 		writeFile(t, repo, "projects/mine/README.md", "PRECIOUS")
-		out, errOut, err := runCgSplit(t, repo, "migrate", "names", "--apply", "--name", "p-51e3=mine")
-		if strategy == "" && exitCode(err) != cgerr.ExitLandingBlocked {
-			t.Errorf("local: err %v", err)
+		if strategy == "" {
+			origin = repo
 		}
-		if err != nil {
-			errOut += err.Error()
+		tip, refs := gitOut(t, repo, "rev-parse", "main"), gitOut(t, origin, "for-each-ref")
+		_, _, err := runCgSplit(t, repo, "migrate", "names", "--apply", "--name", "p-51e3=mine")
+		if exitCode(err) != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), "projects/mine/README.md") || !strings.Contains(err.Error(), "read them as data") {
+			t.Errorf("%q: err %v", strategy, err)
 		}
-		if strings.Contains(errOut, "README.md") || strings.Contains(errOut, "pull --ff-only") {
-			t.Errorf("%q: names a file, or advises what would replace it: %s", strategy, errOut)
-		}
-		if strategy != "" && (err != nil || !strings.Contains(errOut, "was not updated") || !strings.Contains(errOut, "merge --ff-only --quiet --no-overwrite-ignore FETCH_HEAD") || !strings.Contains(out, "The main checkout doesn't have the rename yet.")) {
-			t.Errorf("by pushing: err %v, stderr %s\n%s", err, errOut, out)
+		if gitOut(t, repo, "rev-parse", "main") != tip || gitOut(t, origin, "for-each-ref") != refs {
+			t.Errorf("%q: something landed", strategy)
 		}
 		if b, err := os.ReadFile(filepath.Join(repo, "projects", "mine", "README.md")); err != nil || string(b) != "PRECIOUS" { //nolint:gosec // the test's own file
 			t.Errorf("%q: the file has %q, %v", strategy, b, err)

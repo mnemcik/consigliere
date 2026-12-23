@@ -131,6 +131,7 @@ func (t *Tree) has(k namecheck.Kind, name string) bool {
 
 // Change is what a rename does to a tree.
 type Change struct {
+	places []place
 	ID     string // the new tree, of the whole repository
 	Refs   int    // the references rewritten
 	Files  int    // the files they are in
@@ -276,6 +277,9 @@ func (c *Change) write(ctx context.Context, record []byte) error {
 			stored = append(stored, len(add))
 		}
 		add = append(add, e)
+		if _, there := t.files[to]; !there {
+			c.places = append(c.places, place{from: t.prefix + p, to: t.prefix + to})
+		}
 	}
 	if record != nil {
 		old, ok, err := t.file(ctx, session.RenamesFile, session.MaxRenamesBytes)
@@ -286,6 +290,9 @@ func (c *Change) write(ctx context.Context, record []byte) error {
 			contents = append(contents, record)
 			stored = append(stored, len(add))
 			add = append(add, gitx.TreeEntry{Mode: "100644", Path: t.prefix + session.RenamesFile})
+			if !ok {
+				c.places = append(c.places, place{to: t.prefix + session.RenamesFile})
+			}
 		}
 	}
 	if len(add) == 0 {
@@ -328,7 +335,7 @@ func (c *Change) complete(ctx context.Context, removed []string, added []gitx.Tr
 	}
 	for p, e := range want {
 		if has[p] != e {
-			return fmt.Errorf("git didn't take %s into the commit, so nothing was changed", session.QuotePath(p))
+			return fmt.Errorf("git didn't take a file into the commit, so nothing was changed. %s\n  %s", DataNotice, session.QuotePath(p))
 		}
 	}
 	if len(has) != len(want) {

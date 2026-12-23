@@ -492,8 +492,10 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
 			why := gitError(err)
 			if len(merge) > 0 {
-				why = mergeRefused
-				pull = "move the files in the way first, then " + pull
+				if why = firstLine(why, err); !lockError(why) {
+					why = mergeRefused
+					pull = "move the files in the way first, then " + pull
+				}
 			}
 			skip(w.Path, why, pull)
 			return
@@ -664,7 +666,10 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
 			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
 				msg := gitError(err)
-				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
+				if len(merge) > 0 {
+					msg = firstLine(msg, err)
+				}
+				if lockError(msg) || strings.Contains(err.Error(), "Not possible to fast-forward") {
 					return fmt.Errorf("%w: %s", errLandRaced, msg)
 				}
 				if len(merge) > 0 {
@@ -691,6 +696,26 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	}
 	logf("moved local %s to %s\n", landingBranch, short(sha))
 	return nil
+}
+
+func lockError(msg string) bool {
+	return strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref")
+}
+
+// firstLine is the first line of msg, gitError's text of err. The lines after
+// it can list files, whose names can be anything.
+func firstLine(msg string, err error) string {
+	for _, l := range strings.Split(err.Error(), "\n") {
+		if l = strings.TrimSpace(l); l != "" && strings.HasPrefix(msg, l) {
+			return l
+		}
+		for _, p := range []string{"fatal: ", "error: "} {
+			if j := strings.Index(l, p); j >= 0 {
+				return strings.TrimSpace(l[j:])
+			}
+		}
+	}
+	return mergeRefused
 }
 
 // mergeRefused stands for git's own message when a merge has more options:

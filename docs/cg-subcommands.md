@@ -705,8 +705,9 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
   submodule in it. A link on disk that led to a renamed item keeps its text and is reported.
 - **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
   place is taken stays, and so does a git checkout of its own. The output names the ones that a rule in `.gitignore`
-  no longer covers. No ignored file is overwritten: where one is in the way, landing on the local branch stops, and
-  after a push the main checkout isn't updated.
+  no longer covers.
+- **Files in the way.** When the main checkout has a file that git doesn't track, ignored or not, where the rename puts
+  one, nothing is changed and the command names it (exit code 6).
 - **Index paths.** When `.cg.json` configures an index inside a renamed project, the output gives its new path;
   correct it there.
 - **The record.** `.cg/renames.json`, committed with the workspace, says which old name became which new one:

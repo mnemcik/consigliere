@@ -449,21 +449,29 @@ func sameAccess(from, to *os.Root, dir string) error {
 	}
 	want := info.Mode().Perm() | 0o700
 	there, err := to.Lstat(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	made := errors.Is(err, fs.ErrNotExist)
+	if made {
 		if err := to.Mkdir(dir, 0o700); err != nil {
 			return err
 		}
-	case err != nil:
+		there, err = to.Lstat(dir)
+	}
+	if err != nil {
 		return err
-	case !there.IsDir():
+	}
+	if !there.IsDir() {
 		return &fs.PathError{Op: "move", Path: dir, Err: errNotFolder}
-	case there.Mode().Perm()&^want == 0:
-		return nil
-	default:
+	}
+	if !sameGroup(info, there) {
+		want &^= 0o070 // it would be another group's
+	}
+	if !made {
 		want &= there.Mode().Perm() | 0o700
 	}
-	return to.Chmod(dir, want)
+	if want == there.Mode().Perm() {
+		return nil
+	}
+	return to.Chmod(dir, want|there.Mode()&(fs.ModeSetgid|fs.ModeSticky))
 }
 
 // RemoveDir removes the empty folder called name in dir. It leaves anything
