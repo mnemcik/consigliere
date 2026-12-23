@@ -345,8 +345,21 @@ func TestRemoveMergedHead(t *testing.T) {
 	}
 }
 
+// afterChecks runs do once in the next removal, after the checks for unlanded and
+// uncommitted work and before the worktree goes: when it lists the ignored files.
+func afterChecks(t *testing.T, do func()) {
+	t.Helper()
+	saved := listIgnored
+	t.Cleanup(func() { listIgnored = saved })
+	listIgnored = func(ctx context.Context, dir string) (gitx.IgnoredFiles, error) {
+		listIgnored = saved
+		do()
+		return saved(ctx, dir)
+	}
+}
+
 // A3: a commit made while the removal runs is judged by nobody, so it stops the
-// removal before the worktree goes, with the earlier step undone.
+// removal before the worktree goes.
 func TestRemoveBranchMoves(t *testing.T) {
 	for _, landed := range []string{"squash", "ancestor"} {
 		t.Run(landed, func(t *testing.T) {
@@ -361,18 +374,11 @@ func TestRemoveBranchMoves(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			undone := false
-			opt := RemoveOptions{Options: defaultOpts(root), Before: func(path string) (func() error, error) {
-				commitFile(t, ctx, path, "late.txt", "late\n", "late")
-				return func() error { undone = true; return nil }, nil
-			}}
-			err := RemoveWith(ctx, "mv", &opt, &bytes.Buffer{})
+			afterChecks(t, func() { commitFile(t, ctx, wt, "late.txt", "late\n", "late") })
+			err := Remove(ctx, "mv", defaultOpts(root), &bytes.Buffer{})
 			wantKept(t, err, wt)
 			if WorktreeGone(err) {
 				t.Error("WorktreeGone says there is no worktree")
-			}
-			if !undone {
-				t.Error("the step before the removal wasn't undone")
 			}
 			if !gitx.RefExists(ctx, root, "refs/heads/session/mv") {
 				t.Error("the branch is gone")
@@ -735,11 +741,8 @@ func TestRemoveBranchAppears(t *testing.T) {
 	ctx, root, wt := squashFixture(t, "ap")
 	mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
 	mustGit(t, ctx, root, "branch", "-D", "session/ap")
-	opt := RemoveOptions{Options: defaultOpts(root), Before: func(string) (func() error, error) {
-		mustGit(t, ctx, root, "branch", "session/ap", "main")
-		return nil, nil
-	}}
-	wantKept(t, RemoveWith(ctx, "ap", &opt, &bytes.Buffer{}), wt)
+	afterChecks(t, func() { mustGit(t, ctx, root, "branch", "session/ap", "main") })
+	wantKept(t, Remove(ctx, "ap", defaultOpts(root), &bytes.Buffer{}), wt)
 	if !gitx.RefExists(ctx, root, "refs/heads/session/ap") {
 		t.Error("the branch is gone")
 	}

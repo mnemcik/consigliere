@@ -45,12 +45,6 @@ func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	return RemoveWith(ctx, slug, &RemoveOptions{Options: opt, Branch: branch}, logw)
 }
 
-// Before is a step RemoveWith runs right before it deletes the worktree at
-// path. An error stops the removal with the worktree and the branch kept.
-// When the worktree then isn't deleted (git refuses a locked one or one with
-// submodules, or the branch got a new commit), RemoveWith calls undo, when not nil, to reverse the step.
-type Before func(path string) (undo func() error, err error)
-
 // RemoveOptions is Options with what only a removal takes.
 type RemoveOptions struct {
 	Options
@@ -66,11 +60,6 @@ type RemoveOptions struct {
 	CheckIgnored bool
 	// Discard names ignored paths of the worktree that may go (CheckIgnored only).
 	Discard []string
-	// Before, when not nil, runs after the checks for unlanded and uncommitted
-	// work and right before the worktree is deleted; only a branch that changed
-	// meanwhile, or git, can still refuse then. It doesn't run when there is no
-	// worktree to delete.
-	Before Before
 }
 
 // branchLeftError is an error from after the worktree went: only the branch, if any,
@@ -97,9 +86,6 @@ func RemoveWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
-	}
-	if opt.CheckIgnored && opt.Before != nil {
-		return cgerr.New(cgerr.ExitUsage, "the check of the ignored files can't be combined with a step before the removal")
 	}
 	logf := neutralLogf(logw)
 
@@ -222,20 +208,13 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
 			}
 		}
-		var undo func() error
 		var gone []goneFile // the ignored files the removal deletes
-		switch {
-		case opt.Before != nil:
-			var err error
-			if undo, err = opt.Before(worktreePath); err != nil {
-				return err
-			}
-		case opt.CheckIgnored:
+		if opt.CheckIgnored {
 			var err error
 			if gone, err = opt.checkIgnored(ctx, worktreePath, logf); err != nil {
 				return err
 			}
-		default:
+		} else {
 			gone = plainIgnored(ctx, worktreePath, logf)
 		}
 		err := unmoved()
@@ -247,22 +226,6 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			err = worktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
 		}
 		if err != nil {
-			// Undo only when the worktree is still there: a git that failed
-			// partway through deleting has unregistered it, and what it left
-			// is no worktree to move anything back into.
-			if undo != nil {
-				now, lerr := gitx.WorktreePaths(ctx, opt.Root)
-				switch {
-				case lerr != nil:
-					logf("could not tell whether git still has worktree %s (%v); not undoing the step before the removal\n", worktreePath, lerr)
-				case !containsPath(now, worktreePath):
-					logf("git failed partway through removing worktree %s (it is no longer registered); not undoing the step before the removal\n", worktreePath)
-				default:
-					if uerr := undo(); uerr != nil {
-						logf("could not undo the step before the removal: %v\n", uerr)
-					}
-				}
-			}
 			return err
 		}
 	} else {
