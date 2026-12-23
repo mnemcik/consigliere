@@ -172,36 +172,83 @@ func TestMigrateNamesApplyKeepsIgnoredFiles(t *testing.T) {
 	}
 }
 
-// git lists such a repository's main checkout by its git folder.
-func TestMigrateNamesApplySeparateGitDir(t *testing.T) {
+// A7a: where git doesn't give the path of the main checkout, --apply refuses, and
+// the list still works.
+func TestMigrateNamesApplyGitFolderElsewhere(t *testing.T) {
 	ctx := context.Background()
-	repo, origin := applyWorkspace(t, "direct"+"-to-main")
-	mustGit(t, ctx, repo, "init", "--quiet", "--separate-git-dir", filepath.Join(filepath.Dir(repo), "elsewhere.git"))
-	writeFile(t, repo, ".gitignore", "projects/mine/\n")
-	commitAll(t, repo)
-	mustGit(t, ctx, repo, "push", "--quiet")
-	writeFile(t, repo, "projects/mine/README.md", "PRECIOUS")
-	tip := gitOut(t, origin, "rev-parse", "main")
-	named := []string{"migrate", "names", "--apply", "--name", "p-51e3=mine"}
-	if _, _, err := runCgSplit(t, repo, named...); exitCode(err) != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), "projects/mine/README.md") {
-		t.Errorf("in the main checkout: %v", err)
+	separate := func(gitDir string) func(*testing.T, string, string) string {
+		return func(t *testing.T, repo, _ string) string {
+			dir := filepath.Join(filepath.Dir(repo), filepath.FromSlash(gitDir))
+			if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil { //nolint:gosec // test folder
+				t.Fatal(err)
+			}
+			mustGit(t, ctx, repo, "init", "--quiet", "--separate-git-dir", dir)
+			return repo
+		}
 	}
-	other := filepath.Join(filepath.Dir(repo), "other")
-	mustGit(t, ctx, repo, "worktree", "add", "--quiet", "-b", "other", other)
-	if _, _, err := runCgSplit(t, other, named...); err == nil || !strings.Contains(err.Error(), "run the command in the main checkout") {
-		t.Errorf("in another worktree: %v", err)
+	for name, setUp := range map[string]func(t *testing.T, repo, origin string) string{
+		"separate git folder":             separate("elsewhere.git"),
+		"separate git folder called .git": separate("store/.git"),
+		"submodule": func(t *testing.T, repo, origin string) string {
+			super := filepath.Join(filepath.Dir(repo), "super")
+			mustGit(t, ctx, "", "init", "--quiet", super)
+			mustGit(t, ctx, super, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", origin, "sub")
+			return filepath.Join(super, "sub")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, origin := applyWorkspace(t, "direct"+"-to-main")
+			repo = setUp(t, repo, origin)
+			other := filepath.Join(filepath.Dir(origin), "other")
+			mustGit(t, ctx, repo, "worktree", "add", "--quiet", "-b", "other", other)
+			refs := gitOut(t, repo, "for-each-ref")
+			tip := gitOut(t, origin, "for-each-ref")
+			for _, dir := range []string{repo, other} {
+				if _, _, err := runCgSplit(t, dir, "migrate", "names", "--apply"); exitCode(err) != 1 || !strings.Contains(err.Error(), session.RenameDocs) {
+					t.Errorf("%s: %v", dir, err)
+				}
+				if out, _, err := runCgSplit(t, dir, "migrate", "names"); err != nil || !strings.Contains(out, "p-51e3") {
+					t.Errorf("%s: the list: %v\n%s", dir, err, out)
+				}
+			}
+			if gitOut(t, repo, "for-each-ref") != refs || gitOut(t, origin, "for-each-ref") != tip {
+				t.Error("something changed")
+			}
+		})
 	}
-	if got := gitOut(t, origin, "rev-parse", "main"); got != tip {
-		t.Error("something landed")
-	}
-	if err := os.RemoveAll(filepath.Join(repo, "projects", "mine")); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := runCgSplit(t, repo, named...); err != nil {
+}
+
+// The folder next to a separate git folder can have a workspace too.
+func TestMigrateNamesApplyGitFolderInAnotherWorkspace(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	store := filepath.Join(filepath.Dir(repo), "store")
+	writeFile(t, store, ".cg.json", `{"type":"consigliere"}`)
+	mustGit(t, context.Background(), repo, "init", "--quiet", "--separate-git-dir", filepath.Join(store, ".git"))
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != 1 || !strings.Contains(err.Error(), session.RenameDocs) {
 		t.Error(err)
 	}
-	if got := gitOut(t, origin, "rev-parse", "main"); got == tip {
-		t.Error("nothing landed at origin, which .cg.json asks for")
+}
+
+// A bare repository isn't refused, and what is in the folder it is in doesn't
+// count as its settings.
+func TestMigrateNamesApplyBareRepository(t *testing.T) {
+	ctx := context.Background()
+	_, origin := applyWorkspace(t, "direct"+"-to-main")
+	base := filepath.Join(filepath.Dir(origin), "bare")
+	writeFile(t, base, ".cg.json", `{"type":"consigliere","worktree":{"landingStrategy":"local"}}`)
+	bare, tree := filepath.Join(base, "repo.git"), filepath.Join(base, "tree")
+	mustGit(t, ctx, "", "clone", "--quiet", "--bare", origin, bare)
+	mustGit(t, ctx, bare, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	mustGit(t, ctx, bare, "config", "user.name", "Someone Else")
+	mustGit(t, ctx, bare, "config", "user.email", "someone@example.com")
+	mustGit(t, ctx, bare, "config", "commit.gpgsign", "false")
+	mustGit(t, ctx, bare, "worktree", "add", "--quiet", tree, "main")
+	tip := gitOut(t, origin, "rev-parse", "main")
+	if _, _, err := runCgSplit(t, tree, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	if gitOut(t, origin, "rev-parse", "main") == tip {
+		t.Error("nothing landed at origin")
 	}
 }
 

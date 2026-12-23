@@ -278,12 +278,8 @@ func mainCheckout(ctx context.Context, root, commit string) (dir string, behind 
 	if err != nil || len(list) == 0 || list[0].Bare || list[0].Misread {
 		return "", false
 	}
-	top, err := mainWorktree(ctx, root, list[0].Path)
-	if err != nil {
+	if !gitx.IsAncestor(ctx, list[0].Path, commit, "HEAD") {
 		return "", true
 	}
-	if !gitx.IsAncestor(ctx, top, commit, "HEAD") {
-		return "", true
-	}
-	return filepath.Join(top, filepath.FromSlash(topPrefix(ctx, root))), false
+	return filepath.Join(list[0].Path, filepath.FromSlash(topPrefix(ctx, root))), false
 }

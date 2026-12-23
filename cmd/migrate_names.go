@@ -166,13 +166,18 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 		return nil, err
 	}
 	// worktreeRootConfig reads the settings at the top of the repository. A
-	// workspace in a folder of it has its own, and so has one whose git folder is
-	// elsewhere, where that top isn't found.
+	// workspace in a folder of it has its own, and so has one in a worktree of a
+	// bare repository, or whose git folder is elsewhere: there that top is another
+	// folder.
 	prefix, err := gitx.Run(ctx, root, "rev-parse", "--show-prefix")
 	if err != nil {
 		return nil, err
 	}
-	if top, _ := workspace.Detect(t.root); prefix != "" || top == nil {
+	list, err := gitx.WorktreeList(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if top, _ := workspace.Detect(t.root); prefix != "" || top == nil || len(list) > 0 && list[0].Bare {
 		t.w = cfg.WorktreeSettings()
 		configured := cfg.ConfiguredLandingStrategy()
 		if configured != "" && !workspace.ValidLandingStrategy(configured) {
@@ -208,6 +213,9 @@ func applyNames(cmd *cobra.Command, root string, cfg *workspace.Config, checkout
 			"Commit it first, or rename by hand: %s", session.RenameDocs)
 	case listErr != nil:
 		return fmt.Errorf("the workspace's worktrees couldn't be listed (%s), so nothing was changed", session.Quote(listErr.Error()))
+	}
+	if err := rename.CheckMainCheckout(ctx, root); err != nil {
+		return ownCode(err)
 	}
 	names := make([]rename.Named, 0, len(migrateNamesNames))
 	for _, v := range migrateNamesNames {

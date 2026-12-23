@@ -173,6 +173,7 @@ func TestLockedByGit(t *testing.T) {
 		"exit status 128: fatal: Unable to create '/x/.git/index.lock': File exists.\n\nAnother git process": true,
 		"error: cannot lock ref 'refs/heads/main': is at 1 but expected 2":                                   true,
 		"error: unable to create file projects/index.lock': x: Permission denied":                            false,
+		"error: unable to create file fatal: cannot lock ref 'x: Permission denied":                          false,
 		"error: The following untracked files would be overwritten:\n\tfatal: cannot lock ref 'x":            false,
 	} {
 		if got := lockedByGit(errors.New(text)); got != want {

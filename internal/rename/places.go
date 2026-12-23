@@ -13,6 +13,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // place is a path the change gives a file for the first time, and the file's
@@ -33,12 +34,13 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 	}
 	for i := range list {
 		w := &list[i]
-		if w.Bare || w.Prunable || i > 0 && w.Branch != landingBranch {
+		if w.Bare || i > 0 && w.Branch != landingBranch {
 			continue
 		}
-		if i == 0 && !w.Misread {
-			if w.Path, err = mainWorktree(ctx, root, w.Path); err != nil {
-				return err
+		if w.Prunable {
+			// Deleted, or no worktree any more: no update reaches it.
+			if _, err := os.Lstat(w.Path); err == nil || errors.Is(err, fs.ErrNotExist) {
+				continue
 			}
 		}
 		if w.Misread {
@@ -134,27 +136,43 @@ func lookUp(dir, rel string) (at string, info os.FileInfo, err error) {
 	return "", nil, nil
 }
 
-// mainWorktree is the top of the main checkout. listed is what git's list of
-// worktrees calls it: that is the git folder when git keeps it elsewhere, as for
-// a submodule, and then only the main checkout itself knows where it is.
-func mainWorktree(ctx context.Context, root, listed string) (string, error) {
-	if gitx.ShowToplevel(ctx, listed) != "" {
-		return listed, nil
+// CheckMainCheckout fails when git's list of worktrees doesn't give the path of
+// the main checkout with the workspace in it. For a submodule or a separate git
+// folder it gives the git folder, or the folder that one is in, and then no file
+// of the user's there would be seen. A bare repository has no main checkout.
+func CheckMainCheckout(ctx context.Context, root string) error {
+	list, err := gitx.WorktreeList(ctx, root)
+	if err != nil || len(list) == 0 {
+		return errors.New("git can't list the worktrees of this repository, so nothing was changed")
 	}
-	if _, err := os.Lstat(listed); errors.Is(err, fs.ErrNotExist) {
-		return listed, nil // gone, with everything that could be in the way
+	main := &list[0]
+	if main.Bare {
+		return nil
 	}
-	own, err := gitx.Run(ctx, root, "rev-parse", "--absolute-git-dir")
+	refuse := fmt.Errorf("git doesn't give the path of this repository's main checkout with the workspace in it, so files in the way of "+
+		"a rename there could be lost, and nothing was changed. That is so for a submodule, and for a repository whose git folder is "+
+		"elsewhere (git init --separate-git-dir). The steps to rename by hand: %s", session.RenameDocs)
+	if main.Misread {
+		return refuse
+	}
+	config := filepath.Join(main.Path, filepath.FromSlash(topPrefix(ctx, root)), workspace.ConfigFile)
+	if _, err := os.Lstat(config); err != nil {
+		return refuse
+	}
+	// The folder a separate git folder is in can have a workspace of its own.
+	// Only the main checkout itself can tell.
+	dirs, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
-		return "", err
+		return refuse
 	}
-	a, errA := os.Stat(gitx.OSPath(own))
-	b, errB := os.Stat(listed)
-	if errA == nil && errB == nil && os.SameFile(a, b) {
-		if top := gitx.ShowToplevel(ctx, root); top != "" {
-			return top, nil
-		}
+	if own, common, _ := strings.Cut(dirs, "\n"); sameEntry(own, strings.TrimSpace(common)) && !sameEntry(gitx.ShowToplevel(ctx, root), main.Path) {
+		return refuse
 	}
-	return "", errors.New("git doesn't say where this repository's main checkout is, because its git folder is elsewhere, " +
-		"and files in the way there could be lost. Nothing was changed: run the command in the main checkout")
+	return nil
+}
+
+func sameEntry(a, b string) bool {
+	x, errX := os.Stat(gitx.OSPath(strings.TrimSpace(a)))
+	y, errY := os.Stat(gitx.OSPath(b))
+	return errX == nil && errY == nil && os.SameFile(x, y)
 }

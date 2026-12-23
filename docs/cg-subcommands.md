@@ -706,6 +706,9 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
 - **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
   place is taken stays, and so does a git checkout of its own. The output names the ones that a rule in `.gitignore`
   no longer covers.
+- **Refused:** in a submodule, and in a repository made with `--separate-git-dir` (also in their other worktrees). git
+  doesn't say where the main checkout is there, so nothing is changed (exit code 1). Rename
+  [by hand](renaming-projects-and-areas.md) instead. The list works there.
 - **Files in the way.** When the main checkout, or a worktree of the landing branch, has a file that git doesn't track, ignored or not, where the rename puts
   one, nothing is changed and the command names it (exit code 6).
 - **Index paths.** When `.cg.json` configures an index inside a renamed project, the output gives its new path;

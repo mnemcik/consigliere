@@ -32,6 +32,10 @@ and headings aren't names and can stay as they are.
 It renames everything on the landing branch that has a proposed name, as one commit. You can run it from any worktree;
 you don't need to claim a project or area. The workspace has to be in git.
 
+**Not in every repository:** when the workspace is a git submodule, or was made with `git init --separate-git-dir`, the
+command refuses and changes nothing, because git doesn't say where the main checkout is. Rename
+[by hand](#rename-a-project-or-an-area-by-hand) there, before the next major version.
+
 **What it changes:** the folder or file, and what refers to it:
 
 - the project index, the areas index and the ideas backlog (the `Areas` column);

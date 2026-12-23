@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -699,16 +700,15 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	return nil
 }
 
+var gitFailure = regexp.MustCompile(`(?:fatal|error): `)
+
 // lockedByGit reports whether git failed because something of its own is locked.
 // It takes git's whole form of that: other errors have names of files in them,
 // and those can be anything.
 func lockedByGit(err error) bool {
 	for _, l := range strings.Split(err.Error(), "\n") {
-		for _, kind := range []string{"fatal: ", "error: "} {
-			_, l, ok := strings.Cut(l, kind)
-			if !ok {
-				continue
-			}
+		if at := gitFailure.FindStringIndex(l); at != nil {
+			l = l[at[1]:]
 			return strings.HasPrefix(l, "Unable to create '") && strings.Contains(l, ".lock': ") || strings.HasPrefix(l, "cannot lock ref '")
 		}
 	}

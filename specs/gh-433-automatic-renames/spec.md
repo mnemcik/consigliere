@@ -43,6 +43,9 @@ since the analysis](#changes-since-the-analysis).
   branch stays, and the output says that it is renamed once that branch has landed.
 - **A7** WHEN the workspace isn't in git, or has no commit, THEN it changes nothing, exits 1 and points to the manual
   steps.
+- **A7a** WHEN git's list of worktrees doesn't give the path of the main checkout with the workspace in it (a submodule, a
+  separate git folder), THEN `--apply` changes nothing, exits 1 and points to the manual steps. A bare repository has no
+  main checkout and isn't refused.
 - **A8** Two runs at the same time: the second waits up to 60 seconds for the first, then finds nothing to do, or exits
   as `cg worktree land` does when another landing takes too long.
 - **A9** The commit is the user's (git's configured identity, signed when git is set to sign commits). git's commit
