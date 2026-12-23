@@ -459,6 +459,7 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 changing anything, when a file they would edit or delete leads outside the
 workspace. `cg extension resolve --merge` and `--take` make the checks for
 reserved places and for links too; `--keep` leaves the file as it is.
+All three refuse when the ledger, which they update, leads outside.
 
 ### Credentials in repo and registry URLs
 
