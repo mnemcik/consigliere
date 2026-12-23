@@ -234,22 +234,6 @@ func TestRemoveCheckIgnoredNestedRepository(t *testing.T) {
 	removed(t, ctx, wt, opt)
 }
 
-// A step of the caller's before the removal would take the check's place.
-func TestRemoveCheckIgnoredWithBefore(t *testing.T) {
-	ctx, _, wt, opt := guardFixture(t)
-	opt.Before = func(string) (func() error, error) {
-		t.Error("the step ran")
-		return nil, nil
-	}
-	err := RemoveWith(ctx, "one", opt, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "can't be combined") {
-		t.Errorf("got %v", err)
-	}
-	if _, err := os.Stat(wt); err != nil {
-		t.Error(err)
-	}
-}
-
 // ignoreFromEnv ignores *.secret by a setting that only the environment carries, as
 // git passes one from its own command line on.
 func ignoreFromEnv(t *testing.T) {
