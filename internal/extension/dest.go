@@ -273,8 +273,10 @@ func linkedPlaces(c *destChecker) []reservedPlace {
 // a link leads elsewhere. Nothing at such a place's target says that a link leads
 // there, so it reads the workspace's folders. It follows no link: a linked folder
 // in the workspace is read where it is. In a folder it can't list, such as one
-// without read permission, it still looks for .git and .claude by name, as git
-// and Claude Code do; what can't be looked up by name they can't use either.
+// without read permission, it still looks for .git and .claude by name. A link
+// deeper in such a folder isn't found, though git and Claude Code may be able to
+// use it. That refuses nothing: one unreadable folder, or a mount that is gone,
+// would otherwise stop every command.
 func (c *destChecker) findLinkedPlaces() []reservedPlace {
 	var out []reservedPlace
 	look := func(p string) { // p is a .git or .claude
@@ -288,7 +290,11 @@ func (c *destChecker) findLinkedPlaces() []reservedPlace {
 		for _, below := range places {
 			rel := relTo(c.rootReal, p) + below
 			if at, err := c.locate(rel); err == nil && at != p+filepath.FromSlash(below) {
-				out = append(out, reservedPlace{name: session.Neutralise(rel), rel: rel, at: at})
+				name := session.Neutralise(rel)
+				if !strings.HasSuffix(below, ".json") { // a folder
+					name += "/"
+				}
+				out = append(out, reservedPlace{name: name, rel: rel, at: at})
 			}
 		}
 	}

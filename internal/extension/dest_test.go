@@ -655,6 +655,9 @@ func TestReservedLinksInAnUnlistableFolder(t *testing.T) {
 	if runtime.GOOS == osWindows {
 		t.Skip("on Windows: a mode doesn't stop a folder from being listed")
 	}
+	if os.Geteuid() == 0 {
+		t.Skip("root may list any folder")
+	}
 	root := t.TempDir()
 	putFile(t, root, "conf/keep", "")
 	putFile(t, root, "other/keep", "")
