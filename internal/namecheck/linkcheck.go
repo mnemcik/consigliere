@@ -53,23 +53,62 @@ func Links(data []byte) []Link {
 	return out
 }
 
-var htmlAttrRe = regexp.MustCompile(`(?i)(?:^|[\s"'>])(src|href|poster|data|srcset)[\s>]*=\s*` +
+// htmlValueRe is the value of an attribute, from its =.
+var htmlValueRe = regexp.MustCompile(
 	// A quoted value can go on over lines, in a block quote with its marks at
 	// their start, but not over an empty one: that is a quote without its end.
-	`(?:\n[ \t>]*)?(?:"((?:[^"<>\n]|\n[ \t\r>]*[^"<>\s])*(?:\n[ \t\r>]*)?)"|'((?:[^'<>\n]|\n[ \t\r>]*[^'<>\s])*(?:\n[ \t\r>]*)?)'|([^\s"'<>=` + "`" + `]+))`)
+	`^=\s*(?:\n[ \t>]*)?(?:"((?:[^"<>\n]|\n[ \t\r>]*[^"<>\s])*(?:\n[ \t\r>]*)?)"|'((?:[^'<>\n]|\n[ \t\r>]*[^'<>\s])*(?:\n[ \t\r>]*)?)'|([^\s"'<>=` + "`" + `]+))`)
+
+// htmlLinkAttr returns the attribute whose name ends s, before blanks and marks of
+// a block quote, when it is one that has a link.
+func htmlLinkAttr(s string) string {
+	s = strings.TrimRight(s, blanks+">")
+	i := len(s)
+	for i > 0 && 'a' <= s[i-1]|0x20 && s[i-1]|0x20 <= 'z' {
+		i--
+	}
+	if i > 0 && !strings.ContainsRune(blanks+"\"'>", rune(s[i-1])) {
+		return ""
+	}
+	switch name := strings.ToLower(s[i:]); name {
+	case "src", "href", "poster", "data", "srcset":
+		return name
+	}
+	return ""
+}
 
 // htmlTargets calls fn with the link targets in the attributes of HTML tags, and
 // the line (from 0) each is on.
 func (s *scan) htmlTargets(fn func(t text, n int)) {
-	for _, m := range htmlAttrRe.FindAllStringSubmatchIndex(s.data, -1) {
+	// Only what is before a = is looked at: a pattern for the whole attribute
+	// would be tried at every blank of the file.
+	last := 0 // where the = or the value before ends, its last character included
+	for at := 0; ; {
+		i := strings.IndexByte(s.data[at:], '=')
+		if i < 0 {
+			return
+		}
+		at += i
+		name := htmlLinkAttr(s.data[last:at])
+		last = at
+		var m []int
+		if name != "" {
+			m = htmlValueRe.FindStringSubmatchIndex(s.data[at:])
+		}
+		if m == nil {
+			at++
+			continue
+		}
 		var v text
-		for i := 4; i < len(m); i += 2 {
+		for i := 2; i < len(m); i += 2 {
 			if m[i] >= 0 {
-				v = text{s: s.data[m[i]:m[i+1]], base: s.skip + m[i]}
+				v = text{s: s.data[at+m[i] : at+m[i+1]], base: s.skip + at + m[i]}
 			}
 		}
+		at += m[1]
+		last = at - 1
 		found := func(t text) { fn(t, sort.SearchInts(s.start, t.base-s.skip+1)-1) }
-		if !strings.EqualFold(s.data[m[2]:m[3]], "srcset") {
+		if name != "srcset" {
 			found(v.trim(blanks + ">"))
 			continue
 		}
