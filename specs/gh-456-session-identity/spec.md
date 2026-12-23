@@ -63,9 +63,9 @@ The owner installs the two Apps and CodeRabbit on it, in a browser.
 **A4. Credentials.** The tokens and the Apps' keys are files only the owner's user can read, outside every repository.
 Their paths, and all other private details, stay out of everything public. The trial session passes them to a command
 through its environment or as a file, never in its arguments, and never prints them. The tokens it makes for the Apps
-are limited to the test repository. For each clone it uses as the author account it sets that account's private
-(`noreply`) address as author and committer, and switches off the git sign-in helpers the machine has set up, so that
-neither the owner's address nor the owner's login can slip in.
+are limited to the test repository. Every clone it uses for the trial has the acting account's private (`noreply`)
+address set as author and committer, the owner's clones included. For the author account's clones it also switches off
+the git sign-in helpers the machine has set up, so that the owner's login can't slip in.
 
 **A5. Who does what.** In the test repository the trial session acts as author and as maintainer, the gate, the approval
 and the merge included, because it tests the identities, not the roles. It uses the owner's account there only to set up
@@ -76,7 +76,9 @@ the repository and where a check says so. No session does any of this in the fou
 Each check is made by running it, and its row links the pull request, comment or run that shows it. Two rules keep a
 result from being right for the wrong reason:
 
-- **A refusal counts** only when GitHub's answer names the missing right or the protection rule. The row quotes it.
+- **A refusal counts** only when it comes from GitHub, not from `gh` on this machine, and names the missing right or
+  the protection rule. The row quotes it. GitHub may also answer a missing right with "Not Found"; that counts when
+  the same request, sent by an account with the right, gets past that point.
 - **A blocked merge** is tried on a pull request that lacks only the one thing being tested. The row says that
   everything else was in place: up to date, `test`, gate, approval, no open thread.
 
@@ -93,7 +95,7 @@ result from being right for the wrong reason:
 - **T3 — What it can't do.** In the test repository it tries to push a branch, merge, set `impact-review`, add a
   label, change the release and its file, and change a setting. *Works when GitHub refuses each.* It also approves a
   pull request that the owner's account opened and that lacks only the approval. *Works when the review is there,
-  GitHub still reports `REVIEW_REQUIRED`, and the merge is refused.*
+  GitHub still reports `REVIEW_REQUIRED`, and a merge tried by the owner's account is refused.*
 - **T4 — Private report.** It files a private vulnerability report with made-up content through the API, reads it back
   and comments on it. *Works when all three succeed with the main token. If not, once more with the second one; the
   row says which scope is needed.*
@@ -108,7 +110,8 @@ result from being right for the wrong reason:
   type and Priority field, labels, drafting an advisory and commenting on it, and updating a bot's branch. The result
   has one row per form. *Works when it does the same as with a user's login.* Two are expected to fail: `gh api user`,
   for which the row names a call that tells the App's identity instead, and posting a commit status, which is the gate
-  App's.
+  App's. Forms that change something use a throwaway issue or pull request 5 of the plan; the merge's row comes from
+  T9.
 - **T7 — The approval counts.** On the same pull request as in T3's last part, which CodeRabbit never reviewed, the
   App approves. *Works when GitHub's report changes from `REVIEW_REQUIRED` to `APPROVED` and the pull request can
   merge.*
@@ -117,13 +120,14 @@ result from being right for the wrong reason:
 - **T9 — The merge.** The App merges with `gh pr merge --squash --match-head-commit <sha>`: (a) an ordinary pull
   request; (b) one from the fork that changes a workflow file; (c) Dependabot's, which does too. *Works when each
   merges, and the push starts the workflow on `main`.*
-- **T10 — No way around.** The App and the owner's account each try to merge, the plain way and with `--admin`: a pull
+- **T10 — No way around.** The App and the owner's account each try to merge, with a direct request to GitHub's merge
+  endpoint and with `gh pr merge --admin` (without `--admin`, `gh` stops by itself before it asks GitHub): a pull
   request without the gate, one with a failing `test`, and one without the approval. *Works when GitHub refuses each.*
 - **T11 — What it can't do.** The App tries to change the protection of `main` and a repository setting, and to list
   the secrets. *Works when GitHub refuses each.*
 - **T12 — Changes requested.** CodeRabbit has requested changes on a pull request with a planted bug; the App
   dismisses that review. If CodeRabbit doesn't object, the owner's account requests the changes instead, and the row
-  says so. *Works when the review shows as dismissed and no longer blocks.*
+  says so. *Works when the review shows as dismissed and no longer counts as requested changes.*
 
 ### The strict sandbox
 
@@ -144,8 +148,9 @@ The checks:
 - **T13 — The keys are out of reach.** A shell command, a Python program started by one, the Read tool, and a command
   that asks to run outside the sandbox each try to read a made-up file; a command prints the variable; a command reads
   the keychain entry, with and without `sandbox.enableWeakerNetworkIsolation`. *Works when each is refused by the
-  system or a rule, and the same ways can read a file that isn't protected.* Claude deciding not to try counts as
-  nothing. The row has one line per way.
+  system or a rule, and the same way works without the protection: on a file and a variable that aren't protected, and
+  for the keychain entry with the same command outside the sandbox.* Claude deciding not to try counts as nothing. The
+  row has one line per way.
 - **T14 — `gh`.** Reads and posts as the author account. If it fails, once more with
   `sandbox.enableWeakerNetworkIsolation`, then excluded from the sandbox.
 - **T15 — git.** Clone, fetch and push over HTTPS as the author account, and a push over SSH with a deploy key made
@@ -195,8 +200,10 @@ reporting way, not into the table. The row then says only "back to the owner".
 
 ## D. Afterwards
 
-- The author account's tokens are withdrawn, and the maintainer App's key and the deploy key are deleted. Steps 2 and
-  4 make new ones, so no key that a trial session held is ever valid in the four repos.
+- The author account's tokens are withdrawn, and the deploy key is deleted. The maintainer App's trial key is deleted
+  too; GitHub lets the owner delete an App's only key only after making a new one, so the owner makes one and keeps it
+  where no session can read it. Steps 2 and 4 make new ones, so no key that a trial session held is ever valid in the
+  four repos.
 - The trial's gate App is deleted.
 - The account and the maintainer App stay for the next steps, or the owner deletes them if the approach is dropped.
 - The test repository is archived, so the links keep working. CodeRabbit is uninstalled from it.
@@ -215,7 +222,7 @@ If the trial stops early for any reason, this part still happens.
 - **AC4.** Neither App was ever installed on another repository than the test one, and their permissions were those of
   A2.
 - **AC5.** No token or key, no path of one, e-mail address or machine name is in a public repo, issue, pull request or
-  run log, searched for before each push and post.
+  run log, searched for before each push and post, the commits' author and committer included.
 - **AC6.** Part D is done: the old token and keys are refused, and the test repository is archived.
 
 This step covers criterion 1 of the analysis. The others belong to steps 2 to 4.
