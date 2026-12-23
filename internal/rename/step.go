@@ -306,24 +306,45 @@ func (c *Change) write(ctx context.Context, record []byte) error {
 	if c.ID, err = gitx.EditTree(ctx, t.dir, filepath.Join(tmp, "index"), t.Commit, remove, add); err != nil {
 		return err
 	}
-	return c.complete(ctx, add)
+	return c.complete(ctx, remove, add)
 }
 
-// complete checks that the new tree has every file: git can leave out a path it
-// refuses without an error.
-func (c *Change) complete(ctx context.Context, added []gitx.TreeEntry) error {
-	list, err := gitx.ListTree(ctx, c.before.dir, c.ID)
+// complete checks that the new tree is the old one with the change and nothing
+// else: git can leave out a path it refuses without an error.
+func (c *Change) complete(ctx context.Context, removed []string, added []gitx.TreeEntry) error {
+	want, err := entries(ctx, c.before.dir, c.before.Commit)
 	if err != nil {
 		return err
 	}
-	has := make(map[string]gitx.TreeEntry, len(list))
-	for _, e := range list {
-		has[e.Path] = e
+	for _, p := range removed {
+		delete(want, p)
 	}
 	for _, e := range added {
-		if has[e.Path] != e {
-			return fmt.Errorf("git didn't take %s into the commit, so nothing was changed", session.QuotePath(e.Path))
+		want[e.Path] = e
+	}
+	has, err := entries(ctx, c.before.dir, c.ID)
+	if err != nil {
+		return err
+	}
+	for p, e := range want {
+		if has[p] != e {
+			return fmt.Errorf("git didn't take %s into the commit, so nothing was changed", session.QuotePath(p))
 		}
 	}
+	if len(has) != len(want) {
+		return errors.New("git kept files in the commit that were renamed, so nothing was changed")
+	}
 	return nil
+}
+
+func entries(ctx context.Context, dir, rev string) (map[string]gitx.TreeEntry, error) {
+	list, err := gitx.ListTree(ctx, dir, rev)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]gitx.TreeEntry, len(list))
+	for _, e := range list {
+		out[e.Path] = e
+	}
+	return out, nil
 }

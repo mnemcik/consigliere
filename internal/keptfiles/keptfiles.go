@@ -420,27 +420,59 @@ func resolveExisting(p string) (string, error) {
 
 // Move moves the file, link or folder at rel from one root to the same path in
 // the other, as Keep does: it never replaces an entry there, and follows no
-// link out of either root. A folder it has to make gets the permissions of the
-// one the entry was in.
+// link out of either root. No folder on the way lets anyone in who couldn't get
+// into the one the entry was in: a new one gets the same permissions, and one
+// that is there loses what the other doesn't have.
 func Move(from, to *os.Root, rel string) error {
+	if err := sameAccess(from, to, "."); err != nil {
+		return err
+	}
 	for i := range len(rel) {
-		if rel[i] != '/' {
-			continue
-		}
-		dir := rel[:i]
-		if _, err := to.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		info, err := from.Lstat(dir)
-		if err != nil {
-			return err
-		}
-		if err := to.Mkdir(dir, 0o700); err != nil {
-			return err
-		}
-		if err := to.Chmod(dir, info.Mode().Perm()|0o700); err != nil {
-			return err
+		if rel[i] == '/' {
+			if err := sameAccess(from, to, rel[:i]); err != nil {
+				return err
+			}
 		}
 	}
 	return keepOne(from, to, rel)
+}
+
+var errNotFolder = errors.New("not a folder")
+
+func sameAccess(from, to *os.Root, dir string) error {
+	info, err := from.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return &fs.PathError{Op: "move", Path: dir, Err: errNotFolder}
+	}
+	want := info.Mode().Perm() | 0o700
+	there, err := to.Lstat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if err := to.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case !there.IsDir():
+		return &fs.PathError{Op: "move", Path: dir, Err: errNotFolder}
+	case there.Mode().Perm()&^want == 0:
+		return nil
+	default:
+		want &= there.Mode().Perm() | 0o700
+	}
+	return to.Chmod(dir, want)
+}
+
+// RemoveDir removes the empty folder called name in dir. It leaves anything
+// else that has the name, a link too.
+func RemoveDir(dir *os.Root, name string) error {
+	parent, err := dir.Open(path.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	return removeDirAt(dir, parent, name)
 }

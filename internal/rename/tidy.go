@@ -120,7 +120,7 @@ func tidyOne(ctx context.Context, ws *os.Root, root string, k namecheck.Kind, fr
 	_ = src.Close() // Windows removes no folder that is open
 	_ = dst.Close()
 	if now, err := folder.Lstat(old); err == nil && os.SameFile(a, now) && len(tracked) == 0 {
-		_ = folder.Remove(old) // fails when something is left in it
+		_ = keptfiles.RemoveDir(folder, old) // fails when something is left in it
 	}
 	return moved, stays
 }
@@ -215,7 +215,7 @@ func moveFiles(src, dst *os.Root, from string) (moved int, stays []Stays) {
 	// The deepest first. One that still has something in it stays.
 	for _, p := range slices.Backward(folders) {
 		if p != "." {
-			_ = src.Remove(p)
+			_ = keptfiles.RemoveDir(src, p)
 		}
 	}
 	return moved, stays
@@ -247,7 +247,8 @@ func occupied(dst *os.Root, p string) string {
 	return ""
 }
 
-// cause gives err's cause without the paths in it.
+// cause gives err's cause without the paths in it: only an error of the system
+// or of this package is known to have none.
 func cause(err error) string {
 	var pe *fs.PathError
 	var le *os.LinkError
@@ -256,6 +257,8 @@ func cause(err error) string {
 		err = pe.Err
 	case errors.As(err, &le):
 		err = le.Err
+	case !errors.Is(err, errNotFolder):
+		return "it can't be moved: the new folder has it by now, or it isn't a file, folder or link"
 	}
 	return fmt.Sprintf("it can't be moved: %v", err)
 }

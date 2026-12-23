@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -208,7 +209,8 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 		return nil, brokenError(broken)
 	}
 	rep.Refs, rep.Files = c.Refs, c.Files
-	for key, p := range on.Indexes {
+	for key, p := range on.Configured {
+		p = path.Clean(filepath.ToSlash(p))
 		if to := c.moved(p); to != p {
 			rep.Indexes = append(rep.Indexes, MovedIndex{Key: key, Path: to})
 		}
@@ -226,6 +228,7 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 	if rep.Landed, err = o.Lander.Land(ctx, commit, tip, title, body); err != nil {
 		return nil, err
 	}
+	rep.Pending = rep.Landed.PRURL != ""
 	if rep.Landed.SHA != "" {
 		var dir string
 		if dir, rep.Pending = mainCheckout(ctx, o.Root, commit); dir != "" {
@@ -380,6 +383,9 @@ type Items struct {
 	// it has a submodule in it.
 	Fixed   map[namecheck.Kind]map[string]string
 	Indexes map[string]string // the index paths the tree configures
+	// Configured are all of the tree's index settings as they are, also ones
+	// that cg doesn't read.
+	Configured map[string]string
 }
 
 // Tip gives the items the form namecheck.Find reads.
@@ -400,9 +406,9 @@ func (t *Tree) Items(ctx context.Context) (*Items, error) {
 		Indexes map[string]string `json:"indexes"`
 	}
 	if ok && json.Unmarshal(data, &cfg) == nil {
-		i.Indexes = cfg.Indexes
+		i.Configured = cfg.Indexes
 	}
-	i.Indexes = t.indexes(i.Indexes)
+	i.Indexes = t.indexes(i.Configured)
 	index := i.Indexes["areas"]
 	for _, k := range []namecheck.Kind{namecheck.Project, namecheck.Area} {
 		folder := path.Dir(k.Path("x"))

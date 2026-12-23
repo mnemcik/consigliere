@@ -458,6 +458,9 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 		return
 	}
 	pull := "run 'git pull --ff-only' there before reading its files"
+	if len(merge) > 0 { // a pull would replace the files that merge keeps
+		pull = "run 'git " + strings.Join(mergeArgs(merge, "FETCH_HEAD"), " ") + "' there after a 'git fetch origin " + landingWord(landingBranch) + "'"
+	}
 	skip := func(path, why, advice string) {
 		logf("note: %s (%s) was not updated to %s: %s\n  %s\n", path, landingBranch, landingRef, why, advice)
 	}
@@ -487,7 +490,12 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 		}
 		// LC_ALL=C keeps git's messages in English, which gitError parses.
 		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
-			skip(w.Path, gitError(err), pull)
+			why := gitError(err)
+			if len(merge) > 0 {
+				why = mergeRefused
+				pull = "move the files in the way first, then " + pull
+			}
+			skip(w.Path, why, pull)
 			return
 		}
 		logf("updated %s to %s\n", w.Path, landingRef)
@@ -659,6 +667,9 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
 					return fmt.Errorf("%w: %s", errLandRaced, msg)
 				}
+				if len(merge) > 0 {
+					msg = mergeRefused
+				}
 				return blocked(w.Path, msg, "commit, stash or move the files in the way")
 			}
 			logf("fast-forwarded %s in %s\n", landingBranch, w.Path)
@@ -680,6 +691,19 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	}
 	logf("moved local %s to %s\n", landingBranch, short(sha))
 	return nil
+}
+
+// mergeRefused stands for git's own message when a merge has more options:
+// that lists files by the names the workspace gave them.
+const mergeRefused = "git refused to update its files; changed, untracked or ignored files can be in the way " +
+	"('git status --short --ignored' there lists them)"
+
+// landingWord is the landing branch for a printed command.
+func landingWord(branch string) string {
+	if !session.CommandArg(branch) {
+		return "<the landing branch>"
+	}
+	return session.ShellWord(branch)
 }
 
 func mergeArgs(options []string, commit string) []string {

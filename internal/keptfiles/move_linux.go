@@ -4,6 +4,7 @@ package keptfiles
 
 import (
 	"os"
+	"path"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,4 +16,8 @@ import (
 // moved, not what it may link to.
 func renameAt(fromDir, toDir *os.File, name string) error {
 	return unix.Renameat2(int(fromDir.Fd()), name, int(toDir.Fd()), name, unix.RENAME_NOREPLACE)
+}
+
+func removeDirAt(_ *os.Root, parent *os.File, name string) error {
+	return unix.Unlinkat(int(parent.Fd()), path.Base(name), unix.AT_REMOVEDIR)
 }

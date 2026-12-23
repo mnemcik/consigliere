@@ -61,7 +61,8 @@ landing fails, nothing has changed: fix the cause the message gives and run it a
 - links on disk that led to a renamed project or area: make them again;
 - rules in `.gitignore` that spell the old name. Correct them before your next commit: the output names the files they no
   longer cover;
-- files git doesn't track, when they can't be moved to the new folder.
+- files git doesn't track, when they can't be moved to the new folder. When the main checkout doesn't have the rename
+  yet, as with a pull request, the output only says so: once it has it, look in the old folders and move them yourself.
 
 **Take it back** with `git revert` and the commit from the output. The next run renames again.
 

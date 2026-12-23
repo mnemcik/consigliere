@@ -157,7 +157,13 @@ func TestMigrateNamesApplyKeepsIgnoredFiles(t *testing.T) {
 		if strategy == "" && exitCode(err) != cgerr.ExitLandingBlocked {
 			t.Errorf("local: err %v", err)
 		}
-		if strategy != "" && (err != nil || !strings.Contains(errOut, "was not updated") || !strings.Contains(out, "The main checkout doesn't have the rename yet.")) {
+		if err != nil {
+			errOut += err.Error()
+		}
+		if strings.Contains(errOut, "README.md") || strings.Contains(errOut, "pull --ff-only") {
+			t.Errorf("%q: names a file, or advises what would replace it: %s", strategy, errOut)
+		}
+		if strategy != "" && (err != nil || !strings.Contains(errOut, "was not updated") || !strings.Contains(errOut, "merge --ff-only --quiet --no-overwrite-ignore FETCH_HEAD") || !strings.Contains(out, "The main checkout doesn't have the rename yet.")) {
 			t.Errorf("by pushing: err %v, stderr %s\n%s", err, errOut, out)
 		}
 		if b, err := os.ReadFile(filepath.Join(repo, "projects", "mine", "README.md")); err != nil || string(b) != "PRECIOUS" { //nolint:gosec // the test's own file
@@ -260,6 +266,7 @@ func TestMigrateNamesApplyPullRequest(t *testing.T) {
 	}
 	wantRenamed(t, origin, branch)
 	wantLines(t, out, "Opened a pull request that renames 1 project and 1 area to the new name rule.\n", "Pull request: https://example.com/pull/7\n",
+		"The main checkout doesn't have the rename yet.",
 		"Nothing is renamed until it is merged.")
 	if strings.Contains(out, "git revert") {
 		t.Error("says to revert a commit that isn't on the landing branch")

@@ -264,8 +264,12 @@ func TestApplyUnusualNames(t *testing.T) {
 	r := newRepo(t)
 	files := map[string]any{}
 	want := map[string]string{session.RenamesFile: "*"}
+	quote := `quo"te\`
+	if runtime.GOOS == "windows" {
+		quote = `quo"te` // git takes a backslash before a slash for an empty name there
+	}
 	for old, to := range map[string]string{"nul": "", "a:b?": "a-b", "-rf x": "rf-x", ":(top)": "top", "tab\there": "tab-here",
-		"new\nline": "new-line", "\xff\xfe bytes": "bytes", `quo"te\`: "quo-te", "$(id)": "id", "TRAIL.": "trail"} {
+		"new\nline": "new-line", "\xff\xfe bytes": "bytes", quote: "quo-te", "$(id)": "id", "TRAIL.": "trail"} {
 		files["projects/"+old+"/README.md"] = old
 		if to == "" {
 			want["projects/"+old+"/README.md"] = old
@@ -807,8 +811,8 @@ func TestApplyKnowsNamesOfOtherBranches(t *testing.T) {
 func TestApplyIndexInARenamedProject(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
-	r.commit(map[string]any{".cg.json": `{"indexes":{"projects":"projects/My Project/index.md"}}`, "projects/My Project/index.md": "x"})
-	if rep := r.mustApply(); !slices.Equal(rep.Indexes, []MovedIndex{{"projects", "projects/my-project/index.md"}}) {
+	r.commit(map[string]any{".cg.json": `{"indexes":{"projects":"projects/My Project/index.md","notes":"projects/My Project/n.md","insights":"insights/i.md"}}`, "projects/My Project/index.md": "x"})
+	if rep := r.mustApply(); !slices.Equal(rep.Indexes, []MovedIndex{{"notes", "projects/my-project/n.md"}, {"projects", "projects/my-project/index.md"}}) {
 		t.Errorf("indexes %+v", rep.Indexes)
 	}
 }
@@ -879,5 +883,62 @@ func TestApplySigns(t *testing.T) {
 	r.mustApply()
 	if c := r.git("cat-file", "commit", "main"); !strings.Contains(c, "gpgsig -----BEGIN") {
 		t.Errorf("not signed:\n%s", c)
+	}
+}
+
+// A folder that others can't read doesn't become one that they can.
+func TestTidyKeepsFoldersPrivate(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("no such permissions")
+	}
+	r, write := tidyFixture(t)
+	write("projects/Old One/sub/a", "a")
+	write("projects/new/sub/b", "b")
+	old := filepath.Join(r.dir, "projects", "Old One")
+	for dir, mode := range map[string]os.FileMode{old: 0o700, filepath.Join(old, "sub"): 0o750} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if moved, stays, _ := Tidy(r.ctx, r.dir, oldToNew); moved != 1 || len(stays) != 0 {
+		t.Errorf("moved %d, stays %+v", moved, stays)
+	}
+	for dir, mode := range map[string]os.FileMode{"new": 0o700, "new/sub": 0o750} {
+		if info, err := os.Stat(filepath.Join(r.dir, "projects", dir)); err != nil || info.Mode().Perm() != mode {
+			t.Errorf("%s: %v, %v", dir, info.Mode(), err)
+		}
+	}
+}
+
+func TestCauseHasNoPath(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{fmt.Errorf("SECRET exists"), &os.PathError{Op: "open", Path: "SECRET", Err: os.ErrPermission}} {
+		if got := cause(err); strings.Contains(got, "SECRET") {
+			t.Errorf("%q", got)
+		}
+	}
+}
+
+func TestCompleteFindsWhatGitLeftOut(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	tip := r.commit(map[string]any{"projects/My Project/README.md": "x", "other.md": "x"})
+	tree, err := ReadTree(r.ctx, r.dir, tip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := r.git("rev-parse", "main^{tree}")
+	r.commit(map[string]any{"other.md": nil})
+	less := r.git("rev-parse", "main^{tree}")
+	for id, ok := range map[string]bool{whole: true, less: false} {
+		c := &Change{before: tree, ID: id}
+		if err := c.complete(r.ctx, nil, nil); (err == nil) != ok {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	c := &Change{before: tree, ID: whole}
+	if err := c.complete(r.ctx, []string{"other.md"}, nil); err == nil {
+		t.Error("a file that should be gone wasn't noticed")
 	}
 }

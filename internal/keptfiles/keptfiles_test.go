@@ -538,3 +538,48 @@ func TestRenameAtRefusesMultiComponentName(t *testing.T) {
 		t.Errorf("source = %q", got)
 	}
 }
+
+func TestMoveAndRemoveDirTakeOnlyFolders(t *testing.T) {
+	base := t.TempDir()
+	for _, d := range []string{"from/real", "to", "empty"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil { //nolint:gosec // test folders
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "from", "real", "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(base, "from", "link")); err != nil {
+		t.Skip(err)
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	from, err := root.OpenRoot("from")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = from.Close() }()
+	to, err := root.OpenRoot("to")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = to.Close() }()
+	if err := Move(from, to, "link/f"); err == nil {
+		t.Error("moved a file through a link")
+	}
+	if _, err := to.Lstat("link"); err == nil {
+		t.Error("made a folder for a link")
+	}
+	for name, removed := range map[string]bool{"empty": true, "file": false, "from/link": false, "from/real": false} {
+		err := RemoveDir(root, name)
+		if _, lerr := root.Lstat(name); (err == nil) != removed || (lerr != nil) != removed {
+			t.Errorf("%s: %v, then %v", name, err, lerr)
+		}
+	}
+}

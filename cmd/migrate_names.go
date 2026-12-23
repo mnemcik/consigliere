@@ -305,13 +305,14 @@ func printLeft(line func(string, ...any), rep *rename.Report) {
 	}
 	if rep.Pending {
 		line("")
-		line("The main checkout doesn't have the rename yet. Once it does, look for files git doesn't track in the old folders, and move them by hand.")
+		line("The main checkout doesn't have the rename yet. Once it does, look for files git doesn't track in the old folders, and move them by hand. " +
+			"Before that, correct rules in .gitignore that spell an old name, or git no longer ignores the files.")
 	}
 	if len(rep.Indexes) > 0 {
 		line("")
 		line("Correct these in .cg.json, or cg doesn't find the index:")
 		for _, x := range rep.Indexes {
-			line("  indexes.%s is now %s", x.Key, session.QuotePath(x.Path))
+			line("  %s is now %s", session.Quote("indexes."+x.Key), session.QuotePath(x.Path))
 		}
 	}
 	if n := len(rep.Unignored); n > 0 {
