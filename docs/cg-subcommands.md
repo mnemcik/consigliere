@@ -163,9 +163,9 @@ gh pr view <branch> --json state,baseRefName,headRefOid
 ### Checking ignored files (`ignored`, `remove --check-ignored`)
 
 Ignored files (git's ignore rules: a local `.env`, notes, build output) don't make a
-worktree dirty, so `cg worktree remove` deletes them with the worktree and prints
-their paths, also when git fails partway. When they can't all be listed, for example
-because a folder can't be read, it warns and goes on.
+worktree dirty, so `cg worktree remove` deletes them with the worktree. It prints
+their paths right before, so also when git then fails partway. When they can't all be
+listed, for example because a folder can't be read, it warns and goes on.
 
 `cg worktree ignored <slug>` lists them first, one path per line, with tabs between
 the class, the path and a detail. It changes nothing, uses no network, and works
@@ -200,7 +200,7 @@ checks for unlanded and uncommitted work and right before deleting. It refuses
 
 `--discard <path>` says that one listed path may go, a folder with everything in it.
 Repeat it for each path. A path with characters cg doesn't print can't be named; its
-detail says so. After the removal, cg prints each deleted path and why it could go.
+detail says so. Right before the removal, cg prints each path that goes and why it may.
 
 `--discard` without `--check-ignored`, and `--check-ignored` with `--keep-ignored`,
 are usage errors (exit 1).

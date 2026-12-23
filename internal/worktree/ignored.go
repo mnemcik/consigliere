@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -101,50 +100,13 @@ func logGone(gone []goneFile, logf func(string, ...any)) {
 	if len(gone) == 0 {
 		return
 	}
-	logf("deleted ignored files:\n")
+	logf("ignored files that go with it:\n")
 	for _, g := range gone {
 		if g.note == "" {
 			logf("  %s\n", g.name)
 		} else {
 			logf("  %s: %s\n", g.name, g.note)
 		}
-	}
-}
-
-// logPartlyGone says what a removal that git didn't finish has deleted, as far as
-// the disk shows it. git usually unregisters a worktree that it can't delete
-// completely, but not when it was stopped or can't delete its own records.
-func logPartlyGone(ctx context.Context, root, path string, gone []goneFile, logf func(string, ...any)) {
-	missing := func(p string) bool {
-		_, err := os.Lstat(p)
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	var deleted []goneFile
-	var folders []string
-	for _, g := range gone {
-		switch {
-		case missing(filepath.Join(path, filepath.FromSlash(g.name))):
-			deleted = append(deleted, g)
-		case strings.HasSuffix(g.name, "/"):
-			folders = append(folders, g.name)
-		}
-	}
-	now, err := gitx.WorktreePaths(ctx, root)
-	unregistered := err == nil && !containsPath(now, path)
-	switch {
-	case missing(path):
-		logf("git deleted %s and failed after that\n", path)
-	case unregistered || len(deleted) > 0:
-		logf("git failed partway: files of the worktree may be deleted, and what is left stays in %s\n", path)
-	default:
-		return
-	}
-	logGone(deleted, logf)
-	if len(folders) > 0 {
-		logf("these ignored folders may be incomplete:\n")
-	}
-	for _, f := range folders {
-		logf("  %s\n", f)
 	}
 }
 

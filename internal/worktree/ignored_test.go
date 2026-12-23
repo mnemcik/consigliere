@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -227,80 +226,35 @@ func TestRemoveCheckIgnoredNestedRepository(t *testing.T) {
 
 // B14: a removal without the check deletes ignored files as before, and names them.
 func TestRemovePlainNamesIgnored(t *testing.T) {
-	ctx, root, wt, opt := guardFixture(t)
+	ctx, _, wt, opt := guardFixture(t)
 	opt.CheckIgnored = false
 	putFile(t, wt, "b.env", "only here")
 	putFile(t, wt, "build/out", "x")
-	mustGit(t, ctx, root, "worktree", "lock", wt)
-	var out bytes.Buffer
-	if err := RemoveWith(ctx, "one", opt, &out); err == nil || strings.Contains(out.String(), "deleted ignored") {
-		t.Errorf("a removal git refuses: %v, log:\n%s", err, out.String())
-	}
-	mustGit(t, ctx, root, "worktree", "unlock", wt)
-	if log := removed(t, ctx, wt, opt); !strings.Contains(log, "deleted ignored files:\n  b.env\n  build/\n") {
+	if log := removed(t, ctx, wt, opt); !strings.Contains(log, "ignored files that go with it:\n  b.env\n  build/\n") {
 		t.Errorf("log:\n%s", log)
 	}
 }
 
-// B14, B7: when git fails partway, the ignored files that are gone are named too.
-func TestRemoveFailsPartway(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getuid() == 0 {
-		t.Skip("permissions don't stop deleting here")
-	}
+// B14, B7: the paths are printed before git starts, so also when it then fails.
+func TestRemoveNamesIgnoredBeforeGitFails(t *testing.T) {
 	for _, check := range []bool{false, true} {
 		ctx, root, wt, opt := guardFixture(t)
 		opt.CheckIgnored = check
 		putFile(t, root, "a.env", "same")
 		putFile(t, wt, "a.env", "same")
-		putFile(t, wt, "build/ro/f", "x")
-		if check {
-			opt.Discard = []string{"build"}
+		saved := worktreeRemove
+		t.Cleanup(func() { worktreeRemove = saved })
+		worktreeRemove = func(context.Context, string, string, bool) error {
+			return errors.Join(os.Remove(filepath.Join(wt, "a.env")), errors.New("stopped partway"))
 		}
-		ro := filepath.Join(wt, "build", "ro")
-		if err := os.Chmod(ro, 0o500); err != nil { //nolint:gosec // a folder needs x to be read
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) //nolint:gosec // and w to be deleted
 		var out bytes.Buffer
-		if err := RemoveWith(ctx, "one", opt, &out); err == nil {
-			t.Fatalf("check %v: removed", check)
+		if err := RemoveWith(ctx, "one", opt, &out); err == nil || !strings.Contains(err.Error(), "stopped partway") {
+			t.Fatalf("check %v: %v", check, err)
 		}
-		if _, err := os.Lstat(filepath.Join(wt, "a.env")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("check %v: git left a.env: %v", check, err)
+		if !strings.Contains(out.String(), "ignored files that go with it:\n  a.env") {
+			t.Errorf("check %v: log:\n%s", check, out.String())
 		}
-		for _, want := range []string{"what is left stays in " + wt + "\n", "deleted ignored files:\n  a.env", "these ignored folders may be incomplete:\n  build/\n"} {
-			if !strings.Contains(out.String(), want) {
-				t.Errorf("check %v: log lacks %q:\n%s", check, want, out.String())
-			}
-		}
-	}
-}
-
-// The same while git still has the worktree registered, and nothing when it deleted
-// nothing.
-func TestLogPartlyGoneRegistered(t *testing.T) {
-	ctx, root, wt, _ := guardFixture(t)
-	putFile(t, wt, "a.env", "x")
-	putFile(t, wt, "build/out", "x")
-	log := func(gone ...goneFile) string {
-		var out bytes.Buffer
-		logPartlyGone(ctx, root, wt, gone, neutralLogf(&out))
-		return out.String()
-	}
-	if got := log(goneFile{name: "a.env"}, goneFile{name: "build/"}); got != "" {
-		t.Errorf("nothing is gone, log:\n%s", got)
-	}
-	want := "git failed partway: files of the worktree may be deleted, and what is left stays in " + wt +
-		"\ndeleted ignored files:\n  b.env: why\nthese ignored folders may be incomplete:\n  build/\n"
-	if got := log(goneFile{name: "a.env"}, goneFile{"b.env", "why"}, goneFile{name: "build/"}); got != want {
-		t.Errorf("b.env is gone, log:\n%s\nwant:\n%s", got, want)
-	}
-	if err := os.RemoveAll(wt); err != nil {
-		t.Fatal(err)
-	}
-	want = "git deleted " + wt + " and failed after that\ndeleted ignored files:\n  build/\n"
-	if got := log(goneFile{name: "build/"}); got != want {
-		t.Errorf("the folder is gone, log:\n%s\nwant:\n%s", got, want)
+		worktreeRemove = saved
 	}
 }
 

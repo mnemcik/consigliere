@@ -457,7 +457,7 @@ worktree was both landed and clean. "Landed" alone is not sufficient
 grounds to remove a worktree, and this command does not treat it as such.
 
 Ignored files (git's ignore rules) don't make a worktree dirty, and the
-removal deletes them and prints their paths.
+removal deletes them. It prints their paths right before.
 
 With --check-ignored it refuses (exit 2) instead of deleting an ignored file
 that might matter. After the checks above, and right before deleting, it

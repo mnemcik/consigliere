@@ -10,6 +10,9 @@ import (
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
+// worktreeRemove is gitx.WorktreeRemove; a test makes it fail partway.
+var worktreeRemove = gitx.WorktreeRemove
+
 // Remove deletes the session worktree for slug and its local branch, refusing
 // (ExitDirty) when the branch has commits not yet landed on the landing branch
 // (judgeLanded, which also recognises a squash merge) unless opt.Force. It
@@ -232,17 +235,15 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		default:
 			gone = plainIgnored(ctx, worktreePath, logf)
 		}
-		started := false
 		err := unmoved()
 		if err == nil {
 			logf("removing worktree %s\n", worktreePath)
-			started = true
-			err = gitx.WorktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
+			// Before git starts: when it fails partway, nothing shows reliably
+			// which of them it deleted.
+			logGone(gone, logf)
+			err = worktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
 		}
 		if err != nil {
-			if started && opt.Before == nil {
-				logPartlyGone(ctx, opt.Root, worktreePath, gone, logf)
-			}
 			// Undo only when the worktree is still there: a git that failed
 			// partway through deleting has unregistered it, and what it left
 			// is no worktree to move anything back into.
@@ -261,7 +262,6 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			}
 			return err
 		}
-		logGone(gone, logf)
 	} else {
 		logf("no worktree at %s (already removed or never created)\n", worktreePath)
 	}
