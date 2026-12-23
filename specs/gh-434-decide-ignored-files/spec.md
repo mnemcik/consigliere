@@ -75,6 +75,9 @@ all 316 right after the merge, 213 after one more merge, 141 after two, 58 after
 - **A11** WHEN git can't run the check (a shallow clone without *F*, any error), THEN the branch counts as not landed.
 - **A12** WHEN the landing branch made the same change as the branch and later undid it, THEN it exits 2, whether the branch
   was merged or not, and also when the files were edited in between. After a merge, `--merged-head` proves it.
+- **A13** WHEN the branch to remove is the landing branch, compared without case, THEN it exits 2 before anything is
+  deleted, also with `--force`: cg never removes the landing branch. WHEN the local landing branch is an alias of another
+  branch (a symbolic ref), THEN that branch counts as the landing branch.
 - **Unchanged:** a branch whose tip is an ancestor; `--force`; the wording `unlanded commits on branch …`; the order and
   exit codes of the refusals; `cg worktree create`, `list` and `land`.
 

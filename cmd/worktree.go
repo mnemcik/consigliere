@@ -412,15 +412,16 @@ var worktreeRemoveCmd = &cobra.Command{
 	Short: "Remove a session worktree and delete its branch",
 	Long: `Remove the worktree for <slug> and delete its local branch.
 
-Refuses (exit 2) in two independent cases, both of which --force overrides, and
-also when git can't read the branch, or changes to it during the removal:
+Refuses (exit 2) in two independent cases, both of which --force overrides:
 
   * unlanded commits — the branch has commits not on the landing branch;
     --force discards them.
   * a dirty working tree — the worktree contains modified, staged or
     untracked files; --force deletes them.
 
-Both list what they found before exiting.
+Both list what they found before exiting. It also refuses when git can't read
+the branch or a local landing branch, and when the branch changes during the
+removal.
 
 A branch has landed when its last commit is on the landing branch, or when
 every file it changed is on the landing branch now exactly as the branch has

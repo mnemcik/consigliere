@@ -36,3 +36,23 @@ func TestRefAbsent(t *testing.T) {
 		}
 	}
 }
+
+// A ref read under another spelling is an error or absent, never that ref.
+func TestRefCommitSpelling(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "x"},
+		{"branch", "loose"},
+	} {
+		if _, err := Run(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := RefCommit(ctx, dir, "refs/heads/loose"); err != nil || got == "" {
+		t.Errorf("loose: %q, %v", got, err)
+	}
+	if got, _ := RefCommit(ctx, dir, "refs/heads/LOOSE"); got != "" {
+		t.Errorf("LOOSE: %q", got)
+	}
+}

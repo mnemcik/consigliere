@@ -5,7 +5,7 @@ after the other, in either order.
 
 | # | Branch | Title | Scenarios | Description says | Size | Needs |
 |---|---|---|---|---|---|---|
-| 1 | `gh-434-decide-ignored-files` (with this folder) | `feat: cg worktree remove recognises squash-merged branches` | A1–A12 | `Fixes #339`, part of #434 | M | – |
+| 1 | `gh-434-decide-ignored-files` (with this folder) | `feat: cg worktree remove recognises squash-merged branches` | A1–A13 | `Fixes #339`, part of #434 | M | – |
 | 2 | `gh-434-ignored-guard` | `feat: list a worktree's ignored files and refuse to delete unclear ones` | B1–B14 | Part of #434 | M | – |
 | 3 | `gh-434-wrap-rule` | `feat: the wrap cleans up what is safe and asks once about the rest` | C1–C16, H1–H14 | `Fixes #434`, `Fixes #261`, `Fixes #428` | M | 1, 2 |
 | 4 | `gh-113-backup-branch` | `fix: delete a pause's backup branch once its work has landed` | D1–D6 | `Fixes #113` | S | 1 |
@@ -26,7 +26,7 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
 - `cmd/worktree.go`: `--merged-head`, help text.
 - `templates/skills/wrap/SKILL.md`: the squash-merge case only; `go generate ./cmd`.
 - `docs/cg-subcommands.md`: the check and the flag.
-- Tests: A1–A12 in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. One test generates random histories
+- Tests: A1–A13 in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. One test generates random histories
   as real git repositories, with files of several lines, merges, undone and repeated changes, and compares the answer
   with what is missing on the landing branch. File-mode cases set the mode in
   git's index, so they run on Windows too.

@@ -347,6 +347,14 @@ func RefCommit(ctx context.Context, dir, ref string) (string, error) {
 	}
 	out, err := Run(ctx, dir, "show-ref", "--verify", "--hash", ref)
 	if err == nil {
+		// Where the disk ignores case, a ref also opens under another spelling.
+		name, lerr := Run(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", ref)
+		if lerr == nil && name != ref {
+			lerr = fmt.Errorf("git has no ref spelled %s", ref)
+		}
+		if lerr != nil {
+			return "", lerr
+		}
 		return out, nil
 	}
 	if refAbsent(ctx, dir, ref) {

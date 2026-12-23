@@ -624,6 +624,35 @@ func TestRemoveRefusesUnreadableBranch(t *testing.T) {
 	}
 }
 
+// Nor is a local landing branch git can't read.
+func TestRemoveRefusesUnreadableLandingBranch(t *testing.T) {
+	ctx, root, wt := squashFixture(t, "ul")
+	if err := os.WriteFile(filepath.Join(root, ".git", "refs", "heads", "main"), []byte("broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opt := defaultOpts(root)
+	opt.Local = true
+	var log bytes.Buffer
+	wantKept(t, Remove(ctx, "ul", opt, &log), wt)
+	if !strings.Contains(log.String(), "can't read the landing branch") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+// create and remove take the same prefixes.
+func TestRemoveTakesUnicodeSpaceInPrefix(t *testing.T) {
+	ctx, root := setupWorkspace(t)
+	opt := defaultOpts(root)
+	opt.BranchPrefix = "\u00a0s/"
+	if _, err := Create(ctx, "us", opt, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if err := Remove(ctx, "us", opt, &log); err != nil {
+		t.Errorf("%v\n%s", err, log.String())
+	}
+}
+
 // A branch called session keeps git from creating session/x, and is no reason to
 // say that session/x can't be read.
 func TestRemoveNextToConflictingBranch(t *testing.T) {
@@ -953,4 +982,46 @@ func (w *world) missing() string {
 		}
 	}
 	return ""
+}
+
+// The landing branch is never the one to remove, also under another spelling,
+// which opens the same ref where the disk ignores case.
+func TestRemoveRefusesLandingBranch(t *testing.T) {
+	for _, landing := range []string{"session/lb", "Session/LB"} {
+		for _, force := range []bool{false, true} {
+			ctx, root := setupWorkspace(t)
+			opt := defaultOpts(root)
+			wt, err := Create(ctx, "lb", opt, &bytes.Buffer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			commitFile(t, ctx, wt, "one.txt", "1\n", "one")
+			opt.Local, opt.LandingBranch, opt.Force = true, landing, force
+			wantKept(t, Remove(ctx, "lb", opt, &bytes.Buffer{}), wt)
+			if !gitx.RefExists(ctx, root, "refs/heads/session/lb") {
+				t.Errorf("%s, force %v: the branch is gone", landing, force)
+			}
+		}
+	}
+}
+
+// A landing branch that is an alias of another one works like that one.
+func TestRemoveWithLandingAlias(t *testing.T) {
+	ctx, root := setupWorkspace(t)
+	mustGit(t, ctx, root, "branch", "-m", "main", "trunk")
+	mustGit(t, ctx, root, "symbolic-ref", "refs/heads/main", "refs/heads/trunk")
+	opt := defaultOpts(root)
+	opt.Local = true
+	wt, err := Create(ctx, "al", opt, &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, ctx, wt, "one.txt", "1\n", "one")
+	wantKept(t, Remove(ctx, "al", opt, &bytes.Buffer{}), wt)
+	mustGit(t, ctx, root, "merge", "--quiet", "--squash", "session/al")
+	mustGit(t, ctx, root, "commit", "--quiet", "-m", "squashed")
+	var log bytes.Buffer
+	if err := Remove(ctx, "al", opt, &log); err != nil {
+		t.Errorf("%v\n%s", err, log.String())
+	}
 }

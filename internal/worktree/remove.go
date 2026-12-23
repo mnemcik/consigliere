@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // Remove deletes the session worktree for slug and its local branch, refusing
@@ -99,6 +101,15 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		return cgerr.New(cgerr.ExitUsage, "%q is not a branch name cg accepts", branch)
 	}
 	branchRef := "refs/heads/" + branch
+	landingRef := "refs/heads/" + opt.LandingBranch
+	if opt.Local {
+		landingRef = opt.localLandingRef(ctx)
+	}
+	// Without case: where the disk ignores it, both names open the same ref.
+	if strings.EqualFold(branchRef, landingRef) {
+		return cgerr.New(cgerr.ExitDirty, "%s is the landing branch, which cg never removes — check worktree.landingBranch in %s",
+			branch, workspace.ConfigFile)
+	}
 
 	// Refuse to remove the worktree we're standing in.
 	if top := gitx.ShowToplevel(ctx, "."); top != "" && resolve(top) == resolve(worktreePath) {

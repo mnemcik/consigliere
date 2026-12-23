@@ -95,7 +95,7 @@ func (o Options) fetchLanding(ctx context.Context) error {
 // remote, or a remote-tracking branch the fetch didn't update.
 func (o Options) landingCommit(ctx context.Context) (string, error) {
 	if o.Local {
-		return gitx.RefCommit(ctx, o.Root, "refs/heads/"+o.LandingBranch)
+		return gitx.RefCommit(ctx, o.Root, o.localLandingRef(ctx))
 	}
 	if err := requireOrigin(ctx, o.Root, "a remote strategy"); err != nil {
 		return "", err
@@ -105,6 +105,16 @@ func (o Options) landingCommit(ctx context.Context) (string, error) {
 		return "", remoteFailure(err)
 	}
 	return commit, remoteFailure(gitx.FetchBranch(ctx, o.Root, "origin", o.LandingBranch))
+}
+
+// localLandingRef returns the ref the local landing branch is: another one than
+// its name says when it is an alias (a symbolic ref, as after a rename).
+func (o Options) localLandingRef(ctx context.Context) string {
+	ref := "refs/heads/" + o.LandingBranch
+	if to, err := gitx.Run(ctx, o.Root, "symbolic-ref", "--quiet", ref); err == nil {
+		return to
+	}
+	return ref
 }
 
 // remoteFailure gives a remote failure gitx classified (unreachable, or the

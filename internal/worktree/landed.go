@@ -58,7 +58,7 @@ func judgeLanded(ctx context.Context, dir, tip, landing, mergedHead string) verd
 }
 
 // realObjects makes git ignore replacements (git replace), so that a commit ID
-// means that commit, with its own files and parents.
+// means that commit and not the one put in its place.
 const realObjects = "--no-replace-objects"
 
 func isAncestor(ctx context.Context, dir, a, b string) bool {
