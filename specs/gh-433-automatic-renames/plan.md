@@ -5,7 +5,7 @@ Size **L**, three pull requests, one after another, each from `main` after the o
 | # | Branch | Title | Scenarios | Description says | Size |
 |---|---|---|---|---|---|
 | A | `gh-433-analysis` (with this folder) | `feat: rename old project and area names with cg migrate names --apply` | A1–A29, S1–S4 | Part of #433 | L |
-| B | `gh-433-redo-at-landing` | `feat: land branches made before a project or area was renamed` | B1–B17 | Part of #433 | L |
+| B | `gh-433-redo-at-landing` | `feat: land branches made before a project or area was renamed` | B1–B18 | Part of #433 | L |
 | C | `gh-433-session-start` | `feat: rename old project and area names at session start` | C1–C14 | `Fixes #433` | M |
 
 **Against #434:** before each pull request, its files are checked against #434's open ones (the spec's table). Whichever
@@ -37,7 +37,8 @@ by hand.
    command only copies it, with a quoting that works in Git for Windows' shell too. The copies are raw commit objects, so
    message, author and encoding stay; a signature is dropped, and git's rebase signs again where it is set to. A copy's
    parents are the copies of its parents, also of those the branch started from. Merges are left out, as today's rebase
-   does. A commit that changed something before the rename step and nothing after it is left out too. All copies get the
+   does. A commit that changed something before the rename step and nothing after it is left out too, and so is one that `git rev-list --cherry-pick` drops, asked once for the
+   branch's commits and once for the copies. All copies get the
    landing tip's record.
 2. **Landing:** the three strategies call it in place of their rebase, and before the first push. For pull requests, the
    checks of B9, on every push of the branch, with `--force-with-lease=<ref>:<commit>`. Only inside a workspace.
@@ -61,7 +62,7 @@ by hand.
   outside the reported places, a second application changes nothing, and no working link breaks.
 - Real temporary repositories with worktrees and a bare `origin` for A1–A8 and parts B and C; `gh` is a stub.
 - **The central test of B:** random histories on both sides, with and without the rename. The histories include
-  merges of the landing branch, several renames, reverts and aborted attempts. The branch with the rename
+  merges of the landing branch, several renames, reverts, cherry-picks and aborted attempts. The branch with the rename
   conflicts only where the same history without it conflicts, and the landed files equal the rename step applied to the
   result without it.
 - Interruptions: a failure forced after each step (A4, C5), then a second run.
@@ -83,5 +84,7 @@ review with the security lens, repeated until clean, and "Impact on workspaces" 
   version once. Measured before B opens with 200 commits and 5000 files; the result goes into its description.
 - **A run that hangs** (a password or signing window nobody answers): the 10-minute limit, and a lock that ends with the
   process.
+- **git's clean-up while a rebase is open:** nothing refers to the copies then. git keeps such objects for two weeks by
+  default. After that, continuing can fail; aborting and landing again works.
 - **Overlap with #367** (`cmd/session.go`, `internal/session`): #367 is updated after C, by its author, with the
   amendment.

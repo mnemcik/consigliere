@@ -143,7 +143,10 @@ commits.
   rebase, and cg has nothing to remember between two attempts.
 - The rename step changes nothing in a commit that already has the new names, so no commit is treated specially, and it
   doesn't matter which renames the branch already has. When it changes none of these commits, landing works as today.
-- A commit that did nothing but these renames is left out, for example a rename made by hand. The output says so.
+- A commit that did nothing but make these renames, or only undid one while its entry stayed in the record, is left out.
+  The output says so.
+- A commit whose change is already on the landing branch is left out, as today's rebase does, whether it got there before
+  the rename or after it.
 - The commit that made the rename isn't needed. So it doesn't matter how it was merged or what else is in it.
 
 Scenarios:
@@ -158,7 +161,8 @@ Scenarios:
 - **B3** WHEN the branch itself had already renamed the folder to the same name by hand, THEN it lands as in B1.
 - **B4** WHEN the branch and the landing branch really disagree, THEN landing stops with the rebase open, as today,
   exits with today's code, and shows the conflict with the new names on both sides. The message also gives
-  `git rebase --abort` as the way back.
+  `git rebase --abort` as the way back. WHEN the rebase can't start at all, THEN landing fails with git's reason, not as
+  a conflict, and nothing has changed.
 - **B5** After B4: WHEN the user resolves it, continues the rebase and lands again, THEN it lands. WHEN the user aborts
   the rebase, THEN the branch has its old commits. It can be paused, changed or landed as if the attempt hadn't
   happened, also when a rename was made or taken back meanwhile.
@@ -172,8 +176,11 @@ Scenarios:
   - WHEN the old name was given to a new project, and a branch started after that, THEN its work stays in the new
     project.
 - **B7** WHEN tracked files have uncommitted changes, or a file that git doesn't track, ignored or not, is where the landed
-  branch would have a file with a new name, THEN landing exits 2, names them, and has changed nothing. Once the rebase
-  has finished, files git doesn't track in the old folder are moved as in A26.
+  branch would have a file with a new name, THEN landing exits 2, names them, and has changed nothing. A tracked file
+  that differs only in upper and lower case isn't in the way.
+- **B18** WHEN `cg worktree land` runs in a worktree whose branch has a rename in its record, and the old name isn't an item
+  on the branch, THEN files git doesn't track in the old folder are moved as in A26, and the spelling is corrected as in
+  A27. This is done after the redo, and also when the user finished the rebase by hand. Each moved file is named.
 - **B8** WHEN a commit has both folders, and one file with different content in each, THEN nothing is redone; a line says
   so, and landing goes on as today.
 - **B9** WHEN the workspace lands through pull requests, THEN nothing is redone, and a line says so, in these cases:
@@ -184,7 +191,7 @@ Scenarios:
   push. The same replacement applies when the user lands again after B4.
 - **B10** WHEN a branch carries a pause cursor, THEN landing refuses as today, before any of this.
 - **B11** WHEN the workspace has no record, or the branch already contains the landing tip (also when it was merged by hand
-  and old names are left in it), or none of the commits has an old name, THEN landing works as today. A later run
+  and old names are left in it), or none of the commits has an old name, THEN landing works as today, apart from B18. A later run
   rewrites such references (A14).
 
 ### A paused project under its new name
@@ -315,7 +322,8 @@ branch looks in the branch's reflog, which a rebase keeps.
    the landing tip merged by hand; two renames in a row; a rename commit with other changes; the same rename made by hand
    on the branch; a revert on the landing branch that kept the record, and one on a branch; a leftover old folder; a
    reused old name; a real conflict that was aborted, then added to, landed again after another rename, and resolved; one
-   that was aborted before the rename was taken back; a file in the way; and git settings that change interactive
+   that was aborted before the rename was taken back; a commit that was already picked to the landing branch and reverted
+   there; a file in the way; and git settings that change interactive
    rebases. An ignored file in the old folder and a case-only rename were tested with an earlier version. Not tested:
    pushing, pull requests and Windows. Two branches that
    change neighbouring rows of an index still conflict. They do so without any rename, too.
