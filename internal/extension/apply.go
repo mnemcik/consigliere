@@ -828,15 +828,15 @@ func (s *snapshot) restore() {
 				}
 				sort.Slice(under, func(i, j int) bool { return len(under[i]) > len(under[j]) })
 				for _, d := range under {
-					_ = os.Remove(d)
+					_ = removeEmptyDir(s.root, s.rel(d))
 				}
-				_ = os.Remove(f.path)
+				_ = removeEmptyDir(s.root, rel)
 			}
 			_ = writeFileMode(s.root, rel, f.data, f.mode)
 		} else if info, err := os.Lstat(f.path); err == nil && !info.IsDir() {
 			_ = removeFile(s.root, rel) // a file the run wrote; a directory is never removed here
 		} else if err == nil && info.IsDir() && !f.wasDir {
-			_ = os.Remove(f.path) // an empty directory the run left where nothing was (removed only if empty)
+			_ = removeEmptyDir(s.root, rel) // an empty directory the run left where nothing was (removed only if empty)
 		}
 	}
 	// Created directories, deepest first; one still holding a file restored
@@ -847,7 +847,7 @@ func (s *snapshot) restore() {
 		// Only a directory: a file restored above may have the same path
 		// (a managed file the run had replaced with a directory).
 		if info, err := os.Lstat(d); err == nil && info.IsDir() {
-			_ = os.Remove(d)
+			_ = removeEmptyDir(s.root, s.rel(d))
 		}
 	}
 }

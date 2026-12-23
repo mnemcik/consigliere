@@ -267,6 +267,40 @@ func TestResolveRefusesAReservedNote(t *testing.T) {
 	}
 }
 
+// resolve changes nothing when the ledger, which it writes last, leads outside.
+func TestResolveRefusesALedgerOutOfTheWorkspace(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# B\n", "notes/b.md"))
+	l, err := extension.LoadLedger(ws, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := extension.ContentID([]byte("# B\n"))
+	l.Pending = []extension.PendingFile{{Dest: "notes/b.md", Base: id, Upstream: id}}
+	if err := l.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "notes", "b.md"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ledgers, away := filepath.Join(ws, ".cg", "ext"), filepath.Join(t.TempDir(), "ext")
+	if err := os.Rename(ledgers, away); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(away, ledgers); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	for _, how := range []string{"--take", "--merge", "--keep"} {
+		if out, err := runExtCfg(t, cfgHome, ws, "resolve", "b", "notes/b.md", how); err == nil || !strings.Contains(err.Error(), "outside the workspace") {
+			t.Errorf("%s: err = %v\n%s", how, err, out)
+		}
+		if got := readWS(t, ws, "notes/b.md"); got != "mine\n" {
+			t.Errorf("%s: note is now %q", how, got)
+		}
+	}
+}
+
 // Nor through a link that leads outside the workspace.
 func TestResolveRefusesALinkOutOfTheWorkspace(t *testing.T) {
 	requireGit(t)

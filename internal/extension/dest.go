@@ -345,8 +345,10 @@ func CheckRecorded(root string, l *Ledger) error {
 		}
 	}
 	for _, rel := range edited {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); missing(err) {
 			continue
+		} else if err != nil {
+			return err
 		}
 		if err := checkLeadsInside(root, rel); err != nil {
 			return err
@@ -357,7 +359,9 @@ func CheckRecorded(root string, l *Ledger) error {
 		own = append(own, h.Wrapper)
 	}
 	for _, rel := range own {
-		if !onDisk(root, rel) {
+		if there, err := isThere(root, rel); err != nil {
+			return err
+		} else if !there {
 			continue
 		}
 		if _, _, err := placeInside(root, rel, true); err != nil {

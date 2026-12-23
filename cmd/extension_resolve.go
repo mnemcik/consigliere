@@ -297,6 +297,9 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 	if t.blobErr != nil && !extResolveKeep {
 		return t.blobErr
 	}
+	if err := extension.CheckLedger(t.root, args[0]); err != nil {
+		return cgerr.New(cgerr.ExitUsage, "%v", err)
+	}
 	if !extResolveKeep {
 		if err := extension.CheckCopyDestination(t.root, t.file.Dest); err != nil {
 			return cgerr.New(cgerr.ExitUsage, "%v; --keep leaves the file as it is", err)

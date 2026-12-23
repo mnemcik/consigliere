@@ -1269,7 +1269,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		snap.touch(abs)
 		snap.touch(filepath.Join(root, filepath.FromSlash(p.renameFrom)))
 		// The same file on disk under another case: give it the new name.
-		if err := os.Rename(filepath.Join(root, filepath.FromSlash(p.renameFrom)), abs); err != nil {
+		if err := renameFile(root, p.renameFrom, p.dest); err != nil {
 			return fmt.Errorf("renaming %s to %s: %w", session.Neutralise(p.renameFrom), session.Neutralise(p.dest), err)
 		}
 		// The paths come from the extension's tree.
@@ -1323,7 +1323,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 	case opAdopt:
 		l.Files[p.dest] = p.next
 	case opMode:
-		if err := os.Chmod(abs, p.mode); err != nil {
+		if err := chmodFile(root, p.dest, p.mode); err != nil {
 			return fmt.Errorf("setting the mode of %s: %w", session.Neutralise(p.dest), err)
 		}
 		l.Files[p.dest] = p.next
@@ -1388,7 +1388,7 @@ func pruneEmptyDirs(root, dir string, self bool) error {
 			return err
 		}
 		if len(entries) == 0 {
-			if err := os.Remove(dirs[i]); err != nil {
+			if err := removeEmptyDir(root, relTo(root, dirs[i])); err != nil {
 				return err
 			}
 		}

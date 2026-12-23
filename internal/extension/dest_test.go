@@ -457,6 +457,59 @@ func TestReverseThroughLinkedFiles(t *testing.T) {
 	}
 }
 
+// The other changes stay in the workspace too, whatever was checked before.
+func TestFileChangesStayInTheWorkspace(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	mine := putFile(t, outside, "x.sh", "mine\n")
+	if err := os.Mkdir(filepath.Join(outside, "empty"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, root, "in/x.sh", "")
+	putLink(t, outside, root, "out")
+	putLink(t, mine, root, "in/link.sh")
+	before, beforeOut := tree(t, root), tree(t, outside)
+	info, err := os.Stat(mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"chmod":       chmodFile(root, "out/x.sh", 0o755),
+		"chmod link":  chmodFile(root, "in/link.sh", 0o755),
+		"rename from": renameFile(root, "out/x.sh", "in/y.sh"),
+		"rename to":   renameFile(root, "in/x.sh", "out/y.sh"),
+		"rmdir":       removeEmptyDir(root, "out/empty"),
+		"remove":      removeFile(root, "out/x.sh"),
+		"write":       writeFile(root, "out/new", nil, 0o600),
+	} {
+		if err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if now, err := os.Stat(mine); err != nil || now.Mode() != info.Mode() {
+		t.Errorf("mode is %v (%v), was %v", now.Mode(), err, info.Mode())
+	}
+	if got := tree(t, root); !reflect.DeepEqual(got, before) {
+		t.Errorf("workspace changed: %v, was %v", got, before)
+	}
+	if got := tree(t, outside); !reflect.DeepEqual(got, beforeOut) {
+		t.Errorf("outside changed: %v, was %v", got, beforeOut)
+	}
+}
+
+// A recorded file cg can't look up stops the undoing before anything changes.
+func TestReverseStopsWhenItCannotTell(t *testing.T) {
+	root := t.TempDir()
+	first := putFile(t, root, "notes/a.md", "a\n")
+	putLink(t, "loop.md", root, "notes/loop.md")
+	l := &Ledger{Name: "demo", Notes: []string{"notes/a.md", "notes/loop.md"}, Files: map[string]string{"notes/a.md": ContentID([]byte("a\n"))}}
+	if _, err := Reverse(root, l); err == nil {
+		t.Error("no error")
+	}
+	if _, err := os.Stat(first); err != nil {
+		t.Errorf("the other note is gone: %v", err)
+	}
+}
+
 // What an install recorded but isn't there any more doesn't stop its undoing,
 // wherever its folder leads.
 func TestReverseWithNothingThere(t *testing.T) {
