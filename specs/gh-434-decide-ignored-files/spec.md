@@ -19,7 +19,9 @@ named.
 - **Ignored paths:** the `!!` entries of `git status --porcelain=v1 -z --ignored=matching --untracked-files=all`, as
   `gitx.IgnoredPaths` returns them, grouped: a directory (never the worktree's root) that holds no tracked file and no
   untracked file that isn't ignored is one path, the topmost such directory. git does that itself only when a rule matches
-  the directory. Tools such as pytest instead put a `.gitignore` with `*` inside, and then git lists the contents.
+  the directory. Tools such as pytest instead put a `.gitignore` with `*` inside, and then git lists the contents. An
+  entry named `.git` below the worktree's root counts as an ignored path too, because git never lists one. An untracked
+  folder that is a git repository of its own is one path as a whole, because git doesn't look inside.
 - **Decided / undecided:** see B2.
 
 ## Part A — cg recognises a squash merge (pull request 1, #339)
@@ -47,9 +49,9 @@ came back with an update from the landing branch and was then undone there. Its 
 case, but the landing branch does.
 
 **What it costs.** Once the landing branch has changed one of the files again, cg no longer recognises the branch by
-itself, and it takes `--merged-head`. Of the 316 merged pull requests of this repository and cg-extensions, cg recognises
-all 316 right after the merge, 213 after one more merge, 141 after two, 58 after ten, and 22 on today's `main`. 76 of the
-316 had merged `main` into the branch.
+itself, and it takes `--merged-head`. Of the 311 merged pull requests of this repository and cg-extensions whose merge commit
+could be identified, cg recognises all 311 right after the merge, 212 after one more merge, 141 after two, 58 after ten,
+and 23 on the `main` of 2026-12-23.
 
 - **A1** WHEN a branch was squash- or rebase-merged and the tree is clean, THEN `cg worktree remove` removes worktree and
   branch without `--force` and names the landing branch's commit it compared with.
@@ -98,7 +100,7 @@ exits 1. Notes on stderr say when the worktree is locked or has a submodule that
 | Class | Rule |
 |---|---|
 | `identical` | The same path in the main checkout has the same type and content: regular files byte for byte, links by their target text. Links are never followed, also not in a parent directory of the path. Permissions don't count. |
-| `recreatable` | A directory `node_modules` beside a regular file `package.json`; a directory `__pycache__`; a directory holding a regular file `CACHEDIR.TAG` that starts with `Signature: 8a477f597d28d172789f06886806bc55`; a regular file `.DS_Store`. Names match exactly. Such a directory isn't searched further. |
+| `recreatable` | A directory `node_modules` beside a regular file `package.json`; a directory `__pycache__`; a directory holding a regular file `CACHEDIR.TAG` that starts with `Signature: 8a477f597d28d172789f06886806bc55`; a regular file `.DS_Store`. Names match exactly. Such a directory isn't searched further. The name or tag of a directory that has an entry named `.git`, or is inside one, doesn't count. |
 | `undecided` | Everything else: other file types, and anything cg can't read or compare |
 
 A directory that is none of these itself is sorted by its contents: `undecided` as soon as one entry is, `identical` when
@@ -127,16 +129,19 @@ checks, only these paths stand in the way; the wrap relies on that.
 - **B7** WHEN every ignored path is identical, recreatable or named with `--discard`, or there is none, THEN the worktree
   is removed, and cg prints each ignored path it deleted and why.
 - **B8** WHEN one `--discard` names a listed directory, THEN everything in it is decided.
-- **B9** WHEN an ignored path appears after the listing, outside a directory named with `--discard`, THEN the removal
-  refuses.
+- **B9** `cg worktree remove --check-ignored` lists and sorts the ignored paths itself, right before deleting, and relies
+  on no earlier listing. WHEN an undecided path has appeared since the caller ran `cg worktree ignored`, outside a
+  directory named with `--discard`, THEN the removal refuses. A new identical or recreatable path doesn't stop it.
 - **B10** WHEN a path is a link and the main checkout doesn't have the same link there, or its place in the main checkout is reached through a link (for
   example back into the worktree), THEN it is undecided.
 - **B11** WHEN `CACHEDIR.TAG` is a link or lacks the signature, THEN it counts for nothing.
 - **B12** WHEN a cache directory ignores its own contents (a `.gitignore` with `*` inside), THEN it is one path, and its
   `CACHEDIR.TAG` counts. WHEN a directory holds a tracked file, THEN a tag in it counts for nothing.
 - **B13** WHEN `--discard` is given without `--check-ignored`, or `--check-ignored` with `--keep-ignored`, THEN exit 1.
-- **B14** WHEN a plain `cg worktree remove` deletes ignored files, THEN it prints their paths. WHEN they can't be listed,
-  THEN it warns and goes on.
+- **B14** WHEN a plain `cg worktree remove` deletes ignored files, THEN it prints their paths, also when git fails
+  partway. WHEN they can't be listed, THEN it warns and goes on.
+- **B15** WHEN cg can't read a directory of the worktree that git doesn't list as ignored, THEN the ignored paths can't be
+  listed: B1 fails, and B6 refuses.
 - **Unchanged:** what a plain `cg worktree remove` accepts and deletes; `--keep-ignored`; `/wrap`.
 
 What cg prints here goes to stderr, except the list of B1.
@@ -224,7 +229,8 @@ A normal wrap, with nothing unclear, ends without a question.
 - **H3** A note whose place is clear is copied, landed, and then its worktree goes.
 - **H4** A different file of that name in the place, or a possible secret: part of the question.
 - **H5** Something unclear in the own worktree, another repo's worktree and a scratch file: one question.
-- **H6** An open pull request, or uncommitted files: stays without a question.
+- **H6** An open pull request whose changes aren't all on the landing branch, or uncommitted files: stays without a
+  question.
 - **H7** Another live session has recorded the worktree, with or without a project: stays. The same when the session
   can't tell who made it.
 - **H8** A locked worktree, or one with a submodule, or with an undecided path cg can't name: stays without a question.
