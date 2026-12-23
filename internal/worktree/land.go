@@ -48,6 +48,9 @@ type LandOptions struct {
 	// "<repo>--<slug>" land whatever branch it is on, except the landing
 	// branch: `cg worktree create --branch` makes such worktrees (Q4).
 	AnyBranch bool
+	// Names makes the renames of the landing branch in the branch's commits. Nil
+	// outside a workspace.
+	Names *NamesOptions
 }
 
 // LandResult reports the outcome of a land.
@@ -117,7 +120,7 @@ func neutralLogf(w io.Writer) func(string, ...any) {
 	}
 }
 
-func land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, error) {
+func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult, err error) {
 	logf := neutralLogf(logw)
 
 	dir := opt.WorktreeDir
@@ -217,17 +220,23 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (LandResult, er
 		retries = defaultMaxRetries
 	}
 
+	names := &redoer{opt: opt.Names, dir: dir, branch: branch, logf: logf}
+	defer func() {
+		if err == nil || names.redone {
+			names.tidy(ctx)
+		}
+	}()
 	switch strategy {
 	case workspace.StrategyDirectToMain, workspace.StrategyPR:
 		if err := requireOrigin(ctx, dir, fmt.Sprintf("%q", strategy)); err != nil {
 			return LandResult{}, err
 		}
 		if strategy == workspace.StrategyPR {
-			return landPR(ctx, dir, branch, landingBranch, logf)
+			return landPR(ctx, dir, branch, landingBranch, names, logf)
 		}
-		return landDirect(ctx, dir, branch, landingBranch, retries, logf)
+		return landDirect(ctx, dir, branch, landingBranch, retries, names, logf)
 	case workspace.StrategyLocal:
-		return landLocal(ctx, dir, branch, landingBranch, retries, logf)
+		return landLocal(ctx, dir, branch, landingBranch, retries, names, logf)
 	default:
 		return LandResult{}, cgerr.New(cgerr.ExitUsage,
 			"unknown landing strategy %q (want %q, %q or %q)",
@@ -289,12 +298,16 @@ func slugFromWorktree(ctx context.Context, dir string) string {
 	return base
 }
 
-func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetries int, logf func(string, ...any)) (LandResult, error) {
+func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
 	landingRef := "origin/" + landingBranch
 	refspec := "HEAD:" + landingBranch
 
 	if err := gitx.Fetch(ctx, dir, "origin", landingBranch); err != nil {
 		return LandResult{}, remoteFailure(err)
+	}
+
+	if _, err := names.rebase(ctx, landingRef, landingRef); err != nil {
+		return LandResult{}, err
 	}
 
 	pushed := false
@@ -319,12 +332,13 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		if err := gitx.Fetch(ctx, dir, "origin", landingBranch); err != nil {
 			return LandResult{}, remoteFailure(err)
 		}
+		if done, err := names.rebase(ctx, landingRef, landingRef); err != nil {
+			return LandResult{}, err
+		} else if done {
+			continue
+		}
 		if err := gitx.Rebase(ctx, dir, landingRef); err != nil {
-			conflicts, _ := gitx.ConflictedFiles(ctx, dir)
-			where := strings.Join(conflicts, " ")
-			if where == "" {
-				where = "<see git status>"
-			}
+			where := conflictedFiles(ctx, dir)
 			return LandResult{}, cgerr.New(cgerr.ExitConflict,
 				"rebase conflict on: %s — resolve with 'git rebase --continue' then re-run", where)
 		}
@@ -555,6 +569,15 @@ func gitError(err error) string {
 // index was locked for a moment. Both clear on a retry.
 var errLandRaced = errors.New("landing branch moved or its checkout was busy")
 
+// conflictedFiles names the files a rebase stopped on, for a message.
+func conflictedFiles(ctx context.Context, dir string) string {
+	conflicts, _ := gitx.ConflictedFiles(ctx, dir)
+	if len(conflicts) == 0 {
+		return "<see git status>"
+	}
+	return strings.Join(conflicts, " ")
+}
+
 // landRetryDelay is the pause before retrying a raced local land. A variable
 // so tests can shorten it.
 var landRetryDelay = 200 * time.Millisecond
@@ -570,7 +593,7 @@ var landRetryDelay = 200 * time.Millisecond
 // branch. Something outside cg moving the branch, or holding the checkout's
 // index.lock, shows up as a rejected fast-forward; it backs off, rebases and
 // retries, up to maxRetries.
-func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetries int, logf func(string, ...any)) (LandResult, error) {
+func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
 	branchRef := "refs/heads/" + landingBranch
 	if !gitx.RefExists(ctx, dir, branchRef) {
 		return LandResult{}, cgerr.New(cgerr.ExitUsage, "landing branch %s does not exist", landingBranch)
@@ -582,6 +605,9 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 	defer release()
 
 	for attempt := 1; ; attempt++ {
+		if _, err := names.rebase(ctx, branchRef, landingBranch); err != nil {
+			return LandResult{}, err
+		}
 		if !gitx.IsAncestor(ctx, dir, branchRef, "HEAD") {
 			// git refuses to rebase over uncommitted changes, and that refusal
 			// is not a conflict: say what blocks the land instead.
@@ -591,11 +617,7 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 			}
 			logf("rebasing %s onto %s\n", branch, landingBranch)
 			if err := gitx.Rebase(ctx, dir, branchRef); err != nil {
-				conflicts, _ := gitx.ConflictedFiles(ctx, dir)
-				where := strings.Join(conflicts, " ")
-				if where == "" {
-					where = "<see git status>"
-				}
+				where := conflictedFiles(ctx, dir)
 				return LandResult{}, cgerr.New(cgerr.ExitConflict,
 					"rebase conflict on: %s — resolve with 'git rebase --continue' then re-run", where)
 			}
@@ -782,14 +804,23 @@ func short(sha string) string {
 	return sha
 }
 
-func landPR(ctx context.Context, dir, branch, landingBranch string, logf func(string, ...any)) (LandResult, error) {
+func landPR(ctx context.Context, dir, branch, landingBranch string, names *redoer, logf func(string, ...any)) (LandResult, error) {
 	if _, err := exec.LookPath("gh"); err != nil {
 		return LandResult{}, cgerr.New(cgerr.ExitUsage,
 			"pr landing strategy requires the GitHub CLI (gh) on PATH: %v", err)
 	}
+	replace, err := names.beforePR(ctx, landingBranch)
+	if err != nil {
+		return LandResult{}, err
+	}
 	// Publish the session branch so the PR has a head to track.
 	logf("pushing %s → origin/%s\n", branch, branch)
-	if err := gitx.Push(ctx, dir, "origin", "HEAD:refs/heads/"+branch); err != nil {
+	if replace != "" {
+		err = gitx.PushReplacing(ctx, dir, "origin", branch, replace)
+	} else {
+		err = gitx.Push(ctx, dir, "origin", "HEAD:refs/heads/"+branch)
+	}
+	if err != nil {
 		if gitx.IsRemote(err) {
 			return LandResult{}, remoteFailure(fmt.Errorf("pushing session branch: %w", err))
 		}

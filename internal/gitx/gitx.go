@@ -489,8 +489,12 @@ func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string
 			return id, nil
 		}
 	}
-	return "", fmt.Errorf("%s has no branch %s", remote, branch)
+	return "", fmt.Errorf("%s has %w %s", remote, ErrNoBranch, branch)
 }
+
+// ErrNoBranch is in the error of RemoteBranchCommit when the remote answered and
+// doesn't have the branch.
+var ErrNoBranch = errors.New("no branch")
 
 // Clone clones url into dest (which must not already exist). When ref is
 // non-empty it is checked out after the clone — a branch or a tag. A local
@@ -889,6 +893,14 @@ func CommitishExists(ctx context.Context, dir, rev string) bool {
 // Push runs `git push <remote> <refspec> --quiet` in dir.
 func Push(ctx context.Context, dir, remote, refspec string) error {
 	_, err := Run(ctx, dir, "push", remote, refspec, "--quiet")
+	return err
+}
+
+// PushReplacing pushes HEAD to the branch of remote also when that loses commits
+// there, but only while the branch is still at the commit old.
+func PushReplacing(ctx context.Context, dir, remote, branch, old string) error {
+	ref := "refs/heads/" + branch
+	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+old, remote, "HEAD:"+ref)
 	return err
 }
 

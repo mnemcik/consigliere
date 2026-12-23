@@ -751,8 +751,8 @@ func TestOpenFolderAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = dst.Close() }()
-	if moved, _ := moveFiles(src, dst, "projects/Old One"); moved != 1 || r.read("projects/new/a") != "a" || r.read("notes/n") != "x" {
-		t.Errorf("moved %d", moved)
+	if moved, _ := moveFiles(src, dst, "projects/Old One"); len(moved) != 1 || r.read("projects/new/a") != "a" || r.read("notes/n") != "x" {
+		t.Errorf("moved %d", len(moved))
 	}
 }
 
