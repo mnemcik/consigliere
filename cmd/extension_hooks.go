@@ -12,12 +12,47 @@ import (
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
-// checkHooks refuses, before anything is applied, incoming extensions with a hook install path that another extension of the resulting set
-// has too (#415). --force doesn't skip it, and neither does identical content:
-// the path would still have two owners. update adds the hint for an extension
-// the update leaves alone.
-func checkHooks(root string, installed []workspace.ExtensionRef, incoming []*extension.Manifest, update bool) error {
-	conflicts := extension.CheckHooks(extension.RecordedHooks(root, installed), incoming)
+// checkDestinations refuses, before anything is applied, incoming extensions
+// with a file that may not be installed or changed where it is, or that another
+// extension of the resulting set has there too: a hook install path (#415), a
+// note, a template or a skill. --force doesn't skip it, and neither does
+// identical content: the path would still have two owners. targets are the
+// skill targets. update adds the hint for an extension the update leaves alone.
+func checkDestinations(root string, installed []workspace.ExtensionRef, incoming []*extension.Manifest, targets []string, update bool) error {
+	index := notesIndexRel(root)
+	for _, m := range incoming {
+		old, err := extension.LoadLedger(root, m.Name)
+		if err != nil {
+			old = nil // reported when the extension is applied
+		}
+		if err := extension.CheckDestinations(root, m, old, index); err != nil {
+			return cgerr.New(cgerr.ExitUsage, "extension %q: %v; no extension was applied", m.Name, err)
+		}
+	}
+	recorded := extension.RecordedPaths(root, installed)
+	if err := checkHooks(root, recorded, incoming, update); err != nil {
+		return err
+	}
+	conflicts := extension.CheckFiles(root, recorded, incoming, targets)
+	if len(conflicts) == 0 {
+		return nil
+	}
+	lines := make([]string, len(conflicts))
+	for i, c := range conflicts {
+		path := session.Neutralise(c.Path)
+		if c.Unreadable {
+			lines[i] = fmt.Sprintf("  %s, which %q ships, may be a file of %q: %s can't be read, so cg can't tell; restore that file (for example from git)",
+				path, c.Name, c.Other, ledgerRel(root, c.Other))
+			continue
+		}
+		lines[i] = fmt.Sprintf("  %s, which %q ships, holds a file of %q; remove one of them, or have its author use another path", path, c.Name, c.Other)
+	}
+	return cgerr.New(cgerr.ExitUsage, "extension files conflict, so no extension was applied:\n%s", strings.Join(lines, "\n"))
+}
+
+// checkHooks is checkDestinations for the hook install paths.
+func checkHooks(root string, recorded map[string]extension.InstallPaths, incoming []*extension.Manifest, update bool) error {
+	conflicts := extension.CheckHooks(recorded, incoming)
 	if len(conflicts) == 0 {
 		return nil
 	}
@@ -47,10 +82,10 @@ func ledgerRel(root, name string) string {
 	return session.Neutralise(filepath.ToSlash(p))
 }
 
-// keptHooksReport tells the user which hook files a run left in place because
+// keptFilesReport tells the user which files a run left in place because
 // another extension has them too. For an extension the same run applies there
 // is nothing to say, since that writes its version, unless the run stops first.
-type keptHooksReport struct {
+type keptFilesReport struct {
 	w       io.Writer
 	root    string
 	inRun   map[string]bool // extensions the run applies
@@ -60,11 +95,11 @@ type keptHooksReport struct {
 
 type keptFrom struct {
 	name string // the extension that dropped the file or was removed
-	extension.KeptHook
+	extension.KeptFile
 }
 
-func newKeptHooksReport(w io.Writer, root string, applying []*extension.Manifest) *keptHooksReport {
-	r := &keptHooksReport{w: w, root: root, inRun: map[string]bool{}, applied: map[string]bool{}}
+func newKeptFilesReport(w io.Writer, root string, applying []*extension.Manifest) *keptFilesReport {
+	r := &keptFilesReport{w: w, root: root, inRun: map[string]bool{}, applied: map[string]bool{}}
 	for _, m := range applying {
 		r.inRun[m.Name] = true
 	}
@@ -72,7 +107,7 @@ func newKeptHooksReport(w io.Writer, root string, applying []*extension.Manifest
 }
 
 // add reports what applying or removing extension name kept.
-func (r *keptHooksReport) add(name string, kept []extension.KeptHook) {
+func (r *keptFilesReport) add(name string, kept []extension.KeptFile) {
 	r.applied[name] = true
 	for _, k := range kept {
 		if r.inRun[k.Other] {
@@ -88,7 +123,7 @@ func (r *keptHooksReport) add(name string, kept []extension.KeptHook) {
 // it, so that no way out of the run skips what add was given. An extension whose
 // own apply fails is never added: its error is the report, and its old ledger,
 // not replaced, makes the next run find the file again.
-func (r *keptHooksReport) finish(err error) {
+func (r *keptFilesReport) finish(err error) {
 	if err == nil {
 		return
 	}
@@ -99,7 +134,7 @@ func (r *keptHooksReport) finish(err error) {
 	}
 }
 
-func (r *keptHooksReport) print(k keptFrom) {
+func (r *keptFilesReport) print(k keptFrom) {
 	fix := "run `cg extension update " + session.ShellWord(k.Other) + "`"
 	if !session.CommandArg(k.Other) {
 		fix = "update that extension with cg extension update (its name starts with -, so no command is given)"

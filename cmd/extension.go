@@ -152,7 +152,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkHooks(root, cfg.Extensions, []*extension.Manifest{m}, false); err != nil {
+	if err := checkDestinations(root, cfg.Extensions, []*extension.Manifest{m}, targets, false); err != nil {
 		return err
 	}
 	run := skillRun{ctx: cmd.Context(), repo: repo, targets: targets}
@@ -166,7 +166,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	}
 	// Before anything else can fail: the new ledger no longer records these
 	// paths, so no later run would report them.
-	newKeptHooksReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptHooks)
+	newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptFiles)
 	cfg.UpsertExtension(&workspace.ExtensionRef{
 		Name:      m.Name,
 		Version:   m.Version,
@@ -196,9 +196,9 @@ type reapplyResult struct {
 	// KeptUnknown says cg had no record of what it wrote for the kept files,
 	// so it can't tell whether they were edited.
 	KeptUnknown bool
-	// KeptHooks are hook files the new version dropped that another installed
+	// KeptFiles are files the new version dropped that another installed
 	// extension has too, so they were left alone.
-	KeptHooks []extension.KeptHook
+	KeptFiles []extension.KeptFile
 	Skills    extension.SkillReport
 }
 
@@ -230,7 +230,7 @@ func applyOptionsFor(root string, m *extension.Manifest, prevSource string, prev
 // being replaced, used as the base for a ledger that predates recorded file
 // blobs, and prevCertain says it is exactly the commit that was installed;
 // force overwrites unrecorded files in the way. installed are the workspace's
-// entries: a dropped hook path another of them has is kept.
+// entries: a dropped file another of them has is kept.
 func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun) (reapplyResult, error) {
 	var res reapplyResult
 	opts, err := applyOptionsFor(root, m, prevSource, prevCertain, force, run, &res.Skills)
@@ -254,7 +254,7 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 		res.KeptUnknown = old.Files == nil
 	}
 	if orphan := extension.OrphanLedger(old, ledger); orphan != nil {
-		orphan, res.KeptHooks = extension.KeepOthersHooks(orphan, extension.RecordedHooks(root, installed))
+		orphan, res.KeptFiles = extension.KeepOthersFiles(root, orphan, extension.RecordedPaths(root, installed))
 		kept, rerr := extension.Reverse(root, orphan)
 		if rerr != nil {
 			return res, fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr)
@@ -571,22 +571,24 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 	if err != nil {
 		return out, nil, err
 	}
-	if err := checkHooks(root, present, ms, false); err != nil {
+	// With the recorded files of those it restores too: two of them may share
+	// one, from an older cg.
+	if err := checkDestinations(root, out, ms, targets, false); err != nil {
 		return out, nil, err
 	}
 	if err := preflightSkills(root, items); err != nil {
 		return out, nil, err
 	}
 	printCommandWarnings(commandErr(cmd), append(warnings, skillWarnings...))
-	keptHooks := newKeptHooksReport(commandOut(cmd), root, ms)
-	defer func() { keptHooks.finish(retErr) }()
+	keptFiles := newKeptFilesReport(commandOut(cmd), root, ms)
+	defer func() { keptFiles.finish(retErr) }()
 	var done []string
 	for i, r := range todo {
 		res, err := reapply(root, r.manifestDir, r.m, out, r.prev, r.prev != "", false, items[i].run)
 		if err != nil {
 			return out, done, err
 		}
-		keptHooks.add(r.m.Name, res.KeptHooks)
+		keptFiles.add(r.m.Name, res.KeptFiles)
 		printSkillReport(commandOut(cmd), commandErr(cmd), &res.Skills)
 		applied[r.tree]++
 		r.e.Commit = r.commit
@@ -968,6 +970,9 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 				ledger.Files = extension.LegacyBases(previousSource(ref))
 			}
 		}
+		if err := extension.CheckRecorded(root, ledger); err != nil {
+			return cgerr.New(cgerr.ExitUsage, "removing %q: %v; nothing was removed", name, err)
+		}
 		// Skill files first: an uncommitted edit stops the remove before
 		// anything is deleted (S35).
 		var skills extension.SkillReport
@@ -975,7 +980,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 			return cgerr.New(cgerr.ExitUsage, "removing skills of %q: %v", name, err)
 		}
 		printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &skills)
-		ledger, keptHooks := extension.KeepOthersHooks(ledger, extension.RecordedHooks(root, cfg.Extensions))
+		ledger, keptFiles := extension.KeepOthersFiles(root, ledger, extension.RecordedPaths(root, cfg.Extensions))
 		kept, rerr := extension.Reverse(root, ledger)
 		if rerr != nil {
 			return fmt.Errorf("reversing contributions for %q: %w", name, rerr)
@@ -983,8 +988,8 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		for _, k := range kept {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  kept %s: you changed it since install; delete it yourself if it's not needed\n", session.Neutralise(k))
 		}
-		newKeptHooksReport(cmd.OutOrStdout(), root, nil).add(name, keptHooks)
-		if rmErr := os.Remove(extension.LedgerPath(root, name)); rmErr != nil && !os.IsNotExist(rmErr) {
+		newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(name, keptFiles)
+		if rmErr := extension.RemoveLedger(root, name); rmErr != nil {
 			return fmt.Errorf("removing ledger for %q: %w", name, rmErr)
 		}
 	}
@@ -1085,7 +1090,7 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
-	if err := checkHooks(root, cfg.Extensions, ms, true); err != nil {
+	if err := checkDestinations(root, cfg.Extensions, ms, skillTargets, true); err != nil {
 		return err
 	}
 	if err := preflightSkills(root, items); err != nil {
@@ -1094,12 +1099,12 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
 
 	out := cmd.OutOrStdout()
-	keptHooks := newKeptHooksReport(out, root, ms)
-	defer func() { keptHooks.finish(retErr) }()
+	keptFiles := newKeptFilesReport(out, root, ms)
+	defer func() { keptFiles.finish(retErr) }()
 	for i := range updates {
 		u := &updates[i]
 		old := u.ref.Version
-		if err := applyUpdate(cmd, root, u, cfg.Extensions, keptHooks); err != nil {
+		if err := applyUpdate(cmd, root, u, cfg.Extensions, keptFiles); err != nil {
 			return err
 		}
 		ref := u.ref
@@ -1172,14 +1177,14 @@ func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpd
 
 // applyUpdate re-applies the new version's contributions (new manifest first,
 // then reverse what it dropped). installed are the workspace's entries, and
-// keptHooks the run's report of the hook files it kept.
-func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate, installed []workspace.ExtensionRef, keptHooks *keptHooksReport) error {
+// keptFiles the run's report of the hook files it kept.
+func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate, installed []workspace.ExtensionRef, keptFiles *keptFilesReport) error {
 	res, err := reapply(root, u.manifestDir, u.m, installed, previousSource(&u.ref), extension.ValidCommit(u.ref.Commit), false, u.run)
 	if err != nil {
 		return err
 	}
 	printFileOutcomes(cmd.OutOrStdout(), u.ref.Name, &res)
-	keptHooks.add(u.ref.Name, res.KeptHooks)
+	keptFiles.add(u.ref.Name, res.KeptFiles)
 	printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &res.Skills)
 	return nil
 }

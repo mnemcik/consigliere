@@ -1,0 +1,551 @@
+package extension
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/mnemcik/consigliere/internal/githooks"
+	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
+)
+
+// Every file an extension ships is written to an install destination, and every
+// destination is checked here (destChecker) before anything is written: hook
+// wrappers and git-hook scripts, copied notes and templates, and skill files.
+
+// destKind says what is installed at a destination, which decides its rules.
+type destKind int
+
+const (
+	// destHook is a hook wrapper or git-hook script. It is always a file of
+	// cg's own in the workspace: never a link, nor in a folder that leads
+	// outside.
+	destHook destKind = iota
+	// destCopy is a note or template. It stays inside the workspace and never
+	// goes to a reserved place.
+	destCopy
+	// destSkill is a managed skill file or skill directory. It stays inside
+	// the workspace and never goes to a reserved place.
+	destSkill
+)
+
+// reservedDirs and reservedFiles are where cg, git and Claude Code keep hooks,
+// their registrations, configuration and records. Only a manifest's hooks and git-hooks
+// entries put anything there, so that a manifest says which code it runs. A
+// folder in another one is listed too, since it can be a link.
+var (
+	reservedDirs  = []string{hooksDirRel, githooks.DirRel, ledgerSubdir, ".cg", ".git/hooks", ".git"}
+	reservedFiles = []string{settingsRel, ".claude/settings.local.json", workspace.ConfigFile}
+)
+
+// destChecker checks install destinations in the workspace at root.
+type destChecker struct {
+	root, rootReal string
+	reservedPlaces []reservedPlace
+}
+
+// reservedPlace is a reserved path as messages name it, as written, and where
+// it leads, or why that can't be told.
+type reservedPlace struct {
+	name, rel, at string
+	err           error
+}
+
+func newDestChecker(root string) (*destChecker, error) {
+	rootReal, err := resolvePath(root)
+	if err != nil {
+		return nil, err
+	}
+	c := &destChecker{root: root, rootReal: rootReal}
+	add := func(name, rel string) {
+		at, err := c.locate(rel)
+		c.reservedPlaces = append(c.reservedPlaces, reservedPlace{name: name, rel: rel, at: at, err: err})
+	}
+	for _, rel := range reservedDirs {
+		add(rel+"/", rel)
+	}
+	for _, rel := range reservedFiles {
+		add(rel, rel)
+	}
+	return c, nil
+}
+
+// check refuses rel, a workspace-relative path, when kind may not be installed
+// there.
+func (c *destChecker) check(rel string, kind destKind) error {
+	if kind == destHook {
+		if err := c.checkOwnFile(rel); err != nil {
+			return err
+		}
+		return checkInsideWorkspace(c.root, c.rootReal, path.Dir(rel), "hooks")
+	}
+	if kind == destSkill {
+		if err := checkInsideWorkspace(c.root, c.rootReal, rel, "skill files"); err != nil {
+			return err
+		}
+	} else if err := checkLeadsInside(c.root, rel); err != nil {
+		return err
+	}
+	return c.checkReserved(rel)
+}
+
+// checkOwnFile refuses rel when something other than a regular file is there.
+func (c *destChecker) checkOwnFile(rel string) error {
+	p := filepath.Join(c.root, filepath.FromSlash(rel))
+	info, err := os.Lstat(p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case info.Mode()&fs.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link, and cg installs hooks only as regular files; remove the link and run the command again", session.Neutralise(rel))
+	case info.Mode().Type()&^fs.ModeIrregular != 0 || isJunction(p, info): // a cloud file on Windows is irregular, and fine
+		return fmt.Errorf("%s isn't a regular file; move it aside and run the command again", session.Neutralise(rel))
+	}
+	return nil
+}
+
+// checkReserved refuses rel when it is, or is in, a reserved place, as written
+// or where it leads. It also refuses when it can't tell.
+func (c *destChecker) checkReserved(rel string) error {
+	at, err := c.locate(rel)
+	if err != nil {
+		return fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
+	}
+	written := destKey(CleanDest(rel))
+	for _, p := range c.reservedPlaces {
+		if p.err != nil {
+			return fmt.Errorf("can't tell where %s leads: %w", p.rel, p.err)
+		}
+		if keyWithin(destKey(p.rel), written) || leadsInto(p.at, at) {
+			return fmt.Errorf("%s is in a reserved place (%s), where a note, template or skill can't be installed; its author has to use another path, or a hooks or git-hooks entry (cg extension remove removes an installed extension)",
+				session.Neutralise(rel), p.name)
+		}
+	}
+	return nil
+}
+
+// locate returns where rel leads (resolvePath).
+func (c *destChecker) locate(rel string) (string, error) {
+	return resolvePath(filepath.Join(c.rootReal, filepath.FromSlash(rel)))
+}
+
+// leadsInto reports whether p, a resolved path, is dir or below it: by name as
+// destKey compares them, or because a part of p is dir on disk.
+func leadsInto(dir, p string) bool {
+	return keyWithin(destKey(dir), destKey(p)) || withinDir(dir, p)
+}
+
+// destKey is the form destinations are compared in: some
+// file systems ignore case, and Windows drops trailing spaces and dots and
+// reads what follows a colon as a stream of the file. A manifest is refused
+// the same way on every OS.
+func destKey(p string) string {
+	vol := filepath.VolumeName(p)
+	segs := strings.Split(filepath.ToSlash(p[len(vol):]), "/")
+	for i, s := range segs {
+		s, _, _ = strings.Cut(s, ":")
+		segs[i] = foldName(strings.TrimRight(s, " ."))
+	}
+	return foldName(vol) + strings.Join(segs, "/")
+}
+
+// foldName maps names that strings.EqualFold calls equal to one string, without
+// the invisible formatting characters HFS+ ignores.
+func foldName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.ToLower(strings.ToUpper(s))
+}
+
+// keyWithin reports whether key p is key dir or below it.
+func keyWithin(dir, p string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
+
+// maxLinks bounds how many links resolvePath follows, as EvalSymlinks does.
+const maxLinks = 255
+
+// resolvePath returns where p leads, following every symbolic link and, on
+// Windows, every junction. Unlike filepath.EvalSymlinks it doesn't need the
+// path to exist: a link to nothing leads to where its target would be, since
+// the same run may create it.
+func resolvePath(p string) (string, error) {
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	const sep = string(filepath.Separator)
+	split := func(p string) []string {
+		return strings.FieldsFunc(p, func(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }) //nolint:gosec // checked to be ASCII
+	}
+	vol := filepath.VolumeName(p)
+	cur, rest := vol+sep, split(p[len(vol):])
+	for links := 0; len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		if part == "." {
+			continue
+		}
+		if part == ".." { // cur has no link in it
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		info, err := os.Lstat(next)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", err
+		}
+		if err != nil || (info.Mode()&fs.ModeSymlink == 0 && !isJunction(next, info)) {
+			cur = next
+			continue
+		}
+		links++
+		if links > maxLinks {
+			return "", &fs.PathError{Op: "resolve", Path: p, Err: errors.New("too many links")}
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		vol := filepath.VolumeName(target)
+		switch {
+		case filepath.IsAbs(target):
+			cur = vol + sep
+		case target != "" && os.IsPathSeparator(target[0]): // on the current drive (Windows)
+			cur = filepath.VolumeName(cur) + sep
+		}
+		rest = append(split(target[len(vol):]), rest...)
+	}
+	return longNames(cur), nil
+}
+
+// longNames gives the existing part of p, a path without links, its names as
+// they are on disk on Windows, where a path can use a file's short name.
+func longNames(p string) string {
+	if runtime.GOOS != osWindows {
+		return p
+	}
+	for dir, rest := p, ""; ; {
+		if long, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(long, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return p
+		}
+		dir, rest = parent, filepath.Join(filepath.Base(dir), rest)
+	}
+}
+
+// isJunction reports whether info, what Lstat gave for p, is a junction, also
+// one that leads to nothing. To Lstat it is neither a directory nor a symbolic
+// link, but Readlink gives its target, which it doesn't for another irregular
+// file, such as a cloud file.
+func isJunction(p string, info fs.FileInfo) bool {
+	if info.Mode()&fs.ModeIrregular == 0 || info.IsDir() {
+		return false
+	}
+	_, err := os.Readlink(p)
+	return err == nil
+}
+
+// checkManifest refuses m when one of its hooks, git-hook scripts, notes or
+// templates may not be installed at its destination, or a file that installing
+// it edits leads outside the workspace. Skill files are checked when their plan
+// is made (planSkills), which knows them.
+func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
+	edited := []string{ledgerFile(m.Name)}
+	if len(m.Contributes.ClaudeMDSections) > 0 {
+		edited = append(edited, claudeMDName)
+	}
+	if len(m.Contributes.Gitignore) > 0 {
+		edited = append(edited, gitignoreName)
+	}
+	if len(m.Contributes.Hooks) > 0 {
+		edited = append(edited, settingsRel)
+	}
+	if len(m.Contributes.Notes) > 0 && notesIndex != "" && indexIsFile(c.root, notesIndex) {
+		edited = append(edited, notesIndex)
+	}
+	for _, rel := range edited {
+		if err := checkLeadsInside(c.root, rel); err != nil {
+			return err
+		}
+	}
+	for _, h := range m.Contributes.Hooks {
+		if err := c.check(hookDestRel(m.Name, h.Wrapper), destHook); err != nil {
+			return fmt.Errorf("hook %q: %w", h.Wrapper, err)
+		}
+	}
+	for _, g := range m.Contributes.GitHooks {
+		if err := c.check(gitHookDestRel(m.Name, g), destHook); err != nil {
+			return fmt.Errorf("git hook %q: %w", g.Script, err)
+		}
+	}
+	for _, p := range copyDests(m) {
+		if err := c.check(p, destCopy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckDestinations refuses m when one of its files may not be installed at its
+// destination in the workspace at root, or a file that installing it edits, or
+// one that old, its ledger so far (or nil), records, leads outside. notesIndex
+// is the workspace's notes index, or "". ApplyWith checks it too; a run over
+// several extensions checks all of them before it applies the first.
+func CheckDestinations(root string, m *Manifest, old *Ledger, notesIndex string) error {
+	c, err := newDestChecker(root)
+	if err != nil {
+		return err
+	}
+	if err := c.checkManifest(m, notesIndex); err != nil {
+		return err
+	}
+	return CheckRecorded(root, old)
+}
+
+// CheckRecorded refuses when a file ledger l records, or one that reversing l
+// edits, leads outside the workspace. What isn't there is fine: there is
+// nothing to change.
+func CheckRecorded(root string, l *Ledger) error {
+	if l == nil {
+		return nil
+	}
+	edited := append(append([]string{ledgerFile(l.Name)}, l.Notes...), l.Templates...)
+	if len(l.ClaudeMDSections) > 0 {
+		edited = append(edited, claudeMDName)
+	}
+	if len(l.Gitignore) > 0 {
+		edited = append(edited, gitignoreName)
+	}
+	if len(l.Hooks) > 0 {
+		edited = append(edited, settingsRel)
+	}
+	for _, r := range l.IndexRows {
+		if rel, err := CleanSubdir(r.File); err == nil && rel != "" {
+			edited = append(edited, filepath.ToSlash(rel))
+		}
+	}
+	for _, rel := range edited {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			continue
+		}
+		if err := checkLeadsInside(root, rel); err != nil {
+			return err
+		}
+	}
+	own := slices.Clone(l.GitHooks)
+	for _, h := range l.Hooks {
+		own = append(own, h.Wrapper)
+	}
+	for _, rel := range own {
+		if !onDisk(root, rel) {
+			continue
+		}
+		if _, _, err := placeInside(root, rel, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckCopyDestination refuses dest, a copied file's recorded destination, when
+// a note or template can't be installed there.
+func CheckCopyDestination(root, dest string) error {
+	c, err := newDestChecker(root)
+	if err != nil {
+		return err
+	}
+	return c.check(dest, destCopy)
+}
+
+// copyDests are the destinations of m's notes and templates.
+func copyDests(m *Manifest) []string {
+	out := make([]string, 0, len(m.Contributes.Notes)+len(m.Contributes.Templates))
+	for _, n := range m.Contributes.Notes {
+		out = append(out, n.Dest)
+	}
+	for _, t := range m.Contributes.Templates {
+		out = append(out, t.Dest)
+	}
+	return out
+}
+
+// FileConflict is a note, template or skill directory an incoming extension
+// ships where another extension has a file.
+type FileConflict struct {
+	Path string // the incoming extension's destination
+	Name string // the incoming extension
+	// Other has a file there. Unreadable says its ledger can't be read, so it
+	// may have one.
+	Other      string
+	Unreadable bool
+}
+
+// CheckFiles returns the destinations of incoming notes, templates and skills
+// at which another extension of the resulting set has a file. As in
+// CheckHooks, an incoming extension's new manifest stands for what it recorded,
+// so a file may move from one extension to another in one run. A destination
+// the extension already records isn't reported: an older cg let two extensions
+// share a file, and refusing it would block every update of either. Two skills
+// of one name are the skill checks' to refuse. targets are the skill targets.
+func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Manifest, targets []string) []FileConflict {
+	final := maps.Clone(recorded)
+	if final == nil {
+		final = map[string]InstallPaths{}
+	}
+	incoming := map[string]bool{}
+	for _, m := range manifests {
+		h := InstallPaths{name: m.Name}
+		if incoming[m.Name] {
+			h = final[m.Name]
+		}
+		h.copies = append(slices.Clone(h.copies), copyDests(m)...)
+		final[m.Name], incoming[m.Name] = h, true
+	}
+	var out []FileConflict
+	at := newPlaces(root)
+	for _, m := range manifests {
+		own := recorded[m.Name]
+		for other, h := range final {
+			if other == m.Name {
+				continue
+			}
+			add := func(dest string, has bool) {
+				unreadable := !has && h.Unreadable && onDisk(root, dest)
+				c := FileConflict{Path: dest, Name: m.Name, Other: other, Unreadable: unreadable}
+				if (has || unreadable) && !slices.Contains(out, c) {
+					out = append(out, c)
+				}
+			}
+			for _, dest := range copyDests(m) {
+				if !at.has(own.copies, dest) && !at.has(own.skills, dest) {
+					add(dest, at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest))
+				}
+			}
+			for _, s := range m.Contributes.Skills {
+				for _, t := range targets {
+					if dir := SkillDir(t, SkillName(s)); !at.hasIn(own.skills, dir) {
+						add(dir, at.mayHaveIn(h.copies, dir))
+					}
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b FileConflict) int {
+		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Name, b.Name), strings.Compare(a.Other, b.Other))
+	})
+	return out
+}
+
+// places looks up where paths in the workspace at root lead, each once, so that
+// many can be compared with many without reading the disk for every pair.
+type places struct {
+	root  string
+	byRel map[string]*place
+	infos map[string]fs.FileInfo // by resolved path, nil for a missing one
+}
+
+// place is where a path leads: at is resolvePath's result (the plain path when
+// that can't be told: such a destination is refused before, checkReserved), key
+// its destKey form, and onDisk what exists there and at the folders above it.
+type place struct {
+	at, key string
+	onDisk  []fs.FileInfo
+	exists  bool // onDisk[0] is at itself
+}
+
+func newPlaces(root string) *places {
+	return &places{root: root, byRel: map[string]*place{}, infos: map[string]fs.FileInfo{}}
+}
+
+func (ps *places) of(rel string) *place {
+	if p := ps.byRel[rel]; p != nil {
+		return p
+	}
+	at := filepath.Join(ps.root, filepath.FromSlash(rel))
+	if resolved, err := resolvePath(at); err == nil {
+		at = resolved
+	}
+	p := &place{at: at, key: destKey(at)}
+	for cur := at; ; {
+		info, seen := ps.infos[cur]
+		if !seen {
+			info, _ = os.Stat(cur)
+			ps.infos[cur] = info
+		}
+		if info != nil {
+			p.exists = p.exists || cur == at
+			p.onDisk = append(p.onDisk, info)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	ps.byRel[rel] = p
+	return p
+}
+
+// within reports whether p is dir or below it, as withinDir decides it.
+func (p *place) within(dir *place) bool {
+	if rest, ok := strings.CutPrefix(p.at, dir.at); ok && (rest == "" || os.IsPathSeparator(rest[0])) {
+		return true
+	}
+	return dir.exists && slices.ContainsFunc(p.onDisk, func(info fs.FileInfo) bool { return os.SameFile(info, dir.onDisk[0]) })
+}
+
+// mayBeWithin is within that also counts names only some file systems take as
+// one. It is for refusing; what exempts or removes a file asks within.
+func (p *place) mayBeWithin(dir *place) bool {
+	return keyWithin(dir.key, p.key) || p.within(dir)
+}
+
+// has reports whether dest is one of files, by where they lead, so another
+// spelling and a path through a link count.
+func (ps *places) has(files []string, dest string) bool {
+	at := ps.of(dest)
+	return slices.ContainsFunc(files, func(f string) bool { return at.within(ps.of(f)) })
+}
+
+// mayHave is has by mayBeWithin.
+func (ps *places) mayHave(files []string, dest string) bool {
+	at := ps.of(dest)
+	return slices.ContainsFunc(files, func(f string) bool { return at.mayBeWithin(ps.of(f)) })
+}
+
+// hasIn reports whether one of files is dir or below it.
+func (ps *places) hasIn(files []string, dir string) bool {
+	at := ps.of(dir)
+	return slices.ContainsFunc(files, func(f string) bool { return ps.of(f).within(at) })
+}
+
+// mayHaveIn is hasIn by mayBeWithin.
+func (ps *places) mayHaveIn(files []string, dir string) bool {
+	at := ps.of(dir)
+	return slices.ContainsFunc(files, func(f string) bool { return ps.of(f).mayBeWithin(at) })
+}
+
+func onDisk(root, dest string) bool {
+	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(dest)))
+	return err == nil
+}

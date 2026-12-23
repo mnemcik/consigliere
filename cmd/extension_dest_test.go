@@ -1,0 +1,304 @@
+package cmd
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/workspace"
+)
+
+// notesManifest is a manifest for extension name with one note per dest, each
+// from the file notes/<n>.md.
+func notesManifest(name, version string, dests ...string) string {
+	notes := make([]string, len(dests))
+	for i, d := range dests {
+		notes[i] = fmt.Sprintf(`{ "src": "notes/%d.md", "dest": %q }`, i, d)
+	}
+	return fmt.Sprintf(`{ "manifest": 1, "name": %q, "version": %q, "description": "ships notes",
+  "contributes": { "notes": [%s] } }`, name, version, strings.Join(notes, ", "))
+}
+
+// notesRepo is a repo for notesManifest whose notes all hold body.
+func notesRepo(t *testing.T, name, body string, dests ...string) string {
+	t.Helper()
+	repo := makeExtRepo(t, notesManifest(name, "1.0.0", dests...))
+	for i := range dests {
+		commitFile(t, repo, fmt.Sprintf("notes/%d.md", i), body)
+	}
+	return repo
+}
+
+func assertNotInstalled(t *testing.T, ws, name string) {
+	t.Helper()
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findRef(cfg.Extensions, name) != nil {
+		t.Errorf("%s is recorded in .cg.json", name)
+	}
+	if l, err := extension.LoadLedger(ws, name); err != nil || l != nil {
+		t.Errorf("%s has a ledger (%v)", name, err)
+	}
+}
+
+// A note isn't installed over another extension's note, also with --force or
+// identical content.
+func TestInstallRefusesAnotherExtensionsNote(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "a", "# A\n", "notes/x.md"))
+	for _, body := range []string{"# B\n", "# A\n"} {
+		repo := notesRepo(t, "b", body, "notes/x.md")
+		for _, args := range [][]string{{"install", repo}, {"install", repo, "--force"}} {
+			out, err := runExtCfg(t, cfgHome, ws, args...)
+			if err == nil || !strings.Contains(err.Error(), `notes/x.md, which "b" ships, holds a file of "a"`) {
+				t.Errorf("%v: err = %v\n%s", args, err, out)
+			}
+			if got := readWS(t, ws, "notes/x.md"); got != "# A\n" {
+				t.Errorf("%v: note is now %q", args, got)
+			}
+			assertNotInstalled(t, ws, "b")
+		}
+	}
+}
+
+// A note isn't installed where cg keeps hooks and settings, also with --force.
+func TestInstallRefusesAReservedNote(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), hooksWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a", "Stop", "x.sh"))
+	hook := readWS(t, ws, ".claude/hooks/a-x.sh")
+	for _, dest := range []string{".claude/hooks/a-x.sh", ".claude/settings.json", ".cg/git-hooks/post-commit.d/a-x.sh", ".cg.json"} {
+		before := readWS(t, ws, dest)
+		out, err := runExtCfg(t, cfgHome, ws, "install", notesRepo(t, "b", hook, dest), "--force")
+		if err == nil || !strings.Contains(err.Error(), "is in a reserved place") || !strings.Contains(err.Error(), "no extension was applied") {
+			t.Errorf("%s: err = %v\n%s", dest, err, out)
+		}
+		if got := readWS(t, ws, dest); got != before {
+			t.Errorf("%s changed:\n%s", dest, got)
+		}
+		assertNotInstalled(t, ws, "b")
+	}
+}
+
+// A file that leads outside the workspace stops install, update and remove
+// before anything changes; they work again without the link.
+func TestCommandsRefuseLinksOutOfTheWorkspace(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws, outside := t.TempDir(), newWorkspace(t), t.TempDir()
+	a := notesRepo(t, "a", "# A\n", "notes/a.md", "docs/a.md")
+	mustRunExt(t, cfgHome, ws, "install", a)
+	b := notesRepo(t, "b", "# B\n", "docs/b.md")
+
+	docs, away := filepath.Join(ws, "docs"), filepath.Join(outside, "docs")
+	if err := os.Rename(docs, away); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(away, docs); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	// a's new version drops the note that leads outside.
+	updateExtRepo(t, a, notesManifest("a", "1.1.0", "notes/new.md"), "")
+	for _, args := range [][]string{{"install", b}, {"install", b, "--force"}, {"update"}, {"remove", "a"}} {
+		out, err := runExtCfg(t, cfgHome, ws, args...)
+		if err == nil || !strings.Contains(err.Error(), "outside the workspace") {
+			t.Errorf("%v: err = %v\n%s", args, err, out)
+		}
+		if got := readWS(t, ws, "docs/a.md"); got != "# A\n" {
+			t.Errorf("%v: docs/a.md is %q", args, got)
+		}
+		if _, err := os.Stat(filepath.Join(ws, "notes", "new.md")); err == nil {
+			t.Errorf("%v wrote notes/new.md", args)
+		}
+		if got := readWS(t, ws, "notes/a.md"); got != "# A\n" {
+			t.Errorf("%v: notes/a.md is %q", args, got)
+		}
+		entries, err := os.ReadDir(away)
+		if err != nil || len(entries) != 1 {
+			t.Errorf("%v: outside holds %v (%v)", args, entries, err)
+		}
+		assertNotInstalled(t, ws, "b")
+	}
+	if err := os.Remove(docs); err != nil {
+		t.Fatal(err)
+	}
+	mustRunExt(t, cfgHome, ws, "update")
+	mustRunExt(t, cfgHome, ws, "remove", "a")
+}
+
+// A note that moves from one extension to another in one update stays,
+// whichever is updated first.
+func TestUpdateMovesANoteBetweenExtensions(t *testing.T) {
+	requireGit(t)
+	for _, order := range [][]string{{"a", "b"}, {"b", "a"}} {
+		t.Run(strings.Join(order, " then "), func(t *testing.T) {
+			cfgHome, ws := t.TempDir(), newWorkspace(t)
+			repos := map[string]string{
+				"a": notesRepo(t, "a", "# Same\n", "notes/x.md"),
+				"b": notesRepo(t, "b", "# Same\n", "notes/b.md"),
+			}
+			for _, n := range order {
+				mustRunExt(t, cfgHome, ws, "install", repos[n])
+			}
+			updateExtRepo(t, repos["a"], notesManifest("a", "1.1.0", "notes/a.md"), "")
+			updateExtRepo(t, repos["b"], notesManifest("b", "1.1.0", "notes/x.md"), "")
+			out := mustRunExt(t, cfgHome, ws, "update")
+			if got := readWS(t, ws, "notes/x.md"); got != "# Same\n" || strings.Contains(out, "kept notes/x.md") {
+				t.Errorf("note is %q, output:\n%s", got, out)
+			}
+		})
+	}
+}
+
+// A note two extensions share, from an older cg, doesn't block an update
+// or cg init, and removing one of them keeps it for the other.
+func TestSharedNoteKeptOnRemove(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "a", "# Same\n", "notes/x.md"))
+	// Hide a from b's install, which would refuse.
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := *findRef(cfg.Extensions, "a")
+	cfg.RemoveExtension("a")
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# Same\n", "notes/x.md", "notes/b.md"))
+	if cfg, err = workspace.Detect(ws); err != nil {
+		t.Fatal(err)
+	}
+	cfg.UpsertExtension(&a)
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	mustRunExt(t, cfgHome, ws, "update")
+	for _, missing := range [][]string{{"b"}, {"a", "b"}} { // cg init restores them too
+		for _, n := range missing {
+			removeTree(t, ws, n)
+		}
+		if out, err := runInitForce(t, cfgHome, ws); err != nil {
+			t.Fatalf("init with %v missing: %v\n%s", missing, err, out)
+		}
+	}
+	out := mustRunExt(t, cfgHome, ws, "remove", "b")
+	if !strings.Contains(out, `kept notes/x.md: extension "a" has it too`) {
+		t.Errorf("output:\n%s", out)
+	}
+	if got := readWS(t, ws, "notes/x.md"); got != "# Same\n" {
+		t.Errorf("note is %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "notes", "b.md")); !os.IsNotExist(err) {
+		t.Errorf("b's own note is still there (%v)", err)
+	}
+}
+
+// cg init restores nothing when a hook's destination is a link, and does once
+// the link is gone.
+func TestInitRefusesALinkedHookDestination(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), hooksWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a", "Stop", "x.sh"))
+	removeTree(t, ws, "a")
+	hook := filepath.Join(ws, ".claude", "hooks", "a-x.sh")
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(target, []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, hook); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	out, err := runInitForce(t, cfgHome, ws)
+	if err == nil || !strings.Contains(err.Error(), ".claude/hooks/a-x.sh is a symbolic link") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "mine\n" { //nolint:gosec // a test's own temp file
+		t.Errorf("the linked file is now %q (%v)", b, err)
+	}
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runInitForce(t, cfgHome, ws); err != nil {
+		t.Fatalf("after removing the link: %v\n%s", err, out)
+	}
+	mustExist(t, hook)
+}
+
+// resolve doesn't write a pending file at a reserved place; --keep settles it.
+func TestResolveRefusesAReservedNote(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# B\n", "notes/b.md"))
+	const dest = ".claude/hooks/a-x.sh"
+	if err := os.MkdirAll(filepath.Join(ws, ".claude", "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, filepath.FromSlash(dest)), []byte("hook\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := extension.LoadLedger(ws, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := extension.ContentID([]byte("# B\n"))
+	l.Notes = append(l.Notes, dest)
+	l.Pending = []extension.PendingFile{{Dest: dest, Base: id, Upstream: id}}
+	if err := l.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	for _, how := range []string{"--take", "--merge"} {
+		if out, err := runExtCfg(t, cfgHome, ws, "resolve", "b", dest, how); err == nil || !strings.Contains(err.Error(), "in a reserved place") {
+			t.Errorf("%s: err = %v\n%s", how, err, out)
+		}
+	}
+	mustRunExt(t, cfgHome, ws, "resolve", "b", dest, "--keep")
+	if got := readWS(t, ws, dest); got != "hook\n" {
+		t.Errorf("file is now %q", got)
+	}
+}
+
+// Nor through a link that leads outside the workspace.
+func TestResolveRefusesALinkOutOfTheWorkspace(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# B\n", "notes/b.md"))
+	l, err := extension.LoadLedger(ws, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := extension.ContentID([]byte("# B\n"))
+	l.Pending = []extension.PendingFile{{Dest: "notes/b.md", Base: id, Upstream: id}}
+	if err := l.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "mine.md")
+	if err := os.WriteFile(target, []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	note := filepath.Join(ws, "notes", "b.md")
+	if err := os.Remove(note); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, note); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	for _, how := range []string{"--take", "--merge"} {
+		if out, err := runExtCfg(t, cfgHome, ws, "resolve", "b", "notes/b.md", how); err == nil || !strings.Contains(err.Error(), "outside the workspace") {
+			t.Errorf("%s: err = %v\n%s", how, err, out)
+		}
+	}
+	mustRunExt(t, cfgHome, ws, "resolve", "b", "notes/b.md", "--keep")
+	if b, err := os.ReadFile(target); err != nil || string(b) != "mine\n" { //nolint:gosec // a test's own temp file
+		t.Errorf("the linked file is now %q (%v)", b, err)
+	}
+}

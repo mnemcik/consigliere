@@ -1178,7 +1178,7 @@ func TestSnapshotKeepsExistingDirectory(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	snap := newSnapshot()
+	snap := newSnapshot(root)
 	if err := snap.capture(dir); err != nil {
 		t.Fatal(err)
 	}
