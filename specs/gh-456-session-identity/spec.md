@@ -202,8 +202,8 @@ reporting way, not into the table. The row then says only "back to the owner".
 
 - The author account's tokens are withdrawn, and the deploy key is deleted. The maintainer App's trial key is deleted
   too; GitHub lets the owner delete an App's only key only after making a new one, so the owner makes one and keeps it
-  where no session can read it. Steps 2 and 4 make new ones, so no key that a trial session held is ever valid in the
-  four repos.
+  where no session can read it. Steps 2 and 4 use only credentials that no trial session
+  held.
 - The trial's gate App is deleted.
 - The account and the maintainer App stay for the next steps, or the owner deletes them if the approach is dropped.
 - The test repository is archived, so the links keep working. CodeRabbit is uninstalled from it.
