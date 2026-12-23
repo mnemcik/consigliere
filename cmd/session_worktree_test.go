@@ -24,6 +24,8 @@ func runCg(t *testing.T, dir string, args ...string) (string, error) {
 	t.Chdir(dir)
 	worktreeCreateForce, worktreeRemoveForce = false, false
 	worktreeCreateBranch, worktreeRepo, worktreeLandStrategy = "", "", ""
+	migrateNamesApply, migrateNamesNames = false, nil // a list flag can't be set to its default
+	migrateNamesCmd.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 	for _, c := range []*cobra.Command{sessionSetContextCmd, worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd, worktreeLandCmd} {
 		c.SilenceUsage = false
 		c.Flags().VisitAll(func(f *pflag.Flag) {

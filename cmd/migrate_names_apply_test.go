@@ -1,0 +1,334 @@
+package cmd
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/cgerr"
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
+)
+
+// applyWorkspace is namesWorkspace with a committer. With origin, it is on the
+// branch main of a bare repository there, and lands as strategy says.
+func applyWorkspace(t *testing.T, strategy string) (repo, origin string) {
+	t.Helper()
+	ctx := context.Background()
+	repo = namesWorkspace(t)
+	mustGit(t, ctx, repo, "config", "user.name", "Someone Else")
+	mustGit(t, ctx, repo, "config", "user.email", "someone@example.com")
+	mustGit(t, ctx, repo, "config", "commit.gpgsign", "false")
+	mustGit(t, ctx, repo, "branch", "-M", "main")
+	if strategy == "" {
+		return repo, ""
+	}
+	writeFile(t, repo, ".cg.json", `{"type":"consigliere","worktree":{"landingStrategy":"`+strategy+`","landingBranch":"main"}}`)
+	commitAll(t, repo)
+	origin = filepath.Join(filepath.Dir(repo), "origin.git")
+	mustGit(t, ctx, "", "init", "--quiet", "--bare", "--initial-branch=main", origin)
+	mustGit(t, ctx, repo, "remote", "add", "origin", origin)
+	mustGit(t, ctx, repo, "push", "--quiet", "-u", "origin", "main")
+	return repo, origin
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitx.RunClean(context.Background(), dir, args...)
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return out
+}
+
+// wantRenamed checks what the rename of applyWorkspace gives at rev.
+func wantRenamed(t *testing.T, repo, rev string) {
+	t.Helper()
+	const want = ".cg.json\n.cg/renames.json\nareas/INDEX.md\nareas/ops.md\nideas/i.md\nprojects/TODO.md\nprojects/my-project/README.md"
+	if got := gitOut(t, repo, "ls-tree", "-r", "--name-only", rev); got != want {
+		t.Errorf("%s has\n%s", rev, got)
+	}
+	for file, text := range map[string]string{
+		"projects/TODO.md": "| P | in-progress | `ops`, `home` | [My Project](my-project/) |",
+		"areas/INDEX.md":   "| [Ops](ops.md) | x |",
+		"ideas/i.md":       "---\nareas: [ops]\n---\nSee [P](../projects/my-project/README.md).",
+	} {
+		if got := gitOut(t, repo, "show", rev+":"+file); !strings.Contains(got, text) {
+			t.Errorf("%s at %s:\n%s", file, rev, got)
+		}
+	}
+}
+
+// A1, A5, A9, A10, A26.
+func TestMigrateNamesApplyLocal(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, "projects/My Project/.DS_Store", "x")
+	writeFile(t, repo, "projects/My Project/local/n.txt", "x")
+	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+	writeFile(t, repo, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0o755); err != nil { //nolint:gosec // a hook has to be executable
+		t.Fatal(err)
+	}
+	out, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	wantLines(t, out, "Renamed 1 project and 1 area to the new name rule.\n", "  project \"My Project\" is now my-project\n", "  area \"Ops\" is now ops\n",
+		"References rewritten: 5, in 3 files. The record of renames: .cg/renames.json\n", "moved to the new folders in the main checkout: 2\n",
+		"  projects/TODO.md:5: project \"My Project\"\n", "To take it back: git revert "+head+"\n", "The next run renames again")
+	wantRenamed(t, repo, "main")
+	if s := gitOut(t, repo, "log", "-1", "--format=%an <%ae> %P"); s != "Someone Else <someone@example.com> "+gitOut(t, repo, "rev-parse", "HEAD~1") {
+		t.Errorf("commit by %s", s)
+	}
+	if s := gitOut(t, repo, "status", "--porcelain", "-uall"); s != "?? projects/my-project/.DS_Store\n?? projects/my-project/local/n.txt" {
+		t.Errorf("status:\n%s", s)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "projects", "My Project")); err == nil {
+		t.Error("the old folder stays")
+	}
+	out, _, err = runCgSplit(t, repo, "migrate", "names")
+	if err != nil || out != "Every project folder and area file has a valid name.\n" {
+		t.Errorf("then the list says %q, %v", out, err)
+	}
+	out, _, err = runCgSplit(t, repo, "migrate", "names", "--apply")
+	if err != nil || out != "Nothing to rename on the landing branch.\n" || gitOut(t, repo, "rev-parse", "HEAD") != head {
+		t.Errorf("a second run says %q, %v", out, err)
+	}
+	// The way back that the output gives.
+	mustGit(t, context.Background(), repo, "revert", "--no-edit", head)
+	if _, err := os.Stat(filepath.Join(repo, "projects", "My Project", "README.md")); err != nil {
+		t.Error(err)
+	}
+}
+
+// A6, A29: from another worktree, whose own item stays.
+func TestMigrateNamesApplyFromWorktree(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	wt := addWorktree(t, repo)
+	writeFile(t, wt, "projects/Only Here/README.md", "x")
+	commitAll(t, wt)
+	writeFile(t, wt, "projects/My Project/untracked", "x")
+	before, tip := snapshotDir(t, wt), gitOut(t, wt, "rev-parse", "HEAD")
+	out, _, err := runCgSplit(t, wt, "migrate", "names", "--apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRenamed(t, repo, "main")
+	wantLines(t, out, "Not on the landing branch. Each is renamed by a run after its branch has landed:\n  project \"Only Here\" in "+session.QuotePath(wt)+"\n")
+	assertUnchanged(t, wt, before)
+	if gitOut(t, wt, "rev-parse", "HEAD") != tip {
+		t.Error("the worktree's branch moved")
+	}
+}
+
+// An uncommitted change in the main checkout that the rename would touch:
+// nothing changes, with the code of cg worktree land.
+func TestMigrateNamesApplyBlocked(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, "ideas/i.md", "being edited")
+	before, tip := snapshotDir(t, repo), gitOut(t, repo, "rev-parse", "main")
+	_, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+	if exitCode(err) != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), "then re-run 'cg migrate names --apply'") {
+		t.Errorf("err %v, code %d", err, exitCode(err))
+	}
+	if gitOut(t, repo, "rev-parse", "main") != tip {
+		t.Error("main moved")
+	}
+	if got := snapshotDir(t, repo); got["ideas/i.md"] != before["ideas/i.md"] || got["areas/Ops.md"] == "" {
+		t.Error("the checkout changed")
+	}
+}
+
+// A2, by pushing.
+func TestMigrateNamesApplyPushes(t *testing.T) {
+	repo, origin := applyWorkspace(t, "direct"+"-to-main")
+	// origin is ahead: the rename is made on its tip.
+	other := filepath.Join(filepath.Dir(repo), "other")
+	mustGit(t, context.Background(), "", "clone", "--quiet", origin, other)
+	writeFile(t, other, "areas/INDEX.md", "| Area | Tags |\n|---|---|\n| [Ops](Ops.md) | x |\n| new |\n")
+	commitAll(t, other)
+	mustGit(t, context.Background(), other, "push", "--quiet")
+	out, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRenamed(t, origin, "main")
+	if !strings.Contains(gitOut(t, origin, "show", "main:areas/INDEX.md"), "| new |") {
+		t.Error("the other push is lost")
+	}
+	if a, b := gitOut(t, repo, "rev-parse", "HEAD"), gitOut(t, origin, "rev-parse", "main"); a != b {
+		t.Errorf("the main checkout is at %s, origin at %s", a, b)
+	}
+	wantLines(t, out, "Commit: "+gitOut(t, origin, "rev-parse", "main")+"\n")
+}
+
+func TestMigrateNamesApplyRemoteFails(t *testing.T) {
+	repo, origin := applyWorkspace(t, "direct"+"-to-main")
+	tip := gitOut(t, repo, "rev-parse", "main")
+	for url, code := range map[string]int{"https://127.0.0.1:1/x": cgerr.ExitRemote, origin + ".gone": cgerr.ExitUsage} {
+		mustGit(t, context.Background(), repo, "remote", "set-url", "origin", url)
+		if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != code {
+			t.Errorf("%s: err %v, code %d, want %d", url, err, exitCode(err), code)
+		}
+	}
+	mustGit(t, context.Background(), repo, "remote", "set-url", "origin", origin)
+	if runtime.GOOS != "windows" {
+		writeFile(t, origin, "hooks/pre-receive", "#!/bin/sh\nexit 1\n")
+		if err := os.Chmod(filepath.Join(origin, "hooks", "pre-receive"), 0o755); err != nil { //nolint:gosec // a hook has to be executable
+			t.Fatal(err)
+		}
+		if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != cgerr.ExitPushFail {
+			t.Errorf("refused push: err %v, code %d", err, exitCode(err))
+		}
+	}
+	if gitOut(t, repo, "rev-parse", "main") != tip || gitOut(t, origin, "rev-parse", "main") != tip {
+		t.Error("main moved")
+	}
+}
+
+// A2, through a pull request.
+func TestMigrateNamesApplyPullRequest(t *testing.T) {
+	repo, origin := applyWorkspace(t, "pr")
+	argsFile := cgFakeGh(t)
+	const branch = "session/cg-rename-names"
+	before := snapshotDir(t, filepath.Join(repo, "projects"))
+	tip := gitOut(t, origin, "rev-parse", "main")
+	out, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRenamed(t, origin, branch)
+	wantLines(t, out, "Opened a pull request that renames 1 project and 1 area to the new name rule.\n", "Pull request: https://example.com/pull/7\n",
+		"Nothing is renamed until it is merged.")
+	if strings.Contains(out, "git revert") {
+		t.Error("says to revert a commit that isn't on the landing branch")
+	}
+	args, err := os.ReadFile(argsFile) //nolint:gosec // the test's own file
+	if err != nil || !strings.Contains(string(args), "--base=main --head="+branch+" --title=Rename 1 project and 1 area to the new name rule --body=- project my-project") {
+		t.Errorf("gh %s, %v", args, err)
+	}
+	assertUnchanged(t, filepath.Join(repo, "projects"), before)
+	if gitOut(t, origin, "rev-parse", "main") != tip || gitOut(t, repo, "branch", "--list", branch) != "" {
+		t.Error("main moved, or there is a local branch")
+	}
+
+	// The branch exists: on origin, then only here.
+	head := gitOut(t, origin, "rev-parse", branch)
+	refused := func(where string) {
+		t.Helper()
+		if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != cgerr.ExitUsage || !strings.Contains(err.Error(), where) {
+			t.Errorf("err %v, code %d; want %q", err, exitCode(err), where)
+		}
+	}
+	refused("on origin")
+	if gitOut(t, origin, "rev-parse", branch) != head {
+		t.Error("the branch was replaced")
+	}
+	mustGit(t, context.Background(), repo, "push", "--quiet", "origin", ":"+branch)
+	mustGit(t, context.Background(), repo, "branch", branch)
+	refused("exists here")
+}
+
+// A4: gh fails, so the pushed branch goes again and the next run works.
+func TestMigrateNamesApplyPullRequestFails(t *testing.T) {
+	repo, origin := applyWorkspace(t, "pr")
+	cgFakeGh(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho no >&2\nexit 1\n"), 0o755); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
+	_, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+	if exitCode(err) != cgerr.ExitPushFail || !strings.Contains(err.Error(), "its branch was deleted again") {
+		t.Errorf("err %v, code %d", err, exitCode(err))
+	}
+	if b := gitOut(t, origin, "branch", "--list"); b != "* main" {
+		t.Errorf("origin has %s", b)
+	}
+	t.Setenv("PATH", path)
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Errorf("the next run: %v", err)
+	}
+}
+
+// A7.
+func TestMigrateNamesApplyWithoutGit(t *testing.T) {
+	requireGit(t)
+	ws := t.TempDir()
+	writeFile(t, ws, ".cg.json", `{"type":"consigliere"}`)
+	writeFile(t, ws, "projects/My Project/README.md", "x")
+	for _, want := range []string{"isn't in git", "no commit yet"} {
+		_, _, err := runCgSplit(t, ws, "migrate", "names", "--apply")
+		if err == nil || exitCode(err) != uncoded || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), session.RenameDocs) {
+			t.Errorf("err %v, want %q", err, want)
+		}
+		if _, err := os.Stat(filepath.Join(ws, "projects", "My Project", "README.md")); err != nil {
+			t.Error(err)
+		}
+		mustGit(t, context.Background(), ws, "init", "--quiet")
+	}
+}
+
+// A17: an item that is on the landing branch and in no checkout.
+func TestMigrateNamesOnlyOnTheLandingBranch(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	mustGit(t, context.Background(), repo, "checkout", "--quiet", "-b", "other")
+	mustGit(t, context.Background(), repo, "rm", "--quiet", "-r", "projects/My Project")
+	commitAll(t, repo)
+	out, _, err := runCgSplit(t, repo, "migrate", "names")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out, "project \"My Project\": rename to my-project\n  id: p-51e3\n", "  in: the landing branch main, and in no worktree\n  used by: not searched")
+	if _, _, err = runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	wantRenamed(t, repo, "main")
+}
+
+// A19, A20.
+func TestMigrateNamesApplyWithName(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, "projects/###/README.md", "x")
+	commitAll(t, repo)
+	out, _, err := runCgSplit(t, repo, "migrate", "names", "--apply", "--name", "p-51e3=mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out, "  project \"My Project\" is now mine\n", "\nNot renamed:\n  project p-", "    give it a name: cg migrate names --apply --name p-")
+	i := strings.Index(out, "--name p-") + len("--name ")
+	id := out[i : i+strings.IndexByte(out[i:], '=')]
+	if out, _, err = runCgSplit(t, repo, "migrate", "names", "--apply", "--name", id+"=hashes"); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out, "  project \"###\" is now hashes\n")
+}
+
+// S1, S3: nothing printed can act on a terminal, and no command has an old name.
+func TestMigrateNamesApplyNeutralisesOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder name can't hold control characters on Windows")
+	}
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, "projects/e\x1b[2J\n$(id)/README.md", "x")
+	writeFile(t, repo, "projects/\x1b#/README.md", "x")
+	writeFile(t, repo, "projects/#\x1b/README.md", "x")
+	commitAll(t, repo)
+	out, errOut, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out+errOut, "\x1b") {
+		t.Errorf("raw name in the output: %q", out+errOut)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "cg migrate") && strings.ContainsAny(l, "$#?") {
+			t.Errorf("a command with a name in it: %q", l)
+		}
+	}
+}

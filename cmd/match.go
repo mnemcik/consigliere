@@ -298,6 +298,8 @@ func parseProjectIndex(root, rel string) ([]project, error) {
 type indexRow struct {
 	project
 	Line int
+	// How many pipes come before the Folder and the Areas cell in the line.
+	FolderCol, AreasCol int
 }
 
 // readIndexRows reads the project rows of an index, as parseProjectIndex
@@ -362,7 +364,7 @@ func readIndexRows(f io.Reader) ([]indexRow, error) {
 			if len(cells) < minCells {
 				continue
 			}
-			projects = append(projects, indexRow{newProject(cells[cols[0]], cells[cols[1]], cells[cols[2]], cells[cols[3]], section), n})
+			projects = append(projects, indexRow{newProject(cells[cols[0]], cells[cols[1]], cells[cols[2]], cells[cols[3]], section), n, cols[3] + 1, cols[2] + 1})
 			continue
 		}
 
@@ -387,7 +389,8 @@ func readIndexRows(f io.Reader) ([]indexRow, error) {
 		}
 
 		// Positional data row: | # | Project | Status | Areas | Folder |
-		projects = append(projects, indexRow{newProject(cells[1], cells[2], cells[3], cells[4], section), n})
+		lead := len(line) - len(strings.TrimLeft(line, "|"))
+		projects = append(projects, indexRow{newProject(cells[1], cells[2], cells[3], cells[4], section), n, lead + 4, lead + 3})
 	}
 
 	return projects, scanner.Err()

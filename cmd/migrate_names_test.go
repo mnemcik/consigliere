@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/namecheck"
 	"github.com/mnemcik/consigliere/internal/session"
 )
@@ -59,7 +60,7 @@ func TestMigrateNames(t *testing.T) {
 	}
 	wantLines(t, out,
 		"Names to change: 2\n",
-		"\nproject \"My Project\": rename to my-project\n  why: it has a character other than",
+		"\nproject \"My Project\": rename to my-project\n  id: p-51e3\n  why: it has a character other than",
 		"\narea \"Ops\": rename to ops\n",
 		"  in: "+session.QuotePath(repo)+"\n",
 		"    projects/TODO.md:5 (project index, Folder; link)\n",
@@ -68,7 +69,9 @@ func TestMigrateNames(t *testing.T) {
 		"    ideas/i.md:2 (areas field)\n",
 		"    ideas/i.md:4 (link)\n",
 		"Not listed: names in plain text or in other tables (such as the ideas backlog)",
-		"Nothing was changed. How to rename: "+session.RenameDocs,
+		"Nothing was changed. To rename what has a proposed name: cg migrate names --apply\n",
+		"how to rename by hand: "+session.RenameDocs,
+		"\nproject \"My Project\": rename to my-project\n  id: p-51e3\n",
 	)
 	if strings.Contains(out, "Not searched") {
 		t.Errorf("reported something unread:\n%s", out)
@@ -122,17 +125,24 @@ func TestMigrateNamesWorktrees(t *testing.T) {
 			t.Errorf("one reference listed %d times:\n%s", n, out)
 		}
 		wantLines(t, out, "  in: "+session.QuotePath(repo)+"\n", "  in: "+session.QuotePath(wt)+" (paused there: it has to be renamed in this checkout as well",
-			"project \"Only Here\": rename to only-here\n  why: it has a character other than lower-case letters, digits, '.', '_' and '-'\n  in: "+session.QuotePath(wt)+"\n  used by: nothing found\n")
+			"project \"Only Here\": rename to only-here\n  id: "+namecheck.ItemHash(namecheck.Project, "Only Here")[:6]+"\n  why: it has a character other than lower-case letters, digits, '.', '_' and '-'\n  in: "+session.QuotePath(wt)+"\n  used by: nothing found\n")
 	}
 }
 
 func TestMigrateNamesUsageErrors(t *testing.T) {
 	repo := namesWorkspace(t)
 	before := snapshotDir(t, repo)
-	for _, args := range [][]string{{"names", "--apply"}, {"--apply", "names"}, {"names", "x"}} {
+	for _, args := range [][]string{{"names", "x"}, {"names", "--apply", "x"}, {"names", "--name", "p-51e3=x"},
+		{"names", "--apply", "--name", "p-51e3"}, {"names", "--apply", "--name", "p-51e3=Not Valid"}} {
 		_, _, err := runCgSplit(t, repo, append([]string{"migrate"}, args...)...)
-		if err == nil || exitCode(err) != uncoded {
+		if code := exitCode(err); err == nil || code != uncoded && code != cgerr.ExitUsage {
 			t.Errorf("%v: err %v", args, err)
+		}
+	}
+	for args, refused := range map[string]bool{"migrate --apply names": true, "migrate --apply=true names --apply": true,
+		"migrate names --apply": false, "migrate --apply": false, "migrate names --apply --name names": false, "worktree list": false, "nothing --apply names": false} {
+		if err := misplacedNamesApply(strings.Fields(args)); (err != nil) != refused {
+			t.Errorf("%s: %v", args, err)
 		}
 	}
 	after := snapshotDir(t, repo)

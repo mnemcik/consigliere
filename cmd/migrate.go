@@ -43,8 +43,9 @@ edited are reported, not touched. Running it again changes nothing.
 
 It acts on the worktree you run it in, not the main checkout.
 
-cg migrate names is a separate, read-only listing: the project folders and area
-files whose names the next major version of cg refuses.`,
+cg migrate names is a separate command: it lists the project folders and area
+files whose names the next major version of cg refuses, and renames them with
+its own --apply.`,
 	Args: cobra.NoArgs,
 	RunE: runMigrate,
 }

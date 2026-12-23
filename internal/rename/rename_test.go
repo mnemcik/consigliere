@@ -1,0 +1,697 @@
+package rename
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/cgerr"
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/namecheck"
+	"github.com/mnemcik/consigliere/internal/session"
+)
+
+// repo is a repository whose commits are made as git objects, so that its files
+// can have names the file system of the test doesn't allow.
+type repo struct {
+	t   *testing.T
+	ctx context.Context
+	dir string
+	// before runs before each landing.
+	before func(n int)
+	lands  int
+	fail   error
+}
+
+func newRepo(t *testing.T) *repo {
+	t.Helper()
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &repo{t: t, ctx: context.Background(), dir: dir}
+	r.git("init", "--quiet", "--initial-branch=main")
+	r.git("config", "user.name", "t")
+	r.git("config", "user.email", "t@example.com")
+	r.git("config", "commit.gpgsign", "false")
+	r.git("commit", "--quiet", "--allow-empty", "-m", "init")
+	return r
+}
+
+func (r *repo) git(args ...string) string {
+	r.t.Helper()
+	out, err := gitx.RunClean(r.ctx, r.dir, args...)
+	if err != nil {
+		r.t.Fatalf("git %v: %v", args, err)
+	}
+	return out
+}
+
+// link and submodule are contents that make commit store something else than a
+// regular file.
+type (
+	link      string
+	submodule struct{}
+	script    string
+)
+
+// commit puts files into the last commit's tree, takes those that are nil out,
+// and moves main there. The checkout doesn't change.
+func (r *repo) commit(files map[string]any) string {
+	r.t.Helper()
+	tip := r.git("rev-parse", "main")
+	var remove []string
+	add := make([]gitx.TreeEntry, 0, len(files))
+	for p, c := range files {
+		e := gitx.TreeEntry{Mode: "100644", Path: p}
+		text := ""
+		switch c := c.(type) {
+		case nil:
+			remove = append(remove, p)
+			continue
+		case string:
+			text = c
+		case script:
+			e.Mode, text = "100755", string(c)
+		case link:
+			e.Mode, text = "120000", string(c)
+		case submodule:
+			e.Mode, e.ID = "160000", tip
+		}
+		if e.ID == "" {
+			ids, err := gitx.WriteBlobs(r.ctx, r.dir, r.t.TempDir(), [][]byte{[]byte(text)})
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			e.ID = ids[0]
+		}
+		add = append(add, e)
+	}
+	tree, err := gitx.EditTree(r.ctx, r.dir, filepath.Join(r.t.TempDir(), "index"), tip, remove, add)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	c, err := gitx.CommitTree(r.ctx, r.dir, tree, tip, "change")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.git("update-ref", "refs/heads/main", c)
+	return c
+}
+
+// files returns what main has: contents by path, with the mode in front of
+// what isn't a plain file.
+func (r *repo) files() map[string]string {
+	r.t.Helper()
+	list, err := gitx.ListTree(r.ctx, r.dir, "main")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range list {
+		if e.Mode == "160000" {
+			out[e.Path] = e.Mode
+			continue
+		}
+		err := gitx.ReadBlobs(r.ctx, r.dir, []string{e.ID}, func(_ int, _ int64, rd io.Reader) error {
+			b, err := io.ReadAll(rd)
+			out[e.Path] = string(b)
+			return err
+		})
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		if e.Mode != "100644" {
+			out[e.Path] = e.Mode + " " + out[e.Path]
+		}
+	}
+	return out
+}
+
+func (r *repo) Label() string { return "the landing branch main" }
+
+func (r *repo) Tip(context.Context) (string, error) { return r.git("rev-parse", "main"), nil }
+
+func (r *repo) Land(ctx context.Context, commit, parent, _, _ string) (Landed, error) {
+	r.lands++
+	if r.before != nil {
+		r.before(r.lands)
+	}
+	if r.fail != nil {
+		return Landed{}, r.fail
+	}
+	if r.git("rev-parse", "main") != parent {
+		return Landed{}, ErrMoved
+	}
+	r.git("update-ref", "refs/heads/main", commit)
+	return Landed{SHA: commit}, nil
+}
+
+func (r *repo) apply(names ...Named) (*Report, error) {
+	return Apply(r.ctx, &ApplyOptions{Root: r.dir, Checkouts: []session.Checkout{{Dir: r.dir, Own: true}},
+		ParseIndex: func(io.Reader) ([]namecheck.IndexRow, error) { return nil, nil }, Names: names, Lander: r})
+}
+
+func (r *repo) mustApply(names ...Named) *Report {
+	r.t.Helper()
+	rep, err := r.apply(names...)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return rep
+}
+
+// unchanged fails when apply doesn't fail with want in its message, or main
+// moves.
+func (r *repo) unchanged(want string, names ...Named) {
+	r.t.Helper()
+	tip := r.git("rev-parse", "main")
+	_, err := r.apply(names...)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		r.t.Errorf("err = %v, want %q in it", err, want)
+	}
+	if now := r.git("rev-parse", "main"); now != tip {
+		r.t.Error("main moved")
+	}
+}
+
+func (r *repo) wantFiles(want map[string]string) {
+	r.t.Helper()
+	got := r.files()
+	for p, c := range want {
+		if g, ok := got[p]; !ok || c != "*" && g != c {
+			r.t.Errorf("%q = %q (there: %v), want %q", p, g, ok, c)
+		}
+	}
+	for p := range got {
+		if _, ok := want[p]; !ok {
+			r.t.Errorf("%q is there, with %q", p, got[p])
+		}
+	}
+}
+
+const oneEntry = "{\n  \"renames\": [\n    {\"kind\":\"project\",\"old\":\"My Project\",\"new\":\"my-project\"}\n  ]\n}\n"
+
+func TestApplyKeepsEverythingElse(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	crlf := "a\r\n[x](projects/My%20Project/b.sh)\r\nmixed\n\xff no newline"
+	r.commit(map[string]any{
+		"projects/My Project/README.md": "x",
+		"projects/My Project/b.sh":      script("#!/bin/sh\n# projects/My Project\n"),
+		"projects/My Project/to-area":   link("../../areas"),
+		"projects/My Project/sub":       submodule{},
+		"projects/my":                   "a file next to the folder",
+		"a.md":                          crlf,
+		"other.txt":                     "projects/My Project\n",
+		"link.md":                       link("projects/My Project/README.md"),
+	})
+	rep := r.mustApply()
+	r.wantFiles(map[string]string{
+		"projects/my-project/README.md": "x",
+		"projects/my-project/b.sh":      "100755 #!/bin/sh\n# projects/My Project\n",
+		"projects/my-project/to-area":   "120000 ../../areas",
+		"projects/my-project/sub":       "160000",
+		"projects/my":                   "a file next to the folder",
+		"a.md":                          strings.Replace(crlf, "My%20Project", "my-project", 1),
+		"other.txt":                     "projects/My Project\n",
+		"link.md":                       "120000 projects/My Project/README.md",
+		session.RenamesFile:             oneEntry,
+	})
+	rn := session.Rename{Kind: session.RenameProject, Old: "My Project", New: "my-project"}
+	if rep.Refs != 1 || rep.Files != 1 || !slices.Equal(rep.Renamed, []session.Rename{rn}) {
+		t.Errorf("report %+v", rep)
+	}
+	want := []Left{{rn, "other.txt", 1}, {rn, "projects/my-project/b.sh", 2}}
+	if !slices.Equal(rep.Left, want) {
+		t.Errorf("left %+v, want %+v", rep.Left, want)
+	}
+	if n := r.git("rev-list", "--count", "main"); n != "3" {
+		t.Errorf("%s commits", n)
+	}
+	// A5: a second run has nothing to do.
+	if again := r.mustApply(); again.Changed() || r.lands != 1 {
+		t.Errorf("a second run: %+v", again)
+	}
+}
+
+// A workspace can be a folder of its repository; the rest of that isn't cg's.
+func TestApplyInAFolderOfTheRepository(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"ws/areas/Ops.md": "x", "ws/n.md": "[[Ops]]", "areas/Ops.md": "x", "n.md": "[[Ops]]"})
+	ws := filepath.Join(r.dir, "ws")
+	if err := os.Mkdir(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.dir = ws
+	r.mustApply()
+	r.wantFiles(map[string]string{"ws/areas/ops.md": "x", "ws/n.md": "[[ops]]", "areas/Ops.md": "x", "n.md": "[[Ops]]", "ws/" + session.RenamesFile: "*"})
+}
+
+// Names a checkout can't always hold.
+func TestApplyUnusualNames(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	files := map[string]any{}
+	want := map[string]string{session.RenamesFile: "*"}
+	for old, to := range map[string]string{"nul": "", "a:b?": "a-b", "-rf x": "rf-x", ":(top)": "top", "tab\there": "tab-here",
+		"new\nline": "new-line", "\xff\xfe bytes": "bytes", `quo"te\`: "quo-te", "$(id)": "id", "TRAIL.": "trail"} {
+		files["projects/"+old+"/README.md"] = old
+		if to == "" {
+			want["projects/"+old+"/README.md"] = old
+		} else {
+			want["projects/"+to+"/README.md"] = old
+		}
+	}
+	r.commit(files)
+	rep := r.mustApply()
+	r.wantFiles(want)
+	if len(rep.Skipped) != 1 || !rep.Skipped[0].NoName {
+		t.Errorf("skipped %+v", rep.Skipped)
+	}
+	rec, err := session.ParseRenames([]byte(r.files()[session.RenamesFile]))
+	if err != nil || rec.Lookup(session.RenameProject, "\xff\xfe bytes") != "bytes" || len(rec.Entries) != 9 {
+		t.Errorf("record %+v, %v", rec, err)
+	}
+	if again := r.mustApply(); again.Changed() {
+		t.Error("a second run changed something")
+	}
+}
+
+func TestApplyWhenTheBranchMoves(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"projects/My Project/README.md": "x"})
+	r.before = func(n int) {
+		if n < maxRuns {
+			r.commit(map[string]any{fmt.Sprintf("projects/My Project/%d.md", n): "[x](../../projects/My%20Project/README.md)"})
+		}
+	}
+	r.mustApply()
+	r.wantFiles(map[string]string{
+		"projects/my-project/README.md": "x",
+		"projects/my-project/1.md":      "[x](../../projects/my-project/README.md)",
+		"projects/my-project/2.md":      "[x](../../projects/my-project/README.md)",
+		session.RenamesFile:             "*",
+	})
+
+	r = newRepo(t)
+	r.commit(map[string]any{"projects/My Project/README.md": "x"})
+	r.before = func(n int) { r.commit(map[string]any{"n": fmt.Sprint(n)}) }
+	_, err := r.apply()
+	var coded *cgerr.CodedError
+	if !errors.As(err, &coded) || coded.Code != cgerr.ExitPushFail || r.lands != maxRuns {
+		t.Errorf("err %v after %d landings", err, r.lands)
+	}
+	if _, ok := r.files()["projects/My Project/README.md"]; !ok {
+		t.Error("something was renamed")
+	}
+}
+
+func TestApplyWhenLandingFails(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"projects/My Project/README.md": "x"})
+	r.fail = errors.New("no landing today")
+	r.unchanged("no landing today")
+	r.fail = nil
+	r.mustApply()
+	r.wantFiles(map[string]string{"projects/my-project/README.md": "x", session.RenamesFile: oneEntry})
+}
+
+func TestApplyRewritesWhatAnOlderBranchBrought(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"projects/My Project/README.md": "x", "areas/Ops.md": "x"})
+	r.mustApply()
+	r.commit(map[string]any{"n.md": "[[Ops]] [x](projects/My Project/README.md)"})
+	rep := r.mustApply()
+	if !rep.Changed() || len(rep.Renamed) != 0 || rep.Refs != 2 || r.files()["n.md"] != "[[ops]] [x](projects/my-project/README.md)" {
+		t.Errorf("report %+v, n.md %q", rep, r.files()["n.md"])
+	}
+	if !strings.HasPrefix(r.git("log", "-1", "--format=%s", "main"), "Use the new names") {
+		t.Error("subject says something was renamed")
+	}
+
+	// The old name is an item again: what refers to it means that one.
+	r.commit(map[string]any{"areas/Ops.md": "new", "n.md": "[[areas/Ops]] projects/My Project/README.md"})
+	rep = r.mustApply()
+	if got := r.files(); got["n.md"] != "[[areas/Ops]] projects/my-project/README.md" || got["areas/Ops.md"] != "new" || got["areas/ops.md"] != "x" {
+		t.Errorf("files %q", got)
+	}
+	if len(rep.Skipped) != 1 || rep.Skipped[0].Recorded != "ops" || !rep.Skipped[0].NoName {
+		t.Fatalf("skipped %+v", rep.Skipped)
+	}
+	rep = r.mustApply(Named{rep.Skipped[0].Item.ID, "operations"})
+	got := r.files()
+	if got["areas/operations.md"] != "new" || got["n.md"] != "[[areas/operations]] projects/my-project/README.md" {
+		t.Errorf("files %q", got)
+	}
+	if !slices.Equal(rep.Again, []session.Rename{{Kind: session.RenameArea, Old: "Ops", New: "ops"}}) ||
+		!strings.Contains(got[session.RenamesFile], `"old":"Ops","new":"ops"`) || strings.Contains(got[session.RenamesFile], "operations") {
+		t.Errorf("again %+v, record %s", rep.Again, got[session.RenamesFile])
+	}
+}
+
+func TestApplyBrokenLinks(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"\n\n[x](../areas/R&amp;D.md)", "\n\n[x](\nR&D.md)"} {
+		r := newRepo(t)
+		r.commit(map[string]any{"areas/R&D.md": "x", "areas/n.md": text})
+		r.unchanged("areas/n.md:3: ")
+	}
+	// One that was broken before is nobody's business here.
+	r := newRepo(t)
+	r.commit(map[string]any{"areas/R&D.md": "x", "notes/n.md": "[x](areas/R&amp;D.md) [y](../areas/r&amp;d.md)"})
+	r.mustApply()
+}
+
+func TestApplyLeft(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	big := strings.Repeat("0123456789abcdef", namecheck.MaxFileBytes/16) + " Ops "
+	r.commit(map[string]any{
+		"areas/Ops.md": "# Ops\n",
+		"big.md":       big + "[[Ops]]",
+		"many.txt":     strings.Repeat("Ops Ops\n", maxLeft+5),
+		"binary":       "\x00 Ops",
+		"words.txt":    "Opsy\nxOps\n(Ops)\nOps",
+		"link":         link("Ops"),
+	})
+	rep := r.mustApply()
+	rn := session.Rename{Kind: session.RenameArea, Old: "Ops", New: "ops"}
+	if len(rep.Left) != maxLeft || rep.Left[0] != (Left{rn, "areas/ops.md", 1}) || rep.Left[1] != (Left{rn, "big.md", 0}) {
+		t.Errorf("%d left, first %+v", len(rep.Left), rep.Left[:2])
+	}
+	if n := rep.MoreLeft[rn]; n != 2+5+2 {
+		t.Errorf("%d more", n)
+	}
+	if got := r.files()["big.md"]; got != big+"[[Ops]]" {
+		t.Error("a file over the limit changed")
+	}
+}
+
+func TestApplyNames(t *testing.T) {
+	t.Parallel()
+	base := map[string]any{"projects/My Project/README.md": "x", "projects/###/README.md": "x", "projects/taken/README.md": "x",
+		"projects/Same/README.md": "1", "projects/SAME/README.md": "2", "areas/Ops.md": "x"}
+	id := func(k namecheck.Kind, name string) string { return namecheck.ItemHash(k, name)[:6] }
+	mine, none := id(namecheck.Project, "My Project"), id(namecheck.Project, "###")
+	r := newRepo(t)
+	r.commit(base)
+	for _, tc := range []struct {
+		names []Named
+		want  string
+	}{
+		{[]Named{{"p-0000", "x"}}, "no item has the ID p-0000"},
+		{[]Named{{"p-12", "x"}}, "isn't an ID"},
+		{[]Named{{"My Project", "x"}}, "isn't an ID"},
+		{[]Named{{"a" + mine[1:], "x"}}, "no item has"},
+		{[]Named{{mine, "My"}}, "isn't a valid name"},
+		{[]Named{{mine, ""}}, "isn't a valid name"},
+		{[]Named{{mine, "../x"}}, "isn't a valid name"},
+		{[]Named{{mine, "taken"}}, "taken is taken"},
+		{[]Named{{mine, "same"}}, "same is taken"},
+		{[]Named{{mine, "a"}, {mine, "b"}}, "two names"},
+		{[]Named{{mine, "a"}, {none, "a"}}, "would both be called a"},
+		{[]Named{{none, "my-project"}}, "would both be called my-project"},
+		{[]Named{{id(namecheck.Area, "Ops"), "index"}}, "index is taken"},
+	} {
+		r.unchanged(tc.want, tc.names...)
+	}
+	rep := r.mustApply(Named{namecheck.ItemHash(namecheck.Project, "My Project"), "mine"}, Named{none, "none"},
+		Named{id(namecheck.Project, "SAME"), "other"})
+	r.wantFiles(map[string]string{"projects/mine/README.md": "x", "projects/none/README.md": "x", "projects/taken/README.md": "x",
+		"projects/Same/README.md": "1", "projects/other/README.md": "2", "areas/ops.md": "x", session.RenamesFile: "*"})
+	// SAME was in the way of Same. It isn't any more.
+	if len(rep.Skipped) != 1 || rep.Skipped[0].Item.Name != "Same" {
+		t.Errorf("skipped %+v", rep.Skipped)
+	}
+	if rep = r.mustApply(); len(rep.Renamed) != 1 || rep.Renamed[0].New != "same" {
+		t.Errorf("then renamed %+v", rep.Renamed)
+	}
+}
+
+func TestApplyLinksAndSubmodules(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"projects/Real/README.md": "x", "projects/Link": link("Real"), "projects/Sub": submodule{},
+		"projects/File Link": link("Real/README.md"), "areas/Ops.md": link("../projects/Real/README.md")})
+	rep := r.mustApply()
+	got := map[string]string{}
+	for _, s := range rep.Skipped {
+		got[s.Item.Name] = s.Why
+		if s.NoName {
+			t.Errorf("%s: says a name would help", s.Item.Name)
+		}
+	}
+	if len(got) != 3 || got["Link"] != "it is a link" || got["Ops"] != "it is a link" || got["Sub"] != "it is a submodule" {
+		t.Errorf("skipped %q", got)
+	}
+	if _, ok := r.files()["projects/real/README.md"]; !ok {
+		t.Error("the folder wasn't renamed")
+	}
+	r.commit(map[string]any{"projects/X/README.md": "x"})
+	r.unchanged("it is a link", Named{namecheck.ItemHash(namecheck.Project, "Link"), "l"})
+}
+
+func TestApplyUnusableRecord(t *testing.T) {
+	t.Parallel()
+	many := `{"renames":[` + strings.Repeat(`{"kind":"area","old":"A","new":"a"},`, session.MaxRenames) + `{}]}`
+	for name, record := range map[string]any{"link": link("x"), "broken": "{", "large": strings.Repeat(" ", session.MaxRenamesBytes+1), "many": many} {
+		t.Run(name, func(t *testing.T) {
+			r := newRepo(t)
+			r.commit(map[string]any{"projects/My Project/README.md": "x", session.RenamesFile: record})
+			r.unchanged("the record of renames")
+		})
+	}
+	for name, at := range map[string]string{"folder is a file": ".cg", "record is a folder": session.RenamesFile + "/x"} {
+		t.Run(name, func(t *testing.T) {
+			r := newRepo(t)
+			r.commit(map[string]any{"projects/My Project/README.md": "x", at: "x"})
+			r.unchanged("the record of renames")
+		})
+	}
+}
+
+// S4: a record can't rename anything outside projects/ and areas/, nor to
+// something that isn't a name.
+func TestApplyCraftedRecord(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	record := `{"renames":[{"kind":"project","old":"../notes","new":"x"},{"kind":"project","old":"..","new":"x"},{"kind":"project","old":"A","new":"../../x"},` +
+		`{"kind":"note","old":"A","new":"a"},{"kind":"project","old":"A/B","new":"a"},{"kind":"project","old":"good","new":"bad"},{"kind":"project","old":"","new":"bad"},7]}`
+	r.commit(map[string]any{"notes/a.md": "projects/A projects/../notes projects/good notes/a.md", session.RenamesFile: record})
+	rep := r.mustApply()
+	if rep.Changed() || rep.Ignored != 8 {
+		t.Errorf("report %+v", rep)
+	}
+	// They are kept when the record is written.
+	r.commit(map[string]any{"areas/Ops.md": "x"})
+	r.mustApply()
+	rec, err := session.ParseRenames([]byte(r.files()[session.RenamesFile]))
+	if err != nil || len(rec.Ignored) != 8 || len(rec.Entries) != 1 {
+		t.Errorf("%+v, %v", rec, err)
+	}
+}
+
+func TestMessageHasNoOldName(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"projects/Fixes #1 @someone/README.md": "x"})
+	r.mustApply()
+	msg := r.git("log", "-1", "--format=%B", "main")
+	if strings.Contains(msg, "#1") || strings.Contains(msg, "@") || !strings.HasPrefix(msg, "Rename 1 project to the new name rule\n\n- project fixes-1-someone\n") {
+		t.Errorf("message %q", msg)
+	}
+}
+
+func TestCount(t *testing.T) {
+	t.Parallel()
+	p, a := session.Rename{Kind: session.RenameProject}, session.Rename{Kind: session.RenameArea}
+	for want, in := range map[string][]session.Rename{"1 project": {p}, "2 areas": {a, a}, "2 projects and 1 area": {p, a, p}} {
+		if got := Count(in); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// tidyFixture has a checkout with projects/new tracked, and root to put files
+// under.
+func tidyFixture(t *testing.T) (r *repo, write func(p, text string)) {
+	r = newRepo(t)
+	write = func(p, text string) {
+		t.Helper()
+		full := filepath.Join(r.dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("projects/new/README.md", "tracked")
+	r.git("add", "projects/new/README.md")
+	r.git("commit", "--quiet", "-m", "x")
+	return r, write
+}
+
+func (r *repo) read(p string) string {
+	b, err := os.ReadFile(filepath.Join(r.dir, filepath.FromSlash(p)))
+	if err != nil {
+		return "-"
+	}
+	return string(b)
+}
+
+var oldToNew = []session.Rename{{Kind: session.RenameProject, Old: "Old One", New: "new"}}
+
+func TestTidy(t *testing.T) {
+	t.Parallel()
+	r, write := tidyFixture(t)
+	write("projects/Old One/a", "a")
+	write("projects/Old One/deep/er/b", "b")
+	write("projects/Old One/README.md", "mine")
+	write("projects/Old One/clone/.git/HEAD", "x")
+	write("projects/Old One/clone/c", "c")
+	write("projects/Old One/file/x", "x")
+	write("projects/new/file", "a file where the old folder has a folder")
+	moved, stays := Tidy(r.ctx, r.dir, oldToNew)
+	if moved != 2 || r.read("projects/new/a") != "a" || r.read("projects/new/deep/er/b") != "b" || r.read("projects/new/README.md") != "tracked" ||
+		r.read("projects/Old One/README.md") != "mine" || r.read("projects/Old One/clone/c") != "c" || r.read("projects/Old One/file/x") != "x" {
+		t.Errorf("moved %d", moved)
+	}
+	got := make([]string, 0, len(stays))
+	for _, s := range stays {
+		got = append(got, s.Path)
+	}
+	slices.Sort(got)
+	if want := []string{"projects/Old One/README.md", "projects/Old One/clone", "projects/Old One/file/x"}; !slices.Equal(got, want) {
+		t.Errorf("stays %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, filepath.FromSlash("projects/Old One/deep"))); err == nil {
+		t.Error("an emptied folder stays")
+	}
+}
+
+func TestTidyRemovesTheEmptiedFolder(t *testing.T) {
+	t.Parallel()
+	r, write := tidyFixture(t)
+	write("projects/Old One/.DS_Store", "x")
+	if moved, stays := Tidy(r.ctx, r.dir, oldToNew); moved != 1 || len(stays) != 0 {
+		t.Errorf("moved %d, stays %+v", moved, stays)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, filepath.FromSlash("projects/Old One"))); err == nil {
+		t.Error("the old folder stays")
+	}
+	if moved, stays := Tidy(r.ctx, r.dir, oldToNew); moved != 0 || len(stays) != 0 {
+		t.Errorf("a second time: moved %d, stays %+v", moved, stays)
+	}
+}
+
+func TestTidyLeavesATrackedFolder(t *testing.T) {
+	t.Parallel()
+	r, write := tidyFixture(t)
+	write("projects/Old One/tracked", "x")
+	r.git("add", "projects/Old One/tracked")
+	write("projects/Old One/other", "x")
+	if moved, stays := Tidy(r.ctx, r.dir, oldToNew); moved != 0 || len(stays) != 1 || r.read("projects/Old One/other") != "x" {
+		t.Errorf("moved %d, stays %+v", moved, stays)
+	}
+}
+
+func TestTidyAndLinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("making links needs a privilege on Windows")
+	}
+	symlink := func(t *testing.T, to, at string) {
+		t.Helper()
+		if err := os.Symlink(to, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("a link moves as a link", func(t *testing.T) {
+		r, write := tidyFixture(t)
+		write("projects/Old One/a", "a")
+		symlink(t, outside, filepath.Join(r.dir, filepath.FromSlash("projects/Old One/l")))
+		if moved, stays := Tidy(r.ctx, r.dir, oldToNew); moved != 2 || len(stays) != 0 {
+			t.Errorf("moved %d, stays %+v", moved, stays)
+		}
+		if to, err := os.Readlink(filepath.Join(r.dir, filepath.FromSlash("projects/new/l"))); err != nil || to != outside {
+			t.Errorf("link %q, %v", to, err)
+		}
+	})
+	t.Run("a folder in the new place is a link", func(t *testing.T) {
+		r, write := tidyFixture(t)
+		write("projects/Old One/sub/a", "a")
+		symlink(t, outside, filepath.Join(r.dir, filepath.FromSlash("projects/new/sub")))
+		if moved, stays := Tidy(r.ctx, r.dir, oldToNew); moved != 0 || len(stays) != 1 {
+			t.Errorf("moved %d, stays %+v", moved, stays)
+		}
+	})
+	t.Run("the old folder is a link", func(t *testing.T) {
+		r, _ := tidyFixture(t)
+		symlink(t, outside, filepath.Join(r.dir, filepath.FromSlash("projects/Old One")))
+		if moved, _ := Tidy(r.ctx, r.dir, oldToNew); moved != 0 {
+			t.Errorf("moved %d", moved)
+		}
+	})
+	t.Run("the new folder is a link", func(t *testing.T) {
+		r, write := tidyFixture(t)
+		write("projects/Old One/a", "a")
+		symlink(t, outside, filepath.Join(r.dir, filepath.FromSlash("projects/linked")))
+		to := []session.Rename{{Kind: session.RenameProject, Old: "Old One", New: "linked"}}
+		if moved, _ := Tidy(r.ctx, r.dir, to); moved != 0 {
+			t.Errorf("moved %d", moved)
+		}
+	})
+	t.Run("projects is a link", func(t *testing.T) {
+		r, write := tidyFixture(t)
+		write("elsewhere/Old One/a", "a")
+		write("elsewhere/new/b", "b")
+		if err := os.RemoveAll(filepath.Join(r.dir, "projects")); err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, "elsewhere", filepath.Join(r.dir, "projects"))
+		if moved, _ := Tidy(r.ctx, r.dir, oldToNew); moved != 0 {
+			t.Errorf("moved %d", moved)
+		}
+	})
+	if b, err := os.ReadDir(outside); err != nil || len(b) != 1 {
+		t.Errorf("the folder outside has %d entries, %v", len(b), err)
+	}
+}
+
+// A27, where the file system takes both spellings for one folder.
+func TestTidySpelling(t *testing.T) {
+	t.Parallel()
+	r, write := tidyFixture(t)
+	if r.read("projects/NEW/README.md") != "tracked" {
+		t.Skip("this file system tells upper and lower case apart")
+	}
+	write("projects/new/local", "x")
+	if err := os.Rename(filepath.Join(r.dir, filepath.FromSlash("projects/new")), filepath.Join(r.dir, filepath.FromSlash("projects/New"))); err != nil {
+		t.Fatal(err)
+	}
+	_, stays := Tidy(r.ctx, r.dir, []session.Rename{{Kind: session.RenameProject, Old: "New", New: "new"}})
+	list, err := os.ReadDir(filepath.Join(r.dir, "projects"))
+	if err != nil || len(list) != 1 || list[0].Name() != "new" || len(stays) != 0 || r.read("projects/new/local") != "x" {
+		t.Errorf("%v, stays %+v, %v", list, stays, err)
+	}
+}

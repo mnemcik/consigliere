@@ -1,0 +1,119 @@
+package namecheck
+
+import (
+	"path"
+	"strings"
+)
+
+// Link is a link in a Markdown file. Links finds more of them than uses are
+// looked for in: also those whose target is on the next line or has HTML
+// entities, so that a rename that would break one is noticed.
+type Link struct {
+	Line int
+	At   int    // where its target starts in the file
+	Text string // the target as it is written
+	wiki bool
+}
+
+// maxTarget bounds how far the end of a link's target is looked for.
+const maxTarget = 4096
+
+// Links returns the links of a Markdown file.
+func Links(data []byte) []Link {
+	s := newScan(nil, "", data)
+	var out []Link
+	add := func(n int, t text, wiki bool) {
+		if t.s = strings.TrimRight(t.s, blanks); t.s != "" {
+			out = append(out, Link{Line: n + 1, At: t.base, Text: t.s, wiki: wiki})
+		}
+	}
+	for n := range s.lines {
+		line := s.line(n)
+		parts := line.split("](")
+		for i, rest := range parts[1:] {
+			t := rest.slice(0, len(inlineTarget(rest.s)))
+			if t.s == "" && i == len(parts)-2 { // it can go on in the next line
+				t = s.paragraph(rest.base - s.skip)
+				t = t.slice(0, len(inlineTarget(t.s)))
+			}
+			add(n, t, false)
+		}
+		if m := refDefRe.FindStringSubmatchIndex(line.s); m != nil {
+			add(n, line.slice(m[2], m[3]), false)
+		} else if strings.HasSuffix(strings.TrimRight(line.s, " \t"), "]:") && n+1 < len(s.lines) {
+			add(n, s.line(n+1).trimLeft(" \t"), false)
+		}
+		for _, m := range wikiRe.FindAllStringSubmatchIndex(line.s, -1) {
+			add(n, line.slice(m[2], m[3]), true)
+		}
+	}
+	return out
+}
+
+// paragraph is the text from at to the next empty line or link.
+func (s *scan) paragraph(at int) text {
+	rest := s.data[at:min(len(s.data), at+maxTarget)]
+	for _, end := range []string{"\n\n", "\n\r\n", "]("} {
+		if i := strings.Index(rest, end); i >= 0 {
+			rest = rest[:i]
+		}
+	}
+	return text{s: rest, base: s.skip + at}
+}
+
+// Works reports whether the link, in the file rel, leads to something in the
+// workspace: exists says whether a path is there, and notes has its Markdown
+// files as in Scanner.Markdown.
+func (l *Link) Works(rel string, exists func(string) bool, notes map[string][]string) bool {
+	var dir []string
+	if d := path.Dir(rel); d != "." {
+		dir = strings.Split(d, "/")
+	}
+	if l.wiki {
+		return wikiWorks(dir, l.Text, exists, notes)
+	}
+	readings := []string{l.Text}
+	if dec := htmlDecoded(l.Text); dec != l.Text {
+		readings = append(readings, dec)
+	}
+	for _, r := range readings {
+		for _, d := range destinations(text{s: r}) {
+			if up, own, ok := walkDest(dir, d); ok && exists(joined(dir[:up], own)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func wikiWorks(dir []string, target string, exists func(string) bool, notes map[string][]string) bool {
+	t := wikiTarget(text{s: target})
+	if t.s == "" {
+		return false
+	}
+	for _, t := range t.spellings() {
+		if !strings.Contains(t.s, "/") {
+			if len(notes[NoteKey(t.s+mdExt)]) == 1 || strings.HasSuffix(t.s, mdExt) && len(notes[NoteKey(t.s)]) == 1 {
+				return true
+			}
+			continue
+		}
+		if !strings.HasPrefix(t.s, "./") && !strings.HasPrefix(t.s, "../") {
+			dir = nil
+		}
+		if up, own, ok := walkDest(dir, t); ok {
+			if p := joined(dir[:up], own); exists(p) || exists(p+mdExt) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func joined(dir []string, own []text) string {
+	parts := append([]string(nil), dir...)
+	for _, o := range own {
+		parts = append(parts, o.s)
+	}
+	return strings.Join(parts, "/")
+}

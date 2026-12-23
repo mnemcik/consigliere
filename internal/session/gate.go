@@ -246,7 +246,7 @@ func pausedNotice(paused []Resume) string {
 		// name and path.
 		b.WriteString("\n  - " + Neutralise(r.Project+": "+r.File))
 		if !ValidName(r.Project) {
-			b.WriteString("\n    (not a valid name: the next major version of cg refuses it; cg migrate names says how to rename it)")
+			b.WriteString("\n    (not a valid name: the next major version of cg refuses it; cg migrate names --apply renames it once it is on the landing branch; by hand: " + RenameDocs + ")")
 		}
 	}
 	return b.String()
