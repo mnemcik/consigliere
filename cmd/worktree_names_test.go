@@ -19,11 +19,8 @@ func TestWorktreeLandAfterMigrateNames(t *testing.T) {
 	}
 	wt := repo + "--work"
 	writeFile(t, wt, "projects/My Project/plan.md", "see areas/Ops.md\n")
-	index, err := os.ReadFile(filepath.Join(wt, "projects", "TODO.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, wt, "projects/TODO.md", strings.ReplaceAll(string(index), "in-progress", "done"))
+	index := gitOut(t, wt, "show", "HEAD:projects/TODO.md") + "\n"
+	writeFile(t, wt, "projects/TODO.md", strings.ReplaceAll(index, "in-progress", "done"))
 	commitAll(t, wt)
 	if out, err := runCg(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
