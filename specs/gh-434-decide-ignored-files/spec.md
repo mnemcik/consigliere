@@ -47,9 +47,9 @@ came back with an update from the landing branch and was then undone there. Its 
 case, but the landing branch does.
 
 **What it costs.** Once the landing branch has changed one of the files again, cg no longer recognises the branch by
-itself, and it takes `--merged-head`. Of the 316 merged pull requests of this repository and cg-extensions, cg recognises
-all 316 right after the merge, 213 after one more merge, 141 after two, 58 after ten, and 22 on today's `main`. 76 of the
-316 had merged `main` into the branch.
+itself, and it takes `--merged-head`. Of the 311 merged pull requests of this repository and cg-extensions whose merge commit
+could be identified, cg recognises all 311 right after the merge, 212 after one more merge, 141 after two, 58 after ten,
+and 23 on the `main` of 2026-12-23.
 
 - **A1** WHEN a branch was squash- or rebase-merged and the tree is clean, THEN `cg worktree remove` removes worktree and
   branch without `--force` and names the landing branch's commit it compared with.
@@ -127,8 +127,9 @@ checks, only these paths stand in the way; the wrap relies on that.
 - **B7** WHEN every ignored path is identical, recreatable or named with `--discard`, or there is none, THEN the worktree
   is removed, and cg prints each ignored path it deleted and why.
 - **B8** WHEN one `--discard` names a listed directory, THEN everything in it is decided.
-- **B9** WHEN an ignored path appears after the listing, outside a directory named with `--discard`, THEN the removal
-  refuses.
+- **B9** `cg worktree remove --check-ignored` lists and sorts the ignored paths itself, right before deleting, and relies
+  on no earlier listing. WHEN an undecided path has appeared since the caller ran `cg worktree ignored`, outside a
+  directory named with `--discard`, THEN the removal refuses. A new identical or recreatable path doesn't stop it.
 - **B10** WHEN a path is a link and the main checkout doesn't have the same link there, or its place in the main checkout is reached through a link (for
   example back into the worktree), THEN it is undecided.
 - **B11** WHEN `CACHEDIR.TAG` is a link or lacks the signature, THEN it counts for nothing.
@@ -224,7 +225,8 @@ A normal wrap, with nothing unclear, ends without a question.
 - **H3** A note whose place is clear is copied, landed, and then its worktree goes.
 - **H4** A different file of that name in the place, or a possible secret: part of the question.
 - **H5** Something unclear in the own worktree, another repo's worktree and a scratch file: one question.
-- **H6** An open pull request, or uncommitted files: stays without a question.
+- **H6** An open pull request whose changes aren't all on the landing branch, or uncommitted files: stays without a
+  question.
 - **H7** Another live session has recorded the worktree, with or without a project: stays. The same when the session
   can't tell who made it.
 - **H8** A locked worktree, or one with a submodule, or with an undecided path cg can't name: stays without a question.

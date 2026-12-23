@@ -22,7 +22,7 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
   `git diff-tree -r -z --raw --no-renames --no-abbrev --ignore-submodules=none`, and compares the tip with the landing
   branch's last commit the same way. Paths are compared in Go, so no command line grows with the branch.
 - `internal/gitx`: a `Run` variant with stdin, for the list of the branch's own commits.
-- `internal/worktree/remove.go`: uses it in place of `IsAncestor`; `Options` gets `MergedHead`.
+- `internal/worktree/remove.go`: uses it in place of `IsAncestor`; `RemoveOptions` gets `MergedHead`.
 - `cmd/worktree.go`: `--merged-head`, help text.
 - `templates/skills/wrap/SKILL.md`: the squash-merge case only; `go generate ./cmd`.
 - `docs/cg-subcommands.md`: the check and the flag.
