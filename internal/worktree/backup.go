@@ -30,10 +30,10 @@ var (
 
 // backupOf reads what decides about origin's copy of branch, which ends at tip.
 // It must run before the branch is deleted: its reflog goes with it. nil means
-// that cg leaves origin alone.
+// that cg leaves origin alone. A forced removal judges no commit, so it never
+// gets here.
 func (o *RemoveOptions) backupOf(ctx context.Context, branch, tip, landing string) *backup {
-	if o.Backup == BackupKeep || o.Force || o.Local || tip == "" ||
-		o.BranchPrefix != workspace.DefaultBranchPrefix || !strings.HasPrefix(branch, o.BranchPrefix) {
+	if o.Backup == BackupKeep || o.Local || o.BranchPrefix != workspace.DefaultBranchPrefix || !strings.HasPrefix(branch, o.BranchPrefix) {
 		return nil
 	}
 	b := &backup{branch: branch, tip: tip, landing: landing}
