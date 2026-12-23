@@ -89,7 +89,7 @@ func registerHooks(root string, regs []hookReg) error {
 		existing, _ := hooks[r.Event].([]any)
 		hooks[r.Event] = append(existing, entry)
 	}
-	return saveSettings(settingsPath(root), settings)
+	return saveSettings(root, settings)
 }
 
 // unregisterHook removes the command hook invoking commandRel wherever it
@@ -106,7 +106,7 @@ func unregisterHook(root, commandRel string) error {
 	if !removeHookCommand(hooks, commandRel) {
 		return nil
 	}
-	return saveSettings(settingsPath(root), settings)
+	return saveSettings(root, settings)
 }
 
 // removeHookCommand strips the command hook invoking commandRel from every event
@@ -208,10 +208,17 @@ func loadSettings(path string) (map[string]any, error) {
 	return m, nil
 }
 
-// saveSettings writes settings.json. It is a variable so tests can count the
-// writes.
-var saveSettings = writeSettings
+// saveSettings writes settings.json for an extension. It is a variable so tests
+// can count the writes.
+var saveSettings = func(root string, settings map[string]any) error {
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(root, settingsRel, append(data, '\n'), 0o644)
+}
 
+// writeSettings writes cg's own changes to the settings.json at path.
 func writeSettings(path string, settings map[string]any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // workspace dir
 		return err
@@ -281,7 +288,7 @@ func NormalizeHookCommands(root string, apply bool) ([]string, error) {
 		return nil, nil
 	}
 	if apply {
-		if err := saveSettings(path, settings); err != nil {
+		if err := writeSettings(path, settings); err != nil {
 			return nil, err
 		}
 	}

@@ -39,7 +39,7 @@ func TrustedGitHookScripts(ctx context.Context, root string, refs []workspace.Ex
 		}
 		srcs = append(srcs, gitHookSource{name: m.Name, scripts: m.Contributes.GitHooks, oids: oids})
 	}
-	return gitHookTrustKeys(srcs, RecordedHooks(root, refs))
+	return gitHookTrustKeys(srcs, RecordedPaths(root, refs))
 }
 
 // gitHookSource is one installed extension's git-hook scripts, with the pinned
@@ -60,7 +60,7 @@ type gitHookSource struct {
 // source here shows that it is that extension's own older path. When two
 // extensions have one install path, the later one counts; install refuses that
 // (CheckHooks), so only a workspace from an older cg has it.
-func gitHookTrustKeys(srcs []gitHookSource, recorded map[string]HookPaths) map[string]string {
+func gitHookTrustKeys(srcs []gitHookSource, recorded map[string]InstallPaths) map[string]string {
 	keys := map[string]string{}
 	current := map[string]bool{} // every script's install path, known blob or not
 	type owned struct{ name, path string }

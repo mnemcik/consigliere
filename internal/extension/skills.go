@@ -421,6 +421,9 @@ const (
 type SkillReport struct {
 	Notices  []string // per-file outcomes (S30, S33b, S36)
 	Warnings []string // S12b, S26
+	// KeptFiles are files the run would have deleted, but another extension
+	// has them too.
+	KeptFiles []KeptFile
 }
 
 func (r *SkillReport) notice(format string, a ...any) {
@@ -513,6 +516,8 @@ type skillPlan struct {
 	// shipped are the note and template destinations of the new version,
 	// which a gone skill directory may still hold (S41).
 	shipped map[string]bool
+	// kept are dropped files that stay because another extension has them.
+	kept map[string]bool
 }
 
 type skillDir struct {
@@ -559,6 +564,30 @@ func CheckSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions) erro
 	return err
 }
 
+// SkillFiles returns the workspace-relative paths of the files that m's skills,
+// read from manifestDir, have under targets.
+func SkillFiles(manifestDir string, m *Manifest, targets []string) ([]string, error) {
+	if len(m.Contributes.Skills) == 0 {
+		return nil, nil
+	}
+	if err := CheckSkillTargets(targets); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, sc := range m.Contributes.Skills {
+		s, err := readSkill(manifestDir, sc)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range targets {
+			for _, f := range s.files {
+				out = append(out, SkillDir(t, s.name)+"/"+f.rel)
+			}
+		}
+	}
+	return out, nil
+}
+
 // planSkills decides what to do with every managed path of m's skills (and of
 // the old ledger's) under the run's targets. report receives warnings; it may
 // be nil.
@@ -588,7 +617,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			shipped[CleanDest(c.Dest)] = true
 		}
 	}
-	plan := &skillPlan{now: map[string]string{}, shipped: shipped}
+	plan := &skillPlan{now: map[string]string{}, shipped: shipped, kept: map[string]bool{}}
 	type want struct {
 		data []byte
 		mode os.FileMode
@@ -653,6 +682,17 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		dropped = append(dropped, dest)
 	}
 	sort.Strings(dropped)
+	at := newPlaces(root)
+	dropped = slices.DeleteFunc(dropped, func(dest string) bool {
+		kept := othersWith(at, opts.Others, opts.ExtensionName, dest)
+		if report != nil {
+			report.KeptFiles = append(report.KeptFiles, kept...)
+		}
+		if len(kept) > 0 {
+			plan.kept[dest] = true
+		}
+		return len(kept) > 0
+	})
 	if old != nil {
 		for _, s := range old.Skills {
 			for _, t := range s.Targets {
@@ -664,12 +704,18 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 	}
 
-	rootReal, err := filepath.EvalSymlinks(root)
+	dests, err := newDestChecker(root)
 	if err != nil {
 		return nil, err
 	}
-	for _, dest := range append(append([]string(nil), order...), dropped...) {
-		if err := checkInsideWorkspace(root, rootReal, dest); err != nil {
+	rootReal := dests.rootReal
+	for _, dest := range order {
+		if err := dests.check(dest, destSkill); err != nil {
+			return nil, err
+		}
+	}
+	for _, dest := range dropped {
+		if err := dests.checkSkillDelete(dest); err != nil {
 			return nil, err
 		}
 	}
@@ -817,7 +863,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 	}
 	for _, d := range plan.gone {
-		if err := checkInsideWorkspace(root, rootReal, d.dir); err != nil {
+		if err := dests.checkSkillDelete(d.dir); err != nil {
 			return nil, err
 		}
 	}
@@ -1034,18 +1080,22 @@ func UserSkillDir(target, name string) string {
 // modeDiffers reports whether the file at path lacks mode. Windows has no
 // executable bit, so it never differs there.
 func modeDiffers(file string, mode os.FileMode) bool {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == osWindows {
 		return false
 	}
 	info, err := os.Stat(file)
 	return err == nil && info.Mode().Perm() != mode
 }
 
+// skillFiles names skill files in checkInsideWorkspace's messages.
+const skillFiles = "skill files"
+
 // checkInsideWorkspace refuses a managed path whose existing part resolves,
-// through a symbolic link, outside the workspace (S16b). Existence is decided
+// through a symbolic link, outside the workspace (S16b); what names the files
+// cg would write there, for the message. Existence is decided
 // with Lstat, so a dangling link is refused rather than skipped; the part
 // below the longest existing prefix is created by cg.
-func checkInsideWorkspace(root, rootReal, rel string) error {
+func checkInsideWorkspace(root, rootReal, rel, what string) error {
 	cur := root
 	existing := root
 	for _, part := range strings.Split(rel, "/") {
@@ -1060,9 +1110,9 @@ func checkInsideWorkspace(root, rootReal, rel string) error {
 			}
 			return err
 		}
-		if info.Mode()&fs.ModeSymlink != 0 {
+		if info.Mode()&fs.ModeSymlink != 0 || isJunction(next, info) {
 			if _, err := os.Stat(next); err != nil {
-				return fmt.Errorf("%s is a symbolic link that points nowhere; cg won't write skill files through it", session.Neutralise(relTo(root, next)))
+				return fmt.Errorf("%s is a symbolic link that points nowhere; cg won't write %s through it", session.Neutralise(relTo(root, next)), what)
 			}
 		}
 		cur, existing = next, next
@@ -1070,13 +1120,13 @@ func checkInsideWorkspace(root, rootReal, rel string) error {
 			break // a file on the way: blockedBy decides whether it goes first
 		}
 	}
-	resolved, err := filepath.EvalSymlinks(existing)
+	resolved, err := resolvePath(existing)
 	if err != nil {
 		return err
 	}
 	if !withinDir(rootReal, resolved) {
-		return fmt.Errorf("%s resolves through a symbolic link to %s, outside the workspace; cg won't write or delete skill files there",
-			session.Neutralise(relTo(root, existing)), session.Neutralise(resolved))
+		return fmt.Errorf("%s resolves through a symbolic link to %s, outside the workspace; cg won't write or delete %s there",
+			session.Neutralise(relTo(root, existing)), session.Neutralise(resolved), what)
 	}
 	return nil
 }
@@ -1224,7 +1274,7 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 			return err
 		}
 		for _, f := range left {
-			if plan.shipped[d.dir+"/"+f] {
+			if plan.shipped[d.dir+"/"+f] || plan.kept[d.dir+"/"+f] {
 				continue
 			}
 			where := ""
@@ -1267,7 +1317,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		snap.touch(abs)
 		snap.touch(filepath.Join(root, filepath.FromSlash(p.renameFrom)))
 		// The same file on disk under another case: give it the new name.
-		if err := os.Rename(filepath.Join(root, filepath.FromSlash(p.renameFrom)), abs); err != nil {
+		if err := renameFile(root, p.renameFrom, p.dest); err != nil {
 			return fmt.Errorf("renaming %s to %s: %w", session.Neutralise(p.renameFrom), session.Neutralise(p.dest), err)
 		}
 		// The paths come from the extension's tree.
@@ -1294,14 +1344,14 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 				return fmt.Errorf("writing %s: %w", session.Neutralise(p.dest), err)
 			}
 		}
-		if err := writeFileAtomicMode(abs, p.data, p.mode); err != nil {
+		if err := writeFileMode(root, p.dest, p.data, p.mode); err != nil {
 			return fmt.Errorf("writing %s: %w", session.Neutralise(p.dest), err)
 		}
 		l.Files[p.dest] = p.next
 		return nil
 	}
 	remove := func() error {
-		if err := removeIfPresent(abs); err != nil {
+		if err := removeFile(root, p.dest); err != nil {
 			return fmt.Errorf("deleting %s: %w", session.Neutralise(p.dest), err)
 		}
 		return nil
@@ -1321,7 +1371,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 	case opAdopt:
 		l.Files[p.dest] = p.next
 	case opMode:
-		if err := os.Chmod(abs, p.mode); err != nil {
+		if err := chmodFile(root, p.dest, p.mode); err != nil {
 			return fmt.Errorf("setting the mode of %s: %w", session.Neutralise(p.dest), err)
 		}
 		l.Files[p.dest] = p.next
@@ -1386,7 +1436,7 @@ func pruneEmptyDirs(root, dir string, self bool) error {
 			return err
 		}
 		if len(entries) == 0 {
-			if err := os.Remove(dirs[i]); err != nil {
+			if err := removeEmptyDir(root, relTo(root, dirs[i])); err != nil {
 				return err
 			}
 		}
@@ -1425,7 +1475,7 @@ func RemoveSkills(root string, l *Ledger, opts *ApplyOptions, report *SkillRepor
 	if err != nil {
 		return err
 	}
-	snap := newSnapshot()
+	snap := newSnapshot(root)
 	if err := captureSkills(root, plan, snap); err != nil {
 		return err
 	}
@@ -1454,13 +1504,13 @@ func CheckSkillPaths(root string, targets []string, l *Ledger) error {
 	if err := validLedgerSkills(l); err != nil {
 		return err
 	}
-	rootReal, err := filepath.EvalSymlinks(root)
+	dests, err := newDestChecker(root)
 	if err != nil {
 		return err
 	}
 	for _, t := range targets {
 		dir, _ := SkillTargetDir(t)
-		if err := checkInsideWorkspace(root, rootReal, dir); err != nil {
+		if err := dests.check(dir, destSkill); err != nil {
 			return err
 		}
 	}
@@ -1469,7 +1519,9 @@ func CheckSkillPaths(root string, targets []string, l *Ledger) error {
 	}
 	for _, s := range l.Skills {
 		for _, t := range s.Targets {
-			if err := checkInsideWorkspace(root, rootReal, SkillDir(t, s.Name)); err != nil {
+			// The run may only delete there: what it installs is checked when
+			// it is planned.
+			if err := dests.checkSkillDelete(SkillDir(t, s.Name)); err != nil {
 				return err
 			}
 		}

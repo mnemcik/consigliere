@@ -237,7 +237,8 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    extension repo) to `dest` (workspace-relative, conventionally under
    `notes/`). A copied note is the user's to edit: see
    [Files you change](#files-you-change). The notes are also listed in the
-   workspace notes index: see [Notes index rows](#notes-index-rows).
+   workspace notes index: see [Notes index rows](#notes-index-rows). Where it
+   may go is limited: see [Install destinations](#install-destinations).
 
 3. **`hooks`** — `[{ event, wrapper, command, matcher?, if? }]`. Installs the
    bash wrapper at `wrapper` into `.claude/hooks/<name>-<base>` (`<base>` is the
@@ -354,8 +355,11 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      message).
    - A hook file that existed before cg is moved to `<hook>.pre-cg`, runs
      first, and is restored when the last approved script for that hook goes.
-   - When `core.hooksPath` is set, cg installs nothing and warns, rather than
-     write into a directory that may be versioned or shared.
+   - When `core.hooksPath` is set, cg installs and approves nothing and warns,
+     rather than write into a directory that may be versioned or shared. It
+     still takes scripts whose approval ended off the approved list, also when
+     it ended because the extension's tree is missing on this machine. Once
+     `core.hooksPath` is unset, the next run approves what it can again.
    - Requires git 2.31 or later (`rev-parse --path-format`).
 
 8. **`gitignore`** — `[{ id, path }]`. Inserts the lines in `path` into the
@@ -415,7 +419,54 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 | `cg extension diff <name> <file>` | For a pending file, show the extension's change and yours, each against what cg installed, and whether a three-way merge is clean. |
 | `cg extension resolve <name> <file> --merge\|--keep\|--take` | Settle a pending file: merge the extension's change into yours (refused unless the merge is clean), keep yours, or take the extension's. Each makes the extension's version the new baseline. |
 
-**Every workspace file is written atomically.** Install, update, remove and rollback write each file (copied notes, templates, hook wrappers, git-hook scripts, `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger, `.cg.json`) to a temp file in the same directory and rename it into place. A hook or shim run by a parallel session therefore sees the old file or the new one, never a half-written one. A failed write leaves the previous file intact. Copied files get a fixed mode (`0644`, or `0755` for hook and git-hook scripts); `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger and `.cg.json` keep the mode they have, and a new one gets `0644` regardless of the umask. A file without its owner write bit is refused rather than replaced. This checks the mode bits, not access rights, so it also refuses root, and it doesn't catch a writable-looking file owned by someone else. A symlink is followed, so its target is replaced and the link survives. Hard links to a replaced file keep the old content.
+**Every workspace file is written atomically.** Install, update, remove and rollback write each file (copied notes, templates, hook wrappers, git-hook scripts, `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger, `.cg.json`) to a temp file in the same directory and rename it into place. A hook or shim run by a parallel session therefore sees the old file or the new one, never a half-written one. A failed write leaves the previous file intact. Copied files get a fixed mode (`0644`, or `0755` for hook and git-hook scripts); `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger and `.cg.json` keep the mode they have, and a new one gets `0644` regardless of the umask. A file without its owner write bit is refused rather than replaced. This checks the mode bits, not access rights, so it also refuses root, and it doesn't catch a writable-looking file owned by someone else. A symlink is followed, so its target is replaced and the link survives. For an extension's files that holds only [inside the workspace](#install-destinations), and hook wrappers and git-hook scripts may not be links at all. Hard links to a replaced file keep the old content.
+
+### Install destinations
+
+`cg extension install`, `cg extension update` and `cg init` (re-installing a
+missing extension) check where every file goes before applying anything, for
+every extension of the run. `--force` doesn't skip the check. They refuse:
+
+- **a hook wrapper or git-hook script** whose destination is a symbolic link or
+  anything else but a regular file, or lies in a folder that leads outside the
+  workspace through a link (on Windows, a junction too). A hooks folder that
+  links to another folder of the workspace works. To keep hooks elsewhere,
+  replace the link with a real folder.
+- **any other file that a link leads outside the workspace**: a note or
+  template, and what the install edits: `CLAUDE.md`, `.gitignore`,
+  `.claude/settings.json`, the notes index and the ledger. A link that stays
+  inside the workspace works, such as `CLAUDE.md` linked to `AGENTS.md`. To
+  keep, say, `notes/` in a synced folder, move the real folder into the
+  workspace and put the link in the other place.
+- **a note, template or skill file** in a reserved place: `.claude/hooks/`,
+  `.claude/settings.json`, `.claude/settings.local.json`, `.cg.json`, or
+  anywhere in `.cg/` or `.git/`. For a note or template, the `.git/` and
+  `.claude/` places count in every subfolder too. Only `hooks` and `git-hooks`
+  entries put files there. Letter case, other spellings of the path and links
+  that lead there count too.
+- **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
+  index** when that file leads into one of these reserved places.
+- **an extension whose ledger leads into `.git/`**, or one with hooks, now or
+  before the update, when `.claude/settings.json` does.
+- **a note, template or skill** where another extension's ledger, or another
+  extension of the same run, has a note, template or skill file, also when the
+  content is identical. Paths are compared by where they lead, without regard
+  to letter case, since some file systems ignore it. A note or template may move
+  from one extension to another in one update; if its content changes with the
+  move, or it was a skill file, first update the extension that drops it. Two
+  extensions that already share a note or template, from an older cg, can still
+  be updated and re-installed. When one of two that share any file is removed or
+  drops it, cg keeps the file for the other and says so. When another
+  extension's ledger can't be read, a file already at the destination counts as
+  possibly its own.
+
+`cg extension update` and `cg extension remove` refuse in the same way, before
+changing anything, when a file they would edit or delete leads outside the
+workspace, or a skill file they would delete leads into `.git/`.
+`cg extension resolve --merge` and `--take` make the checks for
+reserved places and for links too; `--keep` leaves the file as it is.
+All three refuse when the ledger, which they update, leads outside or into
+`.git/`.
 
 ### Credentials in repo and registry URLs
 
