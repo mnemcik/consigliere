@@ -329,6 +329,7 @@ func TestRunMatchIndexWithoutHashColumn(t *testing.T) {
 // After --, cg match reads a prompt that starts with - as text, not as
 // flags: the form /match-project runs (#410).
 func TestMatchPromptStartingWithDash(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // isolate the root PersistentPreRunE notice read
 	dir := t.TempDir()
 	writeStatusFile(t, dir, ".cg.json", `{"type": "consigliere"}`)
 	writeStatusFile(t, dir, indexProjectsPath, `## Active Projects
