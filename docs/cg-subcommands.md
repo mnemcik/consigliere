@@ -164,11 +164,14 @@ gh pr view <branch> --json state,baseRefName,headRefOid
 
 Ignored files (git's ignore rules: a local `.env`, notes, build output) don't make a
 worktree dirty, so `cg worktree remove` deletes them with the worktree and prints
-their paths. When git can't list them, it warns and goes on.
+their paths, also when git fails partway. When they can't all be listed, for example
+because a folder can't be read, it warns and goes on.
 
 `cg worktree ignored <slug>` lists them first, one path per line, with tabs between
 the class, the path and a detail. It changes nothing, uses no network, and works
-from any directory. A folder that holds only ignored files is one path.
+from any directory. A folder that holds only ignored files is one path. A `.git` entry
+below the worktree's root is listed too, because git never reports one. When a folder
+can't be read, the command fails.
 
 | Class | Rule |
 |---|---|

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -90,9 +91,50 @@ func ignoredLines(paths []ignored.Path) textLines {
 	return textLines(strings.Join(lines, "\n"))
 }
 
+// goneFile is an ignored path that goes with the worktree.
+type goneFile struct {
+	name string
+	note string // why it may go, or "" when nobody asked
+}
+
+func logGone(gone []goneFile, logf func(string, ...any)) {
+	if len(gone) == 0 {
+		return
+	}
+	logf("deleted ignored files:\n")
+	for _, g := range gone {
+		if g.note == "" {
+			logf("  %s\n", g.name)
+		} else {
+			logf("  %s: %s\n", g.name, g.note)
+		}
+	}
+}
+
+// logPartlyGone names what a removal that git didn't finish has deleted of the
+// ignored files. git unregisters the worktree even when it can't delete all of it;
+// while it is registered, git has deleted nothing.
+func logPartlyGone(ctx context.Context, root, path string, gone []goneFile, logf func(string, ...any)) {
+	if now, err := gitx.WorktreePaths(ctx, root); err == nil && containsPath(now, path) {
+		return
+	}
+	logf("git failed partway: some files of the worktree are deleted, and what is left stays in %s\n", path)
+	var deleted []goneFile
+	for _, g := range gone {
+		switch _, err := os.Lstat(filepath.Join(path, filepath.FromSlash(g.name))); {
+		case errors.Is(err, fs.ErrNotExist):
+			deleted = append(deleted, g)
+		case strings.HasSuffix(g.name, "/"):
+			g.note = "possibly only a part of it"
+			deleted = append(deleted, g)
+		}
+	}
+	logGone(deleted, logf)
+}
+
 // checkIgnored refuses the removal of the worktree at path (ExitDirty) unless every
-// ignored file in it is decided. It returns one line per path that then goes.
-func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func(string, ...any)) ([]string, error) {
+// ignored file in it is decided. It returns the ones that then go.
+func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func(string, ...any)) ([]goneFile, error) {
 	main, own, err := o.checkouts(ctx, path)
 	if err != nil {
 		return nil, cgerr.Wrap(cgerr.ExitDirty, err)
@@ -128,14 +170,14 @@ func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func
 		}
 	}
 	var open []ignored.Path
-	gone := make([]string, 0, len(paths))
+	gone := make([]goneFile, 0, len(paths))
 	for i := range paths {
 		p := &paths[i]
 		switch {
 		case p.Class != ignored.Undecided:
-			gone = append(gone, p.Name+": "+p.Detail)
+			gone = append(gone, goneFile{p.Name, p.Detail})
 		case named[i]:
-			gone = append(gone, p.Name+": named with --discard")
+			gone = append(gone, goneFile{p.Name, "named with --discard"})
 		default:
 			open = append(open, *p)
 		}
@@ -150,7 +192,7 @@ func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func
 
 // plainIgnored lists the ignored files a removal without CheckIgnored deletes. It
 // only informs, so a failure is a warning.
-func plainIgnored(ctx context.Context, path string, logf func(string, ...any)) []string {
+func plainIgnored(ctx context.Context, path string, logf func(string, ...any)) []goneFile {
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -162,5 +204,9 @@ func plainIgnored(ctx context.Context, path string, logf func(string, ...any)) [
 	if files.Submodule != "" {
 		logf("note: ignored files in submodules aren't listed (%s)\n", files.Submodule)
 	}
-	return files.Paths
+	gone := make([]goneFile, len(files.Paths))
+	for i, p := range files.Paths {
+		gone[i].name = p
+	}
+	return gone
 }

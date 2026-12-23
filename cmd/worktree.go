@@ -765,7 +765,9 @@ var worktreeIgnoredCmd = &cobra.Command{
 	Long: `List the ignored files of the worktree for <slug>, one path per line with
 tabs between the class, the path and a detail. It changes nothing and works
 from any directory, also inside that worktree. With no ignored file it prints
-nothing. A folder that holds only ignored files is one path.
+nothing. A folder that holds only ignored files is one path. A .git entry below
+the worktree's root is listed too, because git never reports one. When a folder
+can't be read, the command fails.
 
 The classes:
 

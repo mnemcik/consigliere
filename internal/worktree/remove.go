@@ -217,7 +217,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			}
 		}
 		var undo func() error
-		var gone []string // the ignored files the removal deletes, and why it may
+		var gone []goneFile // the ignored files the removal deletes
 		switch {
 		case opt.Before != nil:
 			var err error
@@ -232,12 +232,17 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		default:
 			gone = plainIgnored(ctx, worktreePath, logf)
 		}
+		started := false
 		err := unmoved()
 		if err == nil {
 			logf("removing worktree %s\n", worktreePath)
+			started = true
 			err = gitx.WorktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
 		}
 		if err != nil {
+			if started {
+				logPartlyGone(ctx, opt.Root, worktreePath, gone, logf)
+			}
 			// Undo only when the worktree is still there: a git that failed
 			// partway through deleting has unregistered it, and what it left
 			// is no worktree to move anything back into.
@@ -256,12 +261,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			}
 			return err
 		}
-		if len(gone) > 0 {
-			logf("deleted ignored files:\n")
-			for _, p := range gone {
-				logf("  %s\n", p)
-			}
-		}
+		logGone(gone, logf)
 	} else {
 		logf("no worktree at %s (already removed or never created)\n", worktreePath)
 	}

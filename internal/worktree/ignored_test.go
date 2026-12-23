@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -238,6 +239,40 @@ func TestRemovePlainNamesIgnored(t *testing.T) {
 	mustGit(t, ctx, root, "worktree", "unlock", wt)
 	if log := removed(t, ctx, wt, opt); !strings.Contains(log, "deleted ignored files:\n  b.env\n  build/\n") {
 		t.Errorf("log:\n%s", log)
+	}
+}
+
+// B14, B7: when git fails partway, the ignored files that are gone are named too.
+func TestRemoveFailsPartway(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("permissions don't stop deleting here")
+	}
+	for _, check := range []bool{false, true} {
+		ctx, root, wt, opt := guardFixture(t)
+		opt.CheckIgnored = check
+		putFile(t, root, "a.env", "same")
+		putFile(t, wt, "a.env", "same")
+		putFile(t, wt, "build/ro/f", "x")
+		if check {
+			opt.Discard = []string{"build"}
+		}
+		ro := filepath.Join(wt, "build", "ro")
+		if err := os.Chmod(ro, 0o500); err != nil { //nolint:gosec // a folder needs x to be read
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) //nolint:gosec // and w to be deleted
+		var out bytes.Buffer
+		if err := RemoveWith(ctx, "one", opt, &out); err == nil {
+			t.Fatalf("check %v: removed", check)
+		}
+		if _, err := os.Lstat(filepath.Join(wt, "a.env")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("check %v: git left a.env: %v", check, err)
+		}
+		for _, want := range []string{"what is left stays in " + wt + "\n", "deleted ignored files:\n  a.env", "\n  build/: possibly only a part of it\n"} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("check %v: log lacks %q:\n%s", check, want, out.String())
+			}
+		}
 	}
 }
 
