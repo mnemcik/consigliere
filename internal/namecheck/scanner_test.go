@@ -2,6 +2,7 @@ package namecheck
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"strings"
@@ -76,6 +77,9 @@ func TestRewrite(t *testing.T) {
 		{"image set", "projects/x/a.md", `<source srcset="a.png 1x, ../My%20Project/b.png 2x">`, `<source srcset="a.png 1x, ../my-project/b.png 2x">`},
 		{"image set, comma in a target", "projects/x/a.md", `<img srcset="../A,B/a.png 2x, ../My%20Project/b.png, ../A,B/c.png">`, `<img srcset="../a-b/a.png 2x, ../my-project/b.png, ../a-b/c.png">`},
 		{"html target on the next line", "projects/x/a.md", "<a href=\r\n\"../My%20Project/a.md\">", "<a href=\r\n\"../my-project/a.md\">"},
+		{"image set over lines", "projects/x/a.md", "<img srcset=\"../A,B/a.png 1x,\r\n  ../My%20Project/b.png 2x\n\">", "<img srcset=\"../a-b/a.png 1x,\r\n  ../my-project/b.png 2x\n\">"},
+		{"html target after a line break in it", "projects/x/a.md", "<a href='\n ../My%20Project/b.md\n'>", "<a href='\n ../my-project/b.md\n'>"},
+		{"quote without its end", "projects/x/a.md", "a src=\"b\n\n<a href=\"../My%20Project/b.md\">", "a src=\"b\n\n<a href=\"../my-project/b.md\">"},
 		{"path from the top in html", "notes/a.md", `<img src="projects/My Project/a.png">`, `<img src="projects/my-project/a.png">`},
 		{"html link to the web", "notes/a.md", `<a href="https://h/projects/My%20Project">`, same},
 		{"another attribute", "projects/x/a.md", `<img alt="../My%20Project/a.png">`, same},
@@ -218,6 +222,16 @@ func TestRewriteProperties(t *testing.T) {
 				t.Fatalf("%s %q → %q breaks %q", file, in, out, l.Text)
 			}
 		}
+	}
+}
+
+func TestHTMLTargetLines(t *testing.T) {
+	var got []string
+	for _, l := range Links([]byte("x\n<img srcset=\"\na.png 1x,\nb.png\" src=c.png>\n")) {
+		got = append(got, fmt.Sprintf("%d:%s", l.Line, l.Text))
+	}
+	if want := "3:a.png 4:b.png 4:c.png"; strings.Join(got, " ") != want {
+		t.Errorf("got %v", got)
 	}
 }
 

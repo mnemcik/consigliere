@@ -88,13 +88,13 @@ Change:
 - the folder `projects/<name>/` or the file `areas/<name>.md`;
 - the project index (`projects/TODO.md`): the `Folder` column for a project, the `Areas` column for an area;
 - for an area, the areas index (`areas/INDEX.md`) and every `areas:` field, in frontmatter or a `## Meta` section;
-- Markdown links to the folder, to a file in it, or to the area file;
+- Markdown links and links in HTML tags (`src`, `href`) to the folder, to a file in it, or to the area file;
 - project keys in the `share` block of `.cg.json`;
 - the `Areas` column of the ideas backlog (`ideas/BACKLOG.md`), and any other table that names an area;
 - data that extensions keep ([below](#data-kept-by-extensions)).
 
 `cg migrate names` lists all of these except the last two. It doesn't list the name in plain text or in wiki links
-(`[[name]]`) either, nor a link whose target is on the next line or written with HTML entities (`R&amp;D`). So search
+(`[[name]]`) either, nor a Markdown link whose target is on the next line, or a link written with HTML entities (`R&amp;D`). So search
 for the old name as well.
 
 Leave alone:

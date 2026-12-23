@@ -438,6 +438,12 @@ func move(from, to *os.Root, rel string, made bool) error {
 		return err
 	}
 	defer func() { _ = td.Close() }()
+	switch may, err := ownerMayHave(fd, td); {
+	case err != nil:
+		return failed(err)
+	case !may:
+		return failed(errOwner)
+	}
 	switch differ, err := accessListsDiffer(fd, td); {
 	case err != nil:
 		return failed(err)
@@ -517,9 +523,6 @@ func sameAccess(fd, td *os.File, to *os.Root, made bool) error {
 	there, err := td.Stat()
 	if err != nil {
 		return err
-	}
-	if !ownerMayHave(info, there) {
-		return errOwner
 	}
 	want := access(info.Mode().Perm(), sameGroup(info, there))
 	if !made {

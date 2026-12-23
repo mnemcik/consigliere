@@ -707,7 +707,8 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
 - **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
   place is taken stays, and so does a git checkout of its own. They are only renamed, never copied, so one that can't be
   renamed stays too (on another disk, for example). So do the files of a folder with an access list (on Windows: when
-  the old and the new folder have different access rules), because others could get access to them in the new folder. The output names the ones that a rule in `.gitignore`
+  the old and the new folder have different access rules), because others could get access to them in the new folder,
+  and those whose new folder belongs to another user. The output names the ones that a rule in `.gitignore`
   no longer covers.
 - **Refused:** in a submodule, in a repository made with `--separate-git-dir`, and when git's `core.worktree` is set (also
   in their other worktrees). cg can't confirm where the main checkout is there, so nothing is changed (exit code 1). Also when the path of a worktree has a line break. Rename

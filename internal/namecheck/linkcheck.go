@@ -54,22 +54,23 @@ func Links(data []byte) []Link {
 }
 
 var htmlAttrRe = regexp.MustCompile(`(?i)(?:^|[\s"'])(src|href|poster|data|srcset)\s*=\s*` +
-	`(?:"([^"<>\n]*)"|'([^'<>\n]*)'|([^\s"'<>=` + "`" + `]+))`)
+	// A quoted value can go on over lines, but not over an empty one: that is a
+	// quote without its end.
+	`(?:"((?:[^"<>\n]|\n[ \t\r]*[^"<>\s])*(?:\n[ \t\r]*)?)"|'((?:[^'<>\n]|\n[ \t\r]*[^'<>\s])*(?:\n[ \t\r]*)?)'|([^\s"'<>=` + "`" + `]+))`)
 
 // htmlTargets calls fn with the link targets in the attributes of HTML tags, and
 // the line (from 0) each is on.
 func (s *scan) htmlTargets(fn func(t text, n int)) {
 	for _, m := range htmlAttrRe.FindAllStringSubmatchIndex(s.data, -1) {
 		var v text
-		n := 0
 		for i := 4; i < len(m); i += 2 {
 			if m[i] >= 0 {
 				v = text{s: s.data[m[i]:m[i+1]], base: s.skip + m[i]}
-				n = sort.SearchInts(s.start, m[i]+1) - 1
 			}
 		}
+		found := func(t text) { fn(t, sort.SearchInts(s.start, t.base-s.skip+1)-1) }
 		if !strings.EqualFold(s.data[m[2]:m[3]], "srcset") {
-			fn(v, n)
+			found(v.trim(blanks))
 			continue
 		}
 		// Each target ends at a blank, and a comma in it is part of it. Then
@@ -88,7 +89,7 @@ func (s *scan) htmlTargets(fn func(t text, n int)) {
 			} else {
 				v = v.slice(len(v.s), len(v.s))
 			}
-			fn(one, n)
+			found(one)
 		}
 	}
 }
