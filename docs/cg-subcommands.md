@@ -180,9 +180,9 @@ can't read a folder that isn't in the list, the command fails.
 | `recreatable` | A `node_modules` folder beside a `package.json` file, a `__pycache__` folder, a folder with a valid [`CACHEDIR.TAG`](https://bford.info/cachedir/) file, a `.DS_Store` file. Names match exactly. |
 | `undecided` | Everything else, also what cg can't read or compare. |
 
-The name or tag of a folder that is a git repository of its own, or is inside a `.git`
-folder, doesn't count. cg doesn't look into a `recreatable` folder any further, also not
-for a repository deeper inside. A folder that isn't `recreatable` by its name or tag is
+The name or tag of a folder that has a `.git` entry, or is inside a `.git` folder,
+doesn't count. cg doesn't look into a `recreatable` folder any further, also not for a
+repository deeper inside. A folder that isn't `recreatable` by its name or tag is
 `undecided` as soon as something in it is, `identical` when everything in it is, and
 else `recreatable`. Names such as `build`, `dist` or `tmp` decide nothing. The detail of
 an undecided folder names up to five undecided entries directly in it.

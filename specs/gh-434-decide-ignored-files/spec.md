@@ -100,7 +100,7 @@ exits 1. Notes on stderr say when the worktree is locked or has a submodule that
 | Class | Rule |
 |---|---|
 | `identical` | The same path in the main checkout has the same type and content: regular files byte for byte, links by their target text. Links are never followed, also not in a parent directory of the path. Permissions don't count. |
-| `recreatable` | A directory `node_modules` beside a regular file `package.json`; a directory `__pycache__`; a directory holding a regular file `CACHEDIR.TAG` that starts with `Signature: 8a477f597d28d172789f06886806bc55`; a regular file `.DS_Store`. Names match exactly. Such a directory isn't searched further. The name or tag of a directory that is a git repository of its own, or is inside a `.git`, doesn't count. |
+| `recreatable` | A directory `node_modules` beside a regular file `package.json`; a directory `__pycache__`; a directory holding a regular file `CACHEDIR.TAG` that starts with `Signature: 8a477f597d28d172789f06886806bc55`; a regular file `.DS_Store`. Names match exactly. Such a directory isn't searched further. The name or tag of a directory that has an entry named `.git`, or is inside one, doesn't count. |
 | `undecided` | Everything else: other file types, and anything cg can't read or compare |
 
 A directory that is none of these itself is sorted by its contents: `undecided` as soon as one entry is, `identical` when
