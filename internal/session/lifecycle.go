@@ -31,6 +31,16 @@ type Checkout struct {
 	Dir    string // the workspace root in that worktree
 	Branch string // the branch checked out there; "" when detached or unknown
 	Own    bool   // the caller's own checkout
+	Top    string // the worktree's top folder, which Dir is in or equal to; "" for the caller's own
+
+	// As in gitx.Worktree. With Misread, Top can be another folder than the
+	// worktree's.
+	Prunable, Locked, Misread bool
+	// NoWorkspace is set for the main worktree when the workspace isn't where
+	// git lists it. When its git folder is elsewhere (a submodule, or git init
+	// --separate-git-dir), git lists it by the path of that folder, and only
+	// from inside it can the checkout be found.
+	NoWorkspace bool
 }
 
 // Checkouts returns the workspace in every worktree of its repository: the
@@ -41,39 +51,97 @@ type Checkout struct {
 // workspace nested below the git top level is mapped to the same subdirectory
 // of each worktree. Outside git, or when git fails, only wsRoot is returned.
 func Checkouts(wsRoot string) []Checkout {
+	cs, _ := CheckoutsWithin(wsRoot, resumeLookupTimeout)
+	var out []Checkout
+	seen := map[string]bool{}
+	for _, c := range cs {
+		if dir := canonical(c.Dir); !seen[dir] {
+			seen[dir] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// CheckoutsWithin is Checkouts with the caller's own time limit for git. When
+// the other worktrees couldn't be listed it returns wsRoot alone and an error,
+// also outside git, which it can't tell from a git that failed.
+//
+// Each worktree is returned, also when the workspace folder in it is a link to
+// the one in another worktree; Checkouts keeps only the first of the two that
+// git lists, and always the caller's own. Worktrees whose own
+// paths lead to one folder count as one, the first that git lists, except one
+// that is Misread: it is another worktree than its path says.
+func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	if wsRoot == "" {
-		return nil
+		return nil, nil
 	}
 	own := Checkout{Dir: wsRoot, Own: true}
-	ctx, cancel := context.WithTimeout(context.Background(), resumeLookupTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	top := gitx.ShowToplevel(ctx, wsRoot)
 	if top == "" {
-		return []Checkout{own}
+		return []Checkout{own}, errors.New("git found no repository here")
 	}
 	rel, err := filepath.Rel(canonical(top), canonical(wsRoot))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return []Checkout{own}
+		return []Checkout{own}, errors.New("the workspace isn't inside the repository git names")
 	}
 	list, err := gitx.WorktreeList(ctx, wsRoot)
 	if err != nil {
-		return []Checkout{own}
+		return []Checkout{own}, err
 	}
 	out := []Checkout{own}
-	seen := map[string]bool{canonical(wsRoot): true}
-	for _, w := range list {
-		d := filepath.Join(w.Path, rel)
-		c := canonical(d)
-		if c == canonical(wsRoot) {
-			out[0].Branch = w.Branch
+	ownTop := canonical(top)
+	seen := map[string]bool{ownTop: true}
+	for i, w := range list {
+		c := canonical(w.Path)
+		dir := filepath.Join(w.Path, rel)
+		lost := i == 0 && !w.Bare && !w.Misread && c != ownTop && noWorkspace(dir)
+		if lost && ownGitDir(ctx, wsRoot, c) {
+			c = ownTop
 		}
-		if seen[c] {
-			continue
+		if !w.Misread {
+			if c == ownTop {
+				out[0].Branch = w.Branch
+			}
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
 		}
-		seen[c] = true
-		out = append(out, Checkout{Dir: d, Branch: w.Branch})
+		out = append(out, Checkout{Dir: dir, Branch: w.Branch, Top: w.Path,
+			Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread, NoWorkspace: lost})
 	}
-	return out
+	return out, nil
+}
+
+// noWorkspace reports whether there is no workspace in dir. An error other
+// than a missing file says nothing.
+func noWorkspace(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, ".cg.json"))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// ownGitDir reports whether path, the canonical path of the main worktree as
+// git lists it, comes from the git folder of the worktree dir is in: that
+// folder, or the one it is in when it is called .git.
+func ownGitDir(ctx context.Context, dir, path string) bool {
+	out, err := gitx.Run(ctx, dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false
+	}
+	own := canonical(gitx.OSPath(out))
+	return own == path || filepath.Base(own) == ".git" && filepath.Dir(own) == path
+}
+
+// HoldsPaused reports whether the pause cursor of the project folder called
+// name is in checkout c, as PausedProjects finds it. The name has to come from
+// the folder's directory entry: unlike a badge value it can be one that isn't
+// PathSafe, such as a name with a control character.
+func HoldsPaused(c Checkout, name string) bool {
+	fi, err := os.Stat(ResumeFile(c.Dir, name))
+	return err == nil && !fi.IsDir()
 }
 
 // canonical resolves symlinks so the same directory reached through two paths

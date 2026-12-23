@@ -135,6 +135,7 @@ The CLAUDE.md rules instruct AI assistants to:
 | `cg match <prompt>` | 🔍 Find a project matching your description |
 | `cg status` | 📊 Workspace overview |
 | `cg migrate [--apply]` | 🗂️ Convert items from `## Meta` blocks to YAML frontmatter; dry run unless `--apply`, and refreshes unedited item templates |
+| `cg migrate names` | 🏷️ List project folders and area files whose names the next major version refuses, with a proposed name and where each is used ([how to rename](docs/renaming-projects-and-areas.md)) |
 | `cg version` | ℹ️ Print installed version |
 | `cg update check` | 🔎 Check whether a newer `cg` release is available |
 | `cg update upgrade` | ⬆️ Download, verify, and install the latest release in place |
@@ -237,6 +238,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development details.
 ## 📖 Project docs
 
 - [Auto-update](docs/auto-update.md) — `cg update`, the background worker, the major-version gate, and every state file
+- [Renaming projects and areas](docs/renaming-projects-and-areas.md) — the name rule, and how to change a name that breaks it
 - [Workspace sync](docs/workspace-sync.md) — how `cg sync` reconciles a workspace's content with the framework
 - [Extensions (design)](docs/extensions.md) — the `cg-extension.json` manifest, registry, `cg extension`, and contribution points
 - [Authoring an extension](EXTENSIONS.md) — tutorial for writing a `cg` extension

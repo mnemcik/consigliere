@@ -41,7 +41,10 @@ Framework and extension notes are skipped: their ## Meta stays in the body so
 cg sync and cg extension update keep delivering them. Templates the workspace
 edited are reported, not touched. Running it again changes nothing.
 
-It acts on the worktree you run it in, not the main checkout.`,
+It acts on the worktree you run it in, not the main checkout.
+
+cg migrate names is a separate, read-only listing: the project folders and area
+files whose names the next major version of cg refuses.`,
 	Args: cobra.NoArgs,
 	RunE: runMigrate,
 }

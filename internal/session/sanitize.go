@@ -1,7 +1,9 @@
 package session
 
 import (
+	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -148,4 +150,28 @@ func pathSafe(v string, windows bool) bool {
 		return false
 	}
 	return true
+}
+
+// Quote returns s neutralised and in double quotes, with each quote and
+// backslash in it escaped, so a name from a file or folder can't end the
+// quotes and go on as cg's own text.
+func Quote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(Neutralise(s)) + `"`
+}
+
+// QuotePath returns a path as it is when it holds only letters, digits and
+// the punctuation common in paths, and otherwise like Quote; a backslash that
+// separates folders isn't escaped.
+func QuotePath(p string) string {
+	special := func(r rune) bool {
+		return r == utf8.RuneError || neutralised(r) || !unicode.IsLetter(r) && !unicode.IsDigit(r) &&
+			!strings.ContainsRune("/._-+~@:", r) && r != filepath.Separator
+	}
+	switch {
+	case p != "" && !strings.ContainsFunc(p, special):
+		return p
+	case filepath.Separator == '\\':
+		return `"` + strings.ReplaceAll(Neutralise(p), `"`, `\"`) + `"`
+	}
+	return Quote(p)
 }
