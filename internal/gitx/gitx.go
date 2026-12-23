@@ -205,17 +205,6 @@ func hasGitVar(env []string) bool {
 // call after it, in any directory, sees that directory's own repository. It
 // does nothing, and starts no git, when no GIT_* variable is set.
 func ClearRepoEnv(ctx context.Context) error {
-	return clearEnv(ctx, nil, nil)
-}
-
-// ClearRepoLocation is ClearRepoEnv for a command that also commits and pushes:
-// it keeps the settings git gets from the environment (git -c, GIT_CONFIG_COUNT),
-// such as who commits and how to sign in. It removes the pathspec variables.
-func ClearRepoLocation(ctx context.Context) error {
-	return clearEnv(ctx, pathspecEnv, []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"})
-}
-
-func clearEnv(ctx context.Context, more, keep []string) error {
 	if !hasGitVar(os.Environ()) {
 		return nil
 	}
@@ -223,15 +212,69 @@ func clearEnv(ctx context.Context, more, keep []string) error {
 	if err != nil {
 		return err
 	}
-	for _, v := range slices.Concat(repoEnvSeed, vars, more) {
-		if slices.Contains(keep, v) {
-			continue
-		}
+	for _, v := range append(append([]string(nil), repoEnvSeed...), vars...) {
 		if err := os.Unsetenv(v); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// configEnv are the repository variables that carry settings, as `git -c` passes them
+// on, and choose no repository.
+var configEnv = []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}
+
+// locationVars returns the names of git's repository variables except configEnv.
+func locationVars(ctx context.Context) ([]string, error) {
+	vars, err := localEnvVars(ctx, withoutVars(os.Environ(), repoEnvSeed))
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(append(slices.Clone(repoEnvSeed), vars...), func(v string) bool {
+		return slices.Contains(configEnv, v)
+	}), nil
+}
+
+// ClearRepoLocation is ClearRepoEnv that keeps the settings in the environment: they
+// can hold what git needs to reach a remote, or an ignore rule.
+func ClearRepoLocation(ctx context.Context) error {
+	if !hasGitVar(os.Environ()) {
+		return nil
+	}
+	vars, err := locationVars(ctx)
+	if err != nil {
+		return err
+	}
+	for _, v := range vars {
+		if err := os.Unsetenv(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ClearPathspecs removes the variables that change how git reads paths.
+func ClearPathspecs() error {
+	for _, v := range pathspecEnv {
+		if err := os.Unsetenv(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// runLocated is RunRaw for the repository at dir, whichever one the environment
+// names, with the settings of the environment.
+func runLocated(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	env := os.Environ()
+	if hasGitVar(env) {
+		vars, err := locationVars(ctx)
+		if err != nil {
+			return nil, err
+		}
+		env = withoutVars(env, vars)
+	}
+	return runRaw(newCommand(ctx, dir, env, readsRemote(args), args), args)
 }
 
 // localEnvVarsCache holds git's list once it has been read successfully: it

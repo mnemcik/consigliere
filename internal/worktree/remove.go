@@ -10,6 +10,9 @@ import (
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
+// worktreeRemove is gitx.WorktreeRemove; a test makes it fail partway.
+var worktreeRemove = gitx.WorktreeRemove
+
 // Remove deletes the session worktree for slug and its local branch, refusing
 // (ExitDirty) when the branch has commits not yet landed on the landing branch
 // (judgeLanded, which also recognises a squash merge) unless opt.Force. It
@@ -57,6 +60,12 @@ type RemoveOptions struct {
 	// request the caller verified as merged. A branch at exactly that commit
 	// counts as landed. It never skips the check for uncommitted work.
 	MergedHead string
+	// CheckIgnored refuses the removal, also a forced one, when the worktree is
+	// locked, has a submodule, or has an ignored file that is neither recreatable
+	// nor the same in the main checkout nor named in Discard.
+	CheckIgnored bool
+	// Discard names ignored paths of the worktree that may go (CheckIgnored only).
+	Discard []string
 	// Before, when not nil, runs after the checks for unlanded and uncommitted
 	// work and right before the worktree is deleted; only a branch that changed
 	// meanwhile, or git, can still refuse then. It doesn't run when there is no
@@ -88,6 +97,9 @@ func RemoveWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
+	}
+	if opt.CheckIgnored && opt.Before != nil {
+		return cgerr.New(cgerr.ExitUsage, "the check of the ignored files can't be combined with a step before the removal")
 	}
 	logf := neutralLogf(logw)
 
@@ -211,16 +223,28 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			}
 		}
 		var undo func() error
-		if opt.Before != nil {
+		var gone []goneFile // the ignored files the removal deletes
+		switch {
+		case opt.Before != nil:
 			var err error
 			if undo, err = opt.Before(worktreePath); err != nil {
 				return err
 			}
+		case opt.CheckIgnored:
+			var err error
+			if gone, err = opt.checkIgnored(ctx, worktreePath, logf); err != nil {
+				return err
+			}
+		default:
+			gone = plainIgnored(ctx, worktreePath, logf)
 		}
 		err := unmoved()
 		if err == nil {
 			logf("removing worktree %s\n", worktreePath)
-			err = gitx.WorktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
+			// Before git starts: when it fails partway, nothing shows reliably
+			// which of them it deleted.
+			logGone(gone, logf)
+			err = worktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
 		}
 		if err != nil {
 			// Undo only when the worktree is still there: a git that failed

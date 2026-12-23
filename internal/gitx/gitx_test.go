@@ -191,28 +191,41 @@ func TestClearRepoEnv(t *testing.T) {
 	}
 }
 
-// ClearRepoLocation keeps the settings from the environment.
+func TestClearPathspecs(t *testing.T) {
+	t.Setenv("GIT_GLOB_PATHSPECS", "1")
+	if err := ClearPathspecs(); err != nil {
+		t.Fatal(err)
+	}
+	if _, set := os.LookupEnv("GIT_GLOB_PATHSPECS"); set {
+		t.Error("still set")
+	}
+}
+
+// ClearRepoLocation drops what chooses a repository and keeps the settings.
 func TestClearRepoLocation(t *testing.T) {
 	if !Available() {
 		t.Skip("git not available on PATH")
 	}
-	for _, v := range []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG"} {
-		t.Setenv(v, t.TempDir())
+	gone := []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG"}
+	for _, v := range gone {
+		t.Setenv(v, filepath.Join(t.TempDir(), "none"))
 	}
-	t.Setenv("GIT_GLOB_PATHSPECS", "1")
 	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
-	t.Setenv("GIT_CONFIG_VALUE_0", "From The Environment")
+	t.Setenv("GIT_CONFIG_KEY_0", "test.key")
+	t.Setenv("GIT_CONFIG_VALUE_0", "here")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'test.other'='there'")
 	if err := ClearRepoLocation(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_GLOB_PATHSPECS"} {
+	for _, v := range gone {
 		if _, set := os.LookupEnv(v); set {
 			t.Errorf("%s still set", v)
 		}
 	}
-	if got, err := Run(context.Background(), t.TempDir(), "config", "--get", "user.name"); err != nil || got != "From The Environment" {
-		t.Errorf("user.name is %q, %v", got, err)
+	for key, want := range map[string]string{"test.key": "here", "test.other": "there"} {
+		if got, err := Run(context.Background(), t.TempDir(), "config", "--get", key); err != nil || got != want {
+			t.Errorf("%s = %q, %v", key, got, err)
+		}
 	}
 }
 

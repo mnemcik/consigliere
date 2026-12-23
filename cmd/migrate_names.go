@@ -106,7 +106,7 @@ func runMigrateNames(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
 	// As in a git alias or hook: git's variables would answer for another folder
 	// than the one the command runs in.
-	if err := gitx.ClearRepoLocation(cmd.Context()); err != nil {
+	if err := errors.Join(gitx.ClearRepoLocation(cmd.Context()), gitx.ClearPathspecs()); err != nil {
 		return err
 	}
 	root, err := workspaceRoot(cmd)

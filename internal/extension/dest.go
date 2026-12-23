@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode"
 	"unicode/utf8"
@@ -91,7 +92,10 @@ func (c *destChecker) check(rel string, kind destKind) error {
 		if err := c.checkOwnFile(rel); err != nil {
 			return err
 		}
-		return checkInsideWorkspace(c.root, c.rootReal, path.Dir(rel), "hooks")
+		if err := checkInsideWorkspace(c.root, c.rootReal, path.Dir(rel), "hooks"); err != nil {
+			return err
+		}
+		return c.checkNotInGit(rel, "where cg installs no hook files; replace the link between them with a real folder and run the command again")
 	}
 	if kind == destSkill {
 		if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
@@ -124,8 +128,9 @@ func (c *destChecker) checkOwnFile(rel string) error {
 // or is in, a reserved place.
 func (c *destChecker) checkReserved(rel string, kind destKind) error {
 	place, err := c.reservedAt(rel)
-	if err == nil && place == "" && kind == destCopy {
-		place, err = c.nestedAt(rel)
+	if err == nil && place == "" {
+		// A skill may bundle a .claude folder, say in a sample project.
+		place, err = c.nestedAt(rel, kind != destCopy)
 	}
 	if err != nil {
 		return err
@@ -145,12 +150,18 @@ func (c *destChecker) checkSkillDelete(rel string) error {
 	if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
 		return err
 	}
-	in, err := c.inGit(rel)
+	return c.checkNotInGit(rel, "where cg deletes no skill files; remove the link that leads there and run the command again")
+}
+
+// checkNotInGit refuses rel when it is in a .git of the workspace or leads into
+// one; what says why and what to do, for the message.
+func (c *destChecker) checkNotInGit(rel, what string) error {
+	place, err := c.gitAt(rel)
 	if err != nil {
 		return err
 	}
-	if in {
-		return fmt.Errorf("%s leads into .git, where cg deletes no skill files; remove the link that leads there and run the command again", session.Neutralise(rel))
+	if place != "" {
+		return fmt.Errorf("%s leads into %s, %s", session.Neutralise(rel), place, what)
 	}
 	return nil
 }
@@ -167,10 +178,13 @@ func (c *destChecker) checkEdited(rel string) error {
 // checkTextPlace is the part of checkEdited about reserved places.
 func (c *destChecker) checkTextPlace(rel string) error {
 	place, err := c.reservedAt(rel)
+	if err == nil && place == "" {
+		place, err = c.nestedAt(rel, true)
+	}
 	if err != nil {
 		return err
 	}
-	if place != "" && c.isReservedName(rel) {
+	if place != "" && (c.isReservedName(rel) || nestedPlace(CleanDest(rel), true) != "") {
 		return fmt.Errorf("%s, which .cg.json sets as the notes index, is in a reserved place (%s), where cg doesn't add an extension's text; set indexes.notes in .cg.json to a file in another place and run the command again",
 			session.Neutralise(rel), place)
 	}
@@ -189,52 +203,139 @@ func (c *destChecker) reservedAt(rel string) (string, error) {
 
 // nestedAt names the place below any folder of the workspace that git or Claude
 // Code uses when it runs there, and that rel is in, as written or by where it
-// leads. "" when it is in none. It counts for notes and templates.
-func (c *destChecker) nestedAt(rel string) (string, error) {
+// leads. "" when it is in none. gitOnly leaves out Claude Code's.
+func (c *destChecker) nestedAt(rel string, gitOnly bool) (string, error) {
 	at, err := c.locate(rel)
 	if err != nil {
 		return "", fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
 	}
-	if name := nestedPlace(destKey(CleanDest(rel))); name != "" {
+	if name := nestedPlace(CleanDest(rel), gitOnly); name != "" {
 		return name, nil
 	}
-	if below, ok := strings.CutPrefix(destKey(at), destKey(c.rootReal)+"/"); ok {
-		return nestedPlace(below), nil
+	if keyWithin(destKey(c.rootReal), destKey(at)) {
+		segs := strings.Split(filepath.ToSlash(at), "/")
+		below := segs[strings.Count(filepath.ToSlash(c.rootReal), "/")+1:]
+		if name := nestedPlace(strings.Join(below, "/"), gitOnly); name != "" {
+			return name, nil
+		}
+	}
+	for _, p := range linkedPlaces(c) {
+		if (!gitOnly || nestedPlace(p.rel, true) != "") && leadsInto(p.at, at) {
+			return p.name, nil
+		}
 	}
 	return "", nil
 }
 
-// nestedPlace is the place of .git and .claude that key is in.
-func nestedPlace(key string) string {
-	const git, claude = ".git", ".claude"
-	segs := strings.Split(key, "/")
-	for i, s := range segs {
-		if s == git {
-			return git + "/"
+// nestedPlace is the place of .git, or unless gitOnly of .claude, that rel, a
+// slash-separated path in the workspace, is in, as messages name it.
+func nestedPlace(rel string, gitOnly bool) string {
+	segs, keys := strings.Split(rel, "/"), strings.Split(destKey(rel), "/")
+	if len(segs) != len(keys) { // never for a path in the workspace
+		segs = keys
+	}
+	for i, k := range keys {
+		if k == gitName {
+			return session.Neutralise(strings.Join(segs[:i+1], "/")) + "/"
 		}
-		if s != claude || i+1 == len(segs) {
+		if gitOnly || k != claudeName || i+1 == len(keys) {
 			continue
 		}
-		switch below := claude + "/" + segs[i+1]; below {
+		name := session.Neutralise(strings.Join(segs[:i+2], "/"))
+		switch claudeName + "/" + keys[i+1] {
 		case hooksDirRel:
-			return below + "/"
+			return name + "/"
 		case settingsRel, settingsLocalRel:
-			return below
+			return name
 		}
 	}
 	return ""
 }
 
-// inGit reports whether rel is in the workspace's .git, or leads there.
-func (c *destChecker) inGit(rel string) (bool, error) {
+const gitName, claudeName = ".git", ".claude"
+
+// linkedIn holds findLinkedPlaces' result by workspace folder. One command checks
+// many destinations, for several extensions and more than once each, and reading
+// a large workspace takes seconds. cg makes no links while it runs.
+var linkedIn sync.Map
+
+// linkedPlaces is findLinkedPlaces, once per workspace and run of cg.
+func linkedPlaces(c *destChecker) []reservedPlace {
+	if known, ok := linkedIn.Load(c.rootReal); ok {
+		return known.([]reservedPlace) //nolint:errcheck,forcetypeassert // only stored below
+	}
+	found := c.findLinkedPlaces()
+	linkedIn.Store(c.rootReal, found)
+	return found
+}
+
+// findLinkedPlaces returns the reserved places of the workspace's subfolders that
+// a link leads elsewhere. Nothing at such a place's target says that a link leads
+// there, so it reads the workspace's folders. It follows no link: a linked folder
+// in the workspace is read where it is. In a folder it can't list, such as one
+// without read permission, it still looks for .git and .claude by name. A link
+// deeper in such a folder isn't found, though git and Claude Code may be able to
+// use it. That refuses nothing: one unreadable folder, or a mount that is gone,
+// would otherwise stop every command.
+func (c *destChecker) findLinkedPlaces() []reservedPlace {
+	var out []reservedPlace
+	look := func(p string) { // p is a .git or .claude
+		if filepath.Dir(p) == c.rootReal {
+			return // the workspace's own are in reservedPlaces
+		}
+		places := []string{"/hooks", "/settings.json", "/settings.local.json"}
+		if foldName(filepath.Base(p)) == gitName {
+			places = []string{"", "/hooks"}
+		}
+		for _, below := range places {
+			rel := relTo(c.rootReal, p) + below
+			if at, err := c.locate(rel); err == nil && at != p+filepath.FromSlash(below) {
+				name := session.Neutralise(rel)
+				if !strings.HasSuffix(below, ".json") { // a folder
+					name += "/"
+				}
+				out = append(out, reservedPlace{name: name, rel: rel, at: at})
+			}
+		}
+	}
+	_ = filepath.WalkDir(c.rootReal, func(p string, d fs.DirEntry, err error) error { // never fails: the function below doesn't
+		if err != nil {
+			for _, name := range []string{gitName, claudeName} {
+				look(filepath.Join(p, name))
+			}
+			return nil
+		}
+		if p == c.rootReal {
+			return nil
+		}
+		switch foldName(d.Name()) {
+		case gitName:
+			look(p)
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+		case claudeName:
+			look(p)
+		}
+		return nil
+	})
+	return out
+}
+
+// gitAt names the .git, the workspace's or a subfolder's, that rel is in or
+// leads into, or "".
+func (c *destChecker) gitAt(rel string) (string, error) {
 	var git []reservedPlace
 	for _, p := range c.reservedPlaces {
-		if p.rel == ".git" || strings.HasPrefix(p.rel, ".git/") {
+		if p.rel == gitName || strings.HasPrefix(p.rel, gitName+"/") {
 			git = append(git, p)
 		}
 	}
 	place, err := c.placeAt(rel, git)
-	return place != "", err
+	if err != nil || place != "" {
+		return place, err
+	}
+	return c.nestedAt(rel, true)
 }
 
 // checkKept refuses rel, a file cg keeps for itself about extensions, when it
@@ -243,14 +344,7 @@ func (c *destChecker) checkKept(rel string) error {
 	if err := checkLeadsInside(c.root, rel); err != nil {
 		return err
 	}
-	in, err := c.inGit(rel)
-	if err != nil {
-		return err
-	}
-	if in {
-		return fmt.Errorf("%s leads into .git, where cg writes no file of its own for an extension; replace the link with a real file or folder and run the command again", session.Neutralise(rel))
-	}
-	return nil
+	return c.checkNotInGit(rel, "where cg keeps no file of its own for an extension; replace the link with a real file or folder and run the command again")
 }
 
 // isReservedName reports whether rel is in a reserved place as written, without
@@ -475,25 +569,36 @@ func CheckDestinations(root string, m *Manifest, old *Ledger, notesIndex string)
 			return err
 		}
 	}
-	return CheckRecorded(root, old)
+	return c.checkRecorded(old)
 }
 
 // CheckRecorded refuses when a file ledger l records, or one that reversing l
-// edits, leads outside the workspace. What isn't there is fine: there is
-// nothing to change.
+// edits, leads outside the workspace, or when the ledger or the settings leads
+// into a .git. What isn't there is fine: there is nothing to change. A hook file
+// that an older cg installed in a .git can still be removed.
 func CheckRecorded(root string, l *Ledger) error {
+	c, err := newDestChecker(root)
+	if err != nil {
+		return err
+	}
+	return c.checkRecorded(l)
+}
+
+func (c *destChecker) checkRecorded(l *Ledger) error {
 	if l == nil {
 		return nil
 	}
-	edited := append(append([]string{ledgerFile(l.Name)}, l.Notes...), l.Templates...)
+	root := c.root
+	kept := []string{ledgerFile(l.Name)}
+	if len(l.Hooks) > 0 {
+		kept = append(kept, settingsRel)
+	}
+	edited := slices.Concat(kept, l.Notes, l.Templates)
 	if len(l.ClaudeMDSections) > 0 {
 		edited = append(edited, claudeMDName)
 	}
 	if len(l.Gitignore) > 0 {
 		edited = append(edited, gitignoreName)
-	}
-	if len(l.Hooks) > 0 {
-		edited = append(edited, settingsRel)
 	}
 	for _, r := range l.IndexRows {
 		if rel, err := CleanSubdir(r.File); err == nil && rel != "" {
@@ -506,7 +611,11 @@ func CheckRecorded(root string, l *Ledger) error {
 		} else if err != nil {
 			return err
 		}
-		if err := checkLeadsInside(root, rel); err != nil {
+		check := func(rel string) error { return checkLeadsInside(root, rel) }
+		if slices.Contains(kept, rel) {
+			check = c.checkKept
+		}
+		if err := check(rel); err != nil {
 			return err
 		}
 	}

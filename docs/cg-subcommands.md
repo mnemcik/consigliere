@@ -23,7 +23,8 @@ template.
 | `cg start [agent args…]`; bare `cg` in a workspace from a terminal (through an extension's `launcher` when one is installed) | none | **shipped** |
 | `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
-| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--check-ignored [--discard <path>]…] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree ignored <slug> [--repo <path>]` | – | **shipped** |
 | `cg worktree list [--repo <path> \| --session]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
 | `cg session mark-dirty` | `mark-session-dirty.sh` | **shipped** |
@@ -62,7 +63,7 @@ these. Defined in `internal/cgerr`:
 | Code | Name | Meaning |
 |------|------|---------|
 | 1 | `ExitUsage` | argument / usage error |
-| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read the session's branch or a local landing branch |
+| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read the session's branch or a local landing branch, or `remove --check-ignored` would delete something unclear |
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
 | 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
@@ -158,6 +159,55 @@ The pull request's last commit, with GitHub's CLI:
 ```bash
 gh pr view <branch> --json state,baseRefName,headRefOid
 ```
+
+### Checking ignored files (`ignored`, `remove --check-ignored`)
+
+Ignored files (git's ignore rules: a local `.env`, notes, build output) don't make a
+worktree dirty, so `cg worktree remove` deletes them with the worktree. It prints
+their paths right before, so also when git then fails partway. When they can't all be
+listed, for example because a folder can't be read, it warns and goes on.
+
+`cg worktree ignored <slug>` lists them first, one path per line, with tabs between
+the class, the path and a detail. It changes nothing, uses no network, and works
+from any directory. A folder that holds only ignored files is one path. A `.git` entry
+below the worktree's root is listed too, because git never reports one; an untracked
+folder that is a repository of its own is listed as a whole. When cg
+can't read a folder that isn't in the list, the command fails.
+
+| Class | Rule |
+|---|---|
+| `identical` | The same path in the main checkout has the same content, or for a link the same target. Links are never followed, and permissions don't count. In a bare repository nothing is identical. |
+| `recreatable` | A `node_modules` folder beside a `package.json` file, a `__pycache__` folder, a folder with a valid [`CACHEDIR.TAG`](https://bford.info/cachedir/) file, a `.DS_Store` file. Names match exactly. |
+| `undecided` | Everything else, also what cg can't read or compare. |
+
+The name or tag of a folder that has a `.git` entry, or is inside a `.git` folder,
+doesn't count. cg doesn't look into a `recreatable` folder any further, also not for a
+repository deeper inside. A folder that isn't `recreatable` by its name or tag is
+`undecided` as soon as something in it is, `identical` when everything in it is, and
+else `recreatable`. Names such as `build`, `dist` or `tmp` decide nothing. The detail of
+an undecided folder names up to five undecided entries directly in it.
+
+`cg worktree remove --check-ignored` lists and sorts the files itself, after the checks
+for unlanded and uncommitted work and right before deleting. It can't notice a change
+made in either checkout after that, so don't delete or change the main checkout's copies
+at the same time. It refuses (exit 2) in this order, also with `--force`, and then
+deletes nothing:
+
+1. The worktree is locked.
+2. It has a submodule with files, or submodule repositories of its own. git doesn't
+   list ignored files there.
+3. A `--discard` isn't one of the listed paths. A folder's trailing `/` may be left
+   out, and on Windows `\` works too.
+4. An undecided path isn't named with `--discard`. All of these are listed on stderr
+   as `cg worktree ignored` prints them, and the error starts with
+   `undecided ignored files in worktree`.
+
+`--discard <path>` says that one listed path may go, a folder with everything in it.
+Repeat it for each path. A path with characters cg doesn't print can't be named; its
+detail says so. Right before the removal, cg prints each path that goes and why it may.
+
+`--discard` without `--check-ignored`, and `--check-ignored` with `--keep-ignored`,
+are usage errors (exit 1).
 
 ### Keeping ignored files (`remove --keep-ignored`)
 
