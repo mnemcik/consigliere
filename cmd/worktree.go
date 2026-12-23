@@ -480,8 +480,9 @@ In the session's own workspace, when it lands through origin and its branch
 prefix is session/, an unforced removal also deletes session/<slug> on origin,
 the backup a /wrap pause pushed. It does so only while that branch ends at a
 commit the local branch ended with or contained, or, when the workspace doesn't
-land through pull requests, at a pause's commit the local branch had before a
-rebase. Otherwise it stays and cg says so. A failure there is a warning.
+land through pull requests, at a pause's commit the local branch had earlier,
+before a rebase or before a reset that dropped it. Otherwise it stays and cg
+says so. A failure there is a warning.
 
 Will not run from inside the worktree being removed.
 

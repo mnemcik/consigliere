@@ -162,8 +162,8 @@ gh pr view <branch> --json state,baseRefName,headRefOid
 
 ### The backup branch on `origin` (`remove`)
 
-A `/wrap pause` pushes `session/<slug>` to `origin` as a backup. Once the work has
-landed, nothing needs it any more, and the next pause of the same project couldn't
+A `/wrap pause` pushes `session/<slug>` to `origin` as a backup. Once the local branch
+has landed, nothing needs it any more, and the next pause of the same project couldn't
 push over it. So after `cg worktree remove` has deleted the local branch, it deletes
 that branch on `origin` too and prints its last commit. It does this only when:
 
@@ -173,13 +173,18 @@ that branch on `origin` too and prints its last commit. It does this only when:
 - `--force` isn't given;
 - the last commit on `origin` is the local branch's last commit or an ancestor of it.
   Where the workspace lands directly and not through pull requests, a commit of a
-  pause that the local branch had before a rebase counts too (it is in the branch's
-  reflog and has a `resume.md`).
+  pause that the local branch had earlier counts too: it is in the branch's reflog and
+  has a `resume.md`. That is so after a rebase, and also when the session dropped the
+  paused work with a reset. The printed commit is then what is left to restore it from.
 
 In every other case the branch on `origin` stays. If it has a commit the local branch
 never had, cg says so. The deletion names the commit it expects (`--force-with-lease`),
-so a push that arrives in between keeps the branch. If `origin` can't be reached or
-refuses, that is a warning: the removal itself is done and exits 0. The push runs the
+so a push that arrives in between keeps the branch. A branch on `origin` that is only a
+link to another one (a symbolic ref) stays, because git would delete the other one; a
+server without git's protocol version 2 doesn't show such a link. cg asks the URL git
+fetches from and deletes at the URL it pushes to. If `origin` can't be reached or
+refuses, that is a warning, with the command that deletes the branch: the removal
+itself is done and exits 0. The push runs the
 repository's `pre-push` hook, as cg's landing push does.
 
 ### Checking ignored files (`ignored`, `remove --check-ignored`)

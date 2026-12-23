@@ -480,19 +480,46 @@ var ErrNoRemoteBranch = errors.New("no such branch")
 // RemoteBranchCommit asks remote for the commit its branch is at. It is
 // ErrNoRemoteBranch when remote has no branch of exactly that name.
 func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
+	commit, _, err := remoteBranch(ctx, dir, remote, branch)
+	return commit, err
+}
+
+// RemoteOwnBranchCommit is RemoteBranchCommit for a branch that is to be
+// deleted. It is also an error when the branch is a symbolic ref: the remote
+// would delete the branch it points to. git tells only with protocol version 2,
+// which is asked for here; an older server doesn't show the link.
+func RemoteOwnBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
+	commit, target, err := remoteBranch(ctx, dir, remote, branch)
+	if err == nil && target != "" {
+		return "", fmt.Errorf("%s on %s is a link to %s", branch, remote, target)
+	}
+	return commit, err
+}
+
+// remoteBranch asks remote for the commit its branch is at and, when it is a
+// symbolic ref, for the ref it points to.
+func remoteBranch(ctx context.Context, dir, remote, branch string) (commit, target string, err error) {
 	ref := "refs/heads/" + branch
-	out, err := Run(ctx, dir, "ls-remote", "--end-of-options", remote, ref)
+	out, err := Run(ctx, dir, "-c", "protocol.version=2", "ls-remote", "--symref", "--end-of-options", remote, ref)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	// ls-remote also lists refs that only end in ref, such as a tag.
 	for _, line := range strings.Split(out, "\n") {
 		id, name, _ := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
-		if name == ref && objectID.MatchString(id) {
-			return id, nil
+		if name != ref {
+			continue
+		}
+		if to, ok := strings.CutPrefix(id, "ref: "); ok {
+			target = to
+		} else if objectID.MatchString(id) {
+			commit = id
 		}
 	}
-	return "", fmt.Errorf("%s has no branch %s: %w", remote, branch, ErrNoRemoteBranch)
+	if commit != "" {
+		return commit, target, nil
+	}
+	return "", target, fmt.Errorf("%s has no branch %s: %w", remote, branch, ErrNoRemoteBranch)
 }
 
 // DeleteRemoteBranch deletes branch on remote only while it is at commit.

@@ -188,7 +188,7 @@ func TestRemoveBackupFailures(t *testing.T) {
 		remoteBranchCommit = func(context.Context, string, string, string) (string, error) { return "", errors.New("unreachable") }
 		log, left := removeP(ctx, t, root, nil)
 		remoteBranchCommit = prev
-		if left != at || !strings.Contains(log, "warning: could not ask origin") {
+		if left != at || !strings.Contains(log, "warning: could not check the backup") {
 			t.Errorf("origin at %q\n%s", left, log)
 		}
 	})
@@ -199,10 +199,29 @@ func TestRemoveBackupFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustGit(t, ctx, url, "config", "receive.denyDeletes", "true")
-		if log, left := removeP(ctx, t, root, nil); left != at || !strings.Contains(log, "warning: could not delete the backup") {
+		if log, left := removeP(ctx, t, root, nil); left != at || !strings.Contains(log, "warning: could not delete the backup") ||
+			!strings.Contains(log, "git push --force-with-lease=refs/heads/session/p:"+at+" origin :refs/heads/session/p\n") {
 			t.Errorf("origin at %q\n%s", left, log)
 		}
 	})
+}
+
+// A link on origin stays: git would delete the branch it points to.
+func TestRemoveKeepsLinkedBackup(t *testing.T) {
+	ctx, root, at := pausedAndLanded(t)
+	url, err := gitx.RemoteURL(ctx, root, "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, url, "branch", "-m", "session/p", "shared")
+	mustGit(t, ctx, url, "symbolic-ref", "refs/heads/session/p", "refs/heads/shared")
+	log, left := removeP(ctx, t, root, nil)
+	if left != at || !strings.Contains(log, "is a link to refs/heads/shared") {
+		t.Errorf("origin at %q\n%s", left, log)
+	}
+	if shared := revParse(ctx, t, url, "refs/heads/shared"); shared != at {
+		t.Errorf("shared at %q, want %s", shared, at)
+	}
 }
 
 // D5 and D6: where the copy isn't cg's to judge, it stays; D5 doesn't even ask.

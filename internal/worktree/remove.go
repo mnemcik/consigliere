@@ -74,7 +74,7 @@ const (
 	// ancestor of it. The copy is also a pull request's branch.
 	BackupPR
 	// BackupDirect also deletes it when it is at a pause's commit that the local
-	// branch had before a rebase. Only pauses push it there.
+	// branch had before a rebase or reset. Only pauses push it there.
 	BackupDirect
 )
 
