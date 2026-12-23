@@ -448,7 +448,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   case, other spellings of the path and links that lead there count too, and so
   does the place that a link in a subfolder leads to: with `sub/.claude` linked
   to `conf`, a note can't be `conf/settings.json`. To find such links cg reads
-  the workspace's folders, without following links.
+  the workspace's folders, without following links. In a folder it can't list,
+  it looks only for a `.git` and a `.claude` directly in it.
 - **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
   index** when that file leads into one of these reserved places, or into the
   `.git/` of a subfolder.

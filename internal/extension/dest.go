@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode"
 	"unicode/utf8"
@@ -56,10 +57,6 @@ const settingsLocalRel = ".claude/settings.local.json"
 type destChecker struct {
 	root, rootReal string
 	reservedPlaces []reservedPlace
-	// linkedPlaces are the reserved places of subfolders that a link leads
-	// elsewhere, once linked has looked for them.
-	linkedPlaces []reservedPlace
-	linkedKnown  bool
 }
 
 // reservedPlace is a reserved path as messages name it, as written, and where
@@ -187,7 +184,7 @@ func (c *destChecker) checkTextPlace(rel string) error {
 	if err != nil {
 		return err
 	}
-	if place != "" && c.isReservedName(rel) {
+	if place != "" && (c.isReservedName(rel) || nestedPlace(CleanDest(rel), true) != "") {
 		return fmt.Errorf("%s, which .cg.json sets as the notes index, is in a reserved place (%s), where cg doesn't add an extension's text; set indexes.notes in .cg.json to a file in another place and run the command again",
 			session.Neutralise(rel), place)
 	}
@@ -212,41 +209,44 @@ func (c *destChecker) nestedAt(rel string, gitOnly bool) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
 	}
-	if name := nestedPlace(destKey(CleanDest(rel)), gitOnly); name != "" {
+	if name := nestedPlace(CleanDest(rel), gitOnly); name != "" {
 		return name, nil
 	}
-	if below, ok := strings.CutPrefix(destKey(at), destKey(c.rootReal)+"/"); ok {
-		if name := nestedPlace(below, gitOnly); name != "" {
+	if keyWithin(destKey(c.rootReal), destKey(at)) {
+		segs := strings.Split(filepath.ToSlash(at), "/")
+		below := segs[strings.Count(filepath.ToSlash(c.rootReal), "/")+1:]
+		if name := nestedPlace(strings.Join(below, "/"), gitOnly); name != "" {
 			return name, nil
 		}
 	}
-	linked, err := c.linked()
-	if err != nil {
-		return "", err
-	}
-	for _, p := range linked {
-		if (!gitOnly || nestedPlace(destKey(p.rel), true) != "") && leadsInto(p.at, at) {
+	for _, p := range linkedPlaces(c) {
+		if (!gitOnly || nestedPlace(p.rel, true) != "") && leadsInto(p.at, at) {
 			return p.name, nil
 		}
 	}
 	return "", nil
 }
 
-// nestedPlace is the place of .git, or unless gitOnly of .claude, that key is in.
-func nestedPlace(key string, gitOnly bool) string {
-	segs := strings.Split(key, "/")
-	for i, s := range segs {
-		if s == gitName {
-			return gitName + "/"
+// nestedPlace is the place of .git, or unless gitOnly of .claude, that rel, a
+// slash-separated path in the workspace, is in, as messages name it.
+func nestedPlace(rel string, gitOnly bool) string {
+	segs, keys := strings.Split(rel, "/"), strings.Split(destKey(rel), "/")
+	if len(segs) != len(keys) { // never for a path in the workspace
+		segs = keys
+	}
+	for i, k := range keys {
+		if k == gitName {
+			return session.Neutralise(strings.Join(segs[:i+1], "/")) + "/"
 		}
-		if gitOnly || s != claudeName || i+1 == len(segs) {
+		if gitOnly || k != claudeName || i+1 == len(keys) {
 			continue
 		}
-		switch below := claudeName + "/" + segs[i+1]; below {
+		name := session.Neutralise(strings.Join(segs[:i+2], "/"))
+		switch claudeName + "/" + keys[i+1] {
 		case hooksDirRel:
-			return below + "/"
+			return name + "/"
 		case settingsRel, settingsLocalRel:
-			return below
+			return name
 		}
 	}
 	return ""
@@ -254,54 +254,66 @@ func nestedPlace(key string, gitOnly bool) string {
 
 const gitName, claudeName = ".git", ".claude"
 
-// linked returns the reserved places of the workspace's subfolders that a link
-// leads elsewhere. Nothing at such a place's target says that a link leads
-// there, so it reads the workspace's folders, once. It follows no link: a linked
-// folder in the workspace is read where it is. What can't be read or resolved is
-// left out, since git and Claude Code can't use it either.
-func (c *destChecker) linked() ([]reservedPlace, error) {
-	if c.linkedKnown {
-		return c.linkedPlaces, nil
+// linkedIn holds findLinkedPlaces' result by workspace folder. One command checks
+// many destinations, for several extensions and more than once each, and reading
+// a large workspace takes seconds. cg makes no links while it runs.
+var linkedIn sync.Map
+
+// linkedPlaces is findLinkedPlaces, once per workspace and run of cg.
+func linkedPlaces(c *destChecker) []reservedPlace {
+	if known, ok := linkedIn.Load(c.rootReal); ok {
+		return known.([]reservedPlace) //nolint:errcheck,forcetypeassert // only stored below
 	}
+	found := c.findLinkedPlaces()
+	linkedIn.Store(c.rootReal, found)
+	return found
+}
+
+// findLinkedPlaces returns the reserved places of the workspace's subfolders that
+// a link leads elsewhere. Nothing at such a place's target says that a link leads
+// there, so it reads the workspace's folders. It follows no link: a linked folder
+// in the workspace is read where it is. In a folder it can't list, such as one
+// without read permission, it still looks for .git and .claude by name, as git
+// and Claude Code do; what can't be looked up by name they can't use either.
+func (c *destChecker) findLinkedPlaces() []reservedPlace {
 	var out []reservedPlace
-	err := filepath.WalkDir(c.rootReal, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if p != c.rootReal && (missing(err) || errors.Is(err, fs.ErrPermission)) {
-				return nil
-			}
-			return err
+	look := func(p string) { // p is a .git or .claude
+		if filepath.Dir(p) == c.rootReal {
+			return // the workspace's own are in reservedPlaces
 		}
-		var places []string
-		switch foldName(d.Name()) {
-		case gitName:
+		places := []string{"/hooks", "/settings.json", "/settings.local.json"}
+		if foldName(filepath.Base(p)) == gitName {
 			places = []string{"", "/hooks"}
-		case claudeName:
-			places = []string{"/hooks", "/settings.json", "/settings.local.json"}
-		default:
+		}
+		for _, below := range places {
+			rel := relTo(c.rootReal, p) + below
+			if at, err := c.locate(rel); err == nil && at != p+filepath.FromSlash(below) {
+				out = append(out, reservedPlace{name: session.Neutralise(rel), rel: rel, at: at})
+			}
+		}
+	}
+	_ = filepath.WalkDir(c.rootReal, func(p string, d fs.DirEntry, err error) error { // never fails: the function below doesn't
+		if err != nil {
+			for _, name := range []string{gitName, claudeName} {
+				look(filepath.Join(p, name))
+			}
 			return nil
 		}
 		if p == c.rootReal {
 			return nil
 		}
-		if filepath.Dir(p) != c.rootReal { // the workspace's own are in reservedPlaces
-			rel := relTo(c.rootReal, p)
-			for _, below := range places {
-				at, err := c.locate(rel + below)
-				if err == nil && at != p+filepath.FromSlash(below) {
-					out = append(out, reservedPlace{name: session.Neutralise(rel + below), rel: rel + below, at: at})
-				}
+		switch foldName(d.Name()) {
+		case gitName:
+			look(p)
+			if d.IsDir() {
+				return fs.SkipDir
 			}
-		}
-		if d.IsDir() && foldName(d.Name()) == gitName {
-			return fs.SkipDir
+		case claudeName:
+			look(p)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("can't read the workspace's folders: %w", err)
-	}
-	c.linkedPlaces, c.linkedKnown = out, true
-	return out, nil
+	return out
 }
 
 // gitAt names the .git, the workspace's or a subfolder's, that rel is in or
@@ -551,7 +563,7 @@ func CheckDestinations(root string, m *Manifest, old *Ledger, notesIndex string)
 			return err
 		}
 	}
-	return CheckRecorded(root, old)
+	return c.checkRecorded(old)
 }
 
 // CheckRecorded refuses when a file ledger l records, or one that reversing l
@@ -559,13 +571,18 @@ func CheckDestinations(root string, m *Manifest, old *Ledger, notesIndex string)
 // into a .git. What isn't there is fine: there is nothing to change. A hook file
 // that an older cg installed in a .git can still be removed.
 func CheckRecorded(root string, l *Ledger) error {
-	if l == nil {
-		return nil
-	}
 	c, err := newDestChecker(root)
 	if err != nil {
 		return err
 	}
+	return c.checkRecorded(l)
+}
+
+func (c *destChecker) checkRecorded(l *Ledger) error {
+	if l == nil {
+		return nil
+	}
+	root := c.root
 	kept := []string{ledgerFile(l.Name)}
 	if len(l.Hooks) > 0 {
 		kept = append(kept, settingsRel)

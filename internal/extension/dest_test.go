@@ -493,7 +493,7 @@ func TestApplyRefusesHookFoldersInGit(t *testing.T) {
 				putLink(t, filepath.Join(root, filepath.FromSlash(git), "hooks"), root, link)
 				before := tree(t, root)
 				m := oneHookManifest()
-				if _, err := Apply(root, makeClone(t, m), m); err == nil || !strings.Contains(err.Error(), "leads into .git") {
+				if _, err := Apply(root, makeClone(t, m), m); err == nil || !strings.Contains(err.Error(), "leads into "+git+"/") {
 					t.Errorf("err = %v", err)
 				}
 				if got := tree(t, root); !reflect.DeepEqual(got, before) {
@@ -574,7 +574,7 @@ func TestReverseWithFilesInGit(t *testing.T) {
 					}
 					return
 				}
-				if err == nil || !strings.Contains(err.Error(), "leads into .git") {
+				if err == nil || !strings.Contains(err.Error(), "leads into "+git+"/") {
 					t.Errorf("err = %v", err)
 				}
 				if got := tree(t, root); !reflect.DeepEqual(got, before) {
@@ -646,6 +646,42 @@ func TestFilesInASubfoldersGit(t *testing.T) {
 	}
 	if err := c.checkEdited("notes/INDEX.md"); err != nil {
 		t.Error(err)
+	}
+}
+
+// Links in a folder cg can't list count too, and such a folder with none stops
+// nothing.
+func TestReservedLinksInAnUnlistableFolder(t *testing.T) {
+	if runtime.GOOS == osWindows {
+		t.Skip("on Windows: a mode doesn't stop a folder from being listed")
+	}
+	root := t.TempDir()
+	putFile(t, root, "conf/keep", "")
+	putFile(t, root, "other/keep", "")
+	putLink(t, filepath.Join("..", "conf"), root, "sub/.claude")
+	for _, dir := range []string{"sub", "other"} {
+		p := filepath.Join(root, dir)
+		if err := os.Chmod(p, 0o300); err != nil { //nolint:gosec // a folder needs its execute bit
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o700) }) //nolint:gosec // a folder, for the cleanup
+	}
+	if err := CheckDestinations(root, noteManifest("b", "conf/settings.json"), nil, ""); err == nil {
+		t.Error("the target of a link in a folder that can't be listed isn't refused")
+	}
+	if err := CheckDestinations(root, noteManifest("b", "notes/n.md"), nil, ""); err != nil {
+		t.Error(err)
+	}
+}
+
+// A notes index set to a file in a subfolder's .git is refused with the setting
+// to change.
+func TestNotesIndexInASubfoldersGit(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "sub/.git/INDEX.md", "")
+	err := CheckDestinations(root, noteManifest("b", "notes/n.md"), nil, "sub/.git/INDEX.md")
+	if err == nil || !strings.Contains(err.Error(), "reserved place (sub/.git/)") || !strings.Contains(err.Error(), "set indexes.notes") {
+		t.Errorf("err = %v", err)
 	}
 }
 
