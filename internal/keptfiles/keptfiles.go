@@ -422,8 +422,8 @@ func resolveExisting(p string) (string, error) {
 // the other. It only renames: it never replaces an entry there, never copies,
 // and follows no link. No folder on the way lets anyone in who couldn't get into
 // the one the entry was in: a new one gets the same permissions, and one that is
-// there loses what the other doesn't have. Where a folder has an access list,
-// that can't be told, and nothing is moved.
+// there loses what the other doesn't have. Nothing is moved where that can't be
+// told, because of an access list, or where the folder there is another user's.
 func Move(from, to *os.Root, rel string) error { return move(from, to, rel, false) }
 
 func move(from, to *os.Root, rel string, made bool) error {
@@ -438,16 +438,14 @@ func move(from, to *os.Root, rel string, made bool) error {
 		return err
 	}
 	defer func() { _ = td.Close() }()
-	for _, f := range []*os.File{fd, td} {
-		switch has, err := hasAccessList(f); {
-		case err != nil:
-			return failed(err)
-		case has:
-			return failed(errAccessList)
-		}
+	switch differ, err := accessListsDiffer(fd, td); {
+	case err != nil:
+		return failed(err)
+	case differ:
+		return failed(errAccessList)
 	}
 	if err := sameAccess(fd, td, to, made); err != nil {
-		return err
+		return failed(err)
 	}
 	name, rest, deeper := strings.Cut(rel, "/")
 	if !deeper {
@@ -467,7 +465,9 @@ func move(from, to *os.Root, rel string, made bool) error {
 		if err := to.Mkdir(name, 0o700); err != nil {
 			return err
 		}
-		dst, _, err = OpenFolder(to, name)
+		if dst, _, err = OpenFolder(to, name); err != nil {
+			_ = RemoveDir(to, name)
+		}
 	}
 	if err != nil {
 		return err
@@ -482,6 +482,7 @@ func move(from, to *os.Root, rel string, made bool) error {
 
 var (
 	errNotFolder  = errors.New("it isn't a folder, or it was replaced meanwhile")
+	errOwner      = errors.New("its new folder belongs to another user")
 	errAccessList = errors.New("its old or new folder has an access list, so others could get access to it")
 )
 
@@ -516,6 +517,9 @@ func sameAccess(fd, td *os.File, to *os.Root, made bool) error {
 	there, err := td.Stat()
 	if err != nil {
 		return err
+	}
+	if !ownerMayHave(info, there) {
+		return errOwner
 	}
 	want := access(info.Mode().Perm(), sameGroup(info, there))
 	if !made {

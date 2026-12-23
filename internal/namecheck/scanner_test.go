@@ -16,7 +16,7 @@ import (
 func scanner() *Scanner {
 	sc := &Scanner{
 		Names: map[Kind]map[string]string{
-			Project: {"My Project": "my-project"},
+			Project: {"My Project": "my-project", "A,B": "a-b"},
 			Area:    {"Ops": "ops", "R&D": "rnd"},
 		},
 		Entries: map[Kind][]string{
@@ -74,6 +74,8 @@ func TestRewrite(t *testing.T) {
 		{"html link from the project", "projects/x/a.md", `<a href="../My Project/a.md">x</a>`, `<a href="../my-project/a.md">x</a>`},
 		{"html link from the area", "areas/x.md", `<a href="Ops.md#h">x</a>`, `<a href="ops.md#h">x</a>`},
 		{"image set", "projects/x/a.md", `<source srcset="a.png 1x, ../My%20Project/b.png 2x">`, `<source srcset="a.png 1x, ../my-project/b.png 2x">`},
+		{"image set, comma in a target", "projects/x/a.md", `<img srcset="../A,B/a.png 2x, ../My%20Project/b.png, ../A,B/c.png">`, `<img srcset="../a-b/a.png 2x, ../my-project/b.png, ../a-b/c.png">`},
+		{"html target on the next line", "projects/x/a.md", "<a href=\r\n\"../My%20Project/a.md\">", "<a href=\r\n\"../my-project/a.md\">"},
 		{"path from the top in html", "notes/a.md", `<img src="projects/My Project/a.png">`, `<img src="projects/my-project/a.png">`},
 		{"html link to the web", "notes/a.md", `<a href="https://h/projects/My%20Project">`, same},
 		{"another attribute", "projects/x/a.md", `<img alt="../My%20Project/a.png">`, same},

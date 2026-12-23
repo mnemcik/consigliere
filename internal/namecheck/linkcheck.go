@@ -3,6 +3,7 @@ package namecheck
 import (
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -47,39 +48,49 @@ func Links(data []byte) []Link {
 		for _, m := range wikiRe.FindAllStringSubmatchIndex(line.s, -1) {
 			add(n, line.slice(m[2], m[3]), true)
 		}
-		for _, t := range htmlTargets(line) {
-			add(n, t, false)
-		}
 	}
+	s.htmlTargets(func(t text, n int) { add(n, t, false) })
 	return out
 }
 
 var htmlAttrRe = regexp.MustCompile(`(?i)(?:^|[\s"'])(src|href|poster|data|srcset)\s*=\s*` +
-	`(?:"([^"<>]*)"|'([^'<>]*)'|([^\s"'<>=` + "`" + `]+))`)
+	`(?:"([^"<>\n]*)"|'([^'<>\n]*)'|([^\s"'<>=` + "`" + `]+))`)
 
-// htmlTargets returns the link targets in the attributes of a line's HTML tags.
-func htmlTargets(line text) []text {
-	var out []text
-	for _, m := range htmlAttrRe.FindAllStringSubmatchIndex(line.s, -1) {
-		v := line.slice(0, 0)
+// htmlTargets calls fn with the link targets in the attributes of HTML tags, and
+// the line (from 0) each is on.
+func (s *scan) htmlTargets(fn func(t text, n int)) {
+	for _, m := range htmlAttrRe.FindAllStringSubmatchIndex(s.data, -1) {
+		var v text
+		n := 0
 		for i := 4; i < len(m); i += 2 {
 			if m[i] >= 0 {
-				v = line.slice(m[i], m[i+1])
+				v = text{s: s.data[m[i]:m[i+1]], base: s.skip + m[i]}
+				n = sort.SearchInts(s.start, m[i]+1) - 1
 			}
 		}
-		if !strings.EqualFold(line.s[m[2]:m[3]], "srcset") {
-			out = append(out, v)
+		if !strings.EqualFold(s.data[m[2]:m[3]], "srcset") {
+			fn(v, n)
 			continue
 		}
-		for _, one := range v.split(",") { // each a target and its size
-			one = one.trimSpace()
-			if i := strings.IndexAny(one.s, " \t"); i >= 0 {
-				one = one.slice(0, i)
+		// Each target ends at a blank, and a comma in it is part of it. Then
+		// comes its size, up to a comma.
+		for v = v.trimLeft(blanks + ","); v.s != ""; v = v.trimLeft(blanks + ",") {
+			end := strings.IndexAny(v.s, blanks)
+			if end < 0 {
+				end = len(v.s)
 			}
-			out = append(out, one)
+			one := v.slice(0, end)
+			v = v.slice(end, len(v.s))
+			if t := strings.TrimRight(one.s, ","); t != one.s {
+				one = one.slice(0, len(t))
+			} else if i := strings.IndexByte(v.s, ','); i >= 0 {
+				v = v.slice(i, len(v.s))
+			} else {
+				v = v.slice(len(v.s), len(v.s))
+			}
+			fn(one, n)
 		}
 	}
-	return out
 }
 
 // paragraph is the text from at to the next empty line or link.

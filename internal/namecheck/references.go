@@ -457,10 +457,8 @@ func (s *scan) links() {
 		if m := refDefRe.FindStringSubmatchIndex(line.s); m != nil {
 			s.link(line.slice(m[2], m[3]), n)
 		}
-		for _, t := range htmlTargets(line) {
-			s.lead(t, n) // written also looks at it: a path from the top counts there
-		}
 	}
+	s.htmlTargets(s.lead) // written also looks at them: a path from the top counts there
 }
 
 // inlineTarget returns the text of an inline link's target, the start of s, which

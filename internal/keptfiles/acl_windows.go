@@ -5,42 +5,40 @@ package keptfiles
 import (
 	"errors"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
 
-// hasAccessList reports whether the folder has access rules of its own. Those it
-// inherits are the same for two folders next to each other.
-func hasAccessList(dir *os.File) (bool, error) {
+// accessListsDiffer reports whether the folders have different access rules.
+// Rules that are inherited count: a folder that was moved keeps those of the
+// folder it was in before.
+func accessListsDiffer(from, to *os.File) (bool, error) {
+	a, err := accessRules(from)
+	if err != nil {
+		return false, err
+	}
+	b, err := accessRules(to)
+	return a != b, err
+}
+
+// accessRules is the folder's access rules as text, in their order.
+func accessRules(dir *os.File) (string, error) {
 	sd, err := windows.GetSecurityInfo(windows.Handle(dir.Fd()), windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION) {
-		return false, nil // the disk has none
+		return "", nil // the disk has none
 	}
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	control, _, err := sd.Control()
-	if err != nil {
-		return false, err
+	s := sd.String()
+	if s == "" {
+		return "", errors.New("its folder's access rules can't be read")
 	}
-	if control&windows.SE_DACL_PROTECTED != 0 {
-		return true, nil
+	// What is before the first rule only says how they came about. Without a
+	// rule, it says whether everyone has access or nobody.
+	if i := strings.IndexByte(s, '('); i >= 0 {
+		s = s[i:]
 	}
-	list, _, err := sd.DACL()
-	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || err == nil && list == nil {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	for i := range uint32(list.AceCount) {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(list, i, &ace); err != nil {
-			return false, err
-		}
-		if ace.Header.AceFlags&windows.INHERITED_ACE == 0 {
-			return true, nil
-		}
-	}
-	return false, nil
+	return s, nil
 }

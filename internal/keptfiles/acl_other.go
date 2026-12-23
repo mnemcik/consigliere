@@ -4,5 +4,5 @@ package keptfiles
 
 import "os"
 
-// hasAccessList can't tell here; renameAt moves nothing on these systems.
-func hasAccessList(*os.File) (bool, error) { return false, nil }
+// accessListsDiffer can't tell here; renameAt moves nothing on these systems.
+func accessListsDiffer(_, _ *os.File) (bool, error) { return false, nil }

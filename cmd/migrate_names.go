@@ -69,7 +69,8 @@ var migrateNamesCmd = &cobra.Command{
 whose name isn't a valid name, in every worktree of the workspace. For each it
 prints what breaks the rule, a proposed name, the worktrees that hold it and
 the lines that use the name: rows of the project and areas indexes, areas:
-fields, Markdown links, and project keys in the share block of .cg.json.
+fields, Markdown links, links in HTML tags, and project keys in the share
+block of .cg.json.
 
 The rule: ` + session.NameRule + `.
 
