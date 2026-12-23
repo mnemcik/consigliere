@@ -103,6 +103,11 @@ the way of the rename, 7 remote unreachable or credentials refused.`,
 
 func runMigrateNames(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
+	// As in a git alias or hook: git's variables would answer for another folder
+	// than the one the command runs in.
+	if err := gitx.ClearRepoEnv(cmd.Context()); err != nil {
+		return err
+	}
 	root, err := workspaceRoot(cmd)
 	if err != nil {
 		return err
@@ -161,23 +166,15 @@ func landingTip(ctx context.Context, root string, cfg *workspace.Config) *namech
 type nameLander struct{ worktree.CommitLander }
 
 func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (*nameLander, error) {
-	t, err := worktreeRootConfig(ctx, logw, "")
+	own, err := ownSettings(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	// worktreeRootConfig reads the settings at the top of the repository. A
-	// workspace in a folder of it has its own, and so has one in a worktree of a
-	// bare repository, or whose git folder is elsewhere: there that top is another
-	// folder.
-	prefix, err := gitx.Run(ctx, root, "rev-parse", "--show-prefix")
-	if err != nil {
-		return nil, err
-	}
-	list, err := gitx.WorktreeList(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	if top, _ := workspace.Detect(t.root); prefix != "" || top == nil || len(list) > 0 && list[0].Bare || rename.CheckMainCheckout(ctx, root) != nil {
+	var t worktreeTarget
+	if own {
+		if t.cwd, err = os.Getwd(); err != nil {
+			return nil, err
+		}
 		t.w = cfg.WorktreeSettings()
 		configured := cfg.ConfiguredLandingStrategy()
 		if configured != "" && !workspace.ValidLandingStrategy(configured) {
@@ -187,11 +184,34 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 		if err := worktree.CheckConfiguredLandingBranch(ctx, root, t.w.LandingBranch); err != nil {
 			return nil, err
 		}
+	} else if t, err = worktreeRootConfig(ctx, logw, ""); err != nil {
+		return nil, err
 	}
 	return &nameLander{worktree.CommitLander{
 		Dir: t.cwd, Strategy: t.w.LandingStrategy, LandingBranch: t.w.LandingBranch,
 		Branch: t.w.BranchPrefix + migrateNamesBranch, Command: migrateNamesCommand, Log: logw,
 	}}, nil
+}
+
+// ownSettings reports whether the workspace lands by its own settings. The others
+// land by those at the top of the main checkout, as a session's branch does. A
+// workspace in a folder of its repository isn't there, nor is one whose main
+// checkout is on a branch without it. Without a main checkout, or when it can't
+// be confirmed, that top is another folder.
+func ownSettings(ctx context.Context, root string) (bool, error) {
+	prefix, err := gitx.Run(ctx, root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return false, err
+	}
+	list, err := gitx.WorktreeList(ctx, root)
+	if err != nil {
+		return false, err
+	}
+	if prefix != "" || len(list) == 0 || list[0].Bare || rename.CheckMainCheckout(ctx, root) != nil {
+		return true, nil
+	}
+	top, err := workspace.Detect(list[0].Path)
+	return err == nil && top == nil, nil
 }
 
 func (l *nameLander) Land(ctx context.Context, commit, parent, title, body string) (rename.Landed, error) {

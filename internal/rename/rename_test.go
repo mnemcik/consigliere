@@ -1008,3 +1008,98 @@ func TestFilesInTheWayWithoutAnAnswer(t *testing.T) {
 		t.Errorf("%q without an error", got)
 	}
 }
+
+// A7a: what is accepted is an ordinary repository, from each of its worktrees.
+func TestCheckMainCheckout(t *testing.T) {
+	const ws = "vault/"
+	type layout struct {
+		name   string
+		prefix string
+		init   []string
+		change func(r *repo, base string)
+		// linkedOnly is whether it is tried only from the linked worktree.
+		submodule, linkedOnly, accepted bool
+	}
+	branchWithout := func(file string) func(*repo, string) {
+		return func(r *repo, _ string) {
+			r.git("switch", "--quiet", "--orphan", "pages")
+			if file != "" {
+				if err := os.WriteFile(filepath.Join(r.dir, file), nil, 0o600); err != nil {
+					r.t.Fatal(err)
+				}
+				r.git("add", file)
+			}
+			r.git("commit", "--quiet", "--allow-empty", "-m", "pages")
+		}
+	}
+	for _, l := range []layout{
+		{name: "ordinary", accepted: true},
+		{name: "workspace in a folder", prefix: ws, accepted: true},
+		{name: "main checkout without the workspace", change: branchWithout(""), accepted: true},
+		{name: "a file called as the workspace's folder", prefix: ws, change: branchWithout("vault"), accepted: true},
+		{name: "sparse main checkout without the workspace", prefix: ws, linkedOnly: true, accepted: true, change: func(r *repo, _ string) {
+			r.git("sparse-checkout", "set", "other")
+			if _, err := os.Lstat(filepath.Join(r.dir, "vault", ".cg.json")); err == nil {
+				r.t.Fatal("the workspace is still there")
+			}
+		}},
+		{name: "separate git folder", init: []string{"elsewhere.git"}},
+		{name: "separate git folder called .git", init: []string{"store", ".git"}},
+		{name: "submodule", submodule: true},
+		{name: "core.worktree", linkedOnly: true, change: func(r *repo, base string) {
+			r.git("config", "extensions.worktreeConfig", "true")
+			r.git("config", "--worktree", "core.worktree", base)
+		}},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRepo(t)
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []string{l.prefix + ".cg.json", "other/f"} {
+				p := filepath.Join(r.dir, filepath.FromSlash(f))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // test folder
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.git("add", ".")
+			r.git("commit", "--quiet", "-m", "workspace")
+			if l.init != nil {
+				to := filepath.Join(append([]string{base}, l.init...)...)
+				if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil { //nolint:gosec // test folder
+					t.Fatal(err)
+				}
+				r.git("init", "--quiet", "--separate-git-dir", to)
+			}
+			main, linked := r.dir, filepath.Join(base, "linked")
+			if l.submodule {
+				super := filepath.Join(base, "super")
+				main = filepath.Join(super, "sub")
+				r.git("init", "--quiet", super)
+				r.git("-C", super, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", r.dir, "sub")
+			}
+			r.git("-C", main, "worktree", "add", "--quiet", "-b", "linked", linked)
+			if l.change != nil {
+				l.change(r, base)
+			}
+			dirs := []string{filepath.Join(linked, filepath.FromSlash(l.prefix))}
+			if !l.linkedOnly {
+				at := filepath.Join(main, filepath.FromSlash(l.prefix))
+				if info, err := os.Stat(at); err != nil || !info.IsDir() {
+					at = main
+				}
+				dirs = append(dirs, at)
+			}
+			for _, dir := range dirs {
+				if err := CheckMainCheckout(r.ctx, dir); (err == nil) != l.accepted {
+					t.Errorf("in %s: %v", dir, err)
+				}
+			}
+		})
+	}
+}

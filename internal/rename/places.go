@@ -138,46 +138,52 @@ func lookUp(dir, rel string) (at string, info os.FileInfo, err error) {
 	return "", nil, nil
 }
 
-// CheckMainCheckout fails when git's list of worktrees doesn't give the path of
-// the main checkout with the workspace in it. For a submodule or a separate git
-// folder it gives the git folder, or the folder that one is in, and then no file
-// of the user's there would be seen. A bare repository has no main checkout.
+// CheckMainCheckout fails unless it can confirm that the folder git lists for the
+// main checkout is where the user's files are. It accepts one layout, and doesn't
+// look for the others: in a submodule, with a separate git folder and with
+// core.worktree, git lists another folder, and a file in the way wouldn't be
+// seen. A bare repository has no main checkout.
+//
+// git's own variables must not be set: they would answer for another folder.
 func CheckMainCheckout(ctx context.Context, root string) error {
 	list, err := gitx.WorktreeList(ctx, root)
 	if err != nil || len(list) == 0 {
 		return errors.New("git can't list the worktrees of this repository, so nothing was changed")
 	}
-	main := &list[0]
-	if main.Bare {
+	if list[0].Bare {
 		return nil
 	}
-	refuse := fmt.Errorf("git doesn't give the path of this repository's main checkout with the workspace in it, so files in the way of "+
-		"a rename there could be lost, and nothing was changed. That is so for a submodule, and for a repository whose git folder is "+
-		"elsewhere (git init --separate-git-dir). The steps to rename by hand: %s", session.RenameDocs)
-	// With core.worktree, git names another folder from inside the one it lists.
-	if main.Misread || !sameEntry(gitx.ShowToplevel(ctx, main.Path), main.Path) {
-		return refuse
-	}
-	config := topPrefix(ctx, root) + workspace.ConfigFile
-	if _, err := os.Lstat(filepath.Join(main.Path, filepath.FromSlash(config))); err != nil {
-		// The main checkout can be on a branch without the workspace. Then its
-		// index doesn't have the file either; where it has, the checkout is
-		// somewhere else.
-		tracked, errIndex := gitx.Run(ctx, main.Path, "--literal-pathspecs", "ls-files", "--", config)
-		if !errors.Is(err, fs.ErrNotExist) || errIndex != nil || tracked != "" {
-			return refuse
-		}
-	}
-	// The folder a separate git folder is in can have a workspace of its own.
-	// Only the main checkout itself can tell.
-	dirs, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-	if err != nil {
-		return refuse
-	}
-	if own, common, _ := strings.Cut(dirs, "\n"); sameEntry(own, strings.TrimSpace(common)) && !sameEntry(gitx.ShowToplevel(ctx, root), main.Path) {
-		return refuse
+	if list[0].Misread || !confirmedMain(ctx, root, list[0].Path) {
+		return fmt.Errorf("cg can't confirm where this repository's main checkout is, so files in the way of a rename there could be "+
+			"lost, and nothing was changed. That is so for a submodule, for a repository whose git folder is elsewhere (git init "+
+			"--separate-git-dir), and when core.worktree is set. The steps to rename by hand: %s", session.RenameDocs)
 	}
 	return nil
+}
+
+func confirmedMain(ctx context.Context, root, main string) bool {
+	dirs, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	own, common, ok := strings.Cut(dirs, "\n")
+	if err != nil || !ok {
+		return false
+	}
+	// The repository's git folder is in it.
+	git := filepath.Join(main, ".git")
+	if info, err := os.Lstat(git); err != nil || !info.IsDir() || !sameEntry(common, git) {
+		return false
+	}
+	// Its files aren't somewhere else.
+	if to, err := gitx.Run(ctx, main, "--git-dir", git, "config", "--default", "", "--get", "core.worktree"); err != nil || to != "" {
+		return false
+	}
+	// The workspace is there, if git has it checked out there. It hasn't on a
+	// branch without it, or in a sparse checkout.
+	config := topPrefix(ctx, root) + workspace.ConfigFile
+	if gone, err := gitx.Run(ctx, main, "--literal-pathspecs", "ls-files", "--deleted", "--", config); err != nil || gone != "" {
+		return false
+	}
+	// Run in the main checkout, this is it.
+	return !sameEntry(own, common) || sameEntry(gitx.ShowToplevel(ctx, root), main)
 }
 
 func sameEntry(a, b string) bool {

@@ -706,9 +706,13 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
 - **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
   place is taken stays, and so does a git checkout of its own. The output names the ones that a rule in `.gitignore`
   no longer covers.
-- **Refused:** in a submodule, and in a repository made with `--separate-git-dir` (also in their other worktrees). git
-  doesn't say where the main checkout is there, so nothing is changed (exit code 1). Rename
+- **Refused:** in a submodule, in a repository made with `--separate-git-dir`, and when git's `core.worktree` is set (also
+  in their other worktrees). cg can't confirm where the main checkout is there, so nothing is changed (exit code 1). Rename
   [by hand](renaming-projects-and-areas.md) instead. The list works there.
+- **One case isn't recognised:** a separate git folder that is itself called `.git`, when the command runs in a linked
+  worktree and the folder around that git folder has a workspace of its own, or the main checkout is on a branch without
+  the workspace. git's answers are the same as for an ordinary repository, so an ignored file in the way in the main
+  checkout can be lost. Rename by hand there.
 - **Files in the way.** When the main checkout, or a worktree of the landing branch, has a file that git doesn't track, ignored or not, where the rename puts
   one, nothing is changed and the command names it (exit code 6).
 - **Index paths.** When `.cg.json` configures an index inside a renamed project, the output gives its new path;

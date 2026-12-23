@@ -154,7 +154,7 @@ func (l *CommitLander) landLocal(ctx context.Context, commit, parent string, log
 		if err == nil {
 			return LandResult{Strategy: l.Strategy, SHA: commit}, nil
 		}
-		var refused refusedUpdate
+		var refused refusedUpdateError
 		busy := errors.As(err, &refused)
 		if !busy && !errors.Is(err, errLandRaced) {
 			return LandResult{}, err

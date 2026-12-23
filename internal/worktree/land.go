@@ -637,7 +637,7 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 // with update-ref, which would leave its checkout silently stale.
 //
 // command is what the user runs again after a refusal. merge has more options
-// for git merge; with them, a refusal is a refusedUpdate.
+// for git merge; with them, a refusal is a refusedUpdateError.
 func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, merge []string, logf func(string, ...any)) error {
 	branchRef := "refs/heads/" + landingBranch
 	trees, err := gitx.WorktreeList(ctx, dir)
@@ -663,7 +663,7 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
 			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
 				if len(merge) > 0 {
-					return refusedUpdate{blocked(w.Path, mergeRefused, "move the files away or let that command finish")}
+					return refusedUpdateError{blocked(w.Path, mergeRefused, "move the files away or let that command finish")}
 				}
 				msg := gitError(err)
 				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
@@ -698,10 +698,10 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 const mergeRefused = "git couldn't update it: files are in the way ('git status --short --ignored' there lists changed, untracked " +
 	"and ignored ones), or another git command has it locked (if none is running, delete the .lock file in the git folder)"
 
-// refusedUpdate is a refusal by git that can be a lock, so another try can help.
-type refusedUpdate struct{ error }
+// refusedUpdateError is a refusal by git that can be a lock, so another try can help.
+type refusedUpdateError struct{ error }
 
-func (r refusedUpdate) Unwrap() error { return r.error }
+func (r refusedUpdateError) Unwrap() error { return r.error }
 
 // landingWord is the landing branch for a printed command.
 func landingWord(branch string) string {

@@ -257,8 +257,14 @@ func TestMigrateNamesApplyCoreWorktree(t *testing.T) {
 	mustGit(t, ctx, repo, "config", "extensions.worktreeConfig", "true")
 	mustGit(t, ctx, repo, "config", "--worktree", "core.worktree", actual)
 	refs := gitOut(t, other, "for-each-ref")
-	if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); exitCode(err) != 1 || !strings.Contains(err.Error(), session.RenameDocs) {
-		t.Error(err)
+	// The second time as in a git alias, which gets git's own variables.
+	for _, dir := range []string{"", filepath.Join(repo, ".git", "worktrees", "other")} {
+		if dir != "" {
+			t.Setenv("GIT_DIR", dir)
+		}
+		if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); exitCode(err) != 1 || !strings.Contains(err.Error(), session.RenameDocs) {
+			t.Errorf("GIT_DIR %q: %v", dir, err)
+		}
 	}
 	if gitOut(t, other, "for-each-ref") != refs {
 		t.Error("something changed")
@@ -299,10 +305,16 @@ func TestMigrateNamesApplyUnreachableWorktree(t *testing.T) {
 func TestMigrateNamesApplyGitFolderInAnotherWorkspace(t *testing.T) {
 	repo, _ := applyWorkspace(t, "")
 	store := filepath.Join(filepath.Dir(repo), "store")
-	writeFile(t, store, ".cg.json", `{"type":"consigliere"}`)
+	writeFile(t, store, ".cg.json", `{"type":"consigliere","worktree":{"landingStrategy":"unknown"}}`)
 	mustGit(t, context.Background(), repo, "init", "--quiet", "--separate-git-dir", filepath.Join(store, ".git"))
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != 1 || !strings.Contains(err.Error(), session.RenameDocs) {
 		t.Error(err)
+	}
+	// Its settings don't count for the list either, which reads the landing branch.
+	mustGit(t, context.Background(), repo, "switch", "--quiet", "--orphan", "other")
+	writeFile(t, repo, ".cg.json", `{"type":"consigliere","worktree":{"landingBranch":"main"}}`)
+	if out, _, err := runCgSplit(t, repo, "migrate", "names"); err != nil || !strings.Contains(out, "p-51e3") {
+		t.Errorf("the list: %v\n%s", err, out)
 	}
 }
 
