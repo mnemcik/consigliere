@@ -24,45 +24,35 @@ named.
 
 ## Part A — cg recognises a squash merge (pull request 1, #339)
 
-**The landing check.** A branch has landed when its tip is an ancestor of the landing branch (as today), or when:
+**The landing check.** A branch has landed when its tip is an ancestor of the landing branch (as today), or when the
+landing branch, as it is now, has everything the branch has:
 
-1. *F* is the newest commit on the landing branch's first-parent line that the branch contains. The candidates are the
-   commits after *F* on that line.
-2. The branch's commits are the ones it contains and *F* doesn't. None of them is a merge. Its paths are every path any of
-   them changed. A path's version is its content and file mode, or that it is absent. A rename counts as a deletion and an
-   addition.
+1. *F* is the newest commit on the landing branch's first-parent line that the branch contains.
+2. The branch's paths are every path in which its tip differs from *F*, and every path that one of its own commits
+   changed (the commits it contains and *F* doesn't; merges aside, whose results the first half covers). A path's version is
+   its content and file mode, or that it is absent. A rename counts as a deletion and an addition.
 3. The tip differs from *F* in at least one path.
-4. In some candidate, every one of the branch's paths has the tip's version.
-5. A *put-back path* is one that a commit of the branch changed away from the tip's version, so the branch left that
-   version and came back to it. After the candidate of 4, no later candidate gives a put-back path another version.
-6. After the candidate of 4, no later candidate gives any of the branch's paths its version at *F* again, unless that is
-   also the tip's version: the landing branch must not have undone the change.
+4. The landing branch's last commit has the tip's version of every one of the branch's paths.
 
-The no-merge part of 2, and 3, 5 and 6, are tighter than the analysis's wording. Without 3 and 5, a branch whose work landed
-and that then put a file back could count as landed: a candidate from before that landing still has the file as it was. For
-any other path, the tip's version first existed with the branch's last change to it, so finding it on the landing branch
-shows that this change landed. For a put-back path it shows nothing, so the landing branch must not have moved away from
-it since.
+**Why now, and not at some point since.** Earlier versions of this check looked for a commit since *F* that had the
+branch's versions, so that later changes to the same files didn't matter. Each needed further rules for the cases in which
+the landing branch had those versions and lost them again, and each still accepted a branch whose change is gone. The last
+gap can't be closed by comparing versions: the landing branch makes the same change on its own, someone edits another line
+of the file, and then the change is undone. The file is then in a version it never had before, which looks like any newer
+one. With 4 the question doesn't arise: whatever happened in between, nothing the branch has is missing.
 
-Without 6, a branch that never landed could count as landed: the landing branch made the same change on its own (a
-deleted file, a version number, a revert) and then undid it. The branch would be the only place that still has the
-change.
+The second half of 2 is for a branch whose work landed and that then put a file back as it was. Its tip no longer differs
+from *F* there, but the landing branch does.
 
-**Why no merges.** Once a branch has merged the landing branch, a path can also return to a version that came from there,
-and comparing versions no longer shows in which order things happened. Two attempts to cover that still accepted unlanded
-work in a few random histories. Such a branch needs `--merged-head`, which rests on the pull request's record instead.
-
-Checked over 3 million random histories without merges: squash and rebase merges, several landings of one branch, files
-put back, other people's changes, also to the same files, repeated and undone ones included. It never accepted a branch
-whose change isn't on the landing branch and wasn't replaced there by a newer one. Of the 316 merged pull requests, cg
-recognises 237 by itself when the worktree is removed right after the merge; 76 have merged `main`, and 3 need the pull
-request for other reasons. Later it recognises fewer, because the landing branch deletes files again that a branch added:
-234 after ten more merges, 212 on today's `main`. The rest need `--merged-head`.
+**What it costs.** Once the landing branch has changed one of the files again, cg no longer recognises the branch by
+itself, and it takes `--merged-head`. Of the 316 merged pull requests of this repository and cg-extensions, cg recognises
+all 316 right after the merge, 213 after one more merge, 141 after two, 58 after ten, and 22 on today's `main`. 76 of the
+316 had merged `main` into the branch.
 
 - **A1** WHEN a branch was squash- or rebase-merged and the tree is clean, THEN `cg worktree remove` removes worktree and
-  branch without `--force` and names the commit that proved it.
-- **A2** The same WHEN the landing branch has since changed the same files again, except when it put one back as it was at
-  *F*, or changed a put-back path.
+  branch without `--force` and names the landing branch's commit it compared with.
+- **A2** The same WHEN the landing branch has since changed only other files. WHEN one of the branch's files there is no
+  longer as the branch has it, THEN it exits 2, and the refusal says so and names `--merged-head`.
 - **A3** WHEN the branch has a commit made after the merge that changes a file, THEN it exits 2 as today.
 - **A4** WHEN such a commit only puts a file back as it was before the branch, THEN it exits 2: for a branch of one file
   and of several, after a squash merge, after a rebase merge of several commits, and after two pull requests from the same
@@ -72,8 +62,8 @@ request for other reasons. Later it recognises fewer, because the landing branch
 - **A6** WHEN the branch added a file and deleted it again before the merge, THEN it still counts as landed. (Not when the
   landing branch gets a file of that name later: then `--merged-head` is needed.)
 - **A7** WHEN the branch has only commits that change no path, or its commits cancel each other out, THEN it exits 2.
-- **A8** WHEN the branch has a merge commit of its own (it was updated from the landing branch by a merge), THEN this check
-  doesn't recognise it. The refusal says so and names `--merged-head`.
+- **A8** WHEN the branch was updated from the landing branch by a merge, THEN A1 to A7 hold the same way, also when the
+  merge resolved a conflict or dropped a change of the landing branch.
 - **A9** WHEN the worktree of a branch recognised this way has uncommitted or untracked files, THEN it exits 2 and names
   them.
 - **A10** `--merged-head <sha>` says: the caller verified that a pull request with this last commit is merged. WHEN it
@@ -82,7 +72,7 @@ request for other reasons. Later it recognises fewer, because the landing branch
   work.
 - **A11** WHEN git can't run the check (a shallow clone without *F*, any error), THEN the branch counts as not landed.
 - **A12** WHEN the landing branch made the same change as the branch and later undid it, THEN it exits 2, whether the branch
-  was merged or not. After a merge, `--merged-head` proves it.
+  was merged or not, and also when the files were edited in between. After a merge, `--merged-head` proves it.
 - **Unchanged:** a branch whose tip is an ancestor; `--force`; the wording `unlanded commits on branch …`; the order and
   exit codes of the refusals; `cg worktree create`, `list` and `land`.
 
@@ -270,9 +260,8 @@ The deletion is conditional on that commit (`--force-with-lease`).
 
 ## Calls within the agreement
 
-- **The tighter landing check** (part A), so that the agreed criterion "a commit that only puts a file back" holds in every
-  case found. The price: A2 and A6 have the exceptions they name. That branches with merges aren't recognised (A8) goes
-  beyond a call; the owner is asked about it with this spec.
+- **The landing check** (part A) compares with the landing branch as it is now. The analysis has it look at every commit
+  since; that goes beyond a call, so the owner is asked about it.
 - **A `--merged-head` that isn't the tip** (A10): the analysis has cg exit 2. Here the flag then only proves nothing, and
   cg's own check still counts; otherwise a wrong flag would refuse a branch that has landed.
 - **"Merged" means into the landing branch.** A pull request merged into another branch doesn't count.

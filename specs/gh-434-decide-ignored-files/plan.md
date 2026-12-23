@@ -5,7 +5,7 @@ after the other, in either order.
 
 | # | Branch | Title | Scenarios | Description says | Size | Needs |
 |---|---|---|---|---|---|---|
-| 1 | `gh-434-decide-ignored-files` (with this folder) | `feat: cg worktree remove recognises squash-merged branches` | A1–A11 | `Fixes #339`, part of #434 | M | – |
+| 1 | `gh-434-decide-ignored-files` (with this folder) | `feat: cg worktree remove recognises squash-merged branches` | A1–A12 | `Fixes #339`, part of #434 | M | – |
 | 2 | `gh-434-ignored-guard` | `feat: list a worktree's ignored files and refuse to delete unclear ones` | B1–B14 | Part of #434 | M | – |
 | 3 | `gh-434-wrap-rule` | `feat: the wrap cleans up what is safe and asks once about the rest` | C1–C16, H1–H14 | `Fixes #434`, `Fixes #261`, `Fixes #428` | M | 1, 2 |
 | 4 | `gh-113-backup-branch` | `fix: delete a pause's backup branch once its work has landed` | D1–D6 | `Fixes #113` | S | 1 |
@@ -17,19 +17,18 @@ opening. Open #436 also changes `internal/gitx/gitx.go`: whichever merges second
 
 ## Pull request 1
 
-- `internal/worktree/landed.go` (new): says how the branch landed (ancestor, commit, merged head) or that it didn't. It
-  reads `git rev-list --first-parent --parents` for the candidates and
-  `git diff-tree --stdin -r -z --raw --no-renames --no-abbrev --ignore-submodules=none` for the branch's commits and the
-  candidates, and follows the versions of the branch's paths from *F* forward. Commits go in on stdin and
-  paths are compared in Go, so no command line grows with the branch.
-- `internal/gitx`: a `Run` variant with stdin.
+- `internal/worktree/landed.go` (new): says how the branch landed (ancestor, same files, merged head) or that it didn't.
+  It finds *F* with `git rev-list --first-parent`, reads the branch's paths with
+  `git diff-tree -r -z --raw --no-renames --no-abbrev --ignore-submodules=none`, and compares the tip with the landing
+  branch's last commit the same way. Paths are compared in Go, so no command line grows with the branch.
+- `internal/gitx`: a `Run` variant with stdin, for the list of the branch's own commits.
 - `internal/worktree/remove.go`: uses it in place of `IsAncestor`; `Options` gets `MergedHead`.
 - `cmd/worktree.go`: `--merged-head`, help text.
 - `templates/skills/wrap/SKILL.md`: the squash-merge case only; `go generate ./cmd`.
 - `docs/cg-subcommands.md`: the check and the flag.
-- The deciding part is a pure function over versions, so a test can run it over random histories (combined merges
-  included) and compare it with what really landed, as the prototype did.
-- Tests: A1–A11 and that one in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. File-mode cases set the mode in
+- Tests: A1–A12 in `internal/worktree/landed_test.go`, the flag and messages in `cmd`. One test generates random histories
+  as real git repositories, with files of several lines, merges, undone and repeated changes, and compares the answer
+  with what is missing on the landing branch. File-mode cases set the mode in
   git's index, so they run on Windows too.
 
 ## Pull request 2
