@@ -96,10 +96,6 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		branch = opt.branch(slug)
 	}
 	branchRef := "refs/heads/" + branch
-	landingRef := opt.landingRef()
-	if !opt.Local {
-		landingRef = "refs/remotes/" + landingRef
-	}
 
 	// Refuse to remove the worktree we're standing in.
 	if top := gitx.ShowToplevel(ctx, "."); top != "" && resolve(top) == resolve(worktreePath) {
@@ -107,25 +103,33 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			"cwd is inside the worktree to be removed (%s) — cd elsewhere first", worktreePath)
 	}
 
-	if err := opt.fetchLandingExact(ctx); err != nil {
+	landing, err := opt.landingCommit(ctx)
+	if err != nil && (!opt.Force || !opt.Local) {
 		return err
 	}
 
 	// Safety: block on unlanded commits unless forced. A forced removal goes
 	// ahead either way, so it only asks whether the tip is an ancestor.
 	judged := "" // the branch's last commit as judged; "" when there is no branch
-	if tip := gitx.RefCommit(ctx, opt.Root, branchRef); tip != "" {
+	tip, err := gitx.RefCommit(ctx, opt.Root, branchRef)
+	if err != nil {
+		if !opt.Force {
+			logf("can't read branch %s, so nothing shows whether it has landed; re-run with --force to discard it\n", branch)
+			return cgerr.Wrap(cgerr.ExitDirty, err)
+		}
+		logf("WARNING: can't read branch %s: %v\n", branch, err)
+	}
+	if tip != "" {
 		if opt.Force {
-			landing := gitx.RefCommit(ctx, opt.Root, landingRef)
 			if landing == "" || !gitx.IsAncestor(ctx, opt.Root, tip, landing) {
 				logf("WARNING: discarding unlanded commits on %s (--force)\n", branch)
 			}
 		} else {
-			v := judgeLanded(ctx, opt.Root, branchRef, landingRef, opt.MergedHead)
+			v := judgeLanded(ctx, opt.Root, tip, landing, opt.MergedHead)
 			if !v.landed {
-				if v.landing == "" {
-					logf("branch %s has commits, and there is no landing branch to compare them with\n", branch)
-				} else if unlanded, err := gitx.LogOneline(ctx, opt.Root, v.landing+".."+v.tip); err != nil {
+				if landing == "" {
+					logf("branch %s has commits that may not have landed\n", branch)
+				} else if unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+tip); err != nil {
 					logf("branch %s has unlanded commits, but git can't list them: %v\n", branch, err)
 				} else {
 					logf("branch %s has unlanded commits:\n%s\n", branch, textLines(unlanded))
@@ -138,14 +142,17 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			if v.by != "" {
 				logf("branch %s has landed: %s\n", branch, v.by)
 			}
-			judged = v.tip
+			judged = tip
 		}
 	}
 
 	// The verdict is about one commit, so an unforced removal goes on only
 	// while the branch still ends there: another process may commit meanwhile.
 	unmoved := func() error {
-		if opt.Force || gitx.RefCommit(ctx, opt.Root, branchRef) == judged {
+		if opt.Force {
+			return nil
+		}
+		if now, err := gitx.RefCommit(ctx, opt.Root, branchRef); err == nil && now == judged {
 			return nil
 		}
 		return cgerr.New(cgerr.ExitDirty, "branch %s changed or disappeared during the removal; run the command again", branch)
@@ -223,6 +230,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	}
 	// With no branch judged, an unforced removal deletes none, also not one
 	// that appears right now.
+	left, lerr := gitx.RefCommit(ctx, opt.Root, branchRef)
 	switch {
 	case judged != "":
 		logf("deleting branch %s\n", branch)
@@ -236,7 +244,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		if err := gitx.BranchForgetConfig(ctx, opt.Root, branch); err != nil {
 			logf("warning: could not remove the configuration of branch %s: %v\n", branch, err)
 		}
-	case opt.Force && gitx.RefCommit(ctx, opt.Root, branchRef) != "":
+	case opt.Force && (left != "" || lerr != nil):
 		logf("deleting branch %s\n", branch)
 		if err := gitx.BranchDelete(ctx, opt.Root, branch); err != nil {
 			return branchLeftError{err}

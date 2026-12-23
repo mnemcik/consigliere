@@ -21,11 +21,6 @@ func ValidObjectID(s string) bool { return fullObjectID.MatchString(s) }
 // verdict says whether a branch's work is on the landing branch.
 type verdict struct {
 	landed bool
-	// tip is the commit that was judged. The removal deletes the branch only
-	// while it still ends there.
-	tip string
-	// landing is the landing branch's commit it was judged against.
-	landing string
 	// by says what proved it, for the log. Empty for a branch whose tip is an
 	// ancestor of the landing branch.
 	by string
@@ -33,44 +28,37 @@ type verdict struct {
 	why string
 }
 
-// judgeLanded says whether the branch at branchRef has landed on landingRef:
-// its tip is an ancestor, or it is mergedHead (the last commit of a pull
-// request the caller verified as merged), or the landing branch has everything
-// the branch has (sameFiles), as after a squash or rebase merge. Whatever git
-// can't answer counts as not landed.
+// judgeLanded says whether the branch that ends at the commit tip has landed on
+// the landing branch, which ends at the commit landing ("" when there is none):
+// tip is an ancestor, or it is mergedHead (the last commit of a pull request
+// the caller verified as merged), or the landing branch has everything the
+// branch has (sameFiles), as after a squash or rebase merge. Whatever git can't
+// answer counts as not landed.
 //
-// Both are whole ref names. They are looked up here, once and exactly; from
-// then on only commit IDs count, which no other ref can stand in for.
-func judgeLanded(ctx context.Context, dir, branchRef, landingRef, mergedHead string) verdict {
-	v := verdict{tip: gitx.RefCommit(ctx, dir, branchRef), landing: gitx.RefCommit(ctx, dir, landingRef)}
-	if v.tip == "" {
-		v.why = "could not read the branch's last commit"
-		return v
+// It takes commit IDs, never names: git could find another ref by a name.
+func judgeLanded(ctx context.Context, dir, tip, landing, mergedHead string) verdict {
+	if landing != "" && gitx.IsAncestor(ctx, dir, tip, landing) {
+		return verdict{landed: true}
 	}
-	if v.landing != "" && gitx.IsAncestor(ctx, dir, v.tip, v.landing) {
-		v.landed = true
-		return v
+	if mergedHead == tip {
+		return verdict{landed: true, by: "its last commit " + tip + " is the one named with --merged-head"}
 	}
-	if mergedHead == v.tip {
-		v.landed, v.by = true, "its last commit "+v.tip+" is the one named with --merged-head"
-		return v
-	}
-	err := fmt.Errorf("the landing branch (%s) isn't in this repository", landingRef)
-	if v.landing != "" {
-		err = sameFiles(ctx, dir, v.tip, v.landing)
+	err := errNoLanding
+	if landing != "" {
+		err = sameFiles(ctx, dir, tip, landing)
 	}
 	if err == nil {
-		v.landed, v.by = true, "every file it changed is the same on the landing branch, at commit "+v.landing
-		return v
+		return verdict{landed: true, by: "every file it changed is the same on the landing branch, at commit " + landing}
 	}
-	v.why = err.Error()
+	why := err.Error()
 	if mergedHead != "" {
-		v.why = fmt.Sprintf("its last commit is %s, not the one named with --merged-head; %s", v.tip, v.why)
+		why = fmt.Sprintf("its last commit is %s, not the one named with --merged-head; %s", tip, why)
 	}
-	return v
+	return verdict{why: why}
 }
 
 var (
+	errNoLanding  = errors.New("there is no landing branch to compare it with")
 	errNothingNew = errors.New("its files are as they were where it left the landing branch, so nothing shows that it landed")
 	errNoHistory  = errors.New("the history the branch shares with the landing branch isn't here (a shallow clone?)")
 )

@@ -165,7 +165,7 @@ func TestJudgeLanded(t *testing.T) {
 			ctx := context.Background()
 			// b may have no commit of its own yet.
 			dir := c.h.write(ctx, t)
-			v := judgeLanded(ctx, dir, "refs/heads/b", "refs/heads/main", "")
+			v := judgeRefs(t, ctx, dir, "refs/heads/b", "refs/heads/main", "")
 			if v.landed != c.landed || !strings.Contains(v.why, c.why) {
 				t.Fatalf("got %+v, want landed %v, why %q", v, c.landed, c.why)
 			}
@@ -186,14 +186,14 @@ func TestJudgeLanded(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if v := judgeLanded(ctx, dir, "refs/heads/b", "refs/heads/main", tip); !v.landed || !strings.Contains(v.by, tip) {
+			if v := judgeRefs(t, ctx, dir, "refs/heads/b", "refs/heads/main", tip); !v.landed || !strings.Contains(v.by, tip) {
 				t.Errorf("--merged-head at the tip: %+v", v)
 			}
 			older, err := gitx.RevParse(ctx, dir, "refs/heads/b^")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if v := judgeLanded(ctx, dir, "refs/heads/b", "refs/heads/main", older); v.landed ||
+			if v := judgeRefs(t, ctx, dir, "refs/heads/b", "refs/heads/main", older); v.landed ||
 				!strings.Contains(v.why, "not the one named with --merged-head") || !strings.Contains(v.why, c.why) {
 				t.Errorf("--merged-head at another commit: %+v", v)
 			}
@@ -212,7 +212,7 @@ func TestJudgeLandedShallow(t *testing.T) {
 	for depth, landed := range map[string]bool{"1": false, "2": true} {
 		dst := filepath.Join(t.TempDir(), "clone")
 		mustGit(t, ctx, "", "clone", "--quiet", "--no-single-branch", "--depth="+depth, "file://"+filepath.ToSlash(src), dst)
-		v := judgeLanded(ctx, dst, "refs/remotes/origin/b", "refs/remotes/origin/main", "")
+		v := judgeRefs(t, ctx, dst, "refs/remotes/origin/b", "refs/remotes/origin/main", "")
 		if v.landed != landed {
 			t.Errorf("depth %s: %+v, want landed %v", depth, v, landed)
 		}
@@ -436,6 +436,20 @@ func TestRemoveBranchAppearsLate(t *testing.T) {
 	}
 }
 
+// judgeRefs is judgeLanded for two refs.
+func judgeRefs(t *testing.T, ctx context.Context, dir, branchRef, landingRef, mergedHead string) verdict {
+	t.Helper()
+	tip, err := gitx.RefCommit(ctx, dir, branchRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	landing, err := gitx.RefCommit(ctx, dir, landingRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return judgeLanded(ctx, dir, tip, landing, mergedHead)
+}
+
 // Neither a tag nor a stale landing branch stands in for the real one, whatever
 // a tag is called and wherever it is; nor does a tag for the branch.
 func TestRemoveIgnoresTags(t *testing.T) {
@@ -481,6 +495,65 @@ func TestRemoveIgnoresTags(t *testing.T) {
 			wantKept(t, Remove(ctx, "tag", opt, &log), wt)
 			if !strings.Contains(log.String(), "--merged-head <commit>") {
 				t.Errorf("log:\n%s", log.String())
+			}
+		})
+	}
+}
+
+// A tag on the remote that can't exist next to a local one doesn't matter.
+func TestRemoveFetchesNoTags(t *testing.T) {
+	ctx, root, _ := squashFixture(t, "ft")
+	mustGit(t, ctx, root, "push", "--quiet", "origin", "origin/main:refs/tags/v1/x")
+	mustGit(t, ctx, root, "tag", "v1", "main~1")
+	// Only a commit that is new here brings its tags along.
+	mustGit(t, ctx, root, "update-ref", "-d", "refs/remotes/origin/main")
+	var log bytes.Buffer
+	if err := Remove(ctx, "ft", defaultOpts(root), &log); err != nil {
+		t.Errorf("%v\n%s", err, log.String())
+	}
+}
+
+// origin lost its landing branch, and has a tag with that branch's whole name.
+func TestRemoveRefusesWithoutRemoteLandingBranch(t *testing.T) {
+	ctx, root, wt := squashFixture(t, "nl")
+	origin, err := gitx.Run(ctx, root, "remote", "get-url", "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, root, "push", "--quiet", "origin", "session/nl:refs/tags/refs/heads/main")
+	mustGit(t, ctx, origin, "update-ref", "-d", "refs/heads/main")
+	var log bytes.Buffer
+	err = Remove(ctx, "nl", defaultOpts(root), &log)
+	if err == nil || !strings.Contains(err.Error(), "origin has no branch main") {
+		t.Errorf("err = %v\n%s", err, log.String())
+	}
+	if _, serr := os.Stat(wt); serr != nil {
+		t.Errorf("the worktree is gone: %v", serr)
+	}
+}
+
+// A branch git can't read is not a branch that doesn't exist.
+func TestRemoveRefusesUnreadableBranch(t *testing.T) {
+	for name, content := range map[string]string{
+		"broken":         "broken\n",
+		"missing commit": strings.Repeat("1", 40) + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root, wt := squashFixture(t, "ur")
+			mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+			ref := filepath.Join(root, ".git", "refs", "heads", "session", "ur")
+			if err := os.WriteFile(ref, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			opt := defaultOpts(root)
+			for _, opt.Local = range []bool{false, true} {
+				var log bytes.Buffer
+				if err := Remove(ctx, "ur", opt, &log); err == nil {
+					t.Errorf("local %v: removed\n%s", opt.Local, log.String())
+				}
+				if _, err := os.Stat(wt); err != nil {
+					t.Fatalf("local %v: the worktree is gone: %v", opt.Local, err)
+				}
 			}
 		})
 	}
@@ -583,7 +656,7 @@ func TestJudgeLandedRandom(t *testing.T) {
 				t.Parallel()
 				for j := i; j < n; j += runtime.NumCPU() {
 					w := worlds[j]
-					v := judgeLanded(ctx, dir, "refs/heads/"+w.b, "refs/heads/"+w.main, "")
+					v := judgeRefs(t, ctx, dir, "refs/heads/"+w.b, "refs/heads/"+w.main, "")
 					lost := w.missing()
 					if v.landed {
 						accepted.Add(1)

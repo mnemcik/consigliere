@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -320,16 +321,51 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 	return ok(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
 }
 
+// FetchBranch updates the remote-tracking branch of remote's branch, whatever
+// the clone's fetch configuration says, and nothing else. Without --no-tags, git
+// would fetch tags along with it, and fail when one can't be created here.
+func FetchBranch(ctx context.Context, dir, remote, branch string) error {
+	_, err := Run(ctx, dir, "fetch", "--quiet", "--no-tags", "--end-of-options", remote,
+		"+refs/heads/"+branch+":refs/remotes/"+remote+"/"+branch)
+	return err
+}
+
 // RefCommit returns the commit the ref of exactly this whole name ("refs/heads/x")
-// points to, or "" when there is none or git can't read it. RevParse and most
-// git commands look a name up instead, and can find a tag that is called the
-// same, also when they are given a whole name and no such ref exists.
-func RefCommit(ctx context.Context, dir, ref string) string {
+// points to, "" when there is no such ref, or an error when git can't tell or
+// can't read it. RevParse and most git commands look a name up instead, and can
+// find a tag that is called the same, also when they are given a whole name and
+// no such ref exists.
+func RefCommit(ctx context.Context, dir, ref string) (string, error) {
 	out, err := Run(ctx, dir, "show-ref", "--verify", "--hash", ref)
-	if err != nil {
-		return ""
+	if err == nil {
+		return out, nil
 	}
-	return out
+	// show-ref fails the same way for a missing and for a broken ref. A verify
+	// without a value succeeds only when the ref doesn't exist.
+	if _, verr := RunInput(ctx, dir, strings.NewReader("verify "+ref+"\n"), "update-ref", "--stdin"); verr != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// RemoteBranchCommit asks remote for the commit its branch is at. It is an
+// error when remote has no branch of exactly that name.
+func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
+	ref := "refs/heads/" + branch
+	out, err := Run(ctx, dir, "ls-remote", "--end-of-options", remote, ref)
+	if err != nil {
+		return "", err
+	}
+	// ls-remote also lists refs that only end in ref, such as a tag.
+	for _, line := range strings.Split(out, "\n") {
+		id, name, _ := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
+		if name == ref && objectID.MatchString(id) {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("%s has no branch %s", remote, branch)
 }
 
 // Clone clones url into dest (which must not already exist). When ref is

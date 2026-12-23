@@ -87,19 +87,24 @@ func (o Options) fetchLanding(ctx context.Context) error {
 	return remoteFailure(gitx.Fetch(ctx, o.Root, "origin", o.LandingBranch))
 }
 
-// fetchLandingExact is fetchLanding for a check that reads the remote-tracking
-// branch: it names both sides in full. By its short name the remote can answer
-// with a tag called the same, and where the clone doesn't track the landing
-// branch, nothing would be updated.
-func (o Options) fetchLandingExact(ctx context.Context) error {
+// landingCommit returns the last commit of the landing branch, for a check that
+// deletes work on the strength of it, or "" when a local one doesn't exist.
+//
+// With a remote, the commit is the one origin names for exactly that branch, not
+// what a ref of this clone says: by a name, git can find a tag here or on the
+// remote, or a remote-tracking branch the fetch didn't update.
+func (o Options) landingCommit(ctx context.Context) (string, error) {
 	if o.Local {
-		return nil
+		return gitx.RefCommit(ctx, o.Root, "refs/heads/"+o.LandingBranch)
 	}
 	if err := requireOrigin(ctx, o.Root, "a remote strategy"); err != nil {
-		return err
+		return "", err
 	}
-	return remoteFailure(gitx.Fetch(ctx, o.Root, "origin",
-		"+refs/heads/"+o.LandingBranch+":refs/remotes/origin/"+o.LandingBranch))
+	commit, err := gitx.RemoteBranchCommit(ctx, o.Root, "origin", o.LandingBranch)
+	if err != nil {
+		return "", remoteFailure(err)
+	}
+	return commit, remoteFailure(gitx.FetchBranch(ctx, o.Root, "origin", o.LandingBranch))
 }
 
 // remoteFailure gives a remote failure gitx classified (unreachable, or the
