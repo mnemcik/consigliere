@@ -23,7 +23,7 @@ template.
 | `cg start [agent args…]`; bare `cg` in a workspace from a terminal (through an extension's `launcher` when one is installed) | none | **shipped** |
 | `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
-| `cg worktree remove <slug> [--force] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
 | `cg worktree list [--repo <path> \| --session]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
 | `cg session mark-dirty` | `mark-session-dirty.sh` | **shipped** |
@@ -62,7 +62,7 @@ these. Defined in `internal/cgerr`:
 | Code | Name | Meaning |
 |------|------|---------|
 | 1 | `ExitUsage` | argument / usage error |
-| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation |
+| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read the session's branch or a local landing branch |
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
 | 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
@@ -113,12 +113,58 @@ case $out in
 esac
 ```
 
+### When a branch has landed (`remove`)
+
+`cg worktree remove` refuses (exit **2**) while the branch has commits that
+haven't landed. A branch has landed when one of these holds:
+
+- **Its last commit is on the landing branch** (`origin/<landingBranch>`, or the
+  local branch under the `local` strategy).
+- **The landing branch has everything the branch has**, as after a squash or
+  rebase merge. The branch's own commits then aren't on the landing branch, but
+  every file they changed is there now exactly as at the branch's last commit:
+  same content, same file mode, or absent. cg compares with the landing branch's
+  last commit and prints it. It needs only git, whatever the host, and works too
+  when the branch was updated by merging the landing branch.
+- **`--merged-head <commit>` names its last commit.** You say with it that you
+  checked that a pull request ending at this commit is merged into the landing
+  branch. It takes a full commit ID (anything else exits **1**). At any other
+  commit it proves nothing, and the refusal says so.
+
+cg can't recognise a squash merge by itself, and needs `--merged-head`, when:
+
+- the landing branch has changed one of those files since, so it no longer has
+  the branch's version. cg can't tell a newer version from one in which the
+  branch's change was undone;
+- the merge combined the branch's change to a file with someone else's, so the
+  landed file differs from the branch's;
+- the history both share isn't in the clone (a shallow one).
+
+So it works best right after the merge. The refusal names a file that differs.
+
+A commit made after the merge that changes a file refuses, also when it only
+puts the file back.
+
+cg never removes the landing branch itself, also not with `--force` (exit **2**).
+Nor does it remove anything while it can't read a local landing branch.
+
+None of this skips the check for uncommitted and untracked files; only
+`--force` does. When the branch changes while the removal runs, for example
+through a commit from another session, cg stops, keeps the branch and exits
+**2** too. The message says when the worktree is already gone.
+
+The pull request's last commit, with GitHub's CLI:
+
+```bash
+gh pr view <branch> --json state,baseRefName,headRefOid
+```
+
 ### Keeping ignored files (`remove --keep-ignored`)
 
 Ignored files (git's ignore rules: a local `.env`, notes, build output) don't
 make a worktree dirty, so `cg worktree remove` deletes them with the worktree.
-With `--keep-ignored` it moves them out first, after every check that can
-refuse the removal has passed and right before the worktree is deleted:
+With `--keep-ignored` it moves them out first, after the checks for unlanded
+and uncommitted work have passed and right before the worktree is deleted:
 
 - **What:** the `!!` entries of
   `git status --porcelain -z --ignored=matching --untracked-files=all` in the
@@ -165,8 +211,9 @@ refuse the removal has passed and right before the worktree is deleted:
   the folder and its original stays in the worktree. If the copy completed but
   deleting the original failed partway (a file held open on Windows), the path
   is listed as kept and the error says its original was only partly deleted.
-- **When git refuses** to delete the worktree after the keep (a locked
-  worktree, or one with submodules without `--force`), cg moves the kept paths
+- **When the worktree isn't deleted** after the keep (git refuses a locked
+  worktree, or one with submodules without `--force`, or the branch changed
+  meanwhile), cg moves the kept paths
   back into the worktree and deletes the emptied holding folder; if it can't,
   it says so on stderr, with the time after which retention deletes the
   folder, and the files stay in it. When git

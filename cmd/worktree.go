@@ -29,6 +29,7 @@ var (
 	worktreeLandStrategy string
 	worktreeRemoveForce  bool
 	worktreeRemoveKeep   bool
+	worktreeRemoveMerged string
 	worktreeRepo         string
 	worktreeListSession  bool
 )
@@ -42,6 +43,8 @@ func init() {
 		"landing strategy: direct-to-main, pr or local (default: from .cg.json, else local when there is no origin remote, else direct-to-main in a workspace and pr outside one); cannot switch into or out of local")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveForce, "force", false,
 		"remove despite unlanded commits or a dirty working tree (discards both)")
+	worktreeRemoveCmd.Flags().StringVar(&worktreeRemoveMerged, "merged-head", "",
+		"full ID of the last commit of the branch's merged pull request; a branch at that commit counts as landed")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveKeep, "keep-ignored", false,
 		"move the worktree's ignored files into a holding folder before removing it, instead of deleting them")
 	for _, c := range []*cobra.Command{worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd} {
@@ -416,7 +419,19 @@ Refuses (exit 2) in two independent cases, both of which --force overrides:
   * a dirty working tree — the worktree contains modified, staged or
     untracked files; --force deletes them.
 
-Both list what they found before exiting.
+Both list what they found before exiting. It also refuses when git can't read
+the branch, and when the branch changes during the removal. It never removes the
+landing branch, and nothing at all when it can't read a local one; --force
+doesn't override that.
+
+A branch has landed when its last commit is on the landing branch, or when
+every file it changed is on the landing branch now exactly as the branch has
+it, as right after a squash or rebase merge. cg can't tell when the landing
+branch has changed one of those files since, when the merge combined a file
+with someone else's change to it, or in a shallow clone. For those, check that
+the branch's pull request is merged into the landing branch, and pass its last
+commit: with --merged-head <commit>, a branch at exactly that commit counts as
+landed. That doesn't skip the check for a dirty working tree.
 
 The dirty check is cg's own, not a relay of git's: git worktree remove
 honours status.showUntrackedFiles, so with that set to "no" it deletes an
@@ -442,7 +457,7 @@ kept, no home directory is found, or the folder would be inside the
 worktree, the removal stops (exit 2) before the worktree is deleted, naming
 the path; what was already kept stays in the folder. Ignored files inside
 submodules aren't kept. When git then refuses to delete the worktree (a
-locked one), the kept paths move back.
+locked one), or the branch changed meanwhile, the kept paths move back.
 
 Every cg worktree create and remove run deletes the holding folders whose
 name's time is more than 14 days old. A failure there is a warning.
@@ -458,6 +473,10 @@ fetches the landing branch to judge what is landed, with or without --force
 
 func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
+	if cmd.Flags().Changed("merged-head") && !worktree.ValidObjectID(worktreeRemoveMerged) {
+		return cgerr.New(cgerr.ExitUsage, "--merged-head needs a full commit ID (40 or 64 lowercase hex digits), not %q",
+			session.Neutralise(worktreeRemoveMerged))
+	}
 	pruneKeptFiles(cmd.ErrOrStderr())
 
 	ctx := cmd.Context()
@@ -467,30 +486,32 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	}
 	root := t.root
 
-	opts := worktree.Options{
-		Root:          root,
-		Prefix:        t.w.Root,
-		BranchPrefix:  t.w.BranchPrefix,
-		LandingBranch: t.w.LandingBranch,
-		Local:         t.w.LandingStrategy == workspace.StrategyLocal,
-		Force:         worktreeRemoveForce,
+	opts := worktree.RemoveOptions{
+		Options: worktree.Options{
+			Root:          root,
+			Prefix:        t.w.Root,
+			BranchPrefix:  t.w.BranchPrefix,
+			LandingBranch: t.w.LandingBranch,
+			Local:         t.w.LandingStrategy == workspace.StrategyLocal,
+			Force:         worktreeRemoveForce,
+		},
+		MergedHead: worktreeRemoveMerged,
 	}
-	var before worktree.Before
 	if worktreeRemoveKeep {
-		before = func(path string) (func() error, error) {
+		opts.Before = func(path string) (func() error, error) {
 			return keepIgnored(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), path, filepath.Base(root), args[0])
 		}
 	}
-	var branch string
 	if t.outside && worktree.ValidSlug(args[0]) {
 		// The branch is the one checked out at <repo>--<slug>, whatever its
 		// name (--branch, Q4); with no worktree there, session/<slug>.
-		if branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
+		if opts.Branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
 			return err
 		}
 	}
 	path := recordPath(opts.Path(args[0]))
-	if err := worktree.RemoveOnBefore(ctx, args[0], branch, opts, before, cmd.ErrOrStderr()); err != nil {
+	err = worktree.RemoveWith(ctx, args[0], &opts, cmd.ErrOrStderr())
+	if !worktree.WorktreeGone(err) {
 		return err
 	}
 	// Every session's record of this worktree goes with it (S37), so a
@@ -507,7 +528,7 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not clear external worktree records of %s: %v\n", session.Neutralise(path), err)
 		}
 	}
-	return nil
+	return err
 }
 
 // keptFilesRoot is keptfiles.Root; tests point it at a temporary directory so
