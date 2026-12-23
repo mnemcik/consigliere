@@ -435,7 +435,12 @@ func checkSkillMoves(c *skillCheck, old map[string]extSkills) error {
 // other refusal stops at the first.
 func preflightSkills(root string, installed []workspace.ExtensionRef, items []preflightItem) error {
 	stop := &extension.SkillEditError{}
+	// An extension of this run may drop a file before the next one is applied,
+	// so only the others are sure to keep theirs.
 	others := extension.RecordedPaths(root, installed)
+	for _, it := range items {
+		delete(others, it.m.Name)
+	}
 	for _, it := range items {
 		opts, err := applyOptionsFor(root, it.m, it.prev, it.prevCertain, it.force, it.run, nil)
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -234,7 +235,7 @@ func TestSharedSkillFileKept(t *testing.T) {
 			if got := readWS(t, ws, file); got != "# Same\n" {
 				t.Errorf("the file is %q", got)
 			}
-			if !strings.Contains(out, "kept "+file) {
+			if !strings.Contains(out, "kept "+file) || strings.Contains(out, "left "+file) {
 				t.Errorf("not reported:\n%s", out)
 			}
 			if _, err := os.Stat(filepath.Join(ws, ".claude", "skills", "digest", "SKILL.md")); !os.IsNotExist(err) {
@@ -242,6 +243,36 @@ func TestSharedSkillFileKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An uncommitted edit of a skill file two extensions share stops an update that
+// drops it from both before either is applied.
+func TestUpdateStopsOnAnEditedSharedSkillFile(t *testing.T) {
+	requireGit(t)
+	const file = ".claude/skills/digest/extra.md"
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	if _, err := gitx.Run(t.Context(), ws, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	b := notesRepo(t, "b", "# Same\n", file)
+	mustRunExt(t, cfgHome, ws, "install", b)
+	back := hideExt(t, ws, "b")
+	a := makeExtRepo(t, skillsManifest("a", "1.0.0", "digest"))
+	commitFile(t, a, "skills/digest/extra.md", "# Same\n")
+	mustRunExt(t, cfgHome, ws, "install", a)
+	backA := hideExt(t, ws, "a")
+	back()
+	backA() // after b, so b is updated first
+	if err := os.WriteFile(filepath.Join(ws, filepath.FromSlash(file)), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	updateExtRepo(t, a, skillsManifest("a", "1.1.0"), "")
+	updateExtRepo(t, b, notesManifest("b", "1.1.0", "notes/b.md"), "")
+	before := snapshotDir(t, ws)
+	if out, err := runExtCfg(t, cfgHome, ws, "update"); err == nil || !strings.Contains(err.Error(), file) {
+		t.Errorf("err = %v\n%s", err, out)
+	}
+	assertUnchanged(t, ws, before)
 }
 
 // hideExt takes name's entry out of the workspace, so that an install that would

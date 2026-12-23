@@ -516,6 +516,8 @@ type skillPlan struct {
 	// shipped are the note and template destinations of the new version,
 	// which a gone skill directory may still hold (S41).
 	shipped map[string]bool
+	// kept are dropped files that stay because another extension has them.
+	kept map[string]bool
 }
 
 type skillDir struct {
@@ -615,7 +617,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			shipped[CleanDest(c.Dest)] = true
 		}
 	}
-	plan := &skillPlan{now: map[string]string{}, shipped: shipped}
+	plan := &skillPlan{now: map[string]string{}, shipped: shipped, kept: map[string]bool{}}
 	type want struct {
 		data []byte
 		mode os.FileMode
@@ -685,6 +687,9 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		kept := othersWith(at, opts.Others, opts.ExtensionName, dest)
 		if report != nil {
 			report.KeptFiles = append(report.KeptFiles, kept...)
+		}
+		if len(kept) > 0 {
+			plan.kept[dest] = true
 		}
 		return len(kept) > 0
 	})
@@ -1269,7 +1274,7 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 			return err
 		}
 		for _, f := range left {
-			if plan.shipped[d.dir+"/"+f] {
+			if plan.shipped[d.dir+"/"+f] || plan.kept[d.dir+"/"+f] {
 				continue
 			}
 			where := ""

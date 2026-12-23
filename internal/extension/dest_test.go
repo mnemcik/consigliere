@@ -401,6 +401,57 @@ func TestCheckDestinationsOfAMissingNotesIndex(t *testing.T) {
 	}
 }
 
+// What git and Claude Code run from in a subfolder is reserved there too.
+func TestReservedPlacesInSubfolders(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "sub/.git/config", "")
+	putFile(t, root, "sub/.claude/hooks/x.sh", "")
+	putLink(t, filepath.Join("sub", ".git"), root, "docs")
+	putLink(t, filepath.Join("sub", ".claude"), root, "conf")
+	for dest, refused := range map[string]bool{
+		"sub/.git/hooks/pre-commit":       true,
+		"a/b/.GIT/config":                 true,
+		"new/.git":                        true,
+		"docs/n.md":                       true,
+		"sub/.claude/hooks/n.sh":          true,
+		"new/.claude/settings.json":       true,
+		"new/.claude/Settings.Local.json": true,
+		"conf/settings.json":              true,
+		"conf/n.md":                       false,
+		"sub/.claude/skills/s/SKILL.md":   false,
+		"sub/.github/n.md":                false,
+		"sub/hooks/n.md":                  false,
+		"sub/settings.json":               false,
+	} {
+		if err := CheckDestinations(root, noteManifest("b", dest), nil, ""); (err != nil) != refused {
+			t.Errorf("%q: err = %v, want refused %v", dest, err, refused)
+		}
+	}
+}
+
+// The files cg keeps about extensions aren't written into .git.
+func TestApplyRefusesOwnFilesInGit(t *testing.T) {
+	for _, link := range []string{settingsRel, ".claude", ".cg", ".cg/ext", ".cg/ext/demo.json"} {
+		for _, to := range []string{".git/x", "sub/.git/x"} {
+			root := t.TempDir()
+			putFile(t, root, to+"/keep", "")
+			target := filepath.Join(root, filepath.FromSlash(to))
+			if strings.HasSuffix(link, ".json") {
+				target = filepath.Join(target, "new.json")
+			}
+			putLink(t, target, root, link)
+			before := tree(t, root)
+			m := oneHookManifest()
+			if _, err := Apply(root, makeClone(t, m), m); err == nil || !strings.Contains(err.Error(), "leads into .git") {
+				t.Errorf("%s -> %s: err = %v", link, to, err)
+			}
+			if got := tree(t, root); !reflect.DeepEqual(got, before) {
+				t.Errorf("%s -> %s: workspace changed: %v", link, to, got)
+			}
+		}
+	}
+}
+
 // linkAway moves what is at rel in the workspace at root to dir (a new folder
 // below it), and leaves a link to it.
 func linkAway(t *testing.T, root, dir, rel string) {
@@ -635,7 +686,7 @@ func TestReservedDestinations(t *testing.T) {
 		".github/x.md":                           false,
 		".claude/hooks-guide.md":                 false,
 		".claude/skills/demo/SKILL.md":           false,
-		"notes/.claude/hooks/x":                  false,
+		"notes/.claude/hooks/x":                  true,
 		"notes/settings.json":                    false,
 		"templates/VOICE.md":                     false,
 		"docs/.cg.json":                          false,

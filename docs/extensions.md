@@ -440,11 +440,14 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   workspace and put the link in the other place.
 - **a note, template or skill file** in a reserved place: `.claude/hooks/`,
   `.claude/settings.json`, `.claude/settings.local.json`, `.cg.json`, or
-  anywhere in `.cg/` or `.git/`.
+  anywhere in `.cg/` or `.git/`. The `.git/` and `.claude/` places count in
+  every subfolder too.
   Only `hooks` and `git-hooks` entries put files there. Letter case, other
   spellings of the path and links that lead there count too.
 - **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
-  index** when that file leads into one of these reserved places.
+  index** when that file leads into one of these reserved places,
+  and any extension when `.claude/settings.json` or the ledger leads into
+  `.git/`.
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
   content is identical. Paths are compared by where they lead, without regard

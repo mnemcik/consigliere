@@ -47,8 +47,10 @@ const (
 // folder in another one is listed too, since it can be a link.
 var (
 	reservedDirs  = []string{hooksDirRel, githooks.DirRel, ledgerSubdir, ".cg", ".git/hooks", ".git"}
-	reservedFiles = []string{settingsRel, ".claude/settings.local.json", workspace.ConfigFile}
+	reservedFiles = []string{settingsRel, settingsLocalRel, workspace.ConfigFile}
 )
+
+const settingsLocalRel = ".claude/settings.local.json"
 
 // destChecker checks install destinations in the workspace at root.
 type destChecker struct {
@@ -140,17 +142,11 @@ func (c *destChecker) checkSkillDelete(rel string) error {
 	if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
 		return err
 	}
-	var git []reservedPlace
-	for _, p := range c.reservedPlaces {
-		if p.rel == ".git" || strings.HasPrefix(p.rel, ".git/") {
-			git = append(git, p)
-		}
-	}
-	place, err := c.placeAt(rel, git)
+	in, err := c.inGit(rel)
 	if err != nil {
 		return err
 	}
-	if place != "" {
+	if in {
 		return fmt.Errorf("%s leads into .git, where cg deletes no skill files; remove the link that leads there and run the command again", session.Neutralise(rel))
 	}
 	return nil
@@ -185,14 +181,95 @@ func (c *destChecker) checkTextPlace(rel string) error {
 // reservedAt returns the reserved place that rel is, or is in, as written or
 // where it leads, or "". It fails when it can't tell.
 func (c *destChecker) reservedAt(rel string) (string, error) {
-	return c.placeAt(rel, c.reservedPlaces)
+	place, err := c.placeAt(rel, c.reservedPlaces)
+	if err != nil || place != "" {
+		return place, err
+	}
+	return c.nestedAt(rel, nestedPlace)
+}
+
+// nestedAt names the place below any folder of the workspace that git or Claude
+// Code uses when it runs there, and that rel is in, as written or by where it
+// leads. "" when it is in none. in names the place for one path in destKey form.
+func (c *destChecker) nestedAt(rel string, in func(key string) string) (string, error) {
+	at, err := c.locate(rel)
+	if err != nil {
+		return "", fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
+	}
+	if name := in(destKey(CleanDest(rel))); name != "" {
+		return name, nil
+	}
+	if below, ok := strings.CutPrefix(destKey(at), destKey(c.rootReal)+"/"); ok {
+		return in(below), nil
+	}
+	return "", nil
+}
+
+func nestedGit(key string) string {
+	if slices.Contains(strings.Split(key, "/"), ".git") {
+		return ".git/"
+	}
+	return ""
+}
+
+// nestedPlace is the place of .git and .claude that key is in.
+func nestedPlace(key string) string {
+	if name := nestedGit(key); name != "" {
+		return name
+	}
+	const claude = ".claude"
+	segs := strings.Split(key, "/")
+	for i, s := range segs {
+		if s != claude || i+1 == len(segs) {
+			continue
+		}
+		switch below := claude + "/" + segs[i+1]; below {
+		case hooksDirRel:
+			return below + "/"
+		case settingsRel, settingsLocalRel:
+			return below
+		}
+	}
+	return ""
+}
+
+// inGit reports whether rel is in a .git folder, or leads into one.
+func (c *destChecker) inGit(rel string) (bool, error) {
+	var git []reservedPlace
+	for _, p := range c.reservedPlaces {
+		if p.rel == ".git" || strings.HasPrefix(p.rel, ".git/") {
+			git = append(git, p)
+		}
+	}
+	place, err := c.placeAt(rel, git)
+	if err != nil || place != "" {
+		return place != "", err
+	}
+	place, err = c.nestedAt(rel, nestedGit)
+	return place != "", err
+}
+
+// checkKept refuses rel, a file cg keeps for itself about extensions, when it
+// leads outside the workspace or into .git.
+func (c *destChecker) checkKept(rel string) error {
+	if err := checkLeadsInside(c.root, rel); err != nil {
+		return err
+	}
+	in, err := c.inGit(rel)
+	if err != nil {
+		return err
+	}
+	if in {
+		return fmt.Errorf("%s leads into .git, where cg writes no file of its own for an extension; replace the link with a real file or folder and run the command again", session.Neutralise(rel))
+	}
+	return nil
 }
 
 // isReservedName reports whether rel is in a reserved place as written, without
 // a link.
 func (c *destChecker) isReservedName(rel string) bool {
 	written := destKey(CleanDest(rel))
-	return slices.ContainsFunc(c.reservedPlaces, func(p reservedPlace) bool { return keyWithin(destKey(p.rel), written) })
+	return nestedPlace(written) != "" || slices.ContainsFunc(c.reservedPlaces, func(p reservedPlace) bool { return keyWithin(destKey(p.rel), written) })
 }
 
 // placeAt is reservedAt for some of the reserved places.
@@ -365,7 +442,7 @@ func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
 		}
 	}
 	for _, rel := range own {
-		if err := checkLeadsInside(c.root, rel); err != nil {
+		if err := c.checkKept(rel); err != nil {
 			return err
 		}
 	}
