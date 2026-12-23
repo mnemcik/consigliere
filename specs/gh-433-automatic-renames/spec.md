@@ -103,8 +103,8 @@ since the analysis](#changes-since-the-analysis).
 
 ### The main checkout afterwards
 
-- **A26** WHEN the main checkout has the rename and the old folder still holds files git doesn't track, THEN they are
-  moved to the same place in the new folder, and emptied folders are removed. A file whose place is taken stays, and so
+- **A26** WHEN the main checkout has a rename this run made and the old folder still holds files git doesn't track,
+  THEN they are moved to the same place in the new folder, and emptied folders are removed. A file whose place is taken stays, and so
   does a folder that is a git checkout of its own; both are reported. Links are moved as links, never followed. Nothing
   is moved when `projects/`, the old or the new folder is itself a link.
 - **A27** WHEN only upper and lower case differ and the folder on disk has the old spelling, THEN it gets the new one,

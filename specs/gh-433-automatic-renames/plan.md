@@ -65,7 +65,7 @@ by hand.
 - **The central test of B:** random histories on both sides, with and without the rename. The histories include
   merges of the landing branch, several renames, reverts, cherry-picks and aborted attempts. The branch with the rename
   conflicts only where the same history without it conflicts, and the landed files equal the rename step applied to the
-  result without it.
+  result without it. A commit picked to the landing branch between two renames is left out there and has its own test.
 - Interruptions: a failure forced after each step (A4, C5), then a second run.
 - Each refusal and each guard of S1–S4: remove the guard, see the test fail, restore it.
 - Case-only names run on all three systems. Names Windows can't create are made as git objects.
