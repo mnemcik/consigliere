@@ -52,10 +52,12 @@ change.
 and comparing versions no longer shows in which order things happened. Two attempts to cover that still accepted unlanded
 work in a few random histories. Such a branch needs `--merged-head`, which rests on the pull request's record instead.
 
-Checked with a prototype over 600,000 random histories without merges: squash and rebase merges, several landings of one
-branch, files put back, other people's changes, also to the same files. It never accepted a branch with unlanded work. Of
-the 314 merged pull requests, cg recognises 237 by itself; 74 have merged `main`, and 3 have a put-back path that changed
-again. Those 77 need `--merged-head`.
+Checked over 3 million random histories without merges: squash and rebase merges, several landings of one branch, files
+put back, other people's changes, also to the same files, repeated and undone ones included. It never accepted a branch
+whose change isn't on the landing branch and wasn't replaced there by a newer one. Of the 316 merged pull requests, cg
+recognises 237 by itself when the worktree is removed right after the merge; 76 have merged `main`, and 3 need the pull
+request for other reasons. Later it recognises fewer, because the landing branch deletes files again that a branch added:
+234 after ten more merges, 212 on today's `main`. The rest need `--merged-head`.
 
 - **A1** WHEN a branch was squash- or rebase-merged and the tree is clean, THEN `cg worktree remove` removes worktree and
   branch without `--force` and names the commit that proved it.
