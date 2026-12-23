@@ -227,9 +227,13 @@ func missing(err error) bool {
 }
 
 // CheckLedger refuses when the ledger of extension name leads outside the
-// workspace, for a command that writes it last.
+// workspace or into .git, for a command that writes it last.
 func CheckLedger(root, name string) error {
-	return checkLeadsInside(root, ledgerFile(name))
+	c, err := newDestChecker(root)
+	if err != nil {
+		return err
+	}
+	return c.checkKept(ledgerFile(name))
 }
 
 // WriteFile is writeFile for `cg extension resolve`.

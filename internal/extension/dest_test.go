@@ -427,28 +427,58 @@ func TestReservedPlacesInSubfolders(t *testing.T) {
 			t.Errorf("%q: err = %v, want refused %v", dest, err, refused)
 		}
 	}
+	// A skill may bundle such a file, say in a sample project.
+	c, err := newDestChecker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.check(".claude/skills/s/assets/.claude/settings.json", destSkill); err != nil {
+		t.Errorf("skill: err = %v", err)
+	}
 }
 
 // The files cg keeps about extensions aren't written into .git.
 func TestApplyRefusesOwnFilesInGit(t *testing.T) {
 	for _, link := range []string{settingsRel, ".claude", ".cg", ".cg/ext", ".cg/ext/demo.json"} {
-		for _, to := range []string{".git/x", "sub/.git/x"} {
-			root := t.TempDir()
-			putFile(t, root, to+"/keep", "")
-			target := filepath.Join(root, filepath.FromSlash(to))
-			if strings.HasSuffix(link, ".json") {
-				target = filepath.Join(target, "new.json")
-			}
-			putLink(t, target, root, link)
-			before := tree(t, root)
-			m := oneHookManifest()
-			if _, err := Apply(root, makeClone(t, m), m); err == nil || !strings.Contains(err.Error(), "leads into .git") {
-				t.Errorf("%s -> %s: err = %v", link, to, err)
-			}
-			if got := tree(t, root); !reflect.DeepEqual(got, before) {
-				t.Errorf("%s -> %s: workspace changed: %v", link, to, got)
-			}
+		const to = ".git/x"
+		root := t.TempDir()
+		putFile(t, root, to+"/keep", "")
+		target := filepath.Join(root, filepath.FromSlash(to))
+		if strings.HasSuffix(link, ".json") {
+			target = filepath.Join(target, "new.json")
 		}
+		putLink(t, target, root, link)
+		before := tree(t, root)
+		m := oneHookManifest()
+		if _, err := Apply(root, makeClone(t, m), m); err == nil || !strings.Contains(err.Error(), "leads into .git") {
+			t.Errorf("%s -> %s: err = %v", link, to, err)
+		}
+		if got := tree(t, root); !reflect.DeepEqual(got, before) {
+			t.Errorf("%s -> %s: workspace changed: %v", link, to, got)
+		}
+	}
+}
+
+// So does an update that drops its hooks, and a command that writes only the
+// ledger.
+func TestOwnFilesInGitWithoutNewHooks(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, ".git/s.json", "{}")
+	putLink(t, filepath.Join(root, ".git", "s.json"), root, settingsRel)
+	old := &Ledger{Name: "b", Hooks: []LedgerHook{{Wrapper: ".claude/hooks/b-x.sh"}}}
+	if err := CheckDestinations(root, noteManifest("b", "notes/b.md"), old, ""); err == nil || !strings.Contains(err.Error(), "leads into .git") {
+		t.Errorf("update: err = %v", err)
+	}
+	if err := CheckRecorded(root, old); err != nil {
+		t.Errorf("removal: err = %v", err)
+	}
+	if err := CheckLedger(root, "b"); err != nil {
+		t.Errorf("ledger in place: err = %v", err)
+	}
+	putFile(t, root, ".git/l.json", "{}")
+	putLink(t, filepath.Join(root, ".git", "l.json"), root, ledgerFile("b"))
+	if err := CheckLedger(root, "b"); err == nil || !strings.Contains(err.Error(), "leads into .git") {
+		t.Errorf("ledger: err = %v", err)
 	}
 }
 

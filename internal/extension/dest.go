@@ -100,7 +100,7 @@ func (c *destChecker) check(rel string, kind destKind) error {
 	} else if err := checkLeadsInside(c.root, rel); err != nil {
 		return err
 	}
-	return c.checkReserved(rel)
+	return c.checkReserved(rel, kind)
 }
 
 // checkOwnFile refuses rel when something other than a regular file is there.
@@ -122,8 +122,11 @@ func (c *destChecker) checkOwnFile(rel string) error {
 
 // checkReserved refuses rel, where a note, template or skill goes, when it is,
 // or is in, a reserved place.
-func (c *destChecker) checkReserved(rel string) error {
+func (c *destChecker) checkReserved(rel string, kind destKind) error {
 	place, err := c.reservedAt(rel)
+	if err == nil && place == "" && kind == destCopy {
+		place, err = c.nestedAt(rel)
+	}
 	if err != nil {
 		return err
 	}
@@ -181,45 +184,34 @@ func (c *destChecker) checkTextPlace(rel string) error {
 // reservedAt returns the reserved place that rel is, or is in, as written or
 // where it leads, or "". It fails when it can't tell.
 func (c *destChecker) reservedAt(rel string) (string, error) {
-	place, err := c.placeAt(rel, c.reservedPlaces)
-	if err != nil || place != "" {
-		return place, err
-	}
-	return c.nestedAt(rel, nestedPlace)
+	return c.placeAt(rel, c.reservedPlaces)
 }
 
 // nestedAt names the place below any folder of the workspace that git or Claude
 // Code uses when it runs there, and that rel is in, as written or by where it
-// leads. "" when it is in none. in names the place for one path in destKey form.
-func (c *destChecker) nestedAt(rel string, in func(key string) string) (string, error) {
+// leads. "" when it is in none. It counts for notes and templates.
+func (c *destChecker) nestedAt(rel string) (string, error) {
 	at, err := c.locate(rel)
 	if err != nil {
 		return "", fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
 	}
-	if name := in(destKey(CleanDest(rel))); name != "" {
+	if name := nestedPlace(destKey(CleanDest(rel))); name != "" {
 		return name, nil
 	}
 	if below, ok := strings.CutPrefix(destKey(at), destKey(c.rootReal)+"/"); ok {
-		return in(below), nil
+		return nestedPlace(below), nil
 	}
 	return "", nil
 }
 
-func nestedGit(key string) string {
-	if slices.Contains(strings.Split(key, "/"), ".git") {
-		return ".git/"
-	}
-	return ""
-}
-
 // nestedPlace is the place of .git and .claude that key is in.
 func nestedPlace(key string) string {
-	if name := nestedGit(key); name != "" {
-		return name
-	}
-	const claude = ".claude"
+	const git, claude = ".git", ".claude"
 	segs := strings.Split(key, "/")
 	for i, s := range segs {
+		if s == git {
+			return git + "/"
+		}
 		if s != claude || i+1 == len(segs) {
 			continue
 		}
@@ -233,7 +225,7 @@ func nestedPlace(key string) string {
 	return ""
 }
 
-// inGit reports whether rel is in a .git folder, or leads into one.
+// inGit reports whether rel is in the workspace's .git, or leads there.
 func (c *destChecker) inGit(rel string) (bool, error) {
 	var git []reservedPlace
 	for _, p := range c.reservedPlaces {
@@ -242,10 +234,6 @@ func (c *destChecker) inGit(rel string) (bool, error) {
 		}
 	}
 	place, err := c.placeAt(rel, git)
-	if err != nil || place != "" {
-		return place != "", err
-	}
-	place, err = c.nestedAt(rel, nestedGit)
 	return place != "", err
 }
 
@@ -269,7 +257,7 @@ func (c *destChecker) checkKept(rel string) error {
 // a link.
 func (c *destChecker) isReservedName(rel string) bool {
 	written := destKey(CleanDest(rel))
-	return nestedPlace(written) != "" || slices.ContainsFunc(c.reservedPlaces, func(p reservedPlace) bool { return keyWithin(destKey(p.rel), written) })
+	return slices.ContainsFunc(c.reservedPlaces, func(p reservedPlace) bool { return keyWithin(destKey(p.rel), written) })
 }
 
 // placeAt is reservedAt for some of the reserved places.
@@ -481,6 +469,11 @@ func CheckDestinations(root string, m *Manifest, old *Ledger, notesIndex string)
 	}
 	if err := c.checkManifest(m, notesIndex); err != nil {
 		return err
+	}
+	if old != nil && len(old.Hooks) > 0 { // taken out of the settings, also when m has none
+		if err := c.checkKept(settingsRel); err != nil {
+			return err
+		}
 	}
 	return CheckRecorded(root, old)
 }

@@ -440,14 +440,14 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   workspace and put the link in the other place.
 - **a note, template or skill file** in a reserved place: `.claude/hooks/`,
   `.claude/settings.json`, `.claude/settings.local.json`, `.cg.json`, or
-  anywhere in `.cg/` or `.git/`. The `.git/` and `.claude/` places count in
-  every subfolder too.
-  Only `hooks` and `git-hooks` entries put files there. Letter case, other
-  spellings of the path and links that lead there count too.
+  anywhere in `.cg/` or `.git/`. For a note or template, the `.git/` and
+  `.claude/` places count in every subfolder too. Only `hooks` and `git-hooks`
+  entries put files there. Letter case, other spellings of the path and links
+  that lead there count too.
 - **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
-  index** when that file leads into one of these reserved places,
-  and any extension when `.claude/settings.json` or the ledger leads into
-  `.git/`.
+  index** when that file leads into one of these reserved places.
+- **an extension whose ledger leads into `.git/`**, or one with hooks, now or
+  before the update, when `.claude/settings.json` does.
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
   content is identical. Paths are compared by where they lead, without regard
@@ -456,15 +456,17 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   move, or it was a skill file, first update the extension that drops it. Two
   extensions that already share a note or template, from an older cg, can still
   be updated and re-installed. When one of two that share any file is removed or
-  drops it, cg keeps the file for the other and says so. When another extension's ledger can't be read, a file
-  already at the destination counts as possibly its own.
+  drops it, cg keeps the file for the other and says so. When another
+  extension's ledger can't be read, a file already at the destination counts as
+  possibly its own.
 
 `cg extension update` and `cg extension remove` refuse in the same way, before
 changing anything, when a file they would edit or delete leads outside the
 workspace, or a skill file they would delete leads into `.git/`.
 `cg extension resolve --merge` and `--take` make the checks for
 reserved places and for links too; `--keep` leaves the file as it is.
-All three refuse when the ledger, which they update, leads outside.
+All three refuse when the ledger, which they update, leads outside or into
+`.git/`.
 
 ### Credentials in repo and registry URLs
 
