@@ -286,9 +286,11 @@ func TestRemoveCheckIgnoredLateUncommitted(t *testing.T) {
 	t.Cleanup(func() { listIgnored = saved })
 	listIgnored = func(ctx context.Context, dir string) (gitx.IgnoredFiles, error) {
 		putFile(t, dir, "late", "x")
-		return saved(ctx, dir)
+		files, err := saved(ctx, dir)
+		files.Uncommitted = append(files.Uncommitted, "two\nlines")
+		return files, err
 	}
-	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, "uncommitted changes in worktree") || !strings.Contains(log, "\nlate\n") {
+	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, "uncommitted changes in worktree") || !strings.Contains(log, "\nlate\n") || strings.Contains(log, "two\nlines") {
 		t.Errorf("message %q, log:\n%s", msg, log)
 	}
 	opt.Force = true

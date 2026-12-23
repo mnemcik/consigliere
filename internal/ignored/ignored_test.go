@@ -170,7 +170,6 @@ func TestClassifyLinks(t *testing.T) {
 	}
 }
 
-// A worktree inside the main checkout, or around it, is never its own copy.
 // A folder that is a repository of its own is never recreatable by its name or mark.
 func TestClassifyRepository(t *testing.T) {
 	wt := t.TempDir()
@@ -197,6 +196,7 @@ func TestClassifyFolderReplaced(t *testing.T) {
 	}
 }
 
+// A worktree inside the main checkout, or around it, is never its own copy.
 func TestClassifyNestedCheckouts(t *testing.T) {
 	main := t.TempDir()
 	wt := filepath.Join(main, "trees", "one")

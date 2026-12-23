@@ -10,6 +10,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/ignored"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // listIgnored is gitx.WorktreeIgnored; a test makes it fail.
@@ -134,7 +135,11 @@ func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func
 		// Checked before, but a file that appeared since is in no list of
 		// ignored files either.
 		if len(files.Uncommitted) > 0 && !o.Force {
-			logf("worktree %s has uncommitted changes:\n%s\n", path, textLines(strings.Join(files.Uncommitted, "\n")))
+			names := make([]string, len(files.Uncommitted))
+			for i, n := range files.Uncommitted {
+				names[i] = session.Neutralise(n)
+			}
+			logf("worktree %s has uncommitted changes:\n%s\n", path, textLines(strings.Join(names, "\n")))
 			return nil, cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", path)
 		}
 		if files.Submodule != "" {
