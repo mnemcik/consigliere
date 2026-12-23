@@ -284,7 +284,7 @@ Anything else isn't verified: `gh` missing or not logged in, no pull request, `O
 
 Run them before Phase 9 releases the session claim, which deletes the record of the session's worktrees.
 
-1. **Collect.** The session's own worktree is the one it worked in, when that isn't the workspace's main checkout. When the session's work hasn't landed (Phase 7), it stays. List the worktrees in other repos with `cg worktree list --session` (columns `REPO`, `BRANCH`, `PATH`), and add those this conversation shows you created. A worktree's `<slug>` is the `SLUG` column of `cg worktree list --repo '<repo>'` for its path. Do this while the session's own worktree still exists: once it is gone, `cg worktree list --session` may print nothing.
+1. **Collect.** The session's own worktree is the one it worked in, when that isn't the workspace's main checkout. When the session's work hasn't landed (Phase 7), it stays. List the worktrees in other repos with `cg worktree list --session` (columns `REPO`, `BRANCH`, `PATH`), and add those this conversation shows you created. That list can hold the session's own worktree too; step 3 handles that one. A worktree's `<slug>` is the `SLUG` column of `cg worktree list --repo '<repo>'` for its path. Do this while the session's own worktree still exists: once it is gone, `cg worktree list --session` may print nothing.
 2. **Remove the other repos' worktrees that pass the checks.** From outside the worktree:
 
    ```sh
