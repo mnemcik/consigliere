@@ -297,9 +297,17 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 	if t.blobErr != nil && !extResolveKeep {
 		return t.blobErr
 	}
+	if err := extension.CheckLedger(t.root, args[0]); err != nil {
+		return cgerr.New(cgerr.ExitUsage, "%v", err)
+	}
+	if !extResolveKeep {
+		if err := extension.CheckCopyDestination(t.root, t.file.Dest); err != nil {
+			return cgerr.New(cgerr.ExitUsage, "%v; --keep leaves the file as it is", err)
+		}
+	}
 	switch {
 	case extResolveTake:
-		if err := writeWorkspaceFile(t.path, t.styled(t.theirs)); err != nil {
+		if err := extension.WriteFile(t.root, t.file.Dest, t.styled(t.theirs), 0o644); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(out, "%s: took the extension's version\n", dest)
@@ -317,7 +325,7 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 		if !clean {
 			return mergeOverlapError(dest, args[0], t.file.Dest)
 		}
-		if err := writeWorkspaceFile(t.path, t.styled(merged)); err != nil {
+		if err := extension.WriteFile(t.root, t.file.Dest, t.styled(merged), 0o644); err != nil {
 			return err
 		}
 		_, _ = fmt.Fprintf(out, "%s: merged the extension's change into your file\n", dest)
@@ -339,11 +347,6 @@ func runExtResolve(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("writing ledger for %q: %w", args[0], err)
 	}
 	return nil
-}
-
-// writeWorkspaceFile writes data to path atomically, keeping its mode.
-func writeWorkspaceFile(path string, data []byte) error {
-	return extension.WriteFileAtomic(path, data, 0o644)
 }
 
 // mergeFile three-way merges theirs into ours over base with git merge-file and

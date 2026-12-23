@@ -256,6 +256,30 @@ func TestWorktreeRemoveClearsExternalRecords(t *testing.T) {
 	}
 }
 
+// The record goes too when only the branch is left, here because a bisect
+// started from it: the worktree is gone, so the path is free for another one.
+func TestWorktreeRemoveClearsRecordWhenBranchStays(t *testing.T) {
+	ws, ext := recordFixture(t)
+	t.Setenv("CG_SESSION_ID", "s1")
+	t.Setenv(envWorkspace, ws)
+	if out, err := runCg(t, ext, "worktree", "create", "x"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+	x := repoWorktrees(t, ws)[0]
+	if err := os.WriteFile(filepath.Join(ext, ".git", "BISECT_START"), []byte(x.Branch+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runCg(t, ws, "worktree", "remove", "--repo", ext, "x"); err == nil || !strings.Contains(out+err.Error(), "bisect") {
+		t.Fatalf("remove: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(x.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree is still there: %v", err)
+	}
+	if got := repoWorktrees(t, ws); len(got) != 0 {
+		t.Errorf("records after remove: %+v", got)
+	}
+}
+
 // V1: create warns about another live session of the workspace recording a
 // worktree of the same repo (with or without a project); not about a stale
 // one, the caller, or another repo.

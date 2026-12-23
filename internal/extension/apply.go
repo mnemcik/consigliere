@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -58,6 +59,11 @@ type ApplyOptions struct {
 	// NotesIndex is the workspace-relative notes index the notes' rows go in
 	// (see indexrows.go). Empty writes no rows.
 	NotesIndex string
+
+	// Others are the files the workspace's extensions record (RecordedPaths). A
+	// skill file the run drops stays when another extension than ExtensionName
+	// has it.
+	Others map[string]InstallPaths
 
 	// SkillTargets are the agent tools skills are installed for (.cg.json
 	// skills.targets); nil means the default.
@@ -145,6 +151,9 @@ func planCopies(root, cloneDir string, m *Manifest, opts *ApplyOptions) ([]copyP
 //
 //nolint:gocritic // by value on purpose: ApplyWith fills in its own copy
 func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, error) {
+	if err := CheckDestinations(root, m, opts.Old, opts.NotesIndex); err != nil {
+		return nil, err
+	}
 	plans, err := planCopies(root, cloneDir, m, &opts)
 	if err != nil {
 		return nil, err
@@ -156,7 +165,7 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 	if err != nil {
 		return nil, err
 	}
-	snap := newSnapshot()
+	snap := newSnapshot(root)
 	if err := captureSkills(root, skills, snap); err != nil {
 		return nil, err
 	}
@@ -191,12 +200,12 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 		}
 	}
 	for _, h := range m.Contributes.Hooks {
-		if err := capture(hookDestRel(m.Name, h.Wrapper)); err != nil {
+		if err := snap.captureOwn(hookDestRel(m.Name, h.Wrapper)); err != nil {
 			return nil, err
 		}
 	}
 	for _, g := range m.Contributes.GitHooks {
-		if err := capture(gitHookDestRel(m.Name, g)); err != nil {
+		if err := snap.captureOwn(gitHookDestRel(m.Name, g)); err != nil {
 			return nil, err
 		}
 	}
@@ -239,7 +248,7 @@ func applyAll(root, cloneDir string, m *Manifest, l *Ledger, plans []copyPlan, n
 		}
 		switch p.decision {
 		case copyWrite:
-			if e := writeFileAtomicMode(filepath.Join(root, filepath.FromSlash(p.dest)), p.data, 0o644); e != nil {
+			if e := writeFileMode(root, p.dest, p.data, 0o644); e != nil {
 				return e
 			}
 			l.Files[p.dest] = p.next
@@ -273,7 +282,7 @@ func applyAll(root, cloneDir string, m *Manifest, l *Ledger, plans []copyPlan, n
 	}
 	for _, g := range m.Contributes.GitHooks {
 		dest := gitHookDestRel(m.Name, g)
-		if e := copyExecutable(filepath.Join(cloneDir, filepath.FromSlash(g.Script)), filepath.Join(root, filepath.FromSlash(dest))); e != nil {
+		if e := copyExecutable(filepath.Join(cloneDir, filepath.FromSlash(g.Script)), root, dest); e != nil {
 			return fmt.Errorf("git hook %q: %w", g.Script, e)
 		}
 		l.GitHooks = append(l.GitHooks, dest)
@@ -327,9 +336,12 @@ func installBase(p string) string {
 // error. A copied note or template is deleted only when its content is still
 // the version cg wrote (l.Files); one the user changed, or one with no record,
 // is left in place and returned in kept. Every hook path in l is deleted and
-// unregistered: callers first take out those another extension has
-// (KeepOthersHooks).
+// unregistered: callers first take out the files another extension has
+// (KeepOthersFiles). Nothing changes when a file leads outside the workspace.
 func Reverse(root string, l *Ledger) (kept []string, err error) {
+	if err := CheckRecorded(root, l); err != nil {
+		return nil, err
+	}
 	claudePath := filepath.Join(root, claudeMDName)
 	if len(l.ClaudeMDSections) > 0 {
 		if content, err := os.ReadFile(claudePath); err == nil {
@@ -341,7 +353,7 @@ func Reverse(root string, l *Ledger) (kept []string, err error) {
 				}
 			}
 			if changed {
-				if err := writeFileAtomic(claudePath, content, 0o644); err != nil {
+				if err := writeFile(root, claudeMDName, content, 0o644); err != nil {
 					return kept, err
 				}
 			}
@@ -356,15 +368,14 @@ func Reverse(root string, l *Ledger) (kept []string, err error) {
 		return kept, err
 	}
 	for _, rel := range append(append([]string(nil), l.Notes...), l.Templates...) {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		disk, err := fileID(path)
+		disk, err := fileID(filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return kept, err
 		}
 		switch disk {
 		case "":
 		case l.Files[rel]:
-			if err := removeIfPresent(path); err != nil {
+			if err := removeFile(root, rel); err != nil {
 				return kept, err
 			}
 		default:
@@ -374,7 +385,7 @@ func Reverse(root string, l *Ledger) (kept []string, err error) {
 	for _, h := range l.Hooks {
 		if l.keepFiles[h.Wrapper] {
 			// fall through to unregister only
-		} else if err := removeIfPresent(filepath.Join(root, filepath.FromSlash(h.Wrapper))); err != nil {
+		} else if err := removeOwnFile(root, h.Wrapper); err != nil {
 			return kept, err
 		}
 		if err := unregisterHook(root, h.Wrapper); err != nil {
@@ -382,7 +393,7 @@ func Reverse(root string, l *Ledger) (kept []string, err error) {
 		}
 	}
 	for _, rel := range l.GitHooks {
-		if err := removeIfPresent(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		if err := removeOwnFile(root, rel); err != nil {
 			return kept, err
 		}
 	}
@@ -530,9 +541,11 @@ func containsInstallPath(ps []string, p string) bool {
 	return false
 }
 
+const osWindows = "windows"
+
 // windowsNames is whether the file system resolves a name with its trailing
 // spaces and dots removed, as Windows does; a variable so tests can set it.
-var windowsNames = runtime.GOOS == "windows"
+var windowsNames = runtime.GOOS == osWindows
 
 // sameInstallPath reports whether two recorded hook or git-hook paths name one
 // file. On Windows an older cg's "p-a.sh " is the file "p-a.sh" an update
@@ -569,7 +582,7 @@ func applySection(root, cloneDir, name string, s SectionContribution) error {
 		content = nil
 	}
 	next := UpsertSection(string(content), name, s.ID, strings.Trim(string(body), "\n"))
-	return writeFileAtomic(claudePath, []byte(next), 0o644)
+	return writeFile(root, claudeMDName, []byte(next), 0o644)
 }
 
 // applyGitignore inserts or replaces the extension's block in the workspace
@@ -588,7 +601,7 @@ func applyGitignore(root, cloneDir, name string, g SectionContribution) error {
 		content = nil
 	}
 	next := UpsertGitignore(string(content), name, g.ID, strings.Trim(string(body), "\n"))
-	return writeFileAtomic(path, []byte(next), 0o644)
+	return writeFile(root, gitignoreName, []byte(next), 0o644)
 }
 
 // reverseGitignore removes the blocks recorded in l from the workspace
@@ -616,9 +629,9 @@ func reverseGitignore(root string, l *Ledger) error {
 		return nil
 	}
 	if strings.TrimSpace(text) == "" {
-		return removeIfPresent(path)
+		return removeFile(root, gitignoreName)
 	}
-	return writeFileAtomic(path, []byte(text), 0o644)
+	return writeFile(root, gitignoreName, []byte(text), 0o644)
 }
 
 // applyHooks copies each distinct wrapper once into .claude/hooks/
@@ -633,8 +646,7 @@ func applyHooks(root, cloneDir string, m *Manifest, l *Ledger) error {
 	for _, h := range m.Contributes.Hooks {
 		destRel := hookDestRel(m.Name, h.Wrapper)
 		if !copied[destRel] {
-			destAbs := filepath.Join(root, filepath.FromSlash(destRel))
-			if err := copyExecutable(filepath.Join(cloneDir, filepath.FromSlash(h.Wrapper)), destAbs); err != nil {
+			if err := copyExecutable(filepath.Join(cloneDir, filepath.FromSlash(h.Wrapper)), root, destRel); err != nil {
 				return fmt.Errorf("hook %q: %w", h.Wrapper, err)
 			}
 			copied[destRel] = true
@@ -650,22 +662,16 @@ func applyHooks(root, cloneDir string, m *Manifest, l *Ledger) error {
 	return nil
 }
 
-// copyExecutable copies a hook or git-hook script, executable.
-func copyExecutable(src, dest string) error {
+// copyExecutable copies a hook or git-hook script to rel in the workspace at
+// root, executable. The write is atomic, so a hook or the gh shim run by a
+// parallel session never executes a half-written file, and a failed copy leaves
+// the previous file intact.
+func copyExecutable(src, root, rel string) error {
 	data, err := os.ReadFile(src) //nolint:gosec // src is a manifest-declared path inside the clone
 	if err != nil {
 		return err
 	}
-	// Atomic, so a hook or the gh shim run by a parallel session never executes
-	// a half-written file, and a failed copy leaves the previous file intact.
-	return writeFileAtomicMode(dest, data, 0o755)
-}
-
-func removeIfPresent(path string) error {
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return writeOwnFile(root, rel, data, 0o755)
 }
 
 // snapshot records the pre-apply state of a set of files so Apply can roll the
@@ -674,6 +680,7 @@ func removeIfPresent(path string) error {
 // run over a prior install of the same extension (overlapping dest paths): a
 // failed reapply leaves the prior install intact.
 type snapshot struct {
+	root  string
 	files []fileSnapshot
 	seen  map[string]bool
 	// touched are the paths the run changed, for ifTouched entries.
@@ -693,10 +700,13 @@ type fileSnapshot struct {
 	// ifTouched restores the file only when the run changed it (managed
 	// skill files): one the run didn't reach keeps whatever is there now.
 	ifTouched bool
+	// own says it is a hook file: a link at its path isn't followed.
+	own bool
 }
 
-func newSnapshot() *snapshot {
-	return &snapshot{seen: map[string]bool{}, touched: map[string]bool{}}
+// newSnapshot returns an empty snapshot of files in the workspace at root.
+func newSnapshot(root string) *snapshot {
+	return &snapshot{root: root, seen: map[string]bool{}, touched: map[string]bool{}}
 }
 
 // capture records the current state of path (each path once).
@@ -711,6 +721,13 @@ func (s *snapshot) capture(path string) error {
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) || (serr == nil && info.IsDir()) {
 			// No file there (a directory a skill file replaces counts as
 			// none: its files are captured on their own).
+			if li, lerr := os.Lstat(path); lerr == nil && li.Mode()&fs.ModeSymlink != 0 {
+				// A link to nothing: the run creates its target, so that is
+				// what restore removes.
+				if at, rerr := resolvePath(path); rerr == nil {
+					path = at
+				}
+			}
 			s.files = append(s.files, fileSnapshot{path: path, existed: false, wasDir: serr == nil && info.IsDir()})
 			return nil
 		}
@@ -721,6 +738,18 @@ func (s *snapshot) capture(path string) error {
 		return err
 	}
 	s.files = append(s.files, fileSnapshot{path: path, existed: true, data: data, mode: info.Mode().Perm()})
+	return nil
+}
+
+// captureOwn is capture for the hook file at rel.
+func (s *snapshot) captureOwn(rel string) error {
+	n := len(s.files)
+	if err := s.capture(filepath.Join(s.root, filepath.FromSlash(rel))); err != nil {
+		return err
+	}
+	for i := n; i < len(s.files); i++ {
+		s.files[i].own = true
+	}
 	return nil
 }
 
@@ -760,6 +789,17 @@ func (s *snapshot) captureDirs(root, path string) error {
 	return nil
 }
 
+// rel is a captured path relative to the workspace, slash-separated. A path that
+// was resolved (a link to nothing) is relative to the resolved workspace.
+func (s *snapshot) rel(p string) string {
+	if rootReal, err := resolvePath(s.root); err == nil {
+		if rel, ok := relWithin(rootReal, p); ok {
+			return rel
+		}
+	}
+	return relTo(s.root, p)
+}
+
 // restore returns every captured file to its recorded state. It is best-effort:
 // it is only ever called on an already-failing path, so a restore error can't
 // improve the outcome and would only mask the original failure.
@@ -769,6 +809,15 @@ func (s *snapshot) restore() {
 	for i := len(s.files) - 1; i >= 0; i-- {
 		f := s.files[i]
 		if f.ifTouched && !s.touched[f.path] {
+			continue
+		}
+		rel := s.rel(f.path)
+		if f.own { // never a directory
+			if f.existed {
+				_ = writeOwnFile(s.root, rel, f.data, f.mode)
+			} else {
+				_ = removeOwnFile(s.root, rel)
+			}
 			continue
 		}
 		if f.existed {
@@ -784,16 +833,15 @@ func (s *snapshot) restore() {
 				}
 				sort.Slice(under, func(i, j int) bool { return len(under[i]) > len(under[j]) })
 				for _, d := range under {
-					_ = os.Remove(d)
+					_ = removeEmptyDir(s.root, s.rel(d))
 				}
-				_ = os.Remove(f.path)
+				_ = removeEmptyDir(s.root, rel)
 			}
-			_ = os.MkdirAll(filepath.Dir(f.path), 0o755)
-			_ = writeFileAtomicMode(f.path, f.data, f.mode)
+			_ = writeFileMode(s.root, rel, f.data, f.mode)
 		} else if info, err := os.Lstat(f.path); err == nil && !info.IsDir() {
-			_ = os.Remove(f.path) // a file the run wrote; a directory is never removed here
+			_ = removeFile(s.root, rel) // a file the run wrote; a directory is never removed here
 		} else if err == nil && info.IsDir() && !f.wasDir {
-			_ = os.Remove(f.path) // an empty directory the run left where nothing was (removed only if empty)
+			_ = removeEmptyDir(s.root, rel) // an empty directory the run left where nothing was (removed only if empty)
 		}
 	}
 	// Created directories, deepest first; one still holding a file restored
@@ -804,7 +852,7 @@ func (s *snapshot) restore() {
 		// Only a directory: a file restored above may have the same path
 		// (a managed file the run had replaced with a directory).
 		if info, err := os.Lstat(d); err == nil && info.IsDir() {
-			_ = os.Remove(d)
+			_ = removeEmptyDir(s.root, s.rel(d))
 		}
 	}
 }

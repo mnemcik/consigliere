@@ -18,15 +18,22 @@ import (
 // commands/cg-init.md has to change cgInitAgreed in the same pull request,
 // so the edit is reviewed as a change to what the command may run.
 func TestCgInitMatchesAgreedText(t *testing.T) {
-	data, err := fs.ReadFile(FS, "commands/cg-init.md")
+	checkAgreedText(t, "commands/cg-init.md", "cgInitAgreed", cgInitAgreed)
+}
+
+// checkAgreedText fails unless the embedded file name, with line endings
+// normalised to LF, equals agreed, the value of the constant constName.
+func checkAgreedText(t *testing.T, name, constName, agreed string) {
+	t.Helper()
+	data, err := fs.ReadFile(FS, name)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	got := strings.ReplaceAll(string(data), "\r\n", "\n")
-	if got == cgInitAgreed {
+	if got == agreed {
 		return
 	}
-	gotLines, wantLines := strings.Split(got, "\n"), strings.Split(cgInitAgreed, "\n")
+	gotLines, wantLines := strings.Split(got, "\n"), strings.Split(agreed, "\n")
 	for i := 0; i < len(gotLines) || i < len(wantLines); i++ {
 		var g, w string
 		if i < len(gotLines) {
@@ -36,13 +43,13 @@ func TestCgInitMatchesAgreedText(t *testing.T) {
 			w = wantLines[i]
 		}
 		if g != w {
-			t.Fatalf("commands/cg-init.md differs from its agreed text at line %d:\n got: %q\nwant: %q\n"+
-				"If the change is intended, update cgInitAgreed in this file in the same pull request.", i+1, g, w)
+			t.Fatalf("%s differs from its agreed text at line %d:\n got: %q\nwant: %q\n"+
+				"If the change is intended, update %s in the same pull request.", name, i+1, g, w, constName)
 		}
 	}
 	// Every line matched, so the difference is in the trailing newlines.
-	t.Fatalf("commands/cg-init.md differs from its agreed text in its trailing newlines (%d bytes, want %d)",
-		len(got), len(cgInitAgreed))
+	t.Fatalf("%s differs from its agreed text in its trailing newlines (%d bytes, want %d)",
+		name, len(got), len(agreed))
 }
 
 // cgInitAgreed is the agreed text of commands/cg-init.md.

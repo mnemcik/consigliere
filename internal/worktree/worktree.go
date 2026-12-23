@@ -87,6 +87,46 @@ func (o Options) fetchLanding(ctx context.Context) error {
 	return remoteFailure(gitx.Fetch(ctx, o.Root, "origin", o.LandingBranch))
 }
 
+// landingCommit returns the last commit of the landing branch, for a check that
+// deletes work on the strength of it, or "" when a local one doesn't exist.
+//
+// With a remote, the commit is the one origin names for exactly that branch, not
+// what a ref of this clone says: by a name, git can find a tag here or on the
+// remote, or a remote-tracking branch the fetch didn't update.
+//
+// localRef is what localLandingRef returned, so that the branch compared with
+// the one to remove is also the one judged against.
+func (o Options) landingCommit(ctx context.Context, localRef string) (string, error) {
+	if o.Local {
+		return gitx.RefCommit(ctx, o.Root, localRef)
+	}
+	if err := requireOrigin(ctx, o.Root, "a remote strategy"); err != nil {
+		return "", err
+	}
+	commit, err := gitx.RemoteBranchCommit(ctx, o.Root, "origin", o.LandingBranch)
+	if err != nil {
+		return "", remoteFailure(err)
+	}
+	return commit, remoteFailure(gitx.FetchBranch(ctx, o.Root, "origin", o.LandingBranch))
+}
+
+// localLandingRef returns the ref the local landing branch is: another one than
+// its name says when it is an alias (a symbolic ref, as after a rename). An alias
+// of anything but a branch is an error.
+func (o Options) localLandingRef(ctx context.Context) (string, error) {
+	ref := "refs/heads/" + o.LandingBranch
+	// Raw: Run trims, and a name can end with a Unicode space.
+	out, err := gitx.RunRaw(ctx, o.Root, "symbolic-ref", "--quiet", ref)
+	if err != nil {
+		return ref, nil // no alias, or no such ref: reading it tells
+	}
+	to := strings.TrimSuffix(string(out), "\n")
+	if name, ok := strings.CutPrefix(to, "refs/heads/"); !ok || !plainBranchName(ctx, o.Root, name) {
+		return "", fmt.Errorf("%s is an alias of %q, which is not a branch", ref, to)
+	}
+	return to, nil
+}
+
 // remoteFailure gives a remote failure gitx classified (unreachable, or the
 // credentials refused) the ExitRemote code, so it does not exit 1 as if it were
 // a usage error. Any other error, and nil, is returned unchanged.
