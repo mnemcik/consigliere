@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -468,19 +467,31 @@ func BranchDelete(ctx context.Context, dir, branch string) error {
 
 // BranchDeleteAt deletes the local branch only while its last commit is tip, so
 // a commit another process adds meanwhile isn't lost. git branch -D has no such
-// condition. Like it, BranchDeleteAt refuses a branch a worktree uses and
-// removes the branch's configuration.
+// condition. Like it, BranchDeleteAt refuses a branch a worktree uses. Unlike
+// it, it leaves the branch's configuration: BranchForgetConfig removes that.
 func BranchDeleteAt(ctx context.Context, dir, branch, tip string) error {
 	ref := "refs/heads/" + branch
 	if err := branchUnused(ctx, dir, ref); err != nil {
 		return err
 	}
-	if _, err := Run(ctx, dir, "update-ref", "--no-deref", "-d", ref, tip); err != nil {
+	_, err := Run(ctx, dir, "update-ref", "--no-deref", "-d", ref, tip)
+	return err
+}
+
+// BranchForgetConfig removes the branch's section from the repository's
+// configuration, if it has one, as git branch -D does.
+func BranchForgetConfig(ctx context.Context, dir, branch string) error {
+	section := "branch." + branch
+	keys, err := Run(ctx, dir, "config", "--local", "--list", "--name-only", "-z")
+	if err != nil {
 		return err
 	}
-	if ok(ctx, dir, "config", "--local", "--get-regexp", "^branch\\."+regexp.QuoteMeta(branch)+"\\.") {
-		_, err := Run(ctx, dir, "config", "--local", "--remove-section", "branch."+branch)
-		return err
+	for _, key := range strings.Split(keys, "\x00") {
+		// The name after the last dot is the variable; the branch can have dots.
+		if i := strings.LastIndexByte(key, '.'); i >= 0 && key[:i] == section {
+			_, err := Run(ctx, dir, "config", "--local", "--remove-section", section)
+			return err
+		}
 	}
 	return nil
 }

@@ -97,6 +97,11 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	}
 	branchRef := "refs/heads/" + branch
 	landing := opt.landingRef()
+	if !opt.Local {
+		// The whole name: git prefers a tag called origin/<branch>, which a
+		// fetch can bring, to the remote-tracking branch.
+		landing = "refs/remotes/" + landing
+	}
 
 	// Refuse to remove the worktree we're standing in.
 	if top := gitx.ShowToplevel(ctx, "."); top != "" && resolve(top) == resolve(worktreePath) {
@@ -216,6 +221,8 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	if err := moved(); err != nil {
 		return err
 	}
+	// With no branch judged, an unforced removal deletes none, also not one
+	// that appears right now.
 	switch {
 	case judged != "":
 		logf("deleting branch %s\n", branch)
@@ -226,7 +233,10 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			}
 			return branchLeftError{err}
 		}
-	case gitx.RefExists(ctx, opt.Root, branchRef): // --force
+		if err := gitx.BranchForgetConfig(ctx, opt.Root, branch); err != nil {
+			logf("warning: could not remove the configuration of branch %s: %v\n", branch, err)
+		}
+	case opt.Force && gitx.RefExists(ctx, opt.Root, branchRef):
 		logf("deleting branch %s\n", branch)
 		if err := gitx.BranchDelete(ctx, opt.Root, branch); err != nil {
 			return branchLeftError{err}

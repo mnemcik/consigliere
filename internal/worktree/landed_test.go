@@ -428,6 +428,38 @@ func TestRemoveBranchAppearsLate(t *testing.T) {
 	}
 }
 
+// A tag named like the landing branch doesn't stand in for it.
+func TestRemoveIgnoresTagNamedLikeLandingBranch(t *testing.T) {
+	ctx, root := setupWorkspace(t)
+	wt, err := Create(ctx, "tag", defaultOpts(root), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, ctx, wt, "one.txt", "1\n", "one")
+	mustGit(t, ctx, root, "tag", "origin/main", "session/tag")
+	wantKept(t, Remove(ctx, "tag", defaultOpts(root), &bytes.Buffer{}), wt)
+}
+
+// A branch whose configuration can't be removed is deleted all the same, and
+// reported so.
+func TestRemoveConfigLocked(t *testing.T) {
+	ctx, root, wt := squashFixture(t, "cfg")
+	mustGit(t, ctx, root, "config", "branch.session/cfg.description", "d")
+	if err := os.WriteFile(filepath.Join(root, ".git", "config.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if err := Remove(ctx, "cfg", defaultOpts(root), &log); err != nil {
+		t.Fatalf("%v\n%s", err, log.String())
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) || gitx.RefExists(ctx, root, "refs/heads/session/cfg") {
+		t.Error("the worktree or the branch is still there")
+	}
+	if !strings.Contains(log.String(), "warning: could not remove the configuration") {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
 // A11: when git can't list the unlanded commits, the refusal still says why
 // and names the flag.
 func TestRemoveUnreadableHistory(t *testing.T) {

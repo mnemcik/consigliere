@@ -70,9 +70,17 @@ func TestBranchDeleteAt(t *testing.T) {
 			commit("ours\n")
 			git("config", "branch."+branch+".description", "gone with it")
 			git("config", "branch.session/xzy.description", "stays")
+			git("config", "branch."+branch+".z.description", "stays too")
 			c.setup(t, git, dir)
 
 			err := BranchDeleteAt(ctx, dir, branch, tip)
+			if err == nil {
+				for range 2 { // the second time there is nothing to remove
+					if err := BranchForgetConfig(ctx, dir, branch); err != nil {
+						t.Error(err)
+					}
+				}
+			}
 			config := git("config", "--local", "--list")
 			gone := c.want == ""
 			if gone != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
@@ -81,7 +89,7 @@ func TestBranchDeleteAt(t *testing.T) {
 			if RefExists(ctx, dir, "refs/heads/"+branch) == gone {
 				t.Errorf("the branch is there: %v", !gone)
 			}
-			if strings.Contains(config, "gone with it") == gone || !strings.Contains(config, "stays") {
+			if strings.Contains(config, "gone with it") == gone || strings.Count(config, "stays") != 2 {
 				t.Errorf("configuration:\n%s", config)
 			}
 		})
