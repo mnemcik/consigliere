@@ -87,6 +87,21 @@ func (o Options) fetchLanding(ctx context.Context) error {
 	return remoteFailure(gitx.Fetch(ctx, o.Root, "origin", o.LandingBranch))
 }
 
+// fetchLandingExact is fetchLanding for a check that reads the remote-tracking
+// branch: it names both sides in full. By its short name the remote can answer
+// with a tag called the same, and where the clone doesn't track the landing
+// branch, nothing would be updated.
+func (o Options) fetchLandingExact(ctx context.Context) error {
+	if o.Local {
+		return nil
+	}
+	if err := requireOrigin(ctx, o.Root, "a remote strategy"); err != nil {
+		return err
+	}
+	return remoteFailure(gitx.Fetch(ctx, o.Root, "origin",
+		"+refs/heads/"+o.LandingBranch+":refs/remotes/origin/"+o.LandingBranch))
+}
+
 // remoteFailure gives a remote failure gitx classified (unreachable, or the
 // credentials refused) the ExitRemote code, so it does not exit 1 as if it were
 // a usage error. Any other error, and nil, is returned unchanged.

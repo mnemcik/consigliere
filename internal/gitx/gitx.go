@@ -320,6 +320,18 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 	return ok(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
 }
 
+// RefCommit returns the commit the ref of exactly this whole name ("refs/heads/x")
+// points to, or "" when there is none or git can't read it. RevParse and most
+// git commands look a name up instead, and can find a tag that is called the
+// same, also when they are given a whole name and no such ref exists.
+func RefCommit(ctx context.Context, dir, ref string) string {
+	out, err := Run(ctx, dir, "show-ref", "--verify", "--hash", ref)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 // Clone clones url into dest (which must not already exist). When ref is
 // non-empty it is checked out after the clone — a branch or a tag. A local
 // filesystem path is a valid url, which the extension installer relies on for

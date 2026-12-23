@@ -436,16 +436,70 @@ func TestRemoveBranchAppearsLate(t *testing.T) {
 	}
 }
 
-// A tag named like the landing branch doesn't stand in for it.
-func TestRemoveIgnoresTagNamedLikeLandingBranch(t *testing.T) {
-	ctx, root := setupWorkspace(t)
-	wt, err := Create(ctx, "tag", defaultOpts(root), &bytes.Buffer{})
-	if err != nil {
-		t.Fatal(err)
+// Neither a tag nor a stale landing branch stands in for the real one, whatever
+// a tag is called and wherever it is; nor does a tag for the branch.
+func TestRemoveIgnoresTags(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		local bool
+		setup func(t *testing.T, ctx context.Context, root, wt string)
+	}{
+		{"origin/main", false, func(t *testing.T, ctx context.Context, root, _ string) {
+			mustGit(t, ctx, root, "tag", "origin/main", "session/tag")
+		}},
+		{"the whole name, no tracking branch", false, func(t *testing.T, ctx context.Context, root, _ string) {
+			mustGit(t, ctx, root, "config", "remote.origin.fetch", "+refs/heads/none:refs/remotes/origin/none")
+			mustGit(t, ctx, root, "update-ref", "-d", "refs/remotes/origin/main")
+			mustGit(t, ctx, root, "tag", "refs/remotes/origin/main", "session/tag")
+		}},
+		{"main on the remote, which undid the work since", false, func(t *testing.T, ctx context.Context, root, _ string) {
+			commitFile(t, ctx, root, "one.txt", "1\n", "squashed")
+			mustGit(t, ctx, root, "push", "--quiet", "origin", "main")
+			mustGit(t, ctx, root, "push", "--quiet", "origin", "main:refs/tags/main")
+			mustGit(t, ctx, root, "rm", "--quiet", "one.txt")
+			mustGit(t, ctx, root, "commit", "--quiet", "-m", "undone")
+			mustGit(t, ctx, root, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+			mustGit(t, ctx, root, "update-ref", "refs/remotes/origin/main", "HEAD~1")
+		}},
+		{"the whole name, lands locally, no landing branch", true, func(t *testing.T, ctx context.Context, root, _ string) {
+			mustGit(t, ctx, root, "tag", "refs/heads/main", "session/tag")
+			mustGit(t, ctx, root, "switch", "--quiet", "--detach")
+			mustGit(t, ctx, root, "update-ref", "-d", "refs/heads/main")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, root := setupWorkspace(t)
+			opt := defaultOpts(root)
+			wt, err := Create(ctx, "tag", opt, &bytes.Buffer{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			commitFile(t, ctx, wt, "one.txt", "1\n", "one")
+			c.setup(t, ctx, root, wt)
+			opt.Local = c.local
+			var log bytes.Buffer
+			wantKept(t, Remove(ctx, "tag", opt, &log), wt)
+			if !strings.Contains(log.String(), "--merged-head <commit>") {
+				t.Errorf("log:\n%s", log.String())
+			}
+		})
 	}
-	commitFile(t, ctx, wt, "one.txt", "1\n", "one")
-	mustGit(t, ctx, root, "tag", "origin/main", "session/tag")
-	wantKept(t, Remove(ctx, "tag", defaultOpts(root), &bytes.Buffer{}), wt)
+}
+
+// A tag with the branch's whole name isn't the branch: there is none, so only
+// the worktree goes.
+func TestRemoveIgnoresTagNamedLikeBranch(t *testing.T) {
+	ctx, root, wt := squashFixture(t, "tb")
+	mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+	mustGit(t, ctx, root, "tag", "refs/heads/session/tb", "session/tb")
+	mustGit(t, ctx, root, "update-ref", "-d", "refs/heads/session/tb")
+	var log bytes.Buffer
+	if err := Remove(ctx, "tb", defaultOpts(root), &log); err != nil {
+		t.Fatalf("%v\n%s", err, log.String())
+	}
+	if !strings.Contains(log.String(), "no branch session/tb") {
+		t.Errorf("log:\n%s", log.String())
+	}
 }
 
 // A branch whose configuration can't be removed is deleted all the same, and

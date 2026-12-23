@@ -24,6 +24,8 @@ type verdict struct {
 	// tip is the commit that was judged. The removal deletes the branch only
 	// while it still ends there.
 	tip string
+	// landing is the landing branch's commit it was judged against.
+	landing string
 	// by says what proved it, for the log. Empty for a branch whose tip is an
 	// ancestor of the landing branch.
 	by string
@@ -36,26 +38,36 @@ type verdict struct {
 // request the caller verified as merged), or the landing branch has everything
 // the branch has (sameFiles), as after a squash or rebase merge. Whatever git
 // can't answer counts as not landed.
+//
+// Both are whole ref names. They are looked up here, once and exactly; from
+// then on only commit IDs count, which no other ref can stand in for.
 func judgeLanded(ctx context.Context, dir, branchRef, landingRef, mergedHead string) verdict {
-	tip, err := gitx.RevParse(ctx, dir, branchRef+"^{commit}")
-	if err != nil {
-		return verdict{why: fmt.Sprintf("could not read the branch's last commit: %v", err)}
+	v := verdict{tip: gitx.RefCommit(ctx, dir, branchRef), landing: gitx.RefCommit(ctx, dir, landingRef)}
+	if v.tip == "" {
+		v.why = "could not read the branch's last commit"
+		return v
 	}
-	if gitx.IsAncestor(ctx, dir, tip, landingRef) {
-		return verdict{landed: true, tip: tip}
+	if v.landing != "" && gitx.IsAncestor(ctx, dir, v.tip, v.landing) {
+		v.landed = true
+		return v
 	}
-	if mergedHead == tip {
-		return verdict{landed: true, tip: tip, by: "its last commit " + tip + " is the one named with --merged-head"}
+	if mergedHead == v.tip {
+		v.landed, v.by = true, "its last commit "+v.tip+" is the one named with --merged-head"
+		return v
 	}
-	commit, err := sameFiles(ctx, dir, tip, landingRef)
+	err := fmt.Errorf("the landing branch (%s) isn't in this repository", landingRef)
+	if v.landing != "" {
+		err = sameFiles(ctx, dir, v.tip, v.landing)
+	}
 	if err == nil {
-		return verdict{landed: true, tip: tip, by: "every file it changed is the same on the landing branch, at commit " + commit}
+		v.landed, v.by = true, "every file it changed is the same on the landing branch, at commit "+v.landing
+		return v
 	}
-	why := err.Error()
+	v.why = err.Error()
 	if mergedHead != "" {
-		why = fmt.Sprintf("its last commit is %s, not the one named with --merged-head; %s", tip, why)
+		v.why = fmt.Sprintf("its last commit is %s, not the one named with --merged-head; %s", v.tip, v.why)
 	}
-	return verdict{tip: tip, why: why}
+	return v
 }
 
 var (
@@ -63,8 +75,9 @@ var (
 	errNoHistory  = errors.New("the history the branch shares with the landing branch isn't here (a shallow clone?)")
 )
 
-// sameFiles returns the last commit of landingRef when that has everything the
-// branch ending at tip has, or an error that says what is missing.
+// sameFiles returns nil when the landing branch, which ends at the commit
+// landing, has everything the branch ending at tip has, or an error that says
+// what is missing.
 //
 // It asks about the landing branch as it is now, never whether some earlier
 // commit had the branch's files: the landing branch may have undone the change
@@ -82,29 +95,25 @@ var (
 //
 // In any other path, the branch only ever had versions from the landing
 // branch, so there is nothing of its own to miss.
-func sameFiles(ctx context.Context, dir, tip, landingRef string) (string, error) {
-	landing, err := gitx.RevParse(ctx, dir, landingRef+"^{commit}")
-	if err != nil {
-		return "", err
-	}
+func sameFiles(ctx context.Context, dir, tip, landing string) error {
 	fork, err := forkPoint(ctx, dir, tip, landing)
 	if err != nil {
-		return "", err
+		return err
 	}
 	paths, err := changedPaths(ctx, dir, "", fork, tip)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if len(paths) == 0 {
-		return "", errNothingNew
+		return errNothingNew
 	}
 	own, err := ownChanges(ctx, dir, tip, fork)
 	if err != nil {
-		return "", err
+		return err
 	}
 	touched, err := changedPaths(ctx, dir, own, "--stdin")
 	if err != nil {
-		return "", err
+		return err
 	}
 	ours := map[string]bool{}
 	for _, p := range append(paths, touched...) {
@@ -112,16 +121,16 @@ func sameFiles(ctx context.Context, dir, tip, landingRef string) (string, error)
 	}
 	differ, err := changedPaths(ctx, dir, "", tip, landing)
 	if err != nil {
-		return "", err
+		return err
 	}
 	differ = slices.DeleteFunc(differ, func(p string) bool { return !ours[p] })
 	switch len(differ) {
 	case 0:
-		return landing, nil
+		return nil
 	case 1:
-		return "", fmt.Errorf("the landing branch doesn't have %q as the branch has it", differ[0])
+		return fmt.Errorf("the landing branch doesn't have %q as the branch has it", differ[0])
 	default:
-		return "", fmt.Errorf("the landing branch doesn't have %q and %d more of its files as the branch has them", differ[0], len(differ)-1)
+		return fmt.Errorf("the landing branch doesn't have %q and %d more of its files as the branch has them", differ[0], len(differ)-1)
 	}
 }
 
@@ -214,14 +223,4 @@ func parsePaths(out []byte) ([]string, error) {
 		paths = append(paths, string(fields[i]))
 	}
 	return paths, nil
-}
-
-// branchTip is the commit branchRef ends at, or "" when there is no such
-// branch.
-func branchTip(ctx context.Context, dir, branchRef string) string {
-	tip, err := gitx.RevParse(ctx, dir, branchRef+"^{commit}")
-	if err != nil {
-		return ""
-	}
-	return tip
 }
