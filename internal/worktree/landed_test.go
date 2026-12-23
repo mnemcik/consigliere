@@ -542,7 +542,7 @@ func newWorld(h *history, seed int) *world {
 			}
 		}
 	}
-	w.put(w.main, "", tree{}, w.onMain)
+	w.put(w.main, "", &tree{}, &w.onMain)
 	h.fork(w.b, w.main)
 	w.onBranch, w.fromMain = w.onMain, w.onMain
 	w.mainHad, w.branchHad = []tree{w.onMain}, []tree{w.onMain}
@@ -565,7 +565,7 @@ func newWorld(h *history, seed int) *world {
 func (w *world) fresh() string { return fmt.Sprintf("v%d", w.r.Uint32()) }
 
 // put commits to on a branch that has from, as a merge of other when given.
-func (w *world) put(branch, other string, from, to tree) {
+func (w *world) put(branch, other string, from, to *tree) {
 	var files []string
 	for f := range to {
 		switch {
@@ -581,12 +581,13 @@ func (w *world) put(branch, other string, from, to tree) {
 	} else {
 		w.h.on(branch, files...)
 	}
-	w.log = append(w.log, fmt.Sprintf("%s %s %v", branch, other, to))
+	w.log = append(w.log, fmt.Sprintf("%s %s %v", branch, other, *to))
 }
 
-// change makes one change to t: a new line, an earlier version of a file or a
+// change returns from with one change: a new line, an earlier version of a file or a
 // line, a deletion, or what the other side has.
-func (w *world) change(t tree, had []tree, other *tree) tree {
+func (w *world) change(from *tree, had []tree, other *tree) tree {
+	t := *from
 	f, l := w.r.IntN(worldFiles), w.r.IntN(worldLines)
 	old := had[w.r.IntN(len(had))]
 	switch k := w.r.IntN(10); {
@@ -612,7 +613,7 @@ func (w *world) change(t tree, had []tree, other *tree) tree {
 
 // edit is a commit on the branch.
 func (w *world) edit() {
-	to := w.change(w.onBranch, w.branchHad, nil)
+	to := w.change(&w.onBranch, w.branchHad, nil)
 	for f := range to {
 		for l := range to[f] {
 			if to[f][l] != w.onBranch[f][l] {
@@ -620,15 +621,15 @@ func (w *world) edit() {
 			}
 		}
 	}
-	w.put(w.b, "", w.onBranch, to)
+	w.put(w.b, "", &w.onBranch, &to)
 	w.onBranch, w.justLanded = to, false
 	w.branchHad = append(w.branchHad, to)
 }
 
 // others is someone else's commit on main.
 func (w *world) others() {
-	to := w.change(w.onMain, w.mainHad, &w.onBranch)
-	w.put(w.main, "", w.onMain, to)
+	to := w.change(&w.onMain, w.mainHad, &w.onBranch)
+	w.put(w.main, "", &w.onMain, &to)
 	w.onMain, w.justLanded = to, false
 	w.mainHad = append(w.mainHad, to)
 }
@@ -645,7 +646,7 @@ func (w *world) update() {
 			w.touched[f] = [worldLines]bool{}
 		}
 	}
-	w.put(w.b, w.main, w.onBranch, to)
+	w.put(w.b, w.main, &w.onBranch, &to)
 	w.onBranch, w.fromMain, w.justLanded = to, w.onMain, false
 	w.branchHad = append(w.branchHad, to)
 }
@@ -654,15 +655,15 @@ func (w *world) update() {
 // The check may still refuse for a file the branch changed and then took from
 // main, when main has changed it since: it can't tell that from work to land.
 func (w *world) land() {
-	to, any := w.onMain, false
+	to, own := w.onMain, false
 	for f := range to {
 		if w.onBranch[f] != w.fromMain[f] || w.touched[f] != [worldLines]bool{} {
 			to[f] = w.onBranch[f]
 		}
-		any = any || w.onBranch[f] != w.fromMain[f]
+		own = own || w.onBranch[f] != w.fromMain[f]
 	}
-	w.put(w.main, "", w.onMain, to)
-	w.onMain, w.justLanded = to, any
+	w.put(w.main, "", &w.onMain, &to)
+	w.onMain, w.justLanded = to, own
 	for f := range to {
 		if w.given[f] && to[f] != w.onBranch[f] {
 			w.justLanded = false
