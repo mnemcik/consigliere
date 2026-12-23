@@ -11,7 +11,7 @@ the results, documentation only). The item stays L and open.
 | 4 | Pin `impact-review` to the trial's gate App | trial session | protection matches A3 |
 | 5 | Sandbox: T13 to T18 | trial session | rows filled |
 | 6 | Author account: T1, T2, T5; T10 on pull request 2 (no approval), then T3; T4 | trial session | rows filled |
-| 7 | Maintainer App: T6 to T8, the rest of T10, T11, T12, and the merges (T9) last | trial session | rows filled |
+| 7 | Maintainer App: T7, T8, the rest of T10, T11, T12, then T6, and the merges (T9) last. Before T9a, the author account's merge attempt on pull request 1, if T3 needs it | trial session | rows filled |
 | 8 | `trial.md`, then the own review of it, while a doubtful row can still be run again | trial session | AC1, AC5; the review is clean |
 | 9 | Clean up (D), and compare the settings with step 1's | trial session; owner in the browser | AC3, AC6, added to `trial.md` |
 | 10 | The pull request; the table and the question on #456 | trial session | AC2; merged |
@@ -25,13 +25,13 @@ the results, documentation only). The item stays L and open.
 
   | | Opened for | Used by |
   |---|---|---|
-  | 1 | an ordinary change, its branch started behind `main` | T1, T2, T5, T8, T9a |
+  | 1 | an ordinary change, its branch started behind `main` | T1, T2, T5, T8, T3 (second merge attempt, if needed), T9a |
   | 2 | an ordinary change, opened by the owner's account, never reviewed by CodeRabbit | T10 (no approval), T3 (approval), T7, in this order |
   | 3 | an ordinary change; approved, no gate | T10 |
   | 4 | a failing `test`; approved and gated | T10 |
   | 5 | a planted bug | T12, T6 |
   | 6 | a change to the workflow file | T9b |
-  | 7 | Dependabot's | T9c |
+  | 7 | Dependabot's | T6 (updating a bot's branch), T9c |
 
 - **Merges come last,** because each one leaves the other pull requests behind `main`. Between the merges of T9, each next
   one is updated, its runs approved, and gated and approved again as needed.

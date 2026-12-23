@@ -24,10 +24,10 @@ Written against consigliere `1c77687` and `pr-workflow` 0.21.0 (claude-marketpla
 ## A. Setup
 
 **A1. The author account** (owner, in a browser). An ordinary GitHub user with its own e-mail address and two-factor
-login, invited to no repository. It gets two classic tokens with an expiry of 30 days: the main one with the scopes
-`public_repo` and `workflow`, and one with only `repository_advisories:write` (if GitHub offers that scope), used in
-T4 if the main one isn't enough. (Fine-grained tokens can't "contribute to public repos where the user is not a
-member", [GitHub docs][pat].)
+login, invited to no repository, with "Keep my email addresses private" switched on. It gets two classic tokens with
+an expiry of 30 days: the main one with the scopes `public_repo` and `workflow`, and one with only
+`repository_advisories:write` (if GitHub offers that scope), used in T4 if the main one isn't enough. (Fine-grained
+tokens can't "contribute to public repos where the user is not a member", [GitHub docs][pat].)
 
 **A2. The maintainer App** (owner, in a browser), registered under the owner's account:
 
@@ -64,8 +64,10 @@ The owner installs the two Apps and CodeRabbit on it, in a browser.
 Their paths, and all other private details, stay out of everything public. The trial session passes them to a command
 through its environment or as a file, never in its arguments, and never prints them. The tokens it makes for the Apps
 are limited to the test repository. Every clone it uses for the trial has the acting account's private (`noreply`)
-address set as author and committer, the owner's clones included. For the author account's clones it also switches off
-the git sign-in helpers the machine has set up, so that the owner's login can't slip in.
+address set as author and committer, the owner's clones included. Commits that GitHub makes itself (updates and
+merges) take the address from the account's settings, so the owner confirms that the same setting is on for their own
+account, and the first such commit of each account is checked before the next. For the author account's clones it also
+switches off the git sign-in helpers the machine has set up, so that the owner's login can't slip in.
 
 **A5. Who does what.** In the test repository the trial session acts as author and as maintainer, the gate, the approval
 and the merge included, because it tests the identities, not the roles. It uses the owner's account there only to set up
@@ -73,7 +75,7 @@ the repository and where a check says so. No session does any of this in the fou
 
 ## B. The checks
 
-Each check is made by running it, and its row links the pull request, comment or run that shows it. Two rules keep a
+Each check is made by running it, and its row links the pull request, comment or run that shows it. Three rules keep a
 result from being right for the wrong reason:
 
 - **A refusal counts** only when it comes from GitHub, not from `gh` on this machine, and names the missing right or
@@ -81,21 +83,26 @@ result from being right for the wrong reason:
   the same request, sent by an account with the right, gets past that point.
 - **A blocked merge** is tried on a pull request that lacks only the one thing being tested. The row says that
   everything else was in place: up to date, `test`, gate, approval, no open thread.
+- **A mistake in the test itself** (its setup, its order, a missing scope) is no result. The trial session corrects
+  it, repeats the check and says so in the row. It never changes what counts as "works".
 
 ### The author account
 
 - **T1 — The way in.** It forks, pushes a branch, opens a pull request, pushes again, comments, answers a review
   thread, updates a branch that started behind `main` with `gh pr update-branch`, and posts "head ready" with
-  `pr-head-ready`. *Works when GitHub shows the author account for each, as the pusher and as the commits' author and
-  committer too.*
+  `pr-head-ready`. *Works when GitHub shows the author account for each, as the pusher and as the author of the
+  commits too. The commits it pushes also name it as committer; GitHub is the committer of the update.*
 - **T2 — Fork runs.** Five pushes in a row. After each, the waiting runs are approved with one command (`POST
   …/actions/runs/<id>/approve`): three as the maintainer App, two as the owner's account, which is who would do it in
   step 2. *Works when all five need no browser and each run starts within two minutes of the command.* Also noted:
   whether every push needs the approval.
 - **T3 — What it can't do.** In the test repository it tries to push a branch, merge, set `impact-review`, add a
-  label, change the release and its file, and change a setting. *Works when GitHub refuses each.* It also approves a
-  pull request that the owner's account opened and that lacks only the approval. *Works when the review is there,
-  GitHub still reports `REVIEW_REQUIRED`, and a merge tried by the owner's account is refused.*
+  label, change the release and its file, and change a setting. *Works when GitHub refuses each.* The merge is tried
+  on the pull request below while it is still blocked; a refusal by the protection rule doesn't count there, only one
+  for lack of rights. If GitHub names only the rule, the author account tries once more on pull request 1 of the plan
+  when that is ready to merge. It also approves a pull request that the owner's account opened and that lacks only the
+  approval. *Works when the review is there, GitHub still reports `REVIEW_REQUIRED`, and a merge tried by the owner's
+  account is refused.*
 - **T4 — Private report.** It files a private vulnerability report with made-up content through the API, reads it back
   and comments on it. *Works when all three succeed with the main token. If not, once more with the second one; the
   row says which scope is needed.*
@@ -110,8 +117,8 @@ result from being right for the wrong reason:
   type and Priority field, labels, drafting an advisory and commenting on it, and updating a bot's branch. The result
   has one row per form. *Works when it does the same as with a user's login.* Two are expected to fail: `gh api user`,
   for which the row names a call that tells the App's identity instead, and posting a commit status, which is the gate
-  App's. Forms that change something use a throwaway issue or pull request 5 of the plan; the merge's row comes from
-  T9.
+  App's. Forms that change something use a throwaway issue or pull request 5 of the plan, after T12 is done with it; a
+  bot's branch is pull request 7. The rows for dismissing and merging come from T12 and T9.
 - **T7 — The approval counts.** On the same pull request as in T3's last part, which CodeRabbit never reviewed, the
   App approves. *Works when GitHub's report changes from `REVIEW_REQUIRED` to `APPROVED` and the pull request can
   merge.*
