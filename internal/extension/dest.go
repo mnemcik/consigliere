@@ -95,7 +95,7 @@ func (c *destChecker) check(rel string, kind destKind) error {
 		if err := checkInsideWorkspace(c.root, c.rootReal, path.Dir(rel), "hooks"); err != nil {
 			return err
 		}
-		return c.checkNotInGit(rel, "where cg installs no hook files; replace the link that leads there with a real folder and run the command again")
+		return c.checkNotInGit(rel, "where cg installs no hook files; replace the link between them with a real folder and run the command again")
 	}
 	if kind == destSkill {
 		if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
