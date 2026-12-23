@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/nofollow"
@@ -205,7 +206,7 @@ func (c *classifier) directory(rel string, inMain, brief bool) (class Class, det
 	if err != nil {
 		return Undecided, "can't read it: " + reason(err)
 	}
-	if why := madeByTool(dir, entries); why != "" {
+	if why := madeByTool(rel, dir, entries); why != "" {
 		return Recreatable, why
 	}
 	inMain = inMain && c.hasDir(rel)
@@ -239,13 +240,14 @@ func (c *classifier) directory(rel string, inMain, brief bool) (class Class, det
 	return Recreatable, "everything in it is recreatable or in the main checkout"
 }
 
-// madeByTool says why a tool makes the folder dir with these entries again, or "". A
-// repository can hold work of its own, whatever its folder is called or marked as.
-func madeByTool(dir string, entries []fs.DirEntry) string {
-	for _, e := range entries {
-		if strings.EqualFold(e.Name(), ".git") {
-			return ""
-		}
+// madeByTool says why a tool makes the folder rel, at dir with these entries, again, or
+// "". A repository can hold work of its own, whatever its folder is called or marked
+// as, and so can everything in its .git.
+func madeByTool(rel, dir string, entries []fs.DirEntry) string {
+	isGit := func(name string) bool { return strings.EqualFold(name, ".git") }
+	if slices.ContainsFunc(strings.Split(rel, "/"), isGit) ||
+		slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return isGit(e.Name()) }) {
+		return ""
 	}
 	switch filepath.Base(dir) {
 	case "__pycache__":

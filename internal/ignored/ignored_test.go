@@ -177,8 +177,9 @@ func TestClassifyRepository(t *testing.T) {
 	tree(t, wt, map[string]string{
 		"package.json": "{}", "node_modules/.git/HEAD": "x", "__pycache__/.git/HEAD": "x",
 		"cache/CACHEDIR.TAG": tag, "cache/.git": "gitdir: elsewhere",
+		"repo/.git/CACHEDIR.TAG": tag, "repo/.git/HEAD": "x", "other/.git/refs/__pycache__/x": "x",
 	})
-	for _, name := range []string{"node_modules/", "__pycache__/", "cache/"} {
+	for _, name := range []string{"node_modules/", "__pycache__/", "cache/", "repo/", "other/"} {
 		if p := classifyOne(t, wt, "", name); p.Class != Undecided || !strings.Contains(p.Detail, ".git") {
 			t.Errorf("got %+v", p)
 		}
