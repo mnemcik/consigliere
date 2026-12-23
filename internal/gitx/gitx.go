@@ -474,8 +474,11 @@ func refAbsent(ctx context.Context, dir, ref string) bool {
 
 var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// RemoteBranchCommit asks remote for the commit its branch is at. It is an
-// error when remote has no branch of exactly that name.
+// ErrNoRemoteBranch is RemoteBranchCommit's error for a branch that isn't there.
+var ErrNoRemoteBranch = errors.New("no such branch")
+
+// RemoteBranchCommit asks remote for the commit its branch is at. It is
+// ErrNoRemoteBranch when remote has no branch of exactly that name.
 func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
 	ref := "refs/heads/" + branch
 	out, err := Run(ctx, dir, "ls-remote", "--end-of-options", remote, ref)
@@ -489,7 +492,15 @@ func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string
 			return id, nil
 		}
 	}
-	return "", fmt.Errorf("%s has no branch %s", remote, branch)
+	return "", fmt.Errorf("%s has no branch %s: %w", remote, branch, ErrNoRemoteBranch)
+}
+
+// DeleteRemoteBranch deletes branch on remote only while it is at commit.
+func DeleteRemoteBranch(ctx context.Context, dir, remote, branch, commit string) error {
+	ref := "refs/heads/" + branch
+	_, err := Run(ctx, dir, "push", "--quiet", "--no-follow-tags", "--recurse-submodules=no",
+		"--force-with-lease="+ref+":"+commit, remote, ":"+ref)
+	return err
 }
 
 // Clone clones url into dest (which must not already exist). When ref is

@@ -535,6 +535,12 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
+	if badge := sessionBadgeRoot(ctx); !t.outside && badge != "" && samePath(badge, root) {
+		opts.Backup = worktree.BackupPR
+		if t.w.LandingStrategy == workspace.StrategyDirectToMain {
+			opts.Backup = worktree.BackupDirect
+		}
+	}
 	path := recordPath(opts.Path(args[0]))
 	err = worktree.RemoveWith(ctx, args[0], &opts, cmd.ErrOrStderr())
 	if !worktree.WorktreeGone(err) {
