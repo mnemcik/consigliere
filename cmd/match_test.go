@@ -325,3 +325,38 @@ func TestRunMatchIndexWithoutHashColumn(t *testing.T) {
 		t.Errorf("output = %q, want a MATCH for OAuth Strategy", out)
 	}
 }
+
+// After --, cg match reads a prompt that starts with - as text, not as
+// flags: the form /match-project runs (#410).
+func TestMatchPromptStartingWithDash(t *testing.T) {
+	dir := t.TempDir()
+	writeStatusFile(t, dir, ".cg.json", `{"type": "consigliere"}`)
+	writeStatusFile(t, dir, indexProjectsPath, `## Active Projects
+
+| Project | Status | Areas | Folder |
+|---------|--------|-------|--------|
+| Garden | In Progress | `+"`home`"+` | [garden](garden/) |
+`)
+	t.Chdir(dir)
+
+	for _, tc := range []struct{ prompt, want string }{
+		{"-x garden", "MATCH: Garden\n"},
+		{"--help garden", "MATCH: Garden\n"},
+		{"-- garden", "MATCH: Garden\n"},
+		{"--no-auto-update garden", "MATCH: Garden\n"},
+		{"-h", "NO_MATCH: No project matches the prompt \"-h\"\n"},
+	} {
+		var stderr string
+		var err error
+		out := captureStdout(t, func() {
+			_, stderr, err = executeRoot(t, []string{"match", "--", tc.prompt})
+		})
+		if err != nil {
+			t.Errorf("cg match -- %q: %v (stderr %q)", tc.prompt, err, stderr)
+			continue
+		}
+		if !strings.HasPrefix(out, tc.want) {
+			t.Errorf("cg match -- %q = %q, want it to start with %q", tc.prompt, out, tc.want)
+		}
+	}
+}
