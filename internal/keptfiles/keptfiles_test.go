@@ -3,6 +3,7 @@ package keptfiles
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -581,5 +582,57 @@ func TestMoveAndRemoveDirTakeOnlyFolders(t *testing.T) {
 		if _, lerr := root.Lstat(name); (err == nil) != removed || (lerr != nil) != removed {
 			t.Errorf("%s: %v, then %v", name, err, lerr)
 		}
+	}
+}
+
+func TestAccess(t *testing.T) {
+	for _, c := range []struct {
+		perm fs.FileMode
+		same bool
+		want fs.FileMode
+	}{{0o750, true, 0o750}, {0o750, false, 0o700}, {0o755, false, 0o705}, {0o705, false, 0o700}, {0o751, false, 0o701}, {0o500, true, 0o700}} {
+		if got := access(c.perm, c.same); got != c.want {
+			t.Errorf("%o, same group %v: %o, want %o", c.perm, c.same, got, c.want)
+		}
+	}
+}
+
+// A folder that hands its group on keeps doing so.
+func TestMoveKeepsSetgid(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such permissions")
+	}
+	base := t.TempDir()
+	const setgid = fs.ModeSetgid
+	for dir, mode := range map[string]fs.FileMode{"from": 0o750, "to": setgid | 0o775} {
+		p := filepath.Join(base, dir)
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(p, -1, os.Getegid()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "from", "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	from, err := os.OpenRoot(filepath.Join(base, "from"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = from.Close() }()
+	to, err := os.OpenRoot(filepath.Join(base, "to"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = to.Close() }()
+	if err := Move(from, to, "f"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(base, "to")); err != nil || info.Mode()&(setgid|fs.ModePerm) != setgid|0o750 {
+		t.Errorf("%v, %v", info.Mode(), err)
 	}
 }

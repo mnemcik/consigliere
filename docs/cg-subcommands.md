@@ -66,7 +66,7 @@ these. Defined in `internal/cgerr`:
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
 | 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
-| 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress) |
+| 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress). `cg migrate names --apply`, with any strategy: also files in the way of the rename |
 | 7 | `ExitRemote` | a fetch or push against `origin` failed because the remote could not be reached or did not accept the credentials (`cg worktree create`, `remove`, `land`). From `land` the push was never accepted or git reported it as failed: usually nothing landed, but a connection that drops mid-push can leave the remote updated, and re-running is safe either way |
 
 `cg worktree create` exits **2** when the target branch/worktree has unlanded
@@ -706,7 +706,7 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
 - **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
   place is taken stays, and so does a git checkout of its own. The output names the ones that a rule in `.gitignore`
   no longer covers.
-- **Files in the way.** When the main checkout has a file that git doesn't track, ignored or not, where the rename puts
+- **Files in the way.** When the main checkout, or a worktree of the landing branch, has a file that git doesn't track, ignored or not, where the rename puts
   one, nothing is changed and the command names it (exit code 6).
 - **Index paths.** When `.cg.json` configures an index inside a renamed project, the output gives its new path;
   correct it there.

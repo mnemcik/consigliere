@@ -967,6 +967,44 @@ func TestApplyAndFilesInTheWay(t *testing.T) {
 		gone("projects/my-project")
 		gone(session.RenamesFile)
 	}
-	write("projects/my-project/other") // not where a file goes
+	write("projects/my-project/other")                                                           // not where a file goes
+	if err := os.Mkdir(filepath.Join(r.dir, "projects", "my-project", "a"), 0o755); err != nil { //nolint:gosec // test folder
+		t.Fatal(err)
+	}
+	r.commit(map[string]any{"projects/My Project/a/README.md": nil, "projects/My Project/a": "x"})
 	r.mustApply()
+}
+
+// What the check before landing can't see stops the run, and a link doesn't make
+// the user's file look like git's.
+func TestFilesInTheWayWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs links, and permissions that hold")
+	}
+	dir := t.TempDir()
+	mine := filepath.Join(dir, "projects", "new", "sub")
+	if err := os.MkdirAll(mine, 0o755); err != nil { //nolint:gosec // test folder
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mine, "f"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "projects", "Old"), 0o755); err != nil { //nolint:gosec // test folder
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../new/sub", filepath.Join(dir, "projects", "Old", "sub")); err != nil {
+		t.Fatal(err)
+	}
+	p := place{from: "projects/Old/sub/f", to: "projects/new/sub/f"}
+	if got, err := occupant(dir, p); got != p.to || err != nil {
+		t.Errorf("%q, %v", got, err)
+	}
+	if err := os.Chmod(mine, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(mine, 0o755) }) //nolint:gosec // so that it can be removed
+	if got, err := occupant(dir, p); err == nil {
+		t.Errorf("%q without an error", got)
+	}
 }

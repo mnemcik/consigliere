@@ -492,7 +492,7 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
 			why := gitError(err)
 			if len(merge) > 0 {
-				if why = firstLine(why, err); !lockError(why) {
+				if why = mergeLocked; !lockedByGit(err) {
 					why = mergeRefused
 					pull = "move the files in the way first, then " + pull
 				}
@@ -666,10 +666,11 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
 			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
 				msg := gitError(err)
+				raced := strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref")
 				if len(merge) > 0 {
-					msg = firstLine(msg, err)
+					msg, raced = mergeLocked, lockedByGit(err)
 				}
-				if lockError(msg) || strings.Contains(err.Error(), "Not possible to fast-forward") {
+				if raced || strings.Contains(err.Error(), "Not possible to fast-forward") {
 					return fmt.Errorf("%w: %s", errLandRaced, msg)
 				}
 				if len(merge) > 0 {
@@ -698,25 +699,24 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	return nil
 }
 
-func lockError(msg string) bool {
-	return strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref")
-}
-
-// firstLine is the first line of msg, gitError's text of err. The lines after
-// it can list files, whose names can be anything.
-func firstLine(msg string, err error) string {
+// lockedByGit reports whether git failed because something of its own is locked.
+// It takes git's whole form of that: other errors have names of files in them,
+// and those can be anything.
+func lockedByGit(err error) bool {
 	for _, l := range strings.Split(err.Error(), "\n") {
-		if l = strings.TrimSpace(l); l != "" && strings.HasPrefix(msg, l) {
-			return l
-		}
-		for _, p := range []string{"fatal: ", "error: "} {
-			if j := strings.Index(l, p); j >= 0 {
-				return strings.TrimSpace(l[j:])
+		for _, kind := range []string{"fatal: ", "error: "} {
+			_, l, ok := strings.Cut(l, kind)
+			if !ok {
+				continue
 			}
+			return strings.HasPrefix(l, "Unable to create '") && strings.Contains(l, ".lock': ") || strings.HasPrefix(l, "cannot lock ref '")
 		}
 	}
-	return mergeRefused
+	return false
 }
+
+// mergeLocked stands for git's own message then.
+const mergeLocked = "another git command has it locked (if none is running, delete the index.lock in its git folder)"
 
 // mergeRefused stands for git's own message when a merge has more options:
 // that lists files by the names the workspace gave them.

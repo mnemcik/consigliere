@@ -95,8 +95,8 @@ name in ordinary text stays, and the output says where. More in
 The list exits 0 whether or not it finds any. --apply exits 0 also when an item
 is left, 1 when it can't be done, and with the codes of cg worktree land when
 landing fails: 4 push (or local move) failed or another run took too long, 5
-the push couldn't be confirmed, 6 landing checkout blocked (local), 7 remote
-unreachable or credentials refused.`,
+the push couldn't be confirmed, 6 landing checkout blocked (local) or files in
+the way of the rename, 7 remote unreachable or credentials refused.`,
 	Args: cobra.NoArgs,
 	RunE: runMigrateNames,
 }
@@ -166,10 +166,13 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 		return nil, err
 	}
 	// worktreeRootConfig reads the settings at the top of the repository. A
-	// workspace in a folder of it has its own.
-	if prefix, err := gitx.Run(ctx, root, "rev-parse", "--show-prefix"); err != nil {
+	// workspace in a folder of it has its own, and so has one whose git folder is
+	// elsewhere, where that top isn't found.
+	prefix, err := gitx.Run(ctx, root, "rev-parse", "--show-prefix")
+	if err != nil {
 		return nil, err
-	} else if prefix != "" {
+	}
+	if top, _ := workspace.Detect(t.root); prefix != "" || top == nil {
 		t.w = cfg.WorktreeSettings()
 		configured := cfg.ConfiguredLandingStrategy()
 		if configured != "" && !workspace.ValidLandingStrategy(configured) {

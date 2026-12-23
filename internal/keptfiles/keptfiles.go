@@ -447,7 +447,6 @@ func sameAccess(from, to *os.Root, dir string) error {
 	if !info.IsDir() {
 		return &fs.PathError{Op: "move", Path: dir, Err: errNotFolder}
 	}
-	want := info.Mode().Perm() | 0o700
 	there, err := to.Lstat(dir)
 	made := errors.Is(err, fs.ErrNotExist)
 	if made {
@@ -462,9 +461,7 @@ func sameAccess(from, to *os.Root, dir string) error {
 	if !there.IsDir() {
 		return &fs.PathError{Op: "move", Path: dir, Err: errNotFolder}
 	}
-	if !sameGroup(info, there) {
-		want &^= 0o070 // it would be another group's
-	}
+	want := access(info.Mode().Perm(), sameGroup(info, there))
 	if !made {
 		want &= there.Mode().Perm() | 0o700
 	}
@@ -472,6 +469,16 @@ func sameAccess(from, to *os.Root, dir string) error {
 		return nil
 	}
 	return to.Chmod(dir, want|there.Mode()&(fs.ModeSetgid|fs.ModeSticky))
+}
+
+// access is what a folder may allow when what it gets was in one with perm.
+func access(perm fs.FileMode, sameGroup bool) fs.FileMode {
+	if !sameGroup {
+		// The group's part would be another group's, and the old group is
+		// among the others here: they get only what it had.
+		perm &^= 0o070 | 0o007&^(perm>>3)
+	}
+	return perm | 0o700
 }
 
 // RemoveDir removes the empty folder called name in dir. It leaves anything

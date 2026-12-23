@@ -172,6 +172,39 @@ func TestMigrateNamesApplyKeepsIgnoredFiles(t *testing.T) {
 	}
 }
 
+// git lists such a repository's main checkout by its git folder.
+func TestMigrateNamesApplySeparateGitDir(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, "direct"+"-to-main")
+	mustGit(t, ctx, repo, "init", "--quiet", "--separate-git-dir", filepath.Join(filepath.Dir(repo), "elsewhere.git"))
+	writeFile(t, repo, ".gitignore", "projects/mine/\n")
+	commitAll(t, repo)
+	mustGit(t, ctx, repo, "push", "--quiet")
+	writeFile(t, repo, "projects/mine/README.md", "PRECIOUS")
+	tip := gitOut(t, origin, "rev-parse", "main")
+	named := []string{"migrate", "names", "--apply", "--name", "p-51e3=mine"}
+	if _, _, err := runCgSplit(t, repo, named...); exitCode(err) != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), "projects/mine/README.md") {
+		t.Errorf("in the main checkout: %v", err)
+	}
+	other := filepath.Join(filepath.Dir(repo), "other")
+	mustGit(t, ctx, repo, "worktree", "add", "--quiet", "-b", "other", other)
+	if _, _, err := runCgSplit(t, other, named...); err == nil || !strings.Contains(err.Error(), "run the command in the main checkout") {
+		t.Errorf("in another worktree: %v", err)
+	}
+	if got := gitOut(t, origin, "rev-parse", "main"); got != tip {
+		t.Error("something landed")
+	}
+	if err := os.RemoveAll(filepath.Join(repo, "projects", "mine")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCgSplit(t, repo, named...); err != nil {
+		t.Error(err)
+	}
+	if got := gitOut(t, origin, "rev-parse", "main"); got == tip {
+		t.Error("nothing landed at origin, which .cg.json asks for")
+	}
+}
+
 // A workspace in a folder of its repository lands by its own settings.
 func TestMigrateNamesApplyNestedWorkspace(t *testing.T) {
 	repo, origin := applyWorkspace(t, "direct"+"-to-main")

@@ -3,7 +3,6 @@ package rename
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -250,17 +249,26 @@ func occupied(dst *os.Root, p string) string {
 // cause gives err's cause without the paths in it: only an error of the system
 // or of this package is known to have none.
 func cause(err error) string {
+	if bare(err) == nil {
+		return "it can't be moved: the new folder has it by now, or it isn't a file, folder or link"
+	}
+	return "it can't be moved: " + bare(err).Error()
+}
+
+// bare is what the system said, or errNotFolder, without the paths around it. It
+// is nil when err is neither.
+func bare(err error) error {
 	var pe *fs.PathError
 	var le *os.LinkError
 	switch {
 	case errors.As(err, &pe):
-		err = pe.Err
+		return pe.Err
 	case errors.As(err, &le):
-		err = le.Err
-	case !errors.Is(err, errNotFolder):
-		return "it can't be moved: the new folder has it by now, or it isn't a file, folder or link"
+		return le.Err
+	case errors.Is(err, errNotFolder):
+		return errNotFolder
 	}
-	return fmt.Sprintf("it can't be moved: %v", err)
+	return nil
 }
 
 // mainCheckout is the workspace in the repository's main worktree, or "" when
@@ -270,8 +278,12 @@ func mainCheckout(ctx context.Context, root, commit string) (dir string, behind 
 	if err != nil || len(list) == 0 || list[0].Bare || list[0].Misread {
 		return "", false
 	}
-	if !gitx.IsAncestor(ctx, list[0].Path, commit, "HEAD") {
+	top, err := mainWorktree(ctx, root, list[0].Path)
+	if err != nil {
 		return "", true
 	}
-	return filepath.Join(list[0].Path, filepath.FromSlash(topPrefix(ctx, root))), false
+	if !gitx.IsAncestor(ctx, top, commit, "HEAD") {
+		return "", true
+	}
+	return filepath.Join(top, filepath.FromSlash(topPrefix(ctx, root))), false
 }
