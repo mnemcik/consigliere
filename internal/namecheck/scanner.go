@@ -254,9 +254,12 @@ func (s *scan) wikiLinks() {
 			for _, target := range wikiTarget(line.slice(m[2], m[3])).spellings() {
 				k, name, ok := s.wiki(target)
 				if !ok {
-					continue
+					if !s.wikiFolded(target, n) {
+						continue
+					}
+				} else {
+					s.add(k, name, n, "")
 				}
-				s.add(k, name, n, "")
 				if start, end, ok := target.span(); ok {
 					s.dests = append(s.dests, [2]int{start, end})
 				}
@@ -271,6 +274,34 @@ func wikiTarget(t text) text {
 		t = t.slice(0, i)
 	}
 	return t.trim("\\").trimSpace() // in a table, the pipe before the label is escaped
+}
+
+// wikiFolded notes a wiki link that gives an area's name alone, in other upper
+// and lower case than the file has: such a link works in the tools that read
+// them.
+func (s *scan) wikiFolded(target text, n int) bool {
+	if strings.Contains(target.s, "/") {
+		return false
+	}
+	for _, t := range withoutExt(target) {
+		found := ""
+		for old := range s.sc.Names[Area] {
+			if foldKey(old) == foldKey(t.s) {
+				if found != "" {
+					return false
+				}
+				found = old
+			}
+		}
+		if found == "" || t.s == s.sc.Names[Area][found] || s.sc.ambiguous(found) {
+			continue
+		}
+		if start, end, ok := t.span(); ok {
+			s.uses = append(s.uses, Use{Kind: Area, Name: found, Line: n + 1, Start: start, End: end})
+			return true
+		}
+	}
+	return false
 }
 
 func (s *scan) wiki(target text) (Kind, text, bool) {
@@ -363,10 +394,11 @@ func (s *scan) written() {
 				continue
 			}
 			if name, end, ok := s.sc.trie(k).longest(line[from:]); ok {
-				if k == Area {
-					name = strings.TrimSuffix(name, mdExt)
+				item := true
+				if k == Area { // a folder next to the file isn't the area
+					name, item = strings.CutSuffix(name, mdExt)
 				}
-				if _, ok := s.sc.Names[k][name]; ok {
+				if _, ok := s.sc.Names[k][name]; ok && item {
 					s.uses = append(s.uses, Use{Kind: k, Name: name, Line: n + 1, Start: at + from, End: at + from + end[len(name)]})
 				}
 			}

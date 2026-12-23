@@ -54,7 +54,7 @@ func ReadBlobs(ctx context.Context, dir string, ids []string, read func(i int, s
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends git when read fails
 	args := []string{"cat-file", "--batch"}
-	cmd := newCommand(ctx, dir, nil, false, args)
+	cmd := newCommand(ctx, dir, nil, true, args) // it can fetch in a partial clone
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
@@ -136,9 +136,12 @@ func WriteBlobs(ctx context.Context, dir, tmp string, contents [][]byte) ([]stri
 // checkout is involved.
 func EditTree(ctx context.Context, dir, index, rev string, remove []string, add []TreeEntry) (string, error) {
 	// The user's settings for a checkout's index have no use here, and
-	// core.ignoreCase could take two entries for one.
+	// core.ignoreCase could take two entries for one. The two protect settings
+	// make git leave out, without an error, a path that Windows or macOS can't
+	// check out; none is checked out here.
 	set := []string{"-c", "core.ignoreCase=false", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
-		"-c", "core.untrackedCache=false", "-c", "index.sparse=false", "-c", "core.sparseCheckout=false"}
+		"-c", "core.untrackedCache=false", "-c", "index.sparse=false", "-c", "core.sparseCheckout=false",
+		"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false"}
 	run := func(in string, args ...string) (string, error) {
 		args = append(append([]string(nil), set...), args...)
 		cmd := newCommand(ctx, dir, append(os.Environ(), "GIT_INDEX_FILE="+index), false, args)

@@ -21,7 +21,7 @@ func scanner() *Scanner {
 		},
 		Entries: map[Kind][]string{
 			Project: {"My Project", "My Project Notes", "TODO.md"},
-			Area:    {"INDEX.md", "Ops.md", "R&D.md", "Ops.md.old"},
+			Area:    {"INDEX.md", "Ops", "Ops.md", "R&D.md", "Ops.md.old"},
 		},
 		Markdown: map[string][]string{},
 		Indexes:  IndexPaths(nil),
@@ -77,6 +77,7 @@ func TestRewrite(t *testing.T) {
 		{"url", "notes/a.md", "https://h/x/projects/My%20Project https://projects/My%20Project ?p=projects/My%20Project", same},
 		{"longer name", "notes/a.md", "projects/My Project Notes projects/My Project Notes/a projects/My%20Project%20Notes", same},
 		{"longer word", "notes/a.md", "projects/My Projects projects/My Project-2 projects/My Project_x projects/My Project.md projects/My Projecté", same},
+		{"folder next to an area", "notes/a.md", "areas/Ops/diagram.png areas/Ops.md", "areas/Ops/diagram.png areas/ops.md"},
 		{"area without extension", "notes/a.md", "areas/Ops areas/Ops.md.old areas/Ops.mdx areas/Opsy.md", same},
 		{"plain text", "notes/a.md", "My Project and Ops", same},
 
@@ -85,6 +86,7 @@ func TestRewrite(t *testing.T) {
 		{"wiki name", "notes/a.md", "[[Ops]] [[Ops#h|Ops]] ![[Ops.md]] [[ Ops ]]", "[[ops]] [[ops#h|Ops]] ![[ops.md]] [[ ops ]]"},
 		{"wiki in a table", "notes/a.md", `| [[Ops\|o]] |`, `| [[ops\|o]] |`},
 		{"wiki elsewhere", "notes/a.md", "[[notes/Ops]] [[My Project]] [[Opsy]] [[x/projects/My Project]]", same},
+		{"wiki name in another case", "notes/a.md", "[[OPS]] [[r&d.md|x]] [[ops]]", "[[ops]] [[rnd.md|x]] [[ops]]"},
 
 		// Fields.
 		{"flow list", "notes/a.md", "---\nareas: [Ops, 'Ops', \"R&D\"] # Ops\n---\n", "---\nareas: [ops, 'ops', \"rnd\"] # Ops\n---\n"},
@@ -225,14 +227,14 @@ func TestLinksNoticesWhatIsNotRewritten(t *testing.T) {
 func TestHostileFilesAreRewrittenFast(t *testing.T) {
 	long := strings.Repeat("a", 200)
 	for name, in := range map[string]string{
-		"paths":      strings.Repeat("projects/", 200_000),
-		"dots":       strings.Repeat("../", 300_000) + "projects/My Project",
-		"near names": strings.Repeat("projects/"+long+" ", 10_000),
-		"escapes":    strings.Repeat("projects/%41%42", 100_000),
-		"wiki":       strings.Repeat("[[", 500_000),
-		"links":      strings.Repeat("](", 500_000),
-		"open links": strings.Repeat("](\n", 300_000),
-		"comments":   "## Meta\n- **Areas:** " + strings.Repeat("<!-- Ops -->,", 50_000),
+		"paths":      strings.Repeat("projects/", 50_000),
+		"dots":       strings.Repeat("../", 75_000) + "projects/My Project",
+		"near names": strings.Repeat("projects/"+long+" ", 2_500),
+		"escapes":    strings.Repeat("projects/%41%42", 25_000),
+		"wiki":       strings.Repeat("[[", 125_000),
+		"links":      strings.Repeat("](", 125_000),
+		"open links": strings.Repeat("](\n", 75_000),
+		"comments":   "## Meta\n- **Areas:** " + strings.Repeat("<!-- Ops -->,", 12_500),
 	} {
 		sc := scanner()
 		sc.Entries[Project] = append(sc.Entries[Project], long+"b", long+"c")

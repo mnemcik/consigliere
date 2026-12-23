@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"unicode"
@@ -75,6 +76,7 @@ type Left struct {
 	Rename session.Rename
 	File   string // its path after the rename
 	Line   int    // 0 when only the file is known
+	Link   bool   // it is a link on disk that led to the item, or into it
 }
 
 // maxLeft is how many Left are kept for each item; the others are counted.
@@ -85,7 +87,7 @@ const maxLeft = 1000
 const binaryHead = 8000
 
 // FindLeft looks through every text file for the old names of renames, and
-// returns where they are and how many places for each more than maxLeft.
+// for links that led to what was renamed. It returns where they are and how many places for each more than maxLeft.
 func (c *Change) FindLeft(ctx context.Context, renames []session.Rename) (left []Left, more map[session.Rename]int, err error) {
 	t := c.before
 	more = map[session.Rename]int{}
@@ -134,17 +136,55 @@ func (c *Change) FindLeft(ctx context.Context, renames []session.Rename) (left [
 			return nil
 		}
 		for i, rn := range renames {
-			for _, n := range linesWith(data, spelled[i]) {
+			for _, n := range linesWith(data, spelled[i], []byte(rn.New)) {
 				add(Left{Rename: rn, File: to, Line: n})
 			}
 		}
 		return nil
 	})
+	if err == nil {
+		err = c.leftLinks(ctx, renames, add)
+	}
 	return left, more, err
 }
 
+// maxTarget is the longest link target that is read, in bytes.
+const maxTarget = 4096
+
+// leftLinks finds the links whose target was renamed and that don't lead to it
+// any more. Only their text is read; none is followed.
+func (c *Change) leftLinks(ctx context.Context, renames []session.Rename, add func(Left)) error {
+	var links []string
+	for _, p := range c.before.paths {
+		if c.before.files[p].Mode == "120000" {
+			links = append(links, p)
+		}
+	}
+	return c.before.read(ctx, links, func(p string, size int64, r io.Reader) error {
+		if size > maxTarget {
+			return nil
+		}
+		text, err := io.ReadAll(r)
+		if err != nil || path.IsAbs(string(text)) {
+			return err
+		}
+		target, at := path.Join(path.Dir(p), string(text)), c.moved(p)
+		to := c.moved(target)
+		if to == target || path.Join(path.Dir(at), string(text)) == to {
+			return nil
+		}
+		for _, rn := range renames {
+			if item := kindOf(rn).Path(rn.Old); target == item || strings.HasPrefix(target, item+"/") {
+				add(Left{Rename: rn, File: at, Link: true})
+			}
+		}
+		return nil
+	})
+}
+
 // linesWith returns the lines (from 1) that have one of names as a whole word.
-func linesWith(data []byte, names [][]byte) []int {
+// One that is a part of the new name, as in "con-x" for "con", doesn't count.
+func linesWith(data []byte, names [][]byte, renamed []byte) []int {
 	var out []int
 	for _, name := range names {
 		line, counted := 1, 0
@@ -157,7 +197,7 @@ func linesWith(data []byte, names [][]byte) []int {
 			at = i + 1
 			before, _ := utf8.DecodeLastRune(data[:i])
 			after, _ := utf8.DecodeRune(data[i+len(name):])
-			if letter(before) || letter(after) {
+			if letter(before) || letter(after) || within(data, i, name, renamed) {
 				continue
 			}
 			line += bytes.Count(data[counted:i], []byte("\n"))
@@ -172,6 +212,16 @@ func linesWith(data []byte, names [][]byte) []int {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// within reports whether the name at data[i:] is a part of renamed there.
+func within(data []byte, i int, name, renamed []byte) bool {
+	for k := 0; k+len(name) <= len(renamed); k++ {
+		if bytes.HasPrefix(renamed[k:], name) && i >= k && bytes.HasPrefix(data[i-k:], renamed) {
+			return true
+		}
+	}
+	return false
 }
 
 func letter(r rune) bool { return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r)) }

@@ -342,12 +342,13 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 			fmt.Errorf("push succeeded; could not read the landed commit: %w", err))
 	}
 
-	return confirmPushed(ctx, dir, landed, landingBranch, logf)
+	return confirmPushed(ctx, dir, landed, landingBranch, nil, logf)
 }
 
 // confirmPushed checks that the commit landed, which was just pushed, is on
 // the landing branch at origin, and brings the local landing branch up to it.
-func confirmPushed(ctx context.Context, dir, landed, landingBranch string, logf func(string, ...any)) (LandResult, error) {
+// merge has more options for git merge, as in advanceLanding.
+func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge []string, logf func(string, ...any)) (LandResult, error) {
 	landingRef := "origin/" + landingBranch
 	// Defense-in-depth: confirm the commit actually landed on the remote branch. The
 	// push has already succeeded, so a failure here must not read as a failed
@@ -369,7 +370,7 @@ func confirmPushed(ctx context.Context, dir, landed, landingBranch string, logf 
 		// read-back is missing. Report success with a warning, not a failure.
 		logf("warning: push succeeded; could not verify — the remote was still unreachable after %d retries: %v\n  %s\n",
 			verifyRetries, err, confirm)
-		syncLandingCheckout(ctx, dir, landingBranch, logf)
+		syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
 		return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed, Unverified: true}, nil
 	}
 	if !gitx.IsAncestor(ctx, dir, landed, landingRef) {
@@ -377,7 +378,7 @@ func confirmPushed(ctx context.Context, dir, landed, landingBranch string, logf 
 			"post-push assertion failed: %s is NOT on %s", landed, landingRef)
 	}
 	logf("assertion passed: %s is on %s\n", landed, landingRef)
-	syncLandingCheckout(ctx, dir, landingBranch, logf)
+	syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
 	return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed}, nil
 }
 
@@ -448,7 +449,7 @@ func verifyAttempt(ctx context.Context, dir, landingBranch string) error {
 // why and how to catch up rather than failing. The fast-forward briefly holds
 // that checkout's index.lock, so a git command another session runs at the
 // same instant can fail once with "index.lock exists".
-func syncLandingCheckout(ctx context.Context, dir, landingBranch string, logf func(string, ...any)) {
+func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge []string, logf func(string, ...any)) {
 	landingRef := "origin/" + landingBranch
 	branchRef := "refs/heads/" + landingBranch
 	trees, err := gitx.WorktreeList(ctx, dir)
@@ -485,7 +486,7 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, logf fu
 			return
 		}
 		// LC_ALL=C keeps git's messages in English, which gitError parses.
-		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, "merge", "--ff-only", "--quiet", landingRef); err != nil {
+		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, landingRef)...); err != nil {
 			skip(w.Path, gitError(err), pull)
 			return
 		}
@@ -585,7 +586,7 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 			return LandResult{}, err
 		}
 		logf("attempt %d: moving %s to %s\n", attempt, landingBranch, short(head))
-		err = advanceLanding(ctx, dir, landingBranch, head, "cg worktree land", logf)
+		err = advanceLanding(ctx, dir, landingBranch, head, "cg worktree land", nil, logf)
 		if err == nil {
 			break
 		}
@@ -628,8 +629,9 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 // worktree is mid-rebase of the branch. A checked-out branch is never moved
 // with update-ref, which would leave its checkout silently stale.
 //
-// command is what the user runs again after a refusal.
-func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, logf func(string, ...any)) error {
+// command is what the user runs again after a refusal. merge has more options
+// for git merge.
+func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, merge []string, logf func(string, ...any)) error {
 	branchRef := "refs/heads/" + landingBranch
 	trees, err := gitx.WorktreeList(ctx, dir)
 	if err != nil {
@@ -652,7 +654,7 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 				return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
 			}
 			// LC_ALL=C keeps git's messages in English, which gitError parses.
-			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, "merge", "--ff-only", "--quiet", sha); err != nil {
+			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
 				msg := gitError(err)
 				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
 					return fmt.Errorf("%w: %s", errLandRaced, msg)
@@ -680,6 +682,10 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	return nil
 }
 
+func mergeArgs(options []string, commit string) []string {
+	return append(append([]string{"merge", "--ff-only", "--quiet"}, options...), commit)
+}
+
 // short abbreviates an object id for log lines.
 func short(sha string) string {
 	if len(sha) > 7 {
@@ -703,7 +709,7 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, logf func(st
 	}
 	// Open (or surface the existing) PR. `gh pr create` prints the URL; if a PR
 	// already exists for this head it errors, so fall back to `gh pr view`.
-	url, err := ghPRCreateOrView(ctx, dir, branch, landingBranch, "--fill")
+	url, err := ghPRCreateOrView(ctx, dir, branch, landingBranch)
 	if err != nil {
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "opening pull request: %v", err)
 	}
@@ -713,15 +719,10 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, logf func(st
 
 // ghPRCreateOrView opens a PR for branch against landingBranch and returns its
 // URL, falling back to the existing PR's URL when one is already open.
-// text is gh's options for the title and description.
-func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string, text ...string) (string, error) {
-	// #nosec G204 -- "gh" is a fixed binary; branch/landingBranch are internal.
-	create := exec.CommandContext(ctx, "gh", append([]string{"pr", "create",
-		"--base=" + landingBranch, "--head=" + branch}, text...)...)
-	create.Dir = dir
-	out, createErr := create.Output()
+func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string) (string, error) {
+	url, createErr := ghPRCreate(ctx, dir, branch, landingBranch, "--fill")
 	if createErr == nil {
-		return strings.TrimSpace(string(out)), nil
+		return url, nil
 	}
 	// create failed — most often because a PR already exists for this head, but
 	// possibly auth/network/rate-limit. Try to surface the existing PR; if that
@@ -735,6 +736,17 @@ func ghPRCreateOrView(ctx context.Context, dir, branch, landingBranch string, te
 			ghStderr(createErr), branch, viewErr)
 	}
 	return strings.TrimSpace(string(viewOut)), nil
+}
+
+// ghPRCreate opens a PR for branch against landingBranch and returns its URL.
+// text is gh's options for the title and description.
+func ghPRCreate(ctx context.Context, dir, branch, landingBranch string, text ...string) (string, error) {
+	// #nosec G204 -- "gh" is a fixed binary; branch/landingBranch are internal.
+	create := exec.CommandContext(ctx, "gh", append([]string{"pr", "create",
+		"--base=" + landingBranch, "--head=" + branch}, text...)...)
+	create.Dir = dir
+	out, err := create.Output()
+	return strings.TrimSpace(string(out)), err
 }
 
 // ghStderr extracts the captured stderr from an exec failure (gh writes its

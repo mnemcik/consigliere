@@ -151,6 +151,9 @@ var ErrBoth = errors.New("a folder or file with the new name exists already")
 type Options struct {
 	Indexes    map[string]string // as namecheck.IndexPaths returns them
 	ParseIndex func(io.Reader) ([]namecheck.IndexRow, error)
+	// Also are entries of projects/ and areas/ that another branch has. A path
+	// written out can mean one of them.
+	Also map[namecheck.Kind][]string
 	// Record is the new record of renames; nil leaves the one in the tree.
 	Record []byte
 }
@@ -195,8 +198,8 @@ func Step(ctx context.Context, t *Tree, renames []session.Rename, o Options) (*C
 			Indexes:    o.Indexes,
 			ParseIndex: o.ParseIndex,
 			Entries: map[namecheck.Kind][]string{
-				namecheck.Project: t.entries("projects"),
-				namecheck.Area:    t.entries("areas"),
+				namecheck.Project: append(t.entries("projects"), o.Also[namecheck.Project]...),
+				namecheck.Area:    append(t.entries("areas"), o.Also[namecheck.Area]...),
 			},
 		},
 	}
@@ -300,6 +303,27 @@ func (c *Change) write(ctx context.Context, record []byte) error {
 	for i, id := range ids {
 		add[stored[i]].ID = id
 	}
-	c.ID, err = gitx.EditTree(ctx, t.dir, filepath.Join(tmp, "index"), t.Commit, remove, add)
-	return err
+	if c.ID, err = gitx.EditTree(ctx, t.dir, filepath.Join(tmp, "index"), t.Commit, remove, add); err != nil {
+		return err
+	}
+	return c.complete(ctx, add)
+}
+
+// complete checks that the new tree has every file: git can leave out a path it
+// refuses without an error.
+func (c *Change) complete(ctx context.Context, added []gitx.TreeEntry) error {
+	list, err := gitx.ListTree(ctx, c.before.dir, c.ID)
+	if err != nil {
+		return err
+	}
+	has := make(map[string]gitx.TreeEntry, len(list))
+	for _, e := range list {
+		has[e.Path] = e
+	}
+	for _, e := range added {
+		if has[e.Path] != e {
+			return fmt.Errorf("git didn't take %s into the commit, so nothing was changed", session.QuotePath(e.Path))
+		}
+	}
+	return nil
 }

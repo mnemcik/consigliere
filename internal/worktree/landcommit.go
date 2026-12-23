@@ -132,6 +132,10 @@ func (l *CommitLander) Land(ctx context.Context, commit, parent, title, body str
 	return res, nil
 }
 
+// keepIgnored makes git refuse to replace an ignored file, which it does without
+// a word by default: a new folder can be where the user has files of their own.
+var keepIgnored = []string{"--no-overwrite-ignore"}
+
 func (l *CommitLander) landLocal(ctx context.Context, commit, parent string, logf func(string, ...any)) (LandResult, error) {
 	release, err := acquireLandLock(ctx, l.Dir, logf)
 	if err != nil {
@@ -146,7 +150,7 @@ func (l *CommitLander) landLocal(ctx context.Context, commit, parent string, log
 		if tip != parent {
 			return LandResult{}, ErrMoved
 		}
-		err = advanceLanding(ctx, l.Dir, l.LandingBranch, commit, l.Command, logf)
+		err = advanceLanding(ctx, l.Dir, l.LandingBranch, commit, l.Command, keepIgnored, logf)
 		if err == nil {
 			return LandResult{Strategy: l.Strategy, SHA: commit}, nil
 		}
@@ -175,7 +179,7 @@ func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, lo
 		}
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "push to origin/%s failed: %w", l.LandingBranch, err)
 	}
-	return confirmPushed(ctx, l.Dir, commit, l.LandingBranch, logf)
+	return confirmPushed(ctx, l.Dir, commit, l.LandingBranch, keepIgnored, logf)
 }
 
 func (l *CommitLander) landPR(ctx context.Context, commit, title, body string) (LandResult, error) {
@@ -187,14 +191,16 @@ func (l *CommitLander) landPR(ctx context.Context, commit, title, body string) (
 		}
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "pushing %s: %w", l.Branch, err)
 	}
-	url, err := ghPRCreateOrView(ctx, l.Dir, l.Branch, l.LandingBranch, "--title="+title, "--body="+body)
+	// The branch is new, so there is no pull request to fall back to: one that
+	// gh finds by its name is an earlier run's.
+	url, err := ghPRCreate(ctx, l.Dir, l.Branch, l.LandingBranch, "--title="+title, "--body="+body)
 	if err != nil {
 		// Without the branch, the next run can try again.
 		undone := "; its branch was deleted again"
 		if _, derr := gitx.Run(ctx, l.Dir, "push", "--quiet", "--force-with-lease="+ref+":"+commit, "origin", ":"+ref); derr != nil {
 			undone = fmt.Sprintf("; the branch %s stays on origin and couldn't be deleted (%v): delete it before the next run", l.Branch, derr)
 		}
-		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "opening pull request: %v%s", err, undone)
+		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "opening pull request: %s%s", ghStderr(err), undone)
 	}
 	return LandResult{Strategy: l.Strategy, PRURL: url}, nil
 }

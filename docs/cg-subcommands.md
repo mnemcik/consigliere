@@ -688,7 +688,8 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
 
 - **Where.** On the tip of the landing branch, from any worktree: no worktree is made or changed, except that the main
   checkout is brought up to date as after `cg worktree land`. An item that is only on another branch is reported.
-- **Landing** follows the workspace's strategy: the local landing branch, a push, or a pull request from
+- **Landing** follows the workspace's strategy (from its own `.cg.json`, also when it is a folder of a larger
+  repository): the local landing branch, a push, or a pull request from
   `<branch prefix>cg-rename-names`. If that branch exists, here or on `origin`, the command stops. If the landing
   branch moves meanwhile, the rename is computed again, at most three times; it is never rebased. The commit has git's
   configured identity and is signed when git signs commits. Commit hooks don't run; push hooks do.
@@ -700,9 +701,14 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
 - **A working link that would break** stops the run, with file, line and link.
 - **`--name <ID>=<new name>`** (repeatable) gives an item a name, also in place of a proposed one. The name has to be
   valid and free on the landing branch.
-- **Left and reported:** an item without a proposed name, and one that is a link or a submodule.
+- **Left and reported:** an item without a proposed name, one that is a link or a submodule, and a project with a
+  submodule in it. A link on disk that led to a renamed item keeps its text and is reported.
 - **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
-  place is taken stays, and so does a git checkout of its own.
+  place is taken stays, and so does a git checkout of its own. The output names the ones that a rule in `.gitignore`
+  no longer covers. No ignored file is overwritten: where one is in the way, landing on the local branch stops, and
+  after a push the main checkout isn't updated.
+- **Index paths.** When `.cg.json` configures an index inside a renamed project, the output gives its new path;
+  correct it there.
 - **The record.** `.cg/renames.json`, committed with the workspace, says which old name became which new one:
 
   ```json

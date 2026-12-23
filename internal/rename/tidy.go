@@ -27,47 +27,69 @@ type Stays struct {
 // files it doesn't track in a renamed folder, and can leave the old spelling
 // when only upper and lower case differ. It moves those files to the same place
 // in the new folder and corrects the spelling. It replaces nothing and follows
-// no link. It returns how many files it moved and what it couldn't.
-func Tidy(ctx context.Context, root string, renames []session.Rename) (moved int, stays []Stays) {
+// no link. It returns how many files it moved, what it couldn't, and the moved
+// files that git ignored before and doesn't any more.
+func Tidy(ctx context.Context, root string, renames []session.Rename) (moved int, stays []Stays, unignored []string) {
 	ws, err := os.OpenRoot(root)
 	if err != nil {
-		return 0, []Stays{{Path: ".", Why: cause(err)}}
+		return 0, []Stays{{Path: ".", Why: cause(err)}}, nil
 	}
 	defer func() { _ = ws.Close() }()
 	for _, r := range renames {
 		k := kindOf(r)
-		n, s := tidyOne(ctx, ws, root, k, k.Path(r.Old), k.Path(r.New))
+		from, to := k.Path(r.Old), k.Path(r.New)
+		ignored := untracked(ctx, root, from, "--ignored")
+		n, s := tidyOne(ctx, ws, root, k, from, to)
 		moved += n
 		stays = append(stays, s...)
+		if n == 0 || len(ignored) == 0 {
+			continue
+		}
+		was := map[string]bool{}
+		for _, p := range ignored {
+			was[strings.TrimPrefix(p, from)] = true
+		}
+		for _, p := range untracked(ctx, root, to) {
+			if was[strings.TrimPrefix(p, to)] {
+				unignored = append(unignored, p)
+			}
+		}
 	}
-	return moved, stays
+	return moved, stays, unignored
 }
 
 func tidyOne(ctx context.Context, ws *os.Root, root string, k namecheck.Kind, from, to string) (int, []Stays) {
-	folder := path.Dir(from)
-	if info, err := ws.Lstat(folder); err != nil || !info.IsDir() {
-		return 0, nil // a link: what is in it isn't the workspace's
+	if strings.ContainsRune(path.Base(from), filepath.Separator) {
+		return 0, nil // on Windows no entry has this name, and it would be read as a path
 	}
-	a, err := ws.Lstat(from)
+	failed := func(err error) []Stays { return []Stays{{Path: from, Why: cause(err)}} }
+	// Everything goes through this handle and those of the two folders, so
+	// what was checked is what is used, also when an entry is replaced.
+	folder, _, err := openFolder(ws, path.Dir(from))
+	if err != nil {
+		return 0, nil // none, or a link: what is in it isn't the workspace's
+	}
+	defer func() { _ = folder.Close() }()
+	old, renamed := path.Base(from), path.Base(to)
+	a, err := folder.Lstat(old)
 	if err != nil {
 		return 0, nil
 	}
-	b, err := ws.Lstat(to)
+	b, err := folder.Lstat(renamed)
 	if err != nil {
 		return 0, nil // not checked out here
 	}
-	failed := func(p string, err error) []Stays { return []Stays{{Path: p, Why: cause(err)}} }
 	if os.SameFile(a, b) {
-		if !strings.EqualFold(from, to) { // a hard link, or a name stored in another form
+		if !strings.EqualFold(old, renamed) { // a hard link, or a name stored in another form
 			return 0, nil
 		}
-		names, err := listDir(ws, folder)
+		names, err := listDir(folder)
 		if err != nil {
-			return 0, failed(from, err)
+			return 0, failed(err)
 		}
-		if slices.Contains(names, path.Base(from)) && !slices.Contains(names, path.Base(to)) {
-			if err := ws.Rename(from, to); err != nil {
-				return 0, failed(from, err)
+		if slices.Contains(names, old) && !slices.Contains(names, renamed) {
+			if err := folder.Rename(old, renamed); err != nil {
+				return 0, failed(err)
 			}
 		}
 		return 0, nil
@@ -75,14 +97,66 @@ func tidyOne(ctx context.Context, ws *os.Root, root string, k namecheck.Kind, fr
 	if k != namecheck.Project || !a.IsDir() || !b.IsDir() {
 		return 0, nil
 	}
-	tracked, err := gitx.RunCleanRaw(ctx, root, "ls-files", "-z", "--", ":(top,literal)"+topPrefix(ctx, root)+from+"/")
+	src, a, err := openFolder(folder, old)
 	if err != nil {
-		return 0, failed(from, err)
+		return 0, failed(err)
 	}
-	if len(tracked) > 0 {
-		return 0, []Stays{{Path: from, Why: "it has files that git tracks, so it is in use again"}}
+	dst, _, err := openFolder(folder, renamed)
+	if err != nil {
+		_ = src.Close()
+		return 0, failed(err)
 	}
-	return moveFiles(ws, from, to)
+	tracked, err := gitx.RunCleanRaw(ctx, root, "ls-files", "-z", "--", ":(top,literal)"+topPrefix(ctx, root)+from+"/")
+	var moved int
+	var stays []Stays
+	switch {
+	case err != nil: // git's error has the command, and that has the old name
+		stays = []Stays{{Path: from, Why: "git can't tell whether it tracks files in it"}}
+	case len(tracked) > 0:
+		stays = []Stays{{Path: from, Why: "it has files that git tracks, so it is in use again"}}
+	default:
+		moved, stays = moveFiles(src, dst, from)
+	}
+	_ = src.Close() // Windows removes no folder that is open
+	_ = dst.Close()
+	if now, err := folder.Lstat(old); err == nil && os.SameFile(a, now) && len(tracked) == 0 {
+		_ = folder.Remove(old) // fails when something is left in it
+	}
+	return moved, stays
+}
+
+var errNotFolder = errors.New("it isn't a folder, or it was replaced meanwhile")
+
+// openFolder opens the folder called name in parent. It fails when that is a
+// link, also one put there between the check and the opening.
+func openFolder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.IsDir() {
+		return nil, nil, errNotFolder
+	}
+	r, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if opened, err := r.Stat("."); err != nil || !os.SameFile(info, opened) {
+		_ = r.Close()
+		return nil, nil, errNotFolder
+	}
+	return r, info, nil
+}
+
+// untracked lists the files under the folder at p that git doesn't track: the
+// ones it doesn't ignore, or with "--ignored" only the others.
+func untracked(ctx context.Context, root, p string, more ...string) []string {
+	args := append([]string{"ls-files", "-z", "--others", "--exclude-standard"}, more...)
+	out, err := gitx.RunCleanRaw(ctx, root, append(args, "--", ":(top,literal)"+topPrefix(ctx, root)+p+"/")...)
+	if err != nil || len(out) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 }
 
 // topPrefix is the path of dir from the top of its checkout, "" or ending in "/".
@@ -94,8 +168,8 @@ func topPrefix(ctx context.Context, dir string) string {
 	return strings.TrimSuffix(string(out), "\n")
 }
 
-func listDir(ws *os.Root, dir string) ([]string, error) {
-	f, err := ws.Open(dir)
+func listDir(dir *os.Root) ([]string, error) {
+	f, err := dir.Open(".")
 	if err != nil {
 		return nil, err
 	}
@@ -103,21 +177,12 @@ func listDir(ws *os.Root, dir string) ([]string, error) {
 	return f.Readdirnames(-1)
 }
 
-// moveFiles moves what is in the folder from to the folder to, and removes the
-// folders that are empty then.
-func moveFiles(ws *os.Root, from, to string) (moved int, stays []Stays) {
-	src, err := ws.OpenRoot(from)
-	if err != nil {
-		return 0, []Stays{{Path: from, Why: cause(err)}}
-	}
-	dst, err := ws.OpenRoot(to)
-	if err != nil {
-		_ = src.Close()
-		return 0, []Stays{{Path: from, Why: cause(err)}}
-	}
+// moveFiles moves what is in the folder src to the folder dst, and removes the
+// folders in src that are empty then. from is src's path, for messages.
+func moveFiles(src, dst *os.Root, from string) (moved int, stays []Stays) {
 	stay := func(p, why string) { stays = append(stays, Stays{Path: path.Join(from, p), Why: why}) }
 	var folders []string
-	err = fs.WalkDir(src.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(src.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			stay(p, cause(err))
 			if d != nil && d.IsDir() {
@@ -153,9 +218,6 @@ func moveFiles(ws *os.Root, from, to string) (moved int, stays []Stays) {
 			_ = src.Remove(p)
 		}
 	}
-	_ = src.Close()
-	_ = dst.Close()
-	_ = ws.Remove(from)
 	return moved, stays
 }
 
@@ -199,11 +261,14 @@ func cause(err error) string {
 }
 
 // mainCheckout is the workspace in the repository's main worktree, or "" when
-// there is none that has commit.
-func mainCheckout(ctx context.Context, root, commit string) string {
+// there is none that has commit. behind is set when it only lacks the commit.
+func mainCheckout(ctx context.Context, root, commit string) (dir string, behind bool) {
 	list, err := gitx.WorktreeList(ctx, root)
-	if err != nil || len(list) == 0 || list[0].Bare || list[0].Misread || !gitx.IsAncestor(ctx, list[0].Path, commit, "HEAD") {
-		return ""
+	if err != nil || len(list) == 0 || list[0].Bare || list[0].Misread {
+		return "", false
 	}
-	return filepath.Join(list[0].Path, filepath.FromSlash(topPrefix(ctx, root)))
+	if !gitx.IsAncestor(ctx, list[0].Path, commit, "HEAD") {
+		return "", true
+	}
+	return filepath.Join(list[0].Path, filepath.FromSlash(topPrefix(ctx, root))), false
 }

@@ -420,5 +420,27 @@ func resolveExisting(p string) (string, error) {
 
 // Move moves the file, link or folder at rel from one root to the same path in
 // the other, as Keep does: it never replaces an entry there, and follows no
-// link out of either root.
-func Move(from, to *os.Root, rel string) error { return keepOne(from, to, rel) }
+// link out of either root. A folder it has to make gets the permissions of the
+// one the entry was in.
+func Move(from, to *os.Root, rel string) error {
+	for i := range len(rel) {
+		if rel[i] != '/' {
+			continue
+		}
+		dir := rel[:i]
+		if _, err := to.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		info, err := from.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if err := to.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+		if err := to.Chmod(dir, info.Mode().Perm()|0o700); err != nil {
+			return err
+		}
+	}
+	return keepOne(from, to, rel)
+}

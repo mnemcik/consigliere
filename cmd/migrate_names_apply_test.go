@@ -143,6 +143,63 @@ func TestMigrateNamesApplyBlocked(t *testing.T) {
 	}
 }
 
+// An ignored file where the new folder goes isn't replaced.
+func TestMigrateNamesApplyKeepsIgnoredFiles(t *testing.T) {
+	for _, strategy := range []string{"", "direct" + "-to-main"} {
+		repo, _ := applyWorkspace(t, strategy)
+		writeFile(t, repo, ".gitignore", "projects/mine/\n")
+		commitAll(t, repo)
+		if strategy != "" {
+			mustGit(t, context.Background(), repo, "push", "--quiet")
+		}
+		writeFile(t, repo, "projects/mine/README.md", "PRECIOUS")
+		out, errOut, err := runCgSplit(t, repo, "migrate", "names", "--apply", "--name", "p-51e3=mine")
+		if strategy == "" && exitCode(err) != cgerr.ExitLandingBlocked {
+			t.Errorf("local: err %v", err)
+		}
+		if strategy != "" && (err != nil || !strings.Contains(errOut, "was not updated") || !strings.Contains(out, "The main checkout doesn't have the rename yet.")) {
+			t.Errorf("by pushing: err %v, stderr %s\n%s", err, errOut, out)
+		}
+		if b, err := os.ReadFile(filepath.Join(repo, "projects", "mine", "README.md")); err != nil || string(b) != "PRECIOUS" { //nolint:gosec // the test's own file
+			t.Errorf("%q: the file has %q, %v", strategy, b, err)
+		}
+	}
+}
+
+// A workspace in a folder of its repository lands by its own settings.
+func TestMigrateNamesApplyNestedWorkspace(t *testing.T) {
+	repo, origin := applyWorkspace(t, "direct"+"-to-main")
+	cgFakeGh(t)
+	mustGit(t, context.Background(), repo, "rm", "--quiet", ".cg.json") // one at the top would be the workspace
+	writeFile(t, repo, "vault/.cg.json", `{"type":"consigliere","worktree":{"landingStrategy":"pr","branchPrefix":"mine/"}}`)
+	writeFile(t, repo, "vault/projects/Nested One/README.md", "x")
+	commitAll(t, repo)
+	mustGit(t, context.Background(), repo, "push", "--quiet")
+	tip := gitOut(t, origin, "rev-parse", "main")
+	if _, _, err := runCgSplit(t, filepath.Join(repo, "vault"), "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	if gitOut(t, origin, "rev-parse", "main") != tip {
+		t.Error("pushed to main")
+	}
+	if got := gitOut(t, origin, "ls-tree", "-r", "--name-only", "mine/cg-rename-names", "vault/projects/"); got != "vault/projects/nested-one/README.md" {
+		t.Errorf("the branch has %s", got)
+	}
+}
+
+// A9: git's push hooks run.
+func TestMigrateNamesApplyPushHook(t *testing.T) {
+	repo, origin := applyWorkspace(t, "direct"+"-to-main")
+	tip := gitOut(t, origin, "rev-parse", "main")
+	writeFile(t, repo, ".git/hooks/pre-push", "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(filepath.Join(repo, ".git", "hooks", "pre-push"), 0o755); err != nil { //nolint:gosec // a hook has to be executable
+		t.Fatal(err)
+	}
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); exitCode(err) != cgerr.ExitPushFail || gitOut(t, origin, "rev-parse", "main") != tip {
+		t.Errorf("err %v, code %d", err, exitCode(err))
+	}
+}
+
 // A2, by pushing.
 func TestMigrateNamesApplyPushes(t *testing.T) {
 	repo, origin := applyWorkspace(t, "direct"+"-to-main")
@@ -238,13 +295,13 @@ func TestMigrateNamesApplyPullRequestFails(t *testing.T) {
 	repo, origin := applyWorkspace(t, "pr")
 	cgFakeGh(t)
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho no >&2\nexit 1\n"), 0o755); err != nil { //nolint:gosec // test script
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n[ \"$2\" = view ] && { echo https://example.com/pull/1; exit 0; }\necho no >&2\nexit 1\n"), 0o755); err != nil { //nolint:gosec // test script
 		t.Fatal(err)
 	}
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
 	_, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
-	if exitCode(err) != cgerr.ExitPushFail || !strings.Contains(err.Error(), "its branch was deleted again") {
+	if exitCode(err) != cgerr.ExitPushFail || !strings.Contains(err.Error(), "no; its branch was deleted again") {
 		t.Errorf("err %v, code %d", err, exitCode(err))
 	}
 	if b := gitOut(t, origin, "branch", "--list"); b != "* main" {

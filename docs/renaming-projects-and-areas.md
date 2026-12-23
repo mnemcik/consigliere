@@ -57,7 +57,10 @@ landing fails, nothing has changed: fix the cause the message gives and run it a
   ```
 
 - one that is only on another branch. Run the command again once that branch has landed;
-- one that is a link or a submodule: rename it by hand;
+- one that is a link or a submodule, or a project with a submodule in it: rename it by hand;
+- links on disk that led to a renamed project or area: make them again;
+- rules in `.gitignore` that spell the old name. Correct them before your next commit: the output names the files they no
+  longer cover;
 - files git doesn't track, when they can't be moved to the new folder.
 
 **Take it back** with `git revert` and the commit from the output. The next run renames again.
