@@ -62,7 +62,7 @@ func (b *backup) delete(ctx context.Context, root string, logf func(string, ...a
 	}
 	if err := deleteRemoteBranch(ctx, root, "origin", b.branch, at); err != nil {
 		logf("warning: could not delete the backup %s on origin (last commit %s): %v\n", b.branch, at, err)
-		logf("to delete it later: git push --force-with-lease=refs/heads/%s:%s origin :refs/heads/%s\n", b.branch, at, b.branch)
+		logf("to delete it later: git %s\n", strings.Join(gitx.DeleteRemoteBranchArgs("origin", b.branch, at), " "))
 		return
 	}
 	logf("deleted the backup %s on origin (last commit %s)\n", b.branch, at)

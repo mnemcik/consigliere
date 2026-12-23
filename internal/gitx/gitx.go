@@ -524,10 +524,16 @@ func remoteBranch(ctx context.Context, dir, remote, branch string) (commit, targ
 
 // DeleteRemoteBranch deletes branch on remote only while it is at commit.
 func DeleteRemoteBranch(ctx context.Context, dir, remote, branch, commit string) error {
-	ref := "refs/heads/" + branch
-	_, err := Run(ctx, dir, "push", "--quiet", "--no-follow-tags", "--recurse-submodules=no",
-		"--force-with-lease="+ref+":"+commit, remote, ":"+ref)
+	_, err := Run(ctx, dir, DeleteRemoteBranchArgs(remote, branch, commit)...)
 	return err
+}
+
+// DeleteRemoteBranchArgs is the git command line DeleteRemoteBranch runs. It
+// pushes nothing else, whatever the user's push settings are.
+func DeleteRemoteBranchArgs(remote, branch, commit string) []string {
+	ref := "refs/heads/" + branch
+	return []string{"push", "--quiet", "--no-follow-tags", "--recurse-submodules=no",
+		"--force-with-lease=" + ref + ":" + commit, remote, ":" + ref}
 }
 
 // Clone clones url into dest (which must not already exist). When ref is

@@ -200,7 +200,7 @@ func TestRemoveBackupFailures(t *testing.T) {
 		}
 		mustGit(t, ctx, url, "config", "receive.denyDeletes", "true")
 		if log, left := removeP(ctx, t, root, nil); left != at || !strings.Contains(log, "warning: could not delete the backup") ||
-			!strings.Contains(log, "git push --force-with-lease=refs/heads/session/p:"+at+" origin :refs/heads/session/p\n") {
+			!strings.Contains(log, "git push --quiet --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/session/p:"+at+" origin :refs/heads/session/p\n") {
 			t.Errorf("origin at %q\n%s", left, log)
 		}
 	})

@@ -183,8 +183,8 @@ so a push that arrives in between keeps the branch. A branch on `origin` that is
 link to another one (a symbolic ref) stays, because git would delete the other one; a
 server without git's protocol version 2 doesn't show such a link. cg asks the URL git
 fetches from and deletes at the URL it pushes to. If `origin` can't be reached or
-refuses, that is a warning, with the command that deletes the branch: the removal
-itself is done and exits 0. The push runs the
+refuses, that is a warning: the removal itself is done and exits 0. When the deletion
+failed, the warning names the command that repeats it. The push runs the
 repository's `pre-push` hook, as cg's landing push does.
 
 ### Checking ignored files (`ignored`, `remove --check-ignored`)
