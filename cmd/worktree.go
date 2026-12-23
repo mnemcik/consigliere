@@ -784,9 +784,10 @@ The classes:
                file
   undecided    everything else, also what cg can't read or compare
 
-The name or tag of a folder that is a git repository of its own doesn't count.
-Any other folder is undecided as soon as something in it is; its detail names
-up to five of those entries. Names such as build, dist or tmp decide nothing.
+The name or tag of a folder that is a git repository of its own, or is inside
+a .git folder, doesn't count. A folder that isn't recreatable by its name or
+tag is undecided as soon as something in it is; its detail names up to five of
+those entries. Names such as build, dist or tmp decide nothing.
 
 cg worktree remove --check-ignored refuses to delete an undecided path unless
 --discard names it. It also refuses a locked worktree and one with a submodule;
