@@ -339,7 +339,7 @@ If this session started long-running background processes (dev servers, file wat
 
 #### What the summary says
 
-One line per thing, in plain words: what went, and what stayed and why. Where the user can settle it, say how, for example by merging the pull request. In pause mode, name the other repos' worktrees too. Name the last commit of each deleted branch, so that it can be restored, and where a saved copy is and the commit that landed it. For example:
+One line per thing, in plain words: what went, and what stayed and why. Where the user can settle it, say how, for example by merging the pull request. In pause mode, name the other repos' worktrees too. Name the last commit of each deleted branch, so that it can be restored, and where a saved copy is and the commit that landed it. When cg deleted or kept a backup branch on `origin`, say that too, with the commit it printed. For example:
 
 - Removed the working copy for `fix-login`; its changes are in the main version (branch `session/fix-login`, last commit `abc1234`).
 - Kept the working copy for `new-report`: its pull request is still open.
