@@ -94,7 +94,9 @@ var (
 //     version now.
 //
 // In any other path, the branch only ever had versions from the landing
-// branch, so there is nothing of its own to miss.
+// branch's history, so there is nothing of its own to miss. That includes
+// commits of the branch that a true merge landed: they stay in that history,
+// also when the landing branch undid them since.
 func sameFiles(ctx context.Context, dir, tip, landing string) error {
 	fork, err := forkPoint(ctx, dir, tip, landing)
 	if err != nil {
