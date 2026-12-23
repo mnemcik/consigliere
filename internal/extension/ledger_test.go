@@ -2,6 +2,7 @@ package extension
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -237,57 +238,37 @@ func TestLoadLedgerAcceptsOlderRawHookName(t *testing.T) {
 	}
 }
 
-// #406 A5 H3: on Windows an update from an older trailing-space install keeps
-// the file it just installed; elsewhere the old name is a different file.
-func TestOrphanLedgerOlderTrailingSpaceHookName(t *testing.T) {
-	old := &Ledger{Name: "p",
-		Hooks:    []LedgerHook{{Event: "Stop", Wrapper: ".claude/hooks/p-a.sh "}},
-		GitHooks: []string{".cg/git-hooks/pre-push.d/p-c.sh."}}
-	next := &Ledger{Name: "p",
-		Hooks:    []LedgerHook{{Event: "Stop", Wrapper: ".claude/hooks/p-a.sh"}},
-		GitHooks: []string{".cg/git-hooks/pre-push.d/p-c.sh"}}
-	defer func(v bool) { windowsNames = v }(windowsNames)
-	windowsNames = true
-	o := OrphanLedger(old, next)
-	if o == nil || len(o.Hooks) != 1 || len(o.GitHooks) != 0 || !o.keepFiles[".claude/hooks/p-a.sh "] {
-		t.Fatalf("windows: orphan %+v; want the old hook to unregister, keeping its file, and no git hook", o)
-	}
-	// Reverse unregisters the old spelling, keeps the file and the new
-	// registration.
+// #406 A5 H3, #414 A7: on Windows an update from an older trailing-space install
+// keeps the file it just installed, registered once under its new name; elsewhere
+// the old name is a different file, and goes.
+func TestUpdateFromOlderTrailingSpaceHookName(t *testing.T) {
 	root := t.TempDir()
-	newFile := filepath.Join(root, ".claude", "hooks", "p-a.sh")
-	if err := os.MkdirAll(filepath.Dir(newFile), 0o755); err != nil {
+	m := &Manifest{Manifest: 1, Name: "p", Version: "1", Description: "d", Contributes: Contributions{
+		Hooks:    []HookContribution{{Event: "Stop", Wrapper: "hooks/a.sh", Command: "c"}},
+		GitHooks: []GitHookContribution{{Hook: "pre-push", Script: "git/c.sh"}},
+	}}
+	const wrapper, script = ".claude/hooks/p-a.sh", ".cg/git-hooks/pre-push.d/p-c.sh"
+	old := &Ledger{Name: "p", Hooks: []LedgerHook{{Event: "Stop", Wrapper: wrapper + " "}}, GitHooks: []string{script + "."}}
+	for _, f := range []string{wrapper + " ", script + "."} { // on Windows, the name without the end
+		putFile(t, root, f, "old")
+	}
+	if err := registerHooks(root, []hookReg{{Event: "Stop", CommandRel: wrapper + " "}}); err != nil {
 		t.Fatal(err)
 	}
-	// On Linux the old spelling is a file of its own; Reverse must keep it as
-	// well, since on Windows it is the new file.
-	oldFile := newFile + " "
-	for _, f := range []string{newFile, oldFile} {
-		if err := os.WriteFile(f, []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
+	l := update(t, root, old, m)
+	if got := registered(t, root, "Stop"); !reflect.DeepEqual(got, []string{wrapper}) {
+		t.Errorf("registered %q", got)
+	}
+	for _, f := range []string{wrapper, script} {
+		if got := names(t, root, path.Dir(f)); !reflect.DeepEqual(got, []string{path.Base(f)}) {
+			t.Errorf("in %s: %q", path.Dir(f), got)
+		}
+		if got := readText(t, filepath.Join(root, filepath.FromSlash(f))); got == "old" {
+			t.Errorf("%s isn't updated", f)
 		}
 	}
-	if err := registerHooks(root, []hookReg{{Event: "Stop", CommandRel: ".claude/hooks/p-a.sh "}, {Event: "Stop", CommandRel: ".claude/hooks/p-a.sh"}}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Reverse(root, o); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{newFile, oldFile} {
-		if _, err := os.Stat(f); err != nil {
-			t.Errorf("wrapper %q removed: %v", f, err)
-		}
-	}
-	b, err := os.ReadFile(filepath.Join(root, ".claude", "settings.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := string(b); strings.Contains(got, "p-a.sh \"") || !strings.Contains(got, "p-a.sh\"") {
-		t.Errorf("settings after reverse = %s; want only the new registration", got)
-	}
-	windowsNames = false
-	if o := OrphanLedger(old, next); o == nil || len(o.Hooks) != 1 || len(o.GitHooks) != 1 {
-		t.Errorf("unix: orphan hooks %v, git hooks %v; want the old names", o.Hooks, o.GitHooks)
+	if !reflect.DeepEqual(l.files(), []string{script, wrapper}) {
+		t.Errorf("ledger files %q", l.files())
 	}
 }
 

@@ -1,0 +1,265 @@
+package extension
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
+)
+
+// An extension's new version can have a file under a name that differs from the
+// recorded one only in ways destKey ignores, such as letter case. On macOS and
+// Windows both names are one file, so handling the old one as dropped would
+// delete the new one. SettleRenames settles this once, before anything is
+// planned: it gives the old ledger the new names, so no later step sees a rename.
+
+// diskRename is a file whose directory entry gets the name the extension now
+// has for it. Both are paths in one folder of the workspace.
+type diskRename struct{ from, to string }
+
+// SettleRenames replaces opts.Old, and opts.LegacyBases, with copies in which
+// every hook wrapper, git-hook script, note and template that m, read from
+// manifestDir, only renames has its new name. It also notes in opts the hook
+// names whose registrations go, and the files to rename on disk. It changes
+// nothing in the workspace.
+//
+// Skill files are included only when they were, or become, a note or template;
+// renames within a skill are planSkills'.
+func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
+	if opts.Old == nil {
+		return
+	}
+	s := &settler{at: newPlaces(root), old: opts.Old.clone(), legacy: maps.Clone(opts.LegacyBases)}
+	var recorded []string // destinations the old ledger has too, by their new names
+	settle := func(dests, olds []string, rename func(from, to string)) {
+		byKey := map[string][]string{}
+		for _, o := range olds {
+			k := destKey(CleanDest(o))
+			byKey[k] = append(byKey[k], o)
+		}
+		for _, dest := range dests {
+			from, known := s.oldName(dest, byKey[destKey(CleanDest(dest))])
+			if !known {
+				continue
+			}
+			recorded = append(recorded, dest)
+			if from != "" {
+				rename(from, dest)
+			}
+		}
+	}
+
+	hooks, gitHooks := hookDests(m)
+	oldHooks := make([]string, len(s.old.Hooks))
+	for i, h := range s.old.Hooks {
+		oldHooks[i] = h.Wrapper
+	}
+	settle(hooks, oldHooks, func(from, to string) {
+		for i := range s.old.Hooks {
+			if s.old.Hooks[i].Wrapper == from {
+				s.old.Hooks[i].Wrapper = to
+			}
+		}
+		opts.renamedHooks = append(opts.renamedHooks, from)
+	})
+	settle(gitHooks, s.old.GitHooks, func(from, to string) { replaceDest(s.old.GitHooks, from, to) })
+
+	copies := slices.Concat(s.old.Notes, s.old.Templates)
+	settle(copyDests(m), slices.Concat(copies, slices.Sorted(maps.Keys(oldSkillFiles(s.old)))), s.renameFile)
+	if len(copies) > 0 {
+		// An error here is planSkills' to report.
+		skillFiles, _ := SkillFiles(manifestDir, m, skillTargetsOf(opts))
+		settle(skillFiles, copies, s.renameFile)
+	}
+
+	opts.Old, opts.LegacyBases = s.old, s.legacy
+	for _, dest := range recorded {
+		if name := entryName(root, dest); name != "" {
+			to := CleanDest(dest)
+			opts.diskRenames = append(opts.diskRenames, diskRename{from: path.Join(path.Dir(to), name), to: to})
+		}
+	}
+}
+
+type settler struct {
+	at     *places
+	old    *Ledger
+	legacy map[string]string
+}
+
+// oldName returns which of olds, recorded names with dest's destKey, dest is a
+// rename of, "" when one of them is dest itself. known is false when dest is
+// none of them.
+func (s *settler) oldName(dest string, olds []string) (from string, known bool) {
+	if containsDest(olds, dest) {
+		return "", true
+	}
+	for _, o := range olds {
+		if s.leadsToOld(o, dest) {
+			from = o // the last one is what an older cg wrote last
+		}
+	}
+	return from, from != ""
+}
+
+// leadsToOld reports whether dest leads to the file that has the recorded name
+// old, or there is no such file. Otherwise, as on Linux, the two are separate
+// files and old is dropped.
+func (s *settler) leadsToOld(old, dest string) bool {
+	info, err := os.Lstat(filepath.Join(s.at.root, filepath.FromSlash(old)))
+	if err != nil || info.IsDir() {
+		return true
+	}
+	if s.at.has([]string{old}, dest) {
+		return true
+	}
+	at, err := os.Lstat(filepath.Join(s.at.root, filepath.FromSlash(dest))) // a link to nothing
+	return err == nil && os.SameFile(info, at)
+}
+
+// renameFile gives a copied file, or a skill file that becomes one, its new name
+// in the old ledger.
+func (s *settler) renameFile(from, to string) {
+	replaceDest(s.old.Notes, from, to)
+	replaceDest(s.old.Templates, from, to)
+	for i := range s.old.Skills {
+		files := s.old.Skills[i].Files
+		if n := slices.Index(files, from); n >= 0 {
+			// It is no skill file under a name outside the skill's folder.
+			s.old.Skills[i].Files = slices.Delete(files, n, n+1)
+			s.old.Templates = append(s.old.Templates, to)
+		}
+	}
+	for i := range s.old.Pending {
+		if CleanDest(s.old.Pending[i].Dest) == CleanDest(from) {
+			s.old.Pending[i].Dest = to
+		}
+	}
+	renameKey(s.old.Files, from, to)
+	renameKey(s.legacy, from, to)
+}
+
+func replaceDest(dests []string, from, to string) {
+	for i, d := range dests {
+		if CleanDest(d) == CleanDest(from) {
+			dests[i] = to
+		}
+	}
+}
+
+func renameKey(m map[string]string, from, to string) {
+	id := lookupDest(m, from)
+	maps.DeleteFunc(m, func(k, _ string) bool { return CleanDest(k) == CleanDest(from) })
+	if id != "" {
+		m[to] = id
+	}
+}
+
+// clone is a copy of l whose names can be changed without changing l.
+func (l *Ledger) clone() *Ledger {
+	out := *l
+	out.Notes, out.Templates = slices.Clone(l.Notes), slices.Clone(l.Templates)
+	out.Hooks, out.GitHooks = slices.Clone(l.Hooks), slices.Clone(l.GitHooks)
+	out.Skills, out.Pending = slices.Clone(l.Skills), slices.Clone(l.Pending)
+	for i := range out.Skills {
+		out.Skills[i].Files = slices.Clone(out.Skills[i].Files)
+	}
+	out.Files = maps.Clone(l.Files)
+	return &out
+}
+
+// entryName is the name that the file at rel has in its folder when that isn't
+// rel's own but differs from it only in ways destKey ignores, and "" otherwise.
+// No link is followed.
+func entryName(root, rel string) string {
+	abs := filepath.Join(root, filepath.FromSlash(CleanDest(rel)))
+	base := path.Base(CleanDest(rel))
+	if runtime.GOOS == osWindows && (strings.TrimRight(base, " .") != base || strings.Contains(base, ":")) {
+		return "" // a name no file has there
+	}
+	info, err := os.Lstat(abs)
+	if err != nil || info.IsDir() {
+		return ""
+	}
+	entries, err := os.ReadDir(filepath.Dir(abs))
+	if err != nil {
+		return ""
+	}
+	if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == base }) {
+		return ""
+	}
+	for _, e := range entries {
+		if destKey(e.Name()) != destKey(base) {
+			continue
+		}
+		if at, err := os.Lstat(filepath.Join(filepath.Dir(abs), e.Name())); err == nil && os.SameFile(info, at) {
+			return e.Name()
+		}
+	}
+	return ""
+}
+
+// renameOnDisk gives the files in rs their new names. snap undoes it.
+func renameOnDisk(root string, rs []diskRename, snap *snapshot) error {
+	for _, r := range rs {
+		if err := renameFile(root, r.from, r.to); err != nil {
+			return fmt.Errorf("renaming %s to %s: %w", session.Neutralise(r.from), session.Neutralise(r.to), err)
+		}
+		snap.renames = append(snap.renames, r)
+	}
+	return nil
+}
+
+// reportRenames says for which files in rs git still has the old name, and how
+// to change that. A file system that kept the old name on disk changed nothing.
+func reportRenames(ctx context.Context, root string, rs []diskRename, report *SkillReport) {
+	if report == nil || len(rs) == 0 {
+		return
+	}
+	rootReal, err := resolvePath(root)
+	if err != nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	raw, err := gitx.RunRaw(ctx, rootReal, "ls-files", "-z")
+	if err != nil {
+		return // no git repository, so nothing tracks a name
+	}
+	tracked := map[string][]string{}
+	for _, t := range strings.Split(string(raw), "\x00") {
+		tracked[destKey(t)] = append(tracked[destKey(t)], t)
+	}
+	for _, r := range rs {
+		if entryName(root, r.to) != "" {
+			continue
+		}
+		dir, base := path.Dir(r.to), path.Base(r.to)
+		if at, ok := realRel(root, rootReal, dir); ok { // git doesn't see through links
+			dir = at
+		}
+		for _, t := range tracked[destKey(path.Join(dir, base))] {
+			if path.Base(t) == base {
+				continue
+			}
+			to := path.Join(path.Dir(t), base)
+			if session.Printable(t) && session.Printable(to) {
+				report.notice("renamed %s to %s; git still tracks the old name, so run `git mv --force %s %s` from the workspace root before you commit",
+					t, to, gitMvWord(t), gitMvWord(to))
+			} else {
+				report.notice("renamed %s to %s; git still tracks the old name, so rename it with git mv --force from the workspace root before you commit "+
+					"(its path holds characters cg doesn't print, shown as ?, so no command is given)", session.Neutralise(t), session.Neutralise(to))
+			}
+		}
+	}
+}

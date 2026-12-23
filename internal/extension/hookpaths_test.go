@@ -33,7 +33,7 @@ func TestCheckHooksReportsEachPairOnce(t *testing.T) {
 		{Path: shared, First: "a-b", Second: "a-b-c"},
 	}
 	for range 20 { // map order must not show
-		if got := CheckHooks(nil, incoming); !reflect.DeepEqual(got, want) {
+		if got := CheckHooks(t.TempDir(), nil, incoming); !reflect.DeepEqual(got, want) {
 			t.Fatalf("conflicts = %+v\nwant %+v", got, want)
 		}
 	}
@@ -48,14 +48,14 @@ func TestCheckHooksAgainstInstalled(t *testing.T) {
 		"a":   {name: "a", paths: []string{path}},
 		"a-b": {name: "a-b", paths: []string{path}},
 	}
-	if got := CheckHooks(recorded, []*Manifest{stopHooksManifest("c", "x.sh")}); len(got) != 0 {
+	if got := CheckHooks(t.TempDir(), recorded, []*Manifest{stopHooksManifest("c", "x.sh")}); len(got) != 0 {
 		t.Errorf("unrelated install: conflicts = %+v", got)
 	}
-	if got := CheckHooks(recorded, []*Manifest{stopHooksManifest("a", "other.sh")}); len(got) != 0 {
+	if got := CheckHooks(t.TempDir(), recorded, []*Manifest{stopHooksManifest("a", "other.sh")}); len(got) != 0 {
 		t.Errorf("a drops the file: conflicts = %+v", got)
 	}
 	want := []HookConflict{{Path: path, First: "a", Second: "a-b", NotApplied: "a"}}
-	if got := CheckHooks(recorded, []*Manifest{stopHooksManifest("a-b", "x.sh")}); !reflect.DeepEqual(got, want) {
+	if got := CheckHooks(t.TempDir(), recorded, []*Manifest{stopHooksManifest("a-b", "x.sh")}); !reflect.DeepEqual(got, want) {
 		t.Errorf("conflicts = %+v, want %+v", got, want)
 	}
 }
@@ -68,7 +68,7 @@ func TestCheckHooksCountsBothManifestsOfOneName(t *testing.T) {
 	bad, good := stopHooksManifest("a", "b-x.sh"), stopHooksManifest("a", "own.sh")
 	want := []HookConflict{{Path: path, First: "a", Second: "a-b", NotApplied: "a-b"}}
 	for _, ms := range [][]*Manifest{{bad, good}, {good, bad}, {bad, bad}} {
-		if got := CheckHooks(recorded, ms); !reflect.DeepEqual(got, want) {
+		if got := CheckHooks(t.TempDir(), recorded, ms); !reflect.DeepEqual(got, want) {
 			t.Errorf("conflicts = %+v, want %+v", got, want)
 		}
 	}
@@ -97,9 +97,13 @@ func TestRecordedPaths(t *testing.T) {
 		{"bad", ".claude/hooks/bad-a.sh", true},
 		{"bad", ".cg/git-hooks/pre-push.d/bad-a.sh", true},
 		{"bad", ".claude/hooks/p-a.sh", false},
+		{"bad", ".Claude/hooks/BAD-a.sh", true}, // #414 A6
+		{"bad", ".cg/git-hooks/Pre-Push.d/bad-A.sh ", true},
+		{"bad", ".claude/hooks/bad-a/x.md", false},
+		{"p", ".claude/hooks/p-A.sh", true}, // #414 A2
 	} {
 		h := got[tc.name]
-		if h.has(tc.path) != tc.want {
+		if h.mayHaveHook(newPlaces(root), tc.path) != tc.want {
 			t.Errorf("%s has %s = %v, want %v", tc.name, tc.path, !tc.want, tc.want)
 		}
 	}
@@ -154,42 +158,33 @@ func TestKeepOthersFiles(t *testing.T) {
 	}
 }
 
-// #415 K1 with #406 A5: on Windows another spelling names the other
-// extension's file, so the file stays while the registration under the removed
-// extension's spelling goes.
+// #415 K1 with #414 A5: where another spelling names the other extension's file,
+// the file stays while the registration under the removed extension's spelling
+// goes. Elsewhere it is a file of its own and goes too.
 func TestKeepOthersFilesOtherSpelling(t *testing.T) {
-	defer func(v bool) { windowsNames = v }(windowsNames)
-	windowsNames = true
 	root := t.TempDir()
-	rel := hooksDirRel + "/a-b-x.sh"
-	file := filepath.Join(root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	mine, theirs := hooksDirRel+"/a-b-X.sh", hooksDirRel+"/a-b-x.sh"
+	putFile(t, root, theirs, "theirs")
+	oneFile := ignoresCase(t, root)
+	if !oneFile {
+		putFile(t, root, mine, "mine")
+	}
+	if err := registerHooks(root, []hookReg{{Event: "Stop", CommandRel: mine}, {Event: "Stop", CommandRel: theirs}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(file, []byte("#!/bin/sh\n"), 0o755); err != nil { //nolint:gosec // test script
-		t.Fatal(err)
-	}
-	if err := registerHooks(root, []hookReg{{Event: "Stop", CommandRel: rel + " "}, {Event: "Stop", CommandRel: rel}}); err != nil {
-		t.Fatal(err)
-	}
-	l := &Ledger{Name: "a", Hooks: []LedgerHook{{"Stop", rel + " "}}}
-	rest, kept := KeepOthersFiles(t.TempDir(), l, map[string]InstallPaths{"a-b": {name: "a-b", paths: []string{rel}}})
-	if len(kept) != 1 || l.keepFiles != nil {
-		t.Errorf("kept = %+v, original keepFiles = %v", kept, l.keepFiles)
+	l := &Ledger{Name: "a", Hooks: []LedgerHook{{"Stop", mine}}}
+	rest, kept := KeepOthersFiles(root, l, map[string]InstallPaths{"a-b": {name: "a-b", paths: []string{theirs}}})
+	if (len(kept) == 1) != oneFile || l.keepFiles != nil {
+		t.Errorf("kept = %+v, one file %v, original keepFiles = %v", kept, oneFile, l.keepFiles)
 	}
 	if _, err := Reverse(root, rest); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(file); err != nil {
-		t.Errorf("the other extension's file: %v", err)
+	if got := names(t, root, hooksDirRel); !reflect.DeepEqual(got, []string{"a-b-x.sh"}) {
+		t.Errorf("hook files = %v, want only the other extension's", got)
 	}
-	settings, err := loadSettings(settingsPath(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	stop, _ := settings["hooks"].(map[string]any)["Stop"].([]any)
-	if len(stop) != 1 || !entryHasCommand(stop[0], rel) {
-		t.Errorf("Stop registrations = %v, want only %s", stop, rel)
+	if got := registered(t, root, "Stop"); !reflect.DeepEqual(got, []string{theirs}) {
+		t.Errorf("registered %v, want only %s", got, theirs)
 	}
 }
 
@@ -205,19 +200,19 @@ func TestGitHookTrustKeysAcrossExtensions(t *testing.T) {
 	current, legacy := src("a", "d/b- y.sh", "a1"), src("a-b", " y.sh", "ab1")
 	for _, srcs := range [][]gitHookSource{{current, legacy}, {legacy, current}} {
 		want := map[string]string{dir + "a-b- y.sh": "a1", dir + "a-b-y.sh": "ab1"}
-		if got := gitHookTrustKeys(srcs, nil); !reflect.DeepEqual(got, want) {
+		if got := gitHookTrustKeys(t.TempDir(), srcs, nil); !reflect.DeepEqual(got, want) {
 			t.Errorf("keys = %v, want %v", got, want)
 		}
 	}
 	unknown := src("a", "d/b- y.sh", "")
 	for _, srcs := range [][]gitHookSource{{unknown, legacy}, {legacy, unknown}} {
-		if got, want := gitHookTrustKeys(srcs, nil), map[string]string{dir + "a-b-y.sh": "ab1"}; !reflect.DeepEqual(got, want) {
+		if got, want := gitHookTrustKeys(t.TempDir(), srcs, nil), map[string]string{dir + "a-b-y.sh": "ab1"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("unknown blob: keys = %v, want %v", got, want)
 		}
 	}
 	// Two legacy paths: the earlier entry's counts.
 	first, second := src("a", "b-z.sh ", "a1"), src("a-b", "z.sh ", "ab1")
-	if got := gitHookTrustKeys([]gitHookSource{first, second}, nil)[dir+"a-b-z.sh "]; got != "a1" {
+	if got := gitHookTrustKeys(t.TempDir(), []gitHookSource{first, second}, nil)[dir+"a-b-z.sh "]; got != "a1" {
 		t.Errorf("shared legacy path trusted for %q, want a1", got)
 	}
 	// The same when both ledgers record it, as an older cg wrote them, and when
@@ -225,7 +220,7 @@ func TestGitHookTrustKeysAcrossExtensions(t *testing.T) {
 	shared := []string{dir + "a-b-z.sh "}
 	for _, other := range []InstallPaths{{name: "a-b", paths: shared}, {name: "a-b", Unreadable: true}} {
 		recorded := map[string]InstallPaths{"a": {name: "a", paths: shared}, "a-b": other}
-		if got := gitHookTrustKeys([]gitHookSource{first, second}, recorded)[dir+"a-b-z.sh "]; got != "a1" {
+		if got := gitHookTrustKeys(t.TempDir(), []gitHookSource{first, second}, recorded)[dir+"a-b-z.sh "]; got != "a1" {
 			t.Errorf("shared legacy path, recorded by both (%+v), trusted for %q, want a1", other, got)
 		}
 	}
@@ -233,11 +228,52 @@ func TestGitHookTrustKeysAcrossExtensions(t *testing.T) {
 	// it: the ledger may be of another version, or of another entry of its name.
 	own := src("a", "own.sh", "a2")
 	recorded := map[string]InstallPaths{"a": {name: "a", paths: []string{dir + "a-b- y.sh"}}}
-	if got, want := gitHookTrustKeys([]gitHookSource{own, legacy}, recorded), map[string]string{dir + "a-own.sh": "a2", dir + "a-b-y.sh": "ab1"}; !reflect.DeepEqual(got, want) {
+	if got, want := gitHookTrustKeys(t.TempDir(), []gitHookSource{own, legacy}, recorded), map[string]string{dir + "a-own.sh": "a2", dir + "a-b-y.sh": "ab1"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("recorded path: keys = %v, want %v", got, want)
 	}
 	// T2: two current paths, the later entry's counts.
-	if got := gitHookTrustKeys([]gitHookSource{first, second}, nil)[dir+"a-b-z.sh"]; got != "ab1" {
+	if got := gitHookTrustKeys(t.TempDir(), []gitHookSource{first, second}, nil)[dir+"a-b-z.sh"]; got != "ab1" {
 		t.Errorf("shared current path trusted for %q, want ab1", got)
+	}
+}
+
+// #414 A2: names that only some file systems take as one conflict on every one.
+func TestCheckHooksIgnoresWhatDestKeyIgnores(t *testing.T) {
+	path := hooksDirRel + "/a-b-x.sh"
+	recorded := map[string]InstallPaths{"a-b": {name: "a-b", paths: []string{path}}}
+	for _, w := range []string{"b-X.sh", "B-x.sh", "b-x.sh:s"} {
+		want := []HookConflict{{Path: hooksDirRel + "/a-" + w, First: "a", Second: "a-b", NotApplied: "a-b"}}
+		if got := CheckHooks(t.TempDir(), recorded, []*Manifest{stopHooksManifest("a", w)}); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s against an installed extension: %+v", w, got)
+		}
+		if got := CheckHooks(t.TempDir(), nil, []*Manifest{stopHooksManifest("a", w), stopHooksManifest("a-b", "x.sh")}); len(got) != 1 {
+			t.Errorf("%s in one run: %+v", w, got)
+		}
+	}
+	// A6: an unreadable ledger may hold it as well.
+	recorded = map[string]InstallPaths{"a-b": {name: "a-b", Unreadable: true}}
+	if got := CheckHooks(t.TempDir(), recorded, []*Manifest{stopHooksManifest("a", "B-x.sh")}); len(got) != 1 || !got[0].Unreadable {
+		t.Errorf("against an unreadable ledger: %+v", got)
+	}
+	l := &Ledger{Name: "a", Hooks: []LedgerHook{{"Stop", hooksDirRel + "/a-B-x.sh"}}}
+	if rest, kept := KeepOthersFiles(t.TempDir(), l, recorded); len(kept) != 1 || len(rest.Hooks) != 0 {
+		t.Errorf("kept %+v, left to reverse %+v", kept, rest.Hooks)
+	}
+}
+
+// #414 A8: an older path isn't approved when another extension records a path that
+// may be one file with it. The extension's own current path doesn't count.
+func TestGitHookTrustKeysOlderPathInAnotherCase(t *testing.T) {
+	const dir = ".cg/git-hooks/pre-commit.d/"
+	srcs := []gitHookSource{{"a-b", []GitHookContribution{{Hook: "pre-commit", Script: "z.sh "}}, []string{"ab1"}}}
+	own := InstallPaths{name: "a-b", paths: []string{dir + "a-b-z.sh"}}
+	for _, tc := range []struct {
+		other string
+		want  bool
+	}{{dir + "a-B-Z.sh", false}, {dir + "a-b-z.sh", false}, {dir + "a-c.sh", true}} {
+		got := gitHookTrustKeys(t.TempDir(), srcs, map[string]InstallPaths{"a-b": own, "a": {name: "a", paths: []string{tc.other}}})
+		if _, ok := got[dir+"a-b-z.sh "]; ok != tc.want || got[dir+"a-b-z.sh"] != "ab1" {
+			t.Errorf("a records %s: %v", tc.other, got)
+		}
 	}
 }

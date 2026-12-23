@@ -203,9 +203,9 @@ type reapplyResult struct {
 	Skills    extension.SkillReport
 }
 
-// applyOptionsFor builds the options reapply applies m with. report may be
-// nil.
-func applyOptionsFor(root string, m *extension.Manifest, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
+// applyOptionsFor builds the options reapply applies m, read from manifestDir,
+// with. report may be nil.
+func applyOptionsFor(root, manifestDir string, m *extension.Manifest, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
 	old, err := extension.LoadLedger(root, m.Name)
 	if err != nil {
 		return extension.ApplyOptions{}, fmt.Errorf("reading ledger for %q: %w", m.Name, err)
@@ -219,6 +219,7 @@ func applyOptionsFor(root string, m *extension.Manifest, prevSource string, prev
 		opts.LegacyBases = extension.LegacyBases(prevSource)
 		opts.LegacyCertain = prevCertain
 	}
+	extension.SettleRenames(root, manifestDir, m, &opts)
 	return opts, nil
 }
 
@@ -234,7 +235,7 @@ func applyOptionsFor(root string, m *extension.Manifest, prevSource string, prev
 // entries: a dropped file another of them has is kept.
 func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun) (reapplyResult, error) {
 	var res reapplyResult
-	opts, err := applyOptionsFor(root, m, prevSource, prevCertain, force, run, &res.Skills)
+	opts, err := applyOptionsFor(root, manifestDir, m, prevSource, prevCertain, force, run, &res.Skills)
 	if err != nil {
 		return res, err
 	}
@@ -256,7 +257,7 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 		res.KeptUnknown = old.Files == nil
 	}
 	res.KeptFiles = res.Skills.KeptFiles
-	if orphan := extension.OrphanLedger(old, ledger); orphan != nil {
+	if orphan := extension.OrphanLedger(root, old, ledger); orphan != nil {
 		orphan, keptFiles := extension.KeepOthersFiles(root, orphan, opts.Others)
 		res.KeptFiles = append(res.KeptFiles, keptFiles...)
 		kept, rerr := extension.Reverse(root, orphan)

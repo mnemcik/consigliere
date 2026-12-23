@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -78,6 +78,11 @@ type ApplyOptions struct {
 	// SkillReport, when set, receives what the run tells the user about
 	// skills.
 	SkillReport *SkillReport
+
+	// renamedHooks are hook wrappers' old names, whose registrations go, and
+	// diskRenames the files that get their new name on disk (SettleRenames).
+	renamedHooks []string
+	diskRenames  []diskRename
 }
 
 func (o *ApplyOptions) base(dest string) fileBase {
@@ -211,7 +216,11 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 	}
 
 	l := &Ledger{Name: m.Name, Version: m.Version}
-	if err := applyAll(root, cloneDir, m, l, plans, opts.NotesIndex); err != nil {
+	if err := renameOnDisk(root, opts.diskRenames, snap); err != nil {
+		snap.restore()
+		return nil, err
+	}
+	if err := applyAll(root, cloneDir, m, l, plans, &opts); err != nil {
 		snap.restore() // workspace returns to its pre-apply state
 		return nil, err
 	}
@@ -224,12 +233,13 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 			return nil, err
 		}
 	}
+	reportRenames(opts.Context, root, opts.diskRenames, opts.SkillReport)
 	return l, nil
 }
 
 // applyAll performs the contribution steps, recording each into l. Callers wrap
 // it with a snapshot so a mid-step failure can be rolled back.
-func applyAll(root, cloneDir string, m *Manifest, l *Ledger, plans []copyPlan, notesIndex string) error {
+func applyAll(root, cloneDir string, m *Manifest, l *Ledger, plans []copyPlan, opts *ApplyOptions) error {
 	for _, s := range m.Contributes.ClaudeMDSections {
 		if e := applySection(root, cloneDir, m.Name, s); e != nil {
 			return e
@@ -270,14 +280,14 @@ func applyAll(root, cloneDir string, m *Manifest, l *Ledger, plans []copyPlan, n
 			l.Notes = append(l.Notes, p.dest)
 		}
 	}
-	row, err := applyIndexRows(root, notesIndex, m, plans)
+	row, err := applyIndexRows(root, opts.NotesIndex, m, plans)
 	if err != nil {
 		return fmt.Errorf("notes index: %w", err)
 	}
 	if row != nil {
 		l.IndexRows = append(l.IndexRows, *row)
 	}
-	if e := applyHooks(root, cloneDir, m, l); e != nil {
+	if e := applyHooks(root, cloneDir, m, l, opts.renamedHooks); e != nil {
 		return e
 	}
 	for _, g := range m.Contributes.GitHooks {
@@ -402,10 +412,11 @@ func Reverse(root string, l *Ledger) (kept []string, err error) {
 
 // OrphanLedger returns the contributions present in old but absent from next —
 // the artifacts a reinstall/update no longer ships, which must be reversed after
-// the new manifest is applied. Identity is by section id, copied-file dest, and
-// hook wrapper path. Commands are not file-backed, so none are returned.
-// Returns nil when old is nil or nothing is orphaned.
-func OrphanLedger(old, next *Ledger) *Ledger {
+// the new manifest is applied. Identity is by section id, and for a file by its
+// path and by where that leads in the workspace at root: a file next has too,
+// under any name, is never one to delete. Commands are not file-backed, so none
+// are returned. Returns nil when old is nil or nothing is orphaned.
+func OrphanLedger(root string, old, next *Ledger) *Ledger {
 	if old == nil {
 		return nil
 	}
@@ -419,14 +430,15 @@ func OrphanLedger(old, next *Ledger) *Ledger {
 	// shipped (S40). Skill files themselves are deleted by the skill plan.
 	// Compared in their clean form ("./x" is "x"); the orphan keeps the old
 	// spelling, the key of its base in Files.
-	nextSkills := oldSkillFiles(next)
+	at, files := newPlaces(root), next.files()
+	shipped := func(p string) bool { return containsDest(files, p) || at.has(files, p) }
 	for _, p := range old.Notes {
-		if _, skill := nextSkills[CleanDest(p)]; !containsDest(next.Notes, p) && !containsDest(next.Templates, p) && !skill {
+		if !shipped(p) {
 			orphan.Notes = append(orphan.Notes, p)
 		}
 	}
 	for _, p := range old.Templates {
-		if _, skill := nextSkills[CleanDest(p)]; !containsDest(next.Notes, p) && !containsDest(next.Templates, p) && !skill {
+		if !shipped(p) {
 			orphan.Templates = append(orphan.Templates, p)
 		}
 	}
@@ -434,10 +446,10 @@ func OrphanLedger(old, next *Ledger) *Ledger {
 		if hooksContainWrapper(next.Hooks, h.Wrapper) {
 			continue
 		}
-		// The old registration goes either way; the file stays when it is the
-		// file the update just installed under another spelling (#406 A5).
+		// The old registration goes either way; the file stays when the new
+		// version has it under another name.
 		orphan.Hooks = append(orphan.Hooks, h)
-		if hooksNameFile(next.Hooks, h.Wrapper) {
+		if shipped(h.Wrapper) {
 			if orphan.keepFiles == nil {
 				orphan.keepFiles = map[string]bool{}
 			}
@@ -445,7 +457,7 @@ func OrphanLedger(old, next *Ledger) *Ledger {
 		}
 	}
 	for _, p := range old.GitHooks {
-		if !containsInstallPath(next.GitHooks, p) {
+		if !shipped(p) {
 			orphan.GitHooks = append(orphan.GitHooks, p)
 		}
 	}
@@ -467,6 +479,18 @@ func OrphanLedger(old, next *Ledger) *Ledger {
 		return nil
 	}
 	return orphan
+}
+
+// files are the workspace-relative paths of every file l records.
+func (l *Ledger) files() []string {
+	out := slices.Concat(l.Notes, l.Templates, l.GitHooks)
+	for _, h := range l.Hooks {
+		out = append(out, h.Wrapper)
+	}
+	for _, s := range l.Skills {
+		out = append(out, s.Files...)
+	}
+	return out
 }
 
 // containsDest reports whether s holds dest, comparing clean forms.
@@ -522,51 +546,7 @@ func hooksContainWrapper(hs []LedgerHook, wrapper string) bool {
 	return false
 }
 
-// hooksNameFile reports whether a wrapper in hs names the same file as wrapper.
-func hooksNameFile(hs []LedgerHook, wrapper string) bool {
-	for _, h := range hs {
-		if sameInstallPath(h.Wrapper, wrapper) {
-			return true
-		}
-	}
-	return false
-}
-
-func containsInstallPath(ps []string, p string) bool {
-	for _, q := range ps {
-		if sameInstallPath(q, p) {
-			return true
-		}
-	}
-	return false
-}
-
 const osWindows = "windows"
-
-// windowsNames is whether the file system resolves a name with its trailing
-// spaces and dots removed, as Windows does; a variable so tests can set it.
-var windowsNames = runtime.GOOS == osWindows
-
-// sameInstallPath reports whether two recorded hook or git-hook paths name one
-// file. On Windows an older cg's "p-a.sh " is the file "p-a.sh" an update
-// installs now (#406 A5), so the update must not delete it as dropped.
-func sameInstallPath(a, b string) bool {
-	if a == b {
-		return true
-	}
-	if !windowsNames {
-		return false
-	}
-	return winName(a) == winName(b)
-}
-
-func winName(p string) string {
-	segs := strings.Split(p, "/")
-	for i, s := range segs {
-		segs[i] = strings.TrimRight(s, " .")
-	}
-	return strings.Join(segs, "/")
-}
 
 func applySection(root, cloneDir, name string, s SectionContribution) error {
 	body, err := os.ReadFile(filepath.Join(cloneDir, filepath.FromSlash(s.Path)))
@@ -639,8 +619,9 @@ func reverseGitignore(root string, l *Ledger) error {
 // records one ledger entry per hook entry. It overwrites
 // whatever is at the install path (hookDestRel); callers first check that no
 // other extension has it (CheckHooks). A failure is undone by ApplyWith's snapshot, which covers
-// settings.json and every wrapper's install path.
-func applyHooks(root, cloneDir string, m *Manifest, l *Ledger) error {
+// settings.json and every wrapper's install path. renamed are wrappers' old names,
+// whose registrations go.
+func applyHooks(root, cloneDir string, m *Manifest, l *Ledger, renamed []string) error {
 	regs := make([]hookReg, 0, len(m.Contributes.Hooks))
 	copied := map[string]bool{}
 	for _, h := range m.Contributes.Hooks {
@@ -653,7 +634,7 @@ func applyHooks(root, cloneDir string, m *Manifest, l *Ledger) error {
 		}
 		regs = append(regs, hookReg{Event: h.Event, Matcher: h.Matcher, If: h.If, CommandRel: destRel})
 	}
-	if err := registerHooks(root, regs); err != nil {
+	if err := registerHooks(root, regs, renamed...); err != nil {
 		return err
 	}
 	for _, r := range regs {
@@ -687,6 +668,8 @@ type snapshot struct {
 	touched map[string]bool
 	// dirs are directories the run created, removed again on restore.
 	dirs []string
+	// renames are files the run gave another name on disk (renameOnDisk).
+	renames []diskRename
 }
 
 type fileSnapshot struct {
@@ -843,6 +826,9 @@ func (s *snapshot) restore() {
 		} else if err == nil && info.IsDir() && !f.wasDir {
 			_ = removeEmptyDir(s.root, rel) // an empty directory the run left where nothing was (removed only if empty)
 		}
+	}
+	for i := len(s.renames) - 1; i >= 0; i-- {
+		_ = renameFile(s.root, s.renames[i].to, s.renames[i].from)
 	}
 	// Created directories, deepest first; one still holding a file restored
 	// above (or anything else) stays.

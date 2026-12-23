@@ -442,7 +442,7 @@ func preflightSkills(root string, installed []workspace.ExtensionRef, items []pr
 		delete(others, it.m.Name)
 	}
 	for _, it := range items {
-		opts, err := applyOptionsFor(root, it.m, it.prev, it.prevCertain, it.force, it.run, nil)
+		opts, err := applyOptionsFor(root, it.manifestDir, it.m, it.prev, it.prevCertain, it.force, it.run, nil)
 		if err != nil {
 			return err
 		}

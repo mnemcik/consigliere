@@ -1,0 +1,408 @@
+package extension
+
+import (
+	"os"
+	"path"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// ignoresCase reports whether the file system at root takes names that differ
+// only by case as one. The rename tests expect a different result where it does.
+func ignoresCase(t *testing.T, root string) bool {
+	t.Helper()
+	p := putFile(t, root, "case-probe", "")
+	_, err := os.Stat(filepath.Join(root, "CASE-PROBE"))
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	return err == nil
+}
+
+// names are the names of the entries of the folder rel, as they are on disk.
+func names(t *testing.T, root, rel string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+// registered are the workspace-relative commands registered for event.
+func registered(t *testing.T, root, event string) []string {
+	t.Helper()
+	var out []string
+	for _, g := range groups(t, root, event) {
+		for _, h := range g["hooks"].([]any) {
+			out = append(out, strings.TrimPrefix(h.(map[string]any)["command"].(string), claudeProjectDirPrefix))
+		}
+	}
+	return out
+}
+
+// copiesClone is an extension source with one note for each dest, holding body.
+func copiesClone(t *testing.T, m *Manifest, body string) string {
+	t.Helper()
+	clone := makeClone(t, m)
+	for _, n := range m.Contributes.Notes {
+		putFile(t, clone, n.Src, body)
+	}
+	return clone
+}
+
+// #414 A3, A4: an update that renames a hook wrapper and a git-hook script only
+// by case leaves each under its new name, once, on every file system.
+func TestUpdateRenamesHooksByCase(t *testing.T) {
+	root := t.TempDir()
+	hooks := func(wrapper, script string) *Manifest {
+		return &Manifest{Manifest: 1, Name: "demo", Version: "1", Description: "d", Contributes: Contributions{
+			Hooks: []HookContribution{{Event: "Stop", Wrapper: "hooks/" + wrapper, Command: "c"},
+				{Event: "SessionStart", Wrapper: "hooks/" + wrapper, Command: "c"}},
+			GitHooks: []GitHookContribution{{Hook: "post-commit", Script: "git/" + script}},
+		}}
+	}
+	m := hooks("A.sh", "B.sh")
+	l, err := Apply(root, makeClone(t, m), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l = update(t, root, l, hooks("a.sh", "b.sh"))
+	const wrapper, script = ".claude/hooks/demo-a.sh", ".cg/git-hooks/post-commit.d/demo-b.sh"
+	for _, f := range []string{wrapper, script} {
+		if got := names(t, root, path.Dir(f)); !reflect.DeepEqual(got, []string{path.Base(f)}) {
+			t.Errorf("in %s: %v", path.Dir(f), got)
+		}
+	}
+	for _, event := range []string{"Stop", "SessionStart"} {
+		if got := registered(t, root, event); !reflect.DeepEqual(got, []string{wrapper}) {
+			t.Errorf("%s: registered %v", event, got)
+		}
+	}
+	if got := l.files(); !reflect.DeepEqual(got, []string{script, wrapper, wrapper}) {
+		t.Errorf("ledger files %v", got)
+	}
+}
+
+// #414 A3, A4: a note renamed by case goes through the update as one with the
+// same name would, where both names are one file.
+func TestUpdateRenamesNotesByCase(t *testing.T) {
+	for _, tt := range []struct {
+		name, disk, next string // disk: what the user made of "v1", "-" deleted
+		want             string // the content afterwards, "-" for no file
+		pending          bool
+	}{
+		{"unchanged", "v1", "v1", "v1", false},
+		{"new version", "v1", "v2", "v2", false},
+		{"edited", "mine", "v1", "mine", false},
+		{"edited, new version", "mine", "v2", "mine", true},
+		{"deleted", "-", "v1", "-", false},
+		{"deleted, new version", "-", "v2", "-", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			oneFile := ignoresCase(t, root)
+			m := noteManifest("demo", "notes/A.md")
+			l, err := Apply(root, copiesClone(t, m, "v1"), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := filepath.Join(root, "notes", "A.md")
+			if tt.disk == "-" {
+				err = os.Remove(old)
+			} else {
+				err = os.WriteFile(old, []byte(tt.disk), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			m = noteManifest("demo", "notes/a.md")
+			l = updateFrom(t, root, copiesClone(t, m, tt.next), m, &ApplyOptions{Old: l})
+			want := map[string]string{"a.md": tt.want}
+			pending := tt.pending
+			if tt.want == "-" {
+				want = map[string]string{}
+			} else if !oneFile {
+				// Two files: the new one is installed, the old one is dropped.
+				want, pending = map[string]string{"a.md": tt.next}, false
+				if tt.disk == "mine" {
+					want["A.md"] = "mine"
+				}
+			}
+			got := map[string]string{}
+			for _, n := range names(t, root, "notes") {
+				got[n] = readText(t, filepath.Join(root, "notes", n))
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("notes = %v, want %v", got, want)
+			}
+			if !reflect.DeepEqual(l.Notes, []string{"notes/a.md"}) || (len(l.Pending) == 1) != pending || l.Files["notes/A.md"] != "" {
+				t.Errorf("ledger: notes %v, pending %v, files %v", l.Notes, l.Pending, l.Files)
+			}
+		})
+	}
+}
+
+// #414 A3: a user who gave the file its new name already has the renamed file,
+// also where the two names are two files.
+func TestUpdateRenameTheUserMade(t *testing.T) {
+	root := t.TempDir()
+	m := noteManifest("demo", "notes/A.md")
+	l, err := Apply(root, copiesClone(t, m, "v1"), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "notes", "A.md"), filepath.Join(root, "notes", "a.md")); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, root, "notes/a.md", "mine")
+	m = noteManifest("demo", "notes/a.md")
+	l = updateFrom(t, root, copiesClone(t, m, "v2"), m, &ApplyOptions{Old: l})
+	if got := readText(t, filepath.Join(root, "notes", "a.md")); got != "mine" || len(l.Pending) != 1 {
+		t.Errorf("a.md = %q, pending %v", got, l.Pending)
+	}
+}
+
+// #414 A3: a ledger without content ids gets its bases under the new names too.
+func TestUpdateRenameWithLegacyBases(t *testing.T) {
+	root := t.TempDir()
+	if !ignoresCase(t, root) {
+		t.Skip("case-sensitive file system: the two names are different files")
+	}
+	putFile(t, root, "notes/A.md", "v1")
+	m := noteManifest("demo", "notes/a.md")
+	l := updateFrom(t, root, copiesClone(t, m, "v2"), m, &ApplyOptions{Old: &Ledger{Name: "demo", Notes: []string{"notes/A.md"}},
+		LegacyBases: map[string]string{"notes/A.md": ContentID([]byte("v1"))}, LegacyCertain: true})
+	if got := readText(t, filepath.Join(root, "notes", "a.md")); got != "v2" || len(l.Pending) != 0 {
+		t.Errorf("a.md = %q, pending %v", got, l.Pending)
+	}
+}
+
+// #414 A3: a file that becomes a note, template or skill file under a name that
+// differs only by case isn't lost, edited or not.
+func TestUpdateRenamesBetweenKinds(t *testing.T) {
+	const upper, lower = ".claude/skills/s/Guide.md", ".claude/skills/s/guide.md"
+	template := &Manifest{Manifest: 2, Name: "demo", Version: "1", Description: "d",
+		Contributes: Contributions{Templates: []CopyContribution{{Src: "t.md", Dest: upper}}}}
+	for _, tt := range []struct {
+		name     string
+		from, to *Manifest
+		files    map[string]string // the new version's
+		disk     string
+		want     string
+	}{
+		{"note to template", noteManifest("demo", "docs/X.md"), &Manifest{Manifest: 2, Name: "demo", Version: "1", Description: "d",
+			Contributes: Contributions{Templates: []CopyContribution{{Src: "t.md", Dest: "docs/x.md"}}}}, nil, "docs/x.md", "docs/x.md"},
+		{"template to skill file", template, oneSkill("s"), map[string]string{"skills/s/SKILL.md": skillMD("s"), "skills/s/guide.md": "same"}, lower, lower},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			tt.from.Name, tt.to.Name = "demo", "demo"
+			clone := t.TempDir()
+			writeTree(t, clone, map[string]string{"n.md": "same", "t.md": "same"})
+			l, err := Apply(root, clone, tt.from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTree(t, clone, tt.files)
+			l = updateFrom(t, root, clone, tt.to, &ApplyOptions{Old: l})
+			if got := names(t, root, path.Dir(tt.want)); !containsStr(got, path.Base(tt.want)) || containsStr(got, path.Base(tt.from.dest())) {
+				t.Errorf("files: %v", got)
+			}
+			if l.Files[tt.want] == "" {
+				t.Errorf("ledger: %v", l.Files)
+			}
+		})
+	}
+
+	// A skill file becomes a template beside the skill's folder name.
+	root, clone := t.TempDir(), t.TempDir()
+	oneFile := ignoresCase(t, root)
+	writeTree(t, clone, map[string]string{"skills/s/SKILL.md": skillMD("s"), "skills/s/Guide.md": "v1", "t.md": "v2"})
+	m := oneSkill("s")
+	l, err := Apply(root, clone, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, root, upper, "mine")
+	next := &Manifest{Manifest: 2, Name: m.Name, Version: "2", Description: "d",
+		Contributes: Contributions{Templates: []CopyContribution{{Src: "t.md", Dest: lower}}}}
+	opts := &ApplyOptions{Old: l}
+	SettleRenames(root, clone, next, opts)
+	if !oneFile {
+		return // the edited skill file is dropped, which needs a commit first
+	}
+	l, err = ApplyWith(root, clone, next, *opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readText(t, filepath.Join(root, filepath.FromSlash(lower))); got != "mine" || len(l.Pending) != 1 {
+		t.Errorf("guide.md = %q, pending %v", got, l.Pending)
+	}
+}
+
+func (m *Manifest) dest() string { return copyDests(m)[0] }
+
+// #414 A4: a file whose name on disk isn't the recorded one gets it, also when
+// the update changes no name, and a composed letter counts like case. A file of
+// the user's own and the names of folders stay.
+func TestUpdateFixesTheNameOnDisk(t *testing.T) {
+	root := t.TempDir()
+	if !ignoresCase(t, root) {
+		t.Skip("case-sensitive file system: another name is another file")
+	}
+	const decomposed = "cafe\u0301.md"
+	m := noteManifest("demo", "docs/a.md", "docs/caf\u00e9.md")
+	clone := copiesClone(t, m, "v1")
+	putFile(t, root, "Docs/A.md", "v1")
+	putFile(t, root, "Docs/cafe\u0301.md", "v1")
+	putFile(t, root, "Docs/B.md", "user's")
+	old := &Ledger{Name: "demo", Notes: []string{"docs/a.md", "docs/caf\u00e9.md"},
+		Files: map[string]string{"docs/a.md": ContentID([]byte("v1")), "docs/caf\u00e9.md": ContentID([]byte("v1"))}}
+	updateFrom(t, root, clone, m, &ApplyOptions{Old: old})
+	got := names(t, root, "docs")
+	if !containsStr(got, "a.md") || !containsStr(got, "B.md") || containsStr(got, "A.md") {
+		t.Errorf("docs: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", decomposed)); err == nil && !containsStr(got, "caf\u00e9.md") {
+		t.Errorf("the decomposed name stays: %q", got) // one file here, as on APFS
+	}
+	if !containsStr(names(t, root, "."), "Docs") {
+		t.Errorf("the folder was renamed: %q", names(t, root, "."))
+	}
+	// Not recorded: the user's own file, under another name.
+	root = t.TempDir()
+	putFile(t, root, "docs/A.md", "v1")
+	putFile(t, root, "docs/cafe\u0301.md", "v1")
+	if _, err := ApplyWith(root, clone, m, ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, root, "docs"); !containsStr(got, "A.md") {
+		t.Errorf("the user's file was renamed: %q", got)
+	}
+}
+
+// #414 A4: when a step after the rename fails, the old names come back with
+// everything else.
+func TestUpdateRenameRollsBack(t *testing.T) {
+	root := t.TempDir()
+	m := noteManifest("demo", "notes/A.md")
+	m.Contributes.Hooks = []HookContribution{{Event: "Stop", Wrapper: "hooks/A.sh", Command: "c"}}
+	l, err := Apply(root, makeClone(t, m), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, root)
+	m = noteManifest("demo", "notes/a.md")
+	m.Contributes.Hooks = []HookContribution{{Event: "Stop", Wrapper: "hooks/a.sh", Command: "c"}, {Event: "Stop", Wrapper: "hooks/z.sh", Command: "c"}}
+	clone := makeClone(t, m)
+	putFile(t, clone, "n.md", "v2")
+	if err := os.Remove(filepath.Join(clone, "hooks", "z.sh")); err != nil {
+		t.Fatal(err)
+	}
+	opts := ApplyOptions{Old: l}
+	SettleRenames(root, clone, m, &opts)
+	if got, want := len(opts.diskRenames), 2; ignoresCase(t, root) && got != want {
+		t.Errorf("%d renames planned, want %d", got, want)
+	}
+	if _, err := ApplyWith(root, clone, m, opts); err == nil {
+		t.Fatal("no error for the missing wrapper")
+	}
+	if got := tree(t, root); !reflect.DeepEqual(got, before) {
+		t.Errorf("after the failure:\n%v\nwant\n%v", got, before)
+	}
+}
+
+// #414 A1: two destinations of one extension that may be one file are refused on
+// every system, whatever their kinds.
+func TestApplyRefusesOneFileTwice(t *testing.T) {
+	hook := func(names ...string) (out []HookContribution) {
+		for _, n := range names {
+			out = append(out, HookContribution{Event: "Stop", Wrapper: n, Command: "c"})
+		}
+		return out
+	}
+	note := func(dests ...string) []CopyContribution { return noteManifest("", dests...).Contributes.Notes }
+	for _, tt := range []struct {
+		name  string
+		c     Contributions
+		files map[string]string // further ones in the source
+		parts []string
+	}{
+		{"hooks", Contributions{Hooks: hook("hooks/A.sh", "other/a.sh")}, nil, []string{"demo-A.sh", "demo-a.sh"}},
+		{"git hooks", Contributions{GitHooks: []GitHookContribution{{"post-commit", "x/A.sh"}, {"post-commit", "y/a.sh"}}}, nil, []string{"demo-A.sh", "demo-a.sh"}},
+		{"notes", Contributions{Notes: note("notes/x.md", "notes/X.md")}, nil, []string{"notes/x.md", "notes/X.md"}},
+		{"composed and decomposed", Contributions{Notes: note("notes/caf\u00e9.md", "notes/cafe\u0301.md")}, nil, []string{"one file"}},
+		{"note and template", Contributions{Notes: note("a.md"), Templates: note("./a.md")}, nil, []string{"a.md and ./a.md"}},
+		{"skill files", Contributions{Skills: []SkillContribution{{Src: "skills/s"}}}, map[string]string{"skills/s/x.md": "1", "skills/s/x.md\u200b": "2"}, []string{"s/x.md", "one file"}},
+		{"a note in a skill", Contributions{Notes: note(".Claude/skills/S/x.md"), Skills: []SkillContribution{{Src: "skills/s"}}}, nil, []string{".Claude/skills/S/x.md", `inside its skill "s"`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			m := &Manifest{Manifest: 2, Name: "demo", Version: "1", Description: "d", Contributes: tt.c}
+			skills := m.Contributes.Skills
+			m.Contributes.Skills = nil
+			clone := makeClone(t, m)
+			m.Contributes.Skills = skills
+			writeTree(t, clone, map[string]string{"skills/s/SKILL.md": skillMD("s")})
+			writeTree(t, clone, tt.files)
+			_, err := ApplyWith(root, clone, m, ApplyOptions{Force: true})
+			wantErr(t, err, append(tt.parts, "another name", "cg extension remove")...)
+			if got := names(t, root, "."); len(got) != 0 {
+				t.Errorf("written: %v", got)
+			}
+		})
+	}
+}
+
+// #414 A1: what leads to one place through a link is one file, except one skill
+// file installed for two targets.
+func TestApplyRefusesOneFileThroughALink(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "notes/keep", "")
+	putLink(t, "notes", root, "docs")
+	m := noteManifest("demo", "notes/x.md", "docs/x.md")
+	_, err := Apply(root, copiesClone(t, m, "v1"), m)
+	wantErr(t, err, "notes/x.md and docs/x.md")
+
+	root = t.TempDir()
+	putFile(t, root, ".agents/skills/keep", "")
+	putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+	clone := skillClone(t, "s", map[string]string{"x.md": "x"})
+	if _, err := ApplyWith(root, clone, oneSkill("s"), ApplyOptions{SkillTargets: []string{"claude", "agents"}}); err != nil {
+		t.Errorf("one skill for two linked targets: %v", err)
+	}
+	putFile(t, root, ".agents/skills/s/a/keep", "")
+	putLink(t, "a", root, ".agents/skills/s/b")
+	writeTree(t, clone, map[string]string{"skills/s/a/x.md": "1", "skills/s/b/x.md": "2"})
+	_, err = ApplyWith(t.TempDir(), clone, oneSkill("s"), ApplyOptions{})
+	if err != nil {
+		t.Errorf("two folders: %v", err)
+	}
+	_, err = ApplyWith(root, clone, oneSkill("s"), ApplyOptions{Force: true})
+	wantErr(t, err, "s/a/x.md", "s/b/x.md", "one file")
+}
+
+// #414 A5: a dropped file that is, through a link, one the new version has isn't
+// deleted with its old name.
+func TestUpdateKeepsAFileMovedThroughALink(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "notes/keep", "")
+	putLink(t, "notes", root, "docs")
+	m := noteManifest("demo", "docs/x.md")
+	l, err := Apply(root, copiesClone(t, m, "v1"), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = noteManifest("demo", "notes/x.md")
+	updateFrom(t, root, copiesClone(t, m, "v1"), m, &ApplyOptions{Old: l})
+	if !exists(filepath.Join(root, "notes", "x.md")) {
+		t.Error("notes/x.md was deleted as docs/x.md")
+	}
+}

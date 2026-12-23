@@ -64,7 +64,7 @@ func checkDestinations(root string, installed []workspace.ExtensionRef, items []
 
 // checkHooks is checkDestinations for the hook install paths.
 func checkHooks(root string, recorded map[string]extension.InstallPaths, incoming []*extension.Manifest, update bool) error {
-	conflicts := extension.CheckHooks(recorded, incoming)
+	conflicts := extension.CheckHooks(root, recorded, incoming)
 	if len(conflicts) == 0 {
 		return nil
 	}

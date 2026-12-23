@@ -39,7 +39,7 @@ func TrustedGitHookScripts(ctx context.Context, root string, refs []workspace.Ex
 		}
 		srcs = append(srcs, gitHookSource{name: m.Name, scripts: m.Contributes.GitHooks, oids: oids})
 	}
-	return gitHookTrustKeys(srcs, RecordedPaths(root, refs))
+	return gitHookTrustKeys(root, srcs, RecordedPaths(root, refs))
 }
 
 // gitHookSource is one installed extension's git-hook scripts, with the pinned
@@ -55,12 +55,12 @@ type gitHookSource struct {
 // stays approved, for the same content, until an update installs it under the
 // cleaned name, unless it is another script's install path now, in any
 // extension, which always wins (#415), or an earlier script's older path. A
-// path another extension's ledger records (recorded) counts as its install path
-// too, since its source may be missing here or not the one installed, unless its
+// path that may be one file with one another extension's ledger records (recorded)
+// isn't approved either, since its source may be missing here or not the one installed, unless its
 // source here shows that it is that extension's own older path. When two
 // extensions have one install path, the later one counts; install refuses that
 // (CheckHooks), so only a workspace from an older cg has it.
-func gitHookTrustKeys(srcs []gitHookSource, recorded map[string]InstallPaths) map[string]string {
+func gitHookTrustKeys(root string, srcs []gitHookSource, recorded map[string]InstallPaths) map[string]string {
 	keys := map[string]string{}
 	current := map[string]bool{} // every script's install path, known blob or not
 	type owned struct{ name, path string }
@@ -77,10 +77,19 @@ func gitHookTrustKeys(srcs []gitHookSource, recorded map[string]InstallPaths) ma
 			}
 		}
 	}
-	recordedByOther := func(p string) bool { // than the one whose older path p is
+	at := newPlaces(root)
+	recordedByOther := func(name, p string) bool { // than name, whose older path p is
 		for other, h := range recorded {
-			if !older[owned{other, p}] && h.has(p) {
+			if other == name {
+				continue
+			}
+			if h.Unreadable && !older[owned{other, p}] && h.mayHaveForm(p) {
 				return true
+			}
+			for _, q := range h.paths {
+				if !older[owned{other, q}] && at.mayHave([]string{q}, p) {
+					return true
+				}
 			}
 		}
 		return false
@@ -88,7 +97,7 @@ func gitHookTrustKeys(srcs []gitHookSource, recorded map[string]InstallPaths) ma
 	for _, s := range srcs {
 		for i, g := range s.scripts {
 			legacy, ok := legacyGitHookDestRel(s.name, g)
-			if !ok || s.oids[i] == "" || current[legacy] || recordedByOther(legacy) {
+			if !ok || s.oids[i] == "" || current[legacy] || recordedByOther(s.name, legacy) {
 				continue
 			}
 			if _, taken := keys[legacy]; !taken {
