@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -228,22 +229,28 @@ func parseChanges(out []byte) ([]commitChanges, error) {
 // has no merges.
 //
 // The proof is a landing commit in which every path the branch changed has the
-// version of the branch's tip. That version first existed with the branch's
-// last change to the path, so finding it shows that this change landed. It
-// doesn't for a path the branch put back to a version it had before (a commit
-// changed it away from the tip's version): the landing branch may have had
-// that version all along. For those paths the landing branch must not have
-// moved away from it since.
+// version of the branch's tip. Content can come about twice, so that alone
+// doesn't show that the branch's change landed. After the proof, the landing
+// branch must not have
+//
+//   - moved away from a path the branch put back, one that a commit of the
+//     branch changed away from the tip's version: it may have had that version
+//     from before an earlier landing of the branch;
+//   - given a path the version it had at the start again: it undid the change,
+//     its own or the branch's, and the branch may be waiting to make it again.
+//
+// So for each path, the landing branch has the branch's version now, or had it
+// and moved on to something else than where the branch started.
 //
 // A branch that changes nothing in the end proves nothing: the landing branch
 // had its versions from the start.
 func provedBy(branch, landing []commitChanges) string {
-	now := map[string]version{} // the branch's paths on the landing branch, from the start
+	base := map[string]version{} // the branch's paths at the start
 	tip := map[string]version{}
 	for _, c := range branch {
 		for _, ch := range c.changes {
-			if _, seen := now[ch.path]; !seen {
-				now[ch.path] = ch.old
+			if _, seen := base[ch.path]; !seen {
+				base[ch.path] = ch.old
 			}
 			tip[ch.path] = ch.new
 		}
@@ -256,6 +263,7 @@ func provedBy(branch, landing []commitChanges) string {
 			}
 		}
 	}
+	now := maps.Clone(base) // the branch's paths on the landing branch
 	differ := 0
 	for p, v := range tip {
 		if now[p] != v {
@@ -278,7 +286,7 @@ func provedBy(branch, landing []commitChanges) string {
 			}
 			if ch.new != want {
 				differ++
-				if putBack[ch.path] {
+				if putBack[ch.path] || ch.new == base[ch.path] {
 					proof = ""
 				}
 			}

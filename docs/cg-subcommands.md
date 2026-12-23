@@ -125,8 +125,9 @@ haven't landed. A branch has landed when one of these holds:
   commits changed is exactly as at the branch's last commit: same content, same
   file mode, or absent. It follows the landing branch's first parents, needs only
   git, whatever the host, and prints the commit it found. Later changes to
-  the same files on the landing branch don't matter, except to a file the
-  branch had changed and then put back: that one must not have changed again.
+  the same files on the landing branch don't matter, with two exceptions: it
+  must not have put one of them back as it was before the branch, and must not
+  have changed again a file the branch itself had changed and put back.
 - **`--merged-head <commit>` names its last commit.** You say with it that you
   checked that a pull request ending at this commit is merged into the landing
   branch. It takes a full commit ID (anything else exits **1**). At any other
@@ -141,6 +142,10 @@ cg can't recognise a squash merge by itself, and needs `--merged-head`, when:
   landed file differs from the branch's;
 - a file the branch had changed and then put back has changed again on the
   landing branch since;
+- the landing branch has since put one of the files back as it was before the
+  branch, for example deleted a file the branch added: cg can't tell a landed
+  change that was undone from one the landing branch made and undid on its own
+  while the branch was never merged;
 - the history both share isn't in the clone (a shallow one).
 
 A commit made after the merge that changes a file refuses, also when it only

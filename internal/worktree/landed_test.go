@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,6 +103,11 @@ func TestJudgeLanded(t *testing.T) {
 		{"A1 renamed file", start().on("b", "-a", "z=a0").on("main", "-a", "z=a0"), true, ""},
 		{"A1 paths git would quote", start().on("b", "dir with space/é\t.txt=x").on("main", "dir with space/é\t.txt=x"), true, ""},
 		{"A2 main changed the files again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a2").on("main", "-a"), true, ""},
+		{"A2 main put a file back as it was", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0"), false, "no commit"},
+		{"A2 main put it back and brought it in again", start().on("b", "a=a1").on("main", "a=a1").on("main", "a=a0").on("main", "a=a1").on("main", "a=a2"), true, ""},
+		{"A12 main deleted the same file and undid it", start().on("b", "-k").on("main", "-k").on("main", "k=k0"), false, "no commit"},
+		{"A12 main deletes a file the branch added", start().on("b", "n=n1", "a=a1").on("main", "n=n1", "a=a1").on("main", "-n"), false, "no commit"},
+		{"A12 a mode change made and undone", start().on("b", "a!=a0").on("main", "a!=a0").on("main", "a=a0"), false, "no commit"},
 		{"A3 newer commit", start().on("b", "a=a1").on("main", "a=a1").on("b", "a=a2"), false, "no commit"},
 		{"A3 newer commit, another file", start().on("b", "a=a1").on("main", "a=a1").on("b", "n=n1"), false, "no commit"},
 		{"never merged", start().on("b", "a=a1").on("main", "k=k1"), false, "no commit"},
@@ -359,8 +365,9 @@ func TestRemoveBranchAppears(t *testing.T) {
 
 // TestProvedByRandom runs provedBy over random histories and compares it with
 // what really landed: it must never accept a branch whose removal would
-// lose something (world.lost). Every new version is unique, as a real edit's
-// content is, except where a commit puts a path back as it was.
+// lose something (world.lost). New versions are unique, as most edits' content
+// is, but both sides also put paths back as they were, and main also makes the
+// branch's change on its own.
 func TestProvedByRandom(t *testing.T) {
 	const runs = 200_000
 	r := rand.New(rand.NewPCG(434, 339)) //nolint:gosec // a fixed seed, so a failure repeats
@@ -406,12 +413,17 @@ type world struct {
 }
 
 // lost returns a path the branch changed whose version there was in no landing
-// and isn't on main now, or "".
+// and isn't on main now, or "". One that main had on its own counts only when
+// main undid it: otherwise main replaced it with something newer.
 func (w *world) lost() string {
 	for _, c := range w.branch {
 		for _, ch := range c.changes {
 			v := w.tipState[ch.path]
-			if w.mainState[ch.path] != v && (w.landed == nil || w.landed[ch.path] != v) {
+			had := slices.ContainsFunc(w.main, func(m commitChanges) bool {
+				return slices.ContainsFunc(m.changes, func(on change) bool { return on.path == ch.path && on.new == v })
+			})
+			if w.mainState[ch.path] != v && (w.landed == nil || w.landed[ch.path] != v) &&
+				(!had || w.mainState[ch.path] == w.base[ch.path]) {
 				return ch.path
 			}
 		}
@@ -472,7 +484,14 @@ func (w *world) act() {
 	case 3: // someone else's change on main
 		for p := range w.base {
 			if w.r.IntN(2) == 0 {
-				w.land(map[string]version{p: w.fresh()})
+				v := w.fresh()
+				switch w.r.IntN(4) {
+				case 0:
+					v = w.tipState[p] // the branch's change, made on its own
+				case 1:
+					v = w.base[p] // undone
+				}
+				w.land(map[string]version{p: v})
 				return
 			}
 		}
