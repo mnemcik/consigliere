@@ -1,10 +1,14 @@
 package cmd
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 )
@@ -43,6 +47,53 @@ func TestWorktreeIgnored(t *testing.T) {
 	}
 	if _, _, err := runCgSplit(t, repo, "worktree", "ignored", "two"); exitCode(err) != 1 {
 		t.Errorf("no such worktree: %v", err)
+	}
+}
+
+// A GIT_DIR of the caller's doesn't send the list, or the removal that checks it,
+// to another repository.
+func TestWorktreeIgnoredOtherGitDir(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, "b.env"), "1")
+	other := t.TempDir()
+	if _, err := gitx.RunClean(t.Context(), other, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	stdout, _, err := runCgSplit(t, t.TempDir(), "worktree", "ignored", "--repo", repo, "--", "one")
+	if err != nil || !strings.HasPrefix(stdout, "undecided\tb.env\t") {
+		t.Errorf("ignored: %v, stdout %q", err, stdout)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	_, stderr, err := runCgSplit(t, t.TempDir(), "worktree", "remove", "--force", "--check-ignored", "--repo", repo, "--", "one")
+	if exitCode(err) != 2 || !strings.Contains(stderr, "undecided\tb.env\t") {
+		t.Errorf("remove: %v, stderr %q", err, stderr)
+	}
+}
+
+// failWriter fails like a full disk.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestWorktreeIgnoredWriteFails(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, "b.env"), "1")
+	worktreeRepo = repo
+	t.Cleanup(func() { worktreeRepo = "" })
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	cmd.SetOut(failWriter{})
+	if err := runWorktreeIgnored(cmd, []string{"one"}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("stdout: %v", err)
+	}
+	if _, err := gitx.RunClean(t.Context(), repo, "worktree", "lock", wt); err != nil {
+		t.Fatal(err)
+	}
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(failWriter{})
+	if err := runWorktreeIgnored(cmd, []string{"one"}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("stderr: %v", err)
 	}
 }
 

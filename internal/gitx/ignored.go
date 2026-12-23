@@ -56,7 +56,7 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 	}
 
 	occupied := map[string]bool{} // the directories holding a file git doesn't ignore
-	known := map[string]bool{}    // the directories git answers for as a whole
+	known := map[string]bool{}    // the ignored directories and the submodules
 	for _, rec := range bytes.Split(index, []byte{0}) {
 		meta, name, found := strings.Cut(string(rec), "\t")
 		if !found {
@@ -85,7 +85,9 @@ func WorktreeIgnored(ctx context.Context, dir string) (IgnoredFiles, error) {
 		if !e.ignored {
 			occupy(occupied, e.path)
 		}
-		if d, isDir := strings.CutSuffix(e.path, "/"); isDir {
+		// An untracked directory is one with a repository in it: git names the
+		// directory, but not its .git entry.
+		if d, isDir := strings.CutSuffix(e.path, "/"); isDir && e.ignored {
 			known[diskName(d)] = true
 		}
 	}

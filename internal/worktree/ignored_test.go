@@ -220,8 +220,32 @@ func TestRemoveCheckIgnoredNestedRepository(t *testing.T) {
 	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, openFiles) || !strings.Contains(log, "undecided\tlib/.git/\t") {
 		t.Errorf("message %q, log:\n%s", msg, log)
 	}
-	opt.Discard = []string{"lib/.git"}
+	// --force skips the check for uncommitted work, not this one, also for a
+	// repository in an untracked folder.
+	mustGit(t, ctx, "", "init", "--quiet", filepath.Join(wt, "new"))
+	putFile(t, wt, "new/file", "x")
+	opt.Force, opt.Discard = true, []string{"lib/.git"}
+	if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, openFiles) || !strings.Contains(log, "undecided\tnew/.git/\t") {
+		t.Errorf("message %q, log:\n%s", msg, log)
+	}
+	opt.Discard = []string{"lib/.git", "new/.git"}
 	removed(t, ctx, wt, opt)
+}
+
+// A step of the caller's before the removal would take the check's place.
+func TestRemoveCheckIgnoredWithBefore(t *testing.T) {
+	ctx, _, wt, opt := guardFixture(t)
+	opt.Before = func(string) (func() error, error) {
+		t.Error("the step ran")
+		return nil, nil
+	}
+	err := RemoveWith(ctx, "one", opt, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "can't be combined") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := os.Stat(wt); err != nil {
+		t.Error(err)
+	}
 }
 
 // B14: a removal without the check deletes ignored files as before, and names them.

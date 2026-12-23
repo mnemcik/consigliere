@@ -513,6 +513,11 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 	case len(worktreeDiscard) > 0 && !worktreeRemoveCheck:
 		return cgerr.New(cgerr.ExitUsage, "--discard needs --check-ignored")
 	}
+	if worktreeRemoveCheck { // the same repository as for cg worktree ignored
+		if err := gitx.ClearRepoEnv(cmd.Context()); err != nil {
+			return err
+		}
+	}
 	pruneKeptFiles(cmd.ErrOrStderr())
 
 	ctx := cmd.Context()
@@ -792,6 +797,11 @@ Exits 1 when there is no worktree for <slug>.`,
 
 func runWorktreeIgnored(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
+	// A GIT_DIR of the caller's would name another repository than --repo or the
+	// current directory does.
+	if err := gitx.ClearRepoEnv(cmd.Context()); err != nil {
+		return err
+	}
 	_, r, err := worktreeRepoAt(cmd.Context(), worktreeRepo)
 	if err != nil {
 		return err
@@ -800,15 +810,22 @@ func runWorktreeIgnored(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// A list that can't be written completely must not look complete.
 	for i := range report.Paths {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), report.Paths[i].Line())
+		if _, err := fmt.Fprintln(cmd.OutOrStdout(), report.Paths[i].Line()); err != nil {
+			return err
+		}
 	}
 	if report.Locked {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "note: the worktree is locked, so cg worktree remove --check-ignored refuses it")
+		if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "note: the worktree is locked, so cg worktree remove --check-ignored refuses it"); err != nil {
+			return err
+		}
 	}
 	if report.Submodule != "" {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: git doesn't list ignored files in submodules, so cg worktree remove --check-ignored refuses the worktree: %s\n",
-			session.Neutralise(report.Submodule))
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: git doesn't list ignored files in submodules, so cg worktree remove --check-ignored refuses the worktree: %s\n",
+			session.Neutralise(report.Submodule)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

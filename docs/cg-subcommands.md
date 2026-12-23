@@ -186,8 +186,9 @@ decide nothing. The detail of an undecided folder names up to five undecided ent
 directly in it.
 
 `cg worktree remove --check-ignored` lists and sorts the files itself, after the
-checks for unlanded and uncommitted work and right before deleting. It refuses
-(exit 2) in this order, also with `--force`, and then deletes nothing:
+checks for unlanded and uncommitted work and right before deleting. It can't notice a
+change made in either checkout after that, so don't delete or change the main
+checkout's copies at the same time. It refuses (exit 2) in this order, also with `--force`, and then deletes nothing:
 
 1. The worktree is locked.
 2. It has a submodule with files, or submodule repositories of its own. git doesn't

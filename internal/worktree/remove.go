@@ -98,6 +98,9 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
 	}
+	if opt.CheckIgnored && opt.Before != nil {
+		return cgerr.New(cgerr.ExitUsage, "the check of the ignored files can't be combined with a step before the removal")
+	}
 	logf := neutralLogf(logw)
 
 	worktreePath := opt.worktreePath(slug)

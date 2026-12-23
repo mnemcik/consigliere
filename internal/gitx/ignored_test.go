@@ -88,7 +88,7 @@ func TestWorktreeIgnoredNestedGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, dir, "odd/.git/note", "file/.git", "file/a.env", "build/in/.git/HEAD", "mixed/sub/deep/.git/note")
-	if _, err := RunClean(ctx, dir, "init", "--quiet", "untracked"); err != nil { // git reports it
+	if _, err := RunClean(ctx, dir, "init", "--quiet", "untracked"); err != nil { // git reports only the folder
 		t.Fatal(err)
 	}
 	put(t, dir, "untracked/new")
@@ -97,7 +97,7 @@ func TestWorktreeIgnoredNestedGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	slices.Sort(got.Paths)
-	want := []string{"build/", "file/", "mixed/sub/deep/", "odd/", "src/.git/"}
+	want := []string{"build/", "file/", "mixed/sub/deep/", "odd/", "src/.git/", "untracked/.git/"}
 	if !slices.Equal(got.Paths, want) {
 		t.Errorf("got  %q\nwant %q", got.Paths, want)
 	}
