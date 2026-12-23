@@ -696,7 +696,8 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 // message has names of files in it, which can be anything, so it isn't read
 // either: nothing in it says reliably which of the two it was.
 const mergeRefused = "git couldn't update it: files are in the way ('git status --short --ignored' there lists changed, untracked " +
-	"and ignored ones), or another git command has it locked (if none is running, delete the .lock file in the git folder)"
+	"and ignored ones), or another git command has it locked (if none is running, delete the .lock file in the git folder; " +
+	"what the lock left staged there is this change, so don't commit it)"
 
 // refusedUpdateError is a refusal by git that can be a lock, so another try can help.
 type refusedUpdateError struct{ error }

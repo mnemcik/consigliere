@@ -214,6 +214,13 @@ func TestCommitLanderLocked(t *testing.T) {
 				if !errors.As(err, &coded) || coded.Code != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), ".lock file") {
 					t.Errorf("%s stays: %v", lock, err)
 				}
+				// What the message says to do is enough.
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := l.Land(ctx, c, tip, "t", "b"); err != nil || !gitx.IsClean(ctx, l.Dir) {
+					t.Errorf("%s deleted: %v", lock, err)
+				}
 				continue
 			}
 			if err != nil {

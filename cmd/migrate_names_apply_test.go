@@ -257,14 +257,18 @@ func TestMigrateNamesApplyCoreWorktree(t *testing.T) {
 	mustGit(t, ctx, repo, "config", "extensions.worktreeConfig", "true")
 	mustGit(t, ctx, repo, "config", "--worktree", "core.worktree", actual)
 	refs := gitOut(t, other, "for-each-ref")
-	// The second time as in a git alias, which gets git's own variables.
-	for _, dir := range []string{"", filepath.Join(repo, ".git", "worktrees", "other")} {
-		if dir != "" {
-			t.Setenv("GIT_DIR", dir)
+	// Also as in a git alias, which gets git's own variables, and with settings
+	// from the environment.
+	for _, env := range [][2]string{{}, {"GIT_DIR", filepath.Join(repo, ".git", "worktrees", "other")}, {"GIT_CONFIG_PARAMETERS", "'core.bare'='true'"}} {
+		if env[0] != "" {
+			t.Setenv(env[0], env[1])
 		}
 		if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); exitCode(err) != 1 || !strings.Contains(err.Error(), session.RenameDocs) {
-			t.Errorf("GIT_DIR %q: %v", dir, err)
+			t.Errorf("with %q: %v", env, err)
 		}
+	}
+	if err := os.Unsetenv("GIT_CONFIG_PARAMETERS"); err != nil {
+		t.Fatal(err)
 	}
 	if gitOut(t, other, "for-each-ref") != refs {
 		t.Error("something changed")
@@ -298,6 +302,37 @@ func TestMigrateNamesApplyUnreachableWorktree(t *testing.T) {
 	}
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Error(err)
+	}
+}
+
+// Run in a repository inside the workspace that isn't a workspace itself, it is
+// still the workspace that is renamed.
+func TestMigrateNamesApplyFromNestedRepository(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	nested := filepath.Join(repo, "nested")
+	mustGit(t, ctx, "", "clone", "--quiet", "--shared", "--no-checkout", repo, nested)
+	refs := gitOut(t, nested, "for-each-ref")
+	if _, _, err := runCgSplit(t, nested, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	wantRenamed(t, repo, "main")
+	if gitOut(t, nested, "for-each-ref") != refs {
+		t.Error("the nested repository changed")
+	}
+}
+
+// The commit is made by who the environment says, as with git itself.
+func TestMigrateNamesApplyIdentityFromEnvironment(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.email")
+	t.Setenv("GIT_CONFIG_VALUE_0", "environment@example.com")
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOut(t, repo, "log", "-1", "--format=%ae", "main"); got != "environment@example.com" {
+		t.Errorf("the commit is by %s", got)
 	}
 }
 

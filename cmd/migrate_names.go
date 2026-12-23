@@ -105,7 +105,7 @@ func runMigrateNames(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
 	// As in a git alias or hook: git's variables would answer for another folder
 	// than the one the command runs in.
-	if err := gitx.ClearRepoEnv(cmd.Context()); err != nil {
+	if err := gitx.ClearRepoLocation(cmd.Context()); err != nil {
 		return err
 	}
 	root, err := workspaceRoot(cmd)
@@ -172,9 +172,6 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 	}
 	var t worktreeTarget
 	if own {
-		if t.cwd, err = os.Getwd(); err != nil {
-			return nil, err
-		}
 		t.w = cfg.WorktreeSettings()
 		configured := cfg.ConfiguredLandingStrategy()
 		if configured != "" && !workspace.ValidLandingStrategy(configured) {
@@ -184,11 +181,11 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 		if err := worktree.CheckConfiguredLandingBranch(ctx, root, t.w.LandingBranch); err != nil {
 			return nil, err
 		}
-	} else if t, err = worktreeRootConfig(ctx, logw, ""); err != nil {
+	} else if t, err = worktreeRootConfig(ctx, logw, root); err != nil {
 		return nil, err
 	}
 	return &nameLander{worktree.CommitLander{
-		Dir: t.cwd, Strategy: t.w.LandingStrategy, LandingBranch: t.w.LandingBranch,
+		Dir: root, Strategy: t.w.LandingStrategy, LandingBranch: t.w.LandingBranch,
 		Branch: t.w.BranchPrefix + migrateNamesBranch, Command: migrateNamesCommand, Log: logw,
 	}}, nil
 }

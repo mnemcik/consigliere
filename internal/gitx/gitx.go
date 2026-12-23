@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -204,6 +205,17 @@ func hasGitVar(env []string) bool {
 // call after it, in any directory, sees that directory's own repository. It
 // does nothing, and starts no git, when no GIT_* variable is set.
 func ClearRepoEnv(ctx context.Context) error {
+	return clearEnv(ctx, nil, nil)
+}
+
+// ClearRepoLocation is ClearRepoEnv for a command that also commits and pushes:
+// it keeps the settings git gets from the environment (git -c, GIT_CONFIG_COUNT),
+// such as who commits and how to sign in. It removes the pathspec variables.
+func ClearRepoLocation(ctx context.Context) error {
+	return clearEnv(ctx, pathspecEnv, []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"})
+}
+
+func clearEnv(ctx context.Context, more, keep []string) error {
 	if !hasGitVar(os.Environ()) {
 		return nil
 	}
@@ -211,7 +223,10 @@ func ClearRepoEnv(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, v := range append(append([]string(nil), repoEnvSeed...), vars...) {
+	for _, v := range slices.Concat(repoEnvSeed, vars, more) {
+		if slices.Contains(keep, v) {
+			continue
+		}
 		if err := os.Unsetenv(v); err != nil {
 			return err
 		}

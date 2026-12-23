@@ -144,21 +144,42 @@ func lookUp(dir, rel string) (at string, info os.FileInfo, err error) {
 // core.worktree, git lists another folder, and a file in the way wouldn't be
 // seen. A bare repository has no main checkout.
 //
-// git's own variables must not be set: they would answer for another folder.
+// git's variables that say where the repository is must not be set: they would
+// answer for another folder (gitx.ClearRepoLocation).
 func CheckMainCheckout(ctx context.Context, root string) error {
 	list, err := gitx.WorktreeList(ctx, root)
 	if err != nil || len(list) == 0 {
 		return errors.New("git can't list the worktrees of this repository, so nothing was changed")
 	}
-	if list[0].Bare {
+	// The list is read by line, so a path with a line break can look like more
+	// than one entry. git before 2.36 has no -z; Misread is all there is then.
+	if out, err := gitx.Run(ctx, root, "worktree", "list", "--porcelain", "-z"); err == nil {
+		for _, field := range strings.Split(out, "\x00") {
+			if strings.HasPrefix(field, "worktree ") && strings.Contains(field, "\n") {
+				return errors.New("the path of one of this repository's worktrees has a line break, so cg can't tell them apart, and nothing was changed")
+			}
+		}
+	}
+	if list[0].Bare && bareRepository(ctx, root) {
 		return nil
 	}
-	if list[0].Misread || !confirmedMain(ctx, root, list[0].Path) {
+	if list[0].Bare || list[0].Misread || !confirmedMain(ctx, root, list[0].Path) {
 		return fmt.Errorf("cg can't confirm where this repository's main checkout is, so files in the way of a rename there could be "+
 			"lost, and nothing was changed. That is so for a submodule, for a repository whose git folder is elsewhere (git init "+
-			"--separate-git-dir), and when core.worktree is set. The steps to rename by hand: %s", session.RenameDocs)
+			"--separate-git-dir) or a link, when core.worktree is set, and when .cg.json was deleted there. The steps to rename by hand: %s", session.RenameDocs)
 	}
 	return nil
+}
+
+// bareRepository asks the repository's own settings: one from the environment
+// (git -c core.bare=true) doesn't make it bare.
+func bareRepository(ctx context.Context, root string) bool {
+	common, err := gitx.RunClean(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return false
+	}
+	bare, err := gitx.RunClean(ctx, root, "--git-dir", common, "rev-parse", "--is-bare-repository")
+	return err == nil && bare == "true"
 }
 
 func confirmedMain(ctx context.Context, root, main string) bool {

@@ -191,6 +191,31 @@ func TestClearRepoEnv(t *testing.T) {
 	}
 }
 
+// ClearRepoLocation keeps the settings from the environment.
+func TestClearRepoLocation(t *testing.T) {
+	if !Available() {
+		t.Skip("git not available on PATH")
+	}
+	for _, v := range []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG"} {
+		t.Setenv(v, t.TempDir())
+	}
+	t.Setenv("GIT_GLOB_PATHSPECS", "1")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
+	t.Setenv("GIT_CONFIG_VALUE_0", "From The Environment")
+	if err := ClearRepoLocation(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_GLOB_PATHSPECS"} {
+		if _, set := os.LookupEnv(v); set {
+			t.Errorf("%s still set", v)
+		}
+	}
+	if got, err := Run(context.Background(), t.TempDir(), "config", "--get", "user.name"); err != nil || got != "From The Environment" {
+		t.Errorf("user.name is %q, %v", got, err)
+	}
+}
+
 // hasGitVar matches names as the platform does: case-insensitively on
 // Windows.
 func TestHasGitVar(t *testing.T) {

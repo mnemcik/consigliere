@@ -1103,3 +1103,23 @@ func TestCheckMainCheckout(t *testing.T) {
 		})
 	}
 }
+
+// A line break in a worktree's path can look like another entry of git's list,
+// also like a bare repository.
+func TestCheckMainCheckoutLineBreak(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a line break in a path")
+	}
+	t.Parallel()
+	r := newRepo(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, linked := base+"/m\nbare\n\nworktree x", filepath.Join(base, "linked")
+	r.git("clone", "--quiet", r.dir, main)
+	r.git("-C", main, "worktree", "add", "--quiet", "-b", "linked", linked)
+	if err := CheckMainCheckout(r.ctx, linked); err == nil {
+		t.Error("accepted")
+	}
+}
