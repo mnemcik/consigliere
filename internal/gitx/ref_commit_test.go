@@ -46,13 +46,16 @@ func TestSameRef(t *testing.T) {
 		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--allow-empty", "-m", "x"},
 		{"branch", "one"},
 		{"branch", "two"},
-		{"update-ref", composed, "HEAD"},
 	} {
 		if _, err := Run(ctx, dir, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, err := os.Stat(filepath.Join(dir, ".git", filepath.FromSlash(decomposed)))
+	// Another name for one, as only the disk knows.
+	heads := filepath.Join(dir, ".git", "refs", "heads")
+	if err := os.Link(filepath.Join(heads, "one"), filepath.Join(heads, "linked")); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		a, b string
 		want bool
@@ -62,7 +65,8 @@ func TestSameRef(t *testing.T) {
 		{"refs/heads/one", "refs/heads/two", false},
 		{"refs/heads/one", "refs/heads/none", false},
 		{"refs/heads/none", "refs/heads/one/below", false},
-		{composed, decomposed, err == nil}, // as this disk has it
+		{composed, decomposed, true},
+		{"refs/heads/one", "refs/heads/linked", true},
 	} {
 		if got, err := SameRef(ctx, dir, c.a, c.b); err != nil || got != c.want {
 			t.Errorf("SameRef(%q, %q) = %v, %v", c.a, c.b, got, err)

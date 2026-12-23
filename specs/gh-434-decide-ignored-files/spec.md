@@ -77,8 +77,9 @@ all 316 right after the merge, 213 after one more merge, 141 after two, 58 after
   was merged or not, and also when the files were edited in between. After a merge, `--merged-head` proves it.
 - **A13** WHEN the branch to remove is the landing branch, compared without case, THEN it exits 2 before anything is
   deleted, also with `--force`: cg never removes the landing branch. WHEN the local landing branch is an alias of another
-  branch (a symbolic ref), THEN that branch counts as the landing branch.
-- **Unchanged:** a branch whose tip is an ancestor; `--force`; the wording `unlanded commits on branch …`; the order and
+  branch (a symbolic ref), THEN that branch counts as the landing branch. WHEN cg can't read the local landing branch, or
+  it is an alias of something else than a branch, THEN it removes nothing and exits 2, also with `--force`.
+- **Unchanged:** a branch whose tip is an ancestor; `--force`, except for A13; the wording `unlanded commits on branch …`; the order and
   exit codes of the refusals; `cg worktree create`, `list` and `land`.
 
 `/wrap` in this pull request: only the squash-merge case of "Session worktrees of external repos" changes. Instead of

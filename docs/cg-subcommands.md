@@ -62,7 +62,7 @@ these. Defined in `internal/cgerr`:
 | Code | Name | Meaning |
 |------|------|---------|
 | 1 | `ExitUsage` | argument / usage error |
-| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read it or the session's branch |
+| 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read the session's branch or a local landing branch |
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
 | 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |

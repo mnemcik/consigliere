@@ -1033,6 +1033,25 @@ func TestRemoveWithUnicodeSpaceInLanding(t *testing.T) {
 	}
 }
 
+// Nor when its name is encoded another way, with or without a file of its own.
+func TestRemoveRefusesLandingBranchInOtherEncoding(t *testing.T) {
+	for _, packed := range []bool{false, true} {
+		ctx, root := setupWorkspace(t)
+		opt := defaultOpts(root)
+		opt.BranchPrefix = "cafe\u0301/"
+		wt, err := Create(ctx, "s1", opt, &bytes.Buffer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		commitFile(t, ctx, wt, "one.txt", "1\n", "one")
+		if packed {
+			mustGit(t, ctx, root, "pack-refs", "--all")
+		}
+		opt.Local, opt.LandingBranch = true, "caf\u00e9/s1"
+		wantKept(t, Remove(ctx, "s1", opt, &bytes.Buffer{}), wt)
+	}
+}
+
 // Nor is it removed under the name it has as an alias, or when it is an alias of
 // something that isn't a plain branch.
 func TestRemoveRefusesLandingAliasItself(t *testing.T) {
