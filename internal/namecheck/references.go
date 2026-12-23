@@ -619,9 +619,8 @@ func (s *scan) shareKeys(data []byte) error {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber() // a number too large for a float64 is no error
-	var at []string // the keys that lead to the current value; "" in an array
-	line, counted := 0, 0
+	dec.UseNumber()           // a number too large for a float64 is no error
+	var at []string           // the keys that lead to the current value; "" in an array
 	keys := map[string]bool{} // of the projects object being read
 	first := 0                // the first use found in it
 	var walk func() error
@@ -646,8 +645,8 @@ func (s *scan) shareKeys(data []byte) error {
 				if len(at) == 4 && strings.EqualFold(at[0], "share") &&
 					strings.EqualFold(at[1], "audiences") && strings.EqualFold(at[3], "projects") {
 					end := int(dec.InputOffset())
-					line += bytes.Count(data[counted:end], []byte("\n"))
-					counted = end
+					next, _ := slices.BinarySearch(s.start, end)
+					line := next - 1 // the last line that starts before end
 					// From the key's opening quote, after a comma and blanks.
 					from += strings.IndexByte(s.data[from:], '"') + 1
 					name := text{s: key, base: s.skip + from}
