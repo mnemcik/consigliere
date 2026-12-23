@@ -417,3 +417,140 @@ func resolveExisting(p string) (string, error) {
 		p = parent
 	}
 }
+
+// Move moves the file, link or folder at rel from one root to the same path in
+// the other. It only renames: it never replaces an entry there, never copies,
+// and follows no link. No folder on the way lets anyone in who couldn't get into
+// the one the entry was in: a new one gets the same permissions, and one that is
+// there loses what the other doesn't have. Nothing is moved where that can't be
+// told, because of an access list, or where the folder there is another user's.
+func Move(from, to *os.Root, rel string) error { return move(from, to, rel, false) }
+
+func move(from, to *os.Root, rel string, made bool) error {
+	failed := func(err error) error { return &fs.PathError{Op: "move", Path: rel, Err: err} }
+	fd, err := from.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = fd.Close() }()
+	td, err := to.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = td.Close() }()
+	switch may, err := ownerMayHave(fd, td); {
+	case err != nil:
+		return failed(err)
+	case !may:
+		return failed(errOwner)
+	}
+	switch differ, err := accessListsDiffer(fd, td); {
+	case err != nil:
+		return failed(err)
+	case differ:
+		return failed(errAccessList)
+	}
+	if err := sameAccess(fd, td, to, made); err != nil {
+		return failed(err)
+	}
+	name, rest, deeper := strings.Cut(rel, "/")
+	if !deeper {
+		if err := rename(fd, td, name); err != nil {
+			return failed(err)
+		}
+		return nil
+	}
+	src, _, err := OpenFolder(from, name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	dst, _, err := OpenFolder(to, name)
+	made = errors.Is(err, fs.ErrNotExist)
+	if made {
+		if err := to.Mkdir(name, 0o700); err != nil {
+			return err
+		}
+		if dst, _, err = OpenFolder(to, name); err != nil {
+			_ = RemoveDir(to, name)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	err = move(src, dst, rest, made)
+	_ = dst.Close() // Windows removes no folder that is open
+	if err != nil && made {
+		_ = RemoveDir(to, name)
+	}
+	return err
+}
+
+var (
+	errNotFolder  = errors.New("it isn't a folder, or it was replaced meanwhile")
+	errOwner      = errors.New("its new folder belongs to another user")
+	errAccessList = errors.New("its old or new folder has an access list, so others could get access to it")
+)
+
+// OpenFolder opens the folder called name in parent. It fails when that is a
+// link, also one put there between the check and the opening.
+func OpenFolder(parent *os.Root, name string) (*os.Root, fs.FileInfo, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	bad := &fs.PathError{Op: "open", Path: name, Err: errNotFolder}
+	if !info.IsDir() {
+		return nil, nil, bad
+	}
+	r, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if opened, err := r.Stat("."); err != nil || !os.SameFile(info, opened) {
+		_ = r.Close()
+		return nil, nil, bad
+	}
+	return r, info, nil
+}
+
+// sameAccess gives the folder td, opened from to, no more permissions than fd has.
+func sameAccess(fd, td *os.File, to *os.Root, made bool) error {
+	info, err := fd.Stat()
+	if err != nil {
+		return err
+	}
+	there, err := td.Stat()
+	if err != nil {
+		return err
+	}
+	want := access(info.Mode().Perm(), sameGroup(info, there))
+	if !made {
+		want &= there.Mode().Perm() | 0o700
+	}
+	if want == there.Mode().Perm() {
+		return nil
+	}
+	return to.Chmod(".", want|there.Mode()&(fs.ModeSetgid|fs.ModeSticky))
+}
+
+// access is what a folder may allow when what it gets was in one with perm.
+func access(perm fs.FileMode, sameGroup bool) fs.FileMode {
+	if !sameGroup {
+		// The group's part would be another group's, and the old group is
+		// among the others here: they get only what it had.
+		perm &^= 0o070 | 0o007&^(perm>>3)
+	}
+	return perm | 0o700
+}
+
+// RemoveDir removes the empty folder called name in dir. It leaves anything
+// else that has the name, a link too.
+func RemoveDir(dir *os.Root, name string) error {
+	parent, err := dir.Open(path.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = parent.Close() }()
+	return removeDirAt(dir, parent, name)
+}

@@ -16,7 +16,8 @@ const (
 	ExitPushFail   = 4 // push to the remote (or the local landing move) failed after retries
 	ExitAssertFail = 5 // a post-operation assertion failed
 	// ExitLandingBlocked: a local land could not move the landing branch
-	// because the checkout that holds it cannot fast-forward.
+	// because the checkout that holds it cannot fast-forward, or a rename
+	// found files that git doesn't track where it puts new ones.
 	ExitLandingBlocked = 6
 	// ExitRemote: a git operation against the remote failed because the remote
 	// could not be reached or did not accept the credentials (gitx classifies

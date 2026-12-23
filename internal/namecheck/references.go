@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -130,32 +130,61 @@ func (f *finder) otherIndexes(c *checkout) map[string]string {
 	return cfg.Indexes
 }
 
+// position is a column of a line, counted from 1 in characters, and the byte it
+// starts at.
+type position struct{ line, col, at int }
+
 // scan is the search of one file.
 type scan struct {
-	c     *checkout
+	c     *checkout // whose items are looked for, nil in Scanner.Uses
 	rel   string
 	dir   []string // the folders rel is in, from the top
+	data  string   // the file without a byte order mark
+	skip  int      // the length of that mark
 	lines []string
+	start []int                      // where each line starts in data
 	found map[*Item]map[int][]string // line (from 0) → forms
+
+	pos position // the last one of a frontmatter value
+
+	sc    *Scanner // set in Scanner.Uses
+	uses  []Use
+	dests [][2]int // the link destinations found, as places in the file
 }
 
 func newScan(c *checkout, rel string, data []byte) *scan {
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	lines := strings.Split(string(data), "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSuffix(lines[i], "\r")
+	trimmed := bytes.TrimPrefix(data, []byte(byteOrderMark))
+	s := &scan{c: c, rel: rel, data: string(trimmed), skip: len(data) - len(trimmed), found: map[*Item]map[int][]string{}}
+	s.lines = strings.Split(s.data, "\n")
+	s.start = make([]int, len(s.lines))
+	at := 0
+	for i, l := range s.lines {
+		s.start[i] = at
+		at += len(l) + 1
+		s.lines[i] = strings.TrimSuffix(l, "\r")
 	}
-	s := &scan{c: c, rel: rel, lines: lines, found: map[*Item]map[int][]string{}}
 	if dir := path.Dir(rel); dir != "." {
 		s.dir = strings.Split(dir, "/")
 	}
 	return s
 }
 
+const byteOrderMark = "\xef\xbb\xbf"
+
+// line is line n (from 0) with its place in the file.
+func (s *scan) line(n int) text { return text{s: s.lines[n], base: s.skip + s.start[n]} }
+
 // add notes that line n (from 0) uses the item called name in the given form.
-func (s *scan) add(k Kind, name string, n int, form string) {
-	it := s.c.items[k][name]
-	if it == nil || n < 0 || n >= len(s.lines) {
+func (s *scan) add(k Kind, name text, n int, form string) {
+	if n < 0 || n >= len(s.lines) {
+		return
+	}
+	if s.sc != nil {
+		s.use(k, name, n)
+		return
+	}
+	it := s.c.items[k][name.s]
+	if it == nil {
 		return
 	}
 	if s.found[it] == nil {
@@ -203,13 +232,63 @@ func (s *scan) record() {
 // indexRows notes the project index rows that name an item.
 func (s *scan) indexRows(rows []IndexRow) {
 	for _, r := range rows {
-		for _, name := range spellings(r.Folder) {
+		if r.Line < 1 || r.Line > len(s.lines) {
+			continue
+		}
+		folder := inCell(s.cell(r.Line-1, r.FolderCol), r.Folder)
+		for _, name := range folder.spellings() {
 			s.add(Project, name, r.Line-1, formFolder)
 		}
-		for _, a := range r.Areas {
-			s.add(Area, a, r.Line-1, formAreas)
-		}
+		s.areaCell(s.cell(r.Line-1, r.AreasCol), r.Line-1, formAreas)
 	}
+}
+
+// cell is the table cell of line n that comes after the given number of pipes.
+func (s *scan) cell(n, pipes int) text {
+	line := s.line(n)
+	at := 0
+	for ; pipes > 0; pipes-- {
+		i := strings.IndexByte(line.s[at:], '|')
+		if i < 0 {
+			return line.slice(0, 0)
+		}
+		at += i + 1
+	}
+	line = line.slice(at, len(line.s))
+	if i := strings.IndexByte(line.s, '|'); i >= 0 {
+		line = line.slice(0, i)
+	}
+	return line
+}
+
+// areaCell notes the areas a table cell lists, separated by commas.
+func (s *scan) areaCell(cell text, n int, form string) {
+	for _, v := range cell.split(",") {
+		s.add(Area, v.trimSpace().trim("`"), n, form)
+	}
+}
+
+var cellLinkRe = regexp.MustCompile(`\[[^\]]+\]\(([^)]+)\)`)
+
+// inCell finds the folder that a Folder cell names, as it was read from the
+// cell, in the cell: the last place where it is a whole part of the path, in
+// the target of the cell's link when it has one.
+func inCell(cell text, folder string) text {
+	if m := cellLinkRe.FindStringSubmatchIndex(cell.s); m != nil {
+		cell = cell.slice(m[2], m[3])
+	}
+	edge := func(s string) bool { return s == "" || strings.ContainsAny(s[:1], "/<> \t") }
+	for end := len(cell.s); folder != ""; {
+		i := strings.LastIndex(cell.s[:end], folder)
+		if i < 0 {
+			break
+		}
+		if edge(cell.s[i+len(folder):]) && (i == 0 || edge(cell.s[i-1:])) {
+			return cell.slice(i, i+len(folder))
+		}
+		end = i + len(folder) - 1
+	}
+	return text{s: folder, lost: true}
 }
 
 var separatorRe = regexp.MustCompile(`^\|?[\s:|-]*-[\s:|-]*$`)
@@ -219,23 +298,18 @@ var separatorRe = regexp.MustCompile(`^\|?[\s:|-]*-[\s:|-]*$`)
 // isn't one.
 func (s *scan) areaTable() {
 	inTable := false
-	for n, line := range s.lines {
-		line = strings.TrimSpace(line)
+	for n := range s.lines {
+		line := s.line(n).trimSpace()
 		first := !inTable
-		inTable = strings.HasPrefix(line, "|")
+		inTable = strings.HasPrefix(line.s, "|")
 		if !inTable ||
 			first && n+1 < len(s.lines) && separatorRe.MatchString(strings.TrimSpace(s.lines[n+1])) {
 			continue
 		}
-		for _, cell := range strings.Split(line, "|") {
-			s.add(Area, unquote(cell), n, formAreaIndex)
+		for _, cell := range line.split("|") {
+			s.add(Area, cell.unquote(), n, formAreaIndex)
 		}
 	}
-}
-
-// unquote removes the spaces and backticks around a value.
-func unquote(v string) string {
-	return strings.TrimSpace(strings.Trim(strings.TrimSpace(v), "`"))
 }
 
 var (
@@ -259,18 +333,18 @@ func (s *scan) areasField() error {
 		if !inMeta {
 			continue
 		}
-		if m := metaAreasRe.FindStringSubmatch(line); m != nil {
+		if m := metaAreasRe.FindStringSubmatchIndex(line); m != nil {
 			inField = true
-			s.areaValues(m[1], n)
+			s.areaValues(s.line(n).slice(m[2], m[3]), n)
 			continue
 		}
 		// A bullet can wrap onto indented lines, or have its values as
 		// bullets below it, up to one that starts another field.
-		value := bulletRe.ReplaceAllString(line, "")
+		value := line[len(bulletRe.FindString(line)):]
 		inField = inField && strings.TrimSpace(line) != "" && strings.TrimLeft(line, " \t") != line &&
 			(value == line || !strings.HasPrefix(value, "**"))
 		if inField {
-			s.areaValues(value, n)
+			s.areaValues(s.line(n).slice(len(line)-len(value), len(line)), n)
 		}
 	}
 	return err
@@ -278,14 +352,34 @@ func (s *scan) areasField() error {
 
 // areaValues notes the areas a field's text lists: its values in backticks
 // and its comma-separated ones.
-func (s *scan) areaValues(text string, n int) {
-	text = commentRe.ReplaceAllString(text, "")
-	for _, t := range backtickedRe.FindAllStringSubmatch(text, -1) {
-		s.add(Area, strings.TrimSpace(t[1]), n, formField)
+func (s *scan) areaValues(t text, n int) {
+	t = t.withoutComments()
+	for _, m := range backtickedRe.FindAllStringSubmatchIndex(t.s, -1) {
+		s.add(Area, t.slice(m[2], m[3]).trimSpace(), n, formField)
 	}
-	for _, v := range strings.Split(text, ",") {
-		s.add(Area, unquote(v), n, formField)
+	for _, v := range t.split(",") {
+		s.add(Area, v.unquote(), n, formField)
 	}
+}
+
+// node is the value of a scalar of the frontmatter, with its place.
+func (s *scan) node(v *yaml.Node) text {
+	// yaml counts lines from 1 after the opening "---", which is line 0
+	// here, and columns from 1 in characters.
+	if v.Line < 1 || v.Line >= len(s.lines) {
+		return text{s: v.Value, lost: true}
+	}
+	// The values of one long line are read from left to right.
+	p := &s.pos
+	if p.line != v.Line || p.col > v.Column {
+		*p = position{line: v.Line, col: 1}
+	}
+	for ; p.col < v.Column && p.at < len(s.lines[v.Line]); p.col++ {
+		_, size := utf8.DecodeRuneInString(s.lines[v.Line][p.at:])
+		p.at += size
+	}
+	at := s.start[v.Line] + p.at
+	return scalar(text{s: s.data[at:], base: s.skip + at}, v)
 }
 
 func (s *scan) frontmatterAreas() error {
@@ -320,16 +414,18 @@ func (s *scan) frontmatterAreas() error {
 		field = true
 		v := aliased(m[i+1])
 		if v.Kind == yaml.ScalarNode {
-			// yaml counts lines from 1 after the opening "---", which is
-			// line 0 here.
-			s.areaValues(v.Value, v.Line)
+			t := s.node(v)
+			s.areaValues(t, v.Line)
+			s.plain(v, t.unquote())
 			continue
 		}
 		seen := map[*yaml.Node]bool{} // many elements can be aliases for one large value
 		for _, e := range v.Content {
 			if e = aliased(e); e.Kind == yaml.ScalarNode && !seen[e] {
 				seen[e] = true
-				s.add(Area, unquote(e.Value), e.Line, formField)
+				t := s.node(e).unquote()
+				s.add(Area, t, e.Line, formField)
+				s.plain(e, t)
 			}
 		}
 	}
@@ -351,27 +447,29 @@ var refDefRe = regexp.MustCompile(`^\s*(?:(?:>|(?:[-*+]|\d+[.)])\s)\s*)*\[[^\]^]
 // links notes the Markdown links to a project folder, anything in it, or an
 // area file.
 func (s *scan) links() {
-	for n, line := range s.lines {
+	for n := range s.lines {
+		line := s.line(n)
 		// Each target is read only up to the next "](", which starts another
 		// link, so a crafted line can't make the search quadratic.
-		for _, target := range strings.Split(line, "](")[1:] {
-			s.link(inlineTarget(target), n)
+		for _, rest := range line.split("](")[1:] {
+			s.link(rest.slice(0, len(inlineTarget(rest.s))), n)
 		}
-		if m := refDefRe.FindStringSubmatch(line); m != nil {
-			s.link(m[1], n)
+		if m := refDefRe.FindStringSubmatchIndex(line.s); m != nil {
+			s.link(line.slice(m[2], m[3]), n)
 		}
 	}
+	s.htmlTargets(s.lead) // written also looks at them: a path from the top counts there
 }
 
-// inlineTarget returns the text of an inline link's target from s, which
-// starts after its "(": up to the ")" that closes it, counting parentheses
+// inlineTarget returns the text of an inline link's target, the start of s, which
+// begins after its "(": up to the ")" that closes it, counting parentheses
 // inside. A ")" inside a quoted title that ends the target doesn't close it;
 // the title is part of the text returned. When none does, the target ends at
 // the first ")", or there is none.
 func inlineTarget(s string) string {
 	if t := strings.TrimLeft(s, " \t"); strings.HasPrefix(t, "<") {
 		if end := strings.Index(t, ">"); end > 0 {
-			return t[:end+1]
+			return s[:len(s)-len(t)+end+1]
 		}
 	}
 	depth := 0
@@ -410,38 +508,51 @@ var (
 )
 
 // link notes the item the link target text leads to, on line n.
-func (s *scan) link(target string, n int) {
-	target = strings.TrimSpace(target)
-	if strings.HasPrefix(target, "<") {
-		dest, _, ok := strings.Cut(target[1:], ">")
-		if ok {
-			s.dest(dest, n)
-		}
-		return
+func (s *scan) link(target text, n int) {
+	if start, end, ok := target.span(); ok {
+		s.dests = append(s.dests, [2]int{start, end})
 	}
-	s.dest(target, n)
-	// What looks like a title can be the end of a name written with its
-	// spaces, "(../projects/Foo (old))" or "(../projects/Foo 'x')", so both
-	// readings count.
-	if loc := titleRe.FindStringIndex(target); loc != nil {
-		s.dest(target[:loc[0]], n)
-	}
+	s.lead(target, n)
 }
 
-// dest notes the item a link destination leads to.
-func (s *scan) dest(dest string, n int) {
-	dest = escapeRe.ReplaceAllString(dest, "$1")
-	if i := strings.IndexAny(dest, "#?"); i >= 0 {
-		dest = dest[:i]
-	}
-	if dest == "" || schemeRe.MatchString(dest) || strings.HasPrefix(dest, "//") {
-		return
-	}
-	for _, d := range spellings(dest) {
+// lead is link without keeping the target from being read as a path written out.
+func (s *scan) lead(target text, n int) {
+	for _, d := range destinations(target) {
 		if k, name, ok := resolve(s.dir, d); ok {
 			s.add(k, name, n, formLink)
 		}
 	}
+}
+
+// destinations returns what the target text of a link can lead to inside the
+// workspace: more than one path when it can be read in more than one way.
+func destinations(target text) []text {
+	target = target.trimSpace()
+	if strings.HasPrefix(target.s, "<") {
+		if end := strings.IndexByte(target.s, '>'); end > 0 {
+			return destination(target.slice(1, end))
+		}
+		return nil
+	}
+	out := destination(target)
+	// What looks like a title can be the end of a name written with its
+	// spaces, "(../projects/Foo (old))" or "(../projects/Foo 'x')", so both
+	// readings count.
+	if loc := titleRe.FindStringIndex(target.s); loc != nil {
+		out = append(out, destination(target.slice(0, loc[0]))...)
+	}
+	return out
+}
+
+func destination(dest text) []text {
+	dest = dest.unescape()
+	if i := strings.IndexAny(dest.s, "#?"); i >= 0 {
+		dest = dest.slice(0, i)
+	}
+	if dest.s == "" || schemeRe.MatchString(dest.s) || strings.HasPrefix(dest.s, "//") {
+		return nil
+	}
+	return dest.spellings()
 }
 
 // resolve returns the project or area a link destination leads to from a file
@@ -451,63 +562,58 @@ func (s *scan) dest(dest string, n int) {
 //
 // It takes time in proportion to dest alone: a planted file can have many
 // links and be many folders deep.
-func resolve(dir []string, dest string) (k Kind, name string, ok bool) {
-	if strings.HasPrefix(dest, "/") {
-		dir = nil
+func resolve(dir []string, dest text) (k Kind, name text, ok bool) {
+	up, own, ok := walkDest(dir, dest)
+	if !ok {
+		return 0, text{}, false
 	}
-	var own []string // what dest adds below dir
-	for _, d := range strings.Split(dest, "/") {
-		switch {
-		case d == "" || d == ".":
-		case d != "..":
-			own = append(own, d)
-		case len(own) > 0:
-			own = own[:len(own)-1]
-		case len(dir) > 0:
-			dir = dir[:len(dir)-1]
-		default:
-			return 0, "", false
-		}
-	}
+	dir = dir[:up]
 	top := ""
 	switch {
 	case len(dir) == 1 && len(own) > 0:
 		top = dir[0]
 	case len(dir) == 0 && len(own) > 1:
-		top, own = own[0], own[1:]
+		top, own = own[0].s, own[1:]
 	}
 	switch top {
 	case Project.dir():
 		return Project, own[0], true
 	case Area.dir():
-		if area, isMD := strings.CutSuffix(own[0], mdExt); isMD && len(own) == 1 {
-			return Area, area, true
+		if area, isMD := strings.CutSuffix(own[0].s, mdExt); isMD && len(own) == 1 {
+			return Area, own[0].slice(0, len(area)), true
 		}
 	}
-	return 0, "", false
+	return 0, text{}, false
 }
 
-// spellings returns v as it is and, when that differs, percent-decoded. Each
-// part of the path is decoded on its own, so a "%" that stands for itself in
-// one doesn't keep the others from being read.
-func spellings(v string) []string {
-	parts := strings.Split(v, "/")
-	for i, p := range parts {
-		if d, err := url.PathUnescape(p); err == nil {
-			parts[i] = d
+// walkDest follows a destination from the folders dir: it leads to the first
+// up of them and then own. ok is false when it leaves the workspace.
+func walkDest(dir []string, dest text) (up int, own []text, ok bool) {
+	up = len(dir)
+	if strings.HasPrefix(dest.s, "/") {
+		up = 0
+	}
+	for _, d := range dest.split("/") {
+		switch {
+		case d.s == "" || d.s == ".":
+		case d.s != "..":
+			own = append(own, d)
+		case len(own) > 0:
+			own = own[:len(own)-1]
+		case up > 0:
+			up--
+		default:
+			return 0, nil, false
 		}
 	}
-	if d := strings.Join(parts, "/"); d != v {
-		return []string{v, d}
-	}
-	return []string{v}
+	return up, own, true
 }
 
 // shareKeys notes the project keys of the share block of .cg.json, whose own
 // keys can be in any case, as when cg loads it. It returns an error when the
 // JSON can't be parsed.
 func (s *scan) shareKeys(data []byte) error {
-	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+	data = bytes.TrimPrefix(data, []byte(byteOrderMark))
 	var doc json.RawMessage // refuses invalid and too deeply nested JSON
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return err
@@ -516,6 +622,8 @@ func (s *scan) shareKeys(data []byte) error {
 	dec.UseNumber() // a number too large for a float64 is no error
 	var at []string // the keys that lead to the current value; "" in an array
 	line, counted := 0, 0
+	keys := map[string]bool{} // of the projects object being read
+	first := 0                // the first use found in it
 	var walk func() error
 	walk = func() error {
 		tok, err := dec.Token()
@@ -529,6 +637,7 @@ func (s *scan) shareKeys(data []byte) error {
 		for dec.More() {
 			key := ""
 			if delim == '{' {
+				from := int(dec.InputOffset())
 				t, err := dec.Token()
 				if err != nil {
 					return err
@@ -539,12 +648,29 @@ func (s *scan) shareKeys(data []byte) error {
 					end := int(dec.InputOffset())
 					line += bytes.Count(data[counted:end], []byte("\n"))
 					counted = end
-					s.add(Project, key, line, formShare)
+					// From the key's opening quote, after a comma and blanks.
+					from += strings.IndexByte(s.data[from:], '"') + 1
+					name := text{s: key, base: s.skip + from}
+					if s.data[from:end-1] != key { // escapes: only the key as a whole has a place
+						name.at = wholeKey(len(key), s.skip+from, s.skip+end-1)
+					}
+					s.add(Project, name, line, formShare)
+					keys[key] = true
 				}
 			}
 			at = append(at, key)
+			if len(at) == 4 {
+				keys, first = map[string]bool{}, len(s.uses)
+			}
 			if err := walk(); err != nil {
 				return err
+			}
+			if len(at) == 4 && s.sc != nil {
+				// A key whose new name is there already stays: two keys of
+				// one name would hide one of them.
+				s.uses = append(s.uses[:first], slices.DeleteFunc(slices.Clone(s.uses[first:]), func(u Use) bool {
+					return keys[s.sc.Names[u.Kind][u.Name]]
+				})...)
 			}
 			at = at[:len(at)-1]
 		}
@@ -552,4 +678,13 @@ func (s *scan) shareKeys(data []byte) error {
 		return err
 	}
 	return walk()
+}
+
+// wholeKey gives each of n bytes the same place in the file.
+func wholeKey(n, from, to int) []place {
+	at := make([]place, n)
+	for i := range at {
+		at[i] = place{from, to}
+	}
+	return at
 }

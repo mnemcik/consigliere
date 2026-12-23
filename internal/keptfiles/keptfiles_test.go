@@ -3,6 +3,7 @@ package keptfiles
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -536,5 +537,175 @@ func TestRenameAtRefusesMultiComponentName(t *testing.T) {
 	}
 	if got := read(t, filepath.Join(a, "d", "n")); got != "x" {
 		t.Errorf("source = %q", got)
+	}
+}
+
+func TestMoveAndRemoveDirTakeOnlyFolders(t *testing.T) {
+	base := t.TempDir()
+	for _, d := range []string{"from/real", "to", "empty"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil { //nolint:gosec // test folders
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "from", "real", "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(base, "from", "link")); err != nil {
+		t.Skip(err)
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	from, err := root.OpenRoot("from")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = from.Close() }()
+	to, err := root.OpenRoot("to")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = to.Close() }()
+	if err := Move(from, to, "link/f"); err == nil {
+		t.Error("moved a file through a link")
+	}
+	if _, err := to.Lstat("link"); err == nil {
+		t.Error("made a folder for a link")
+	}
+	for name, removed := range map[string]bool{"empty": true, "file": false, "from/link": false, "from/real": false} {
+		err := RemoveDir(root, name)
+		if _, lerr := root.Lstat(name); (err == nil) != removed || (lerr != nil) != removed {
+			t.Errorf("%s: %v, then %v", name, err, lerr)
+		}
+	}
+}
+
+// A folder with an access list can let in others than its permissions say, so
+// nothing is moved out of it or into it, and no folder is left behind.
+func TestMoveLeavesFilesWhereThereIsAnAccessList(t *testing.T) {
+	for _, listed := range []string{"from", "to", "from/sub", ""} {
+		base := t.TempDir()
+		for _, d := range []string{"from/sub", "to"} {
+			if err := os.MkdirAll(filepath.Join(base, d), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(base, "from", "sub", "f"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if listed != "" {
+			addAccessList(t, filepath.Join(base, listed))
+		}
+		from, err := os.OpenRoot(filepath.Join(base, "from"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		to, err := os.OpenRoot(filepath.Join(base, "to"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = Move(from, to, "sub/f")
+		_, left := from.Lstat("sub/f")
+		_, made := to.Lstat("sub")
+		if listed == "" && (err != nil || left == nil || made != nil) {
+			t.Errorf("without a list: %v", err)
+		}
+		if listed != "" && (!errors.Is(err, errAccessList) || left != nil || made == nil) {
+			t.Errorf("%s has a list: %v; the file: %v; the new folder: %v", listed, err, left, made)
+		}
+		_ = from.Close()
+		_ = to.Close()
+	}
+}
+
+// A copy wouldn't have the file's group, so there is none.
+func TestMoveNeverCopies(t *testing.T) {
+	saved := rename
+	rename = func(_, _ *os.File, _ string) error { return errors.ErrUnsupported }
+	t.Cleanup(func() { rename = saved })
+	base := t.TempDir()
+	for _, d := range []string{"from/sub", "to"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "from", "sub", "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	from, err := os.OpenRoot(filepath.Join(base, "from"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = from.Close() }()
+	to, err := os.OpenRoot(filepath.Join(base, "to"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = to.Close() }()
+	if err := Move(from, to, "sub/f"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Error(err)
+	}
+	if got := read(t, filepath.Join(base, "from", "sub", "f")); got != "x" {
+		t.Errorf("the file has %q", got)
+	}
+	if _, err := to.Lstat("sub"); err == nil {
+		t.Error("the new folder stayed")
+	}
+}
+
+func TestAccess(t *testing.T) {
+	for _, c := range []struct {
+		perm fs.FileMode
+		same bool
+		want fs.FileMode
+	}{{0o750, true, 0o750}, {0o750, false, 0o700}, {0o755, false, 0o705}, {0o705, false, 0o700}, {0o751, false, 0o701}, {0o500, true, 0o700}} {
+		if got := access(c.perm, c.same); got != c.want {
+			t.Errorf("%o, same group %v: %o, want %o", c.perm, c.same, got, c.want)
+		}
+	}
+}
+
+// A folder that hands its group on keeps doing so.
+func TestMoveKeepsSetgid(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no such permissions")
+	}
+	base := t.TempDir()
+	const setgid = fs.ModeSetgid
+	for dir, mode := range map[string]fs.FileMode{"from": 0o750, "to": setgid | 0o775} {
+		p := filepath.Join(base, dir)
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(p, -1, os.Getegid()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "from", "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	from, err := os.OpenRoot(filepath.Join(base, "from"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = from.Close() }()
+	to, err := os.OpenRoot(filepath.Join(base, "to"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = to.Close() }()
+	if err := Move(from, to, "f"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(base, "to")); err != nil || info.Mode()&(setgid|fs.ModePerm) != setgid|0o750 {
+		t.Errorf("%v, %v", info.Mode(), err)
 	}
 }

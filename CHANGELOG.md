@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.8.0](https://github.com/mnemcik/consigliere/compare/v2.7.0...v2.8.0) (2026-12-23)
+
+
+### Features
+
+* list a worktree's ignored files and refuse to delete unclear ones ([#460](https://github.com/mnemcik/consigliere/issues/460)) ([f1964c4](https://github.com/mnemcik/consigliere/commit/f1964c4c13251f538c4849b3008fdf344aa3ad4d))
+
+
+### Bug Fixes
+
+* refuse extension hook files in .git/ ([#458](https://github.com/mnemcik/consigliere/issues/458)) ([fbbdf43](https://github.com/mnemcik/consigliere/commit/fbbdf43ed0e7b2986628ae516d0a9b2299e27dd0))
+
 ## [2.7.0](https://github.com/mnemcik/consigliere/compare/v2.6.2...v2.7.0) (2026-12-23)
 
 

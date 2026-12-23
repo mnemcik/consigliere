@@ -421,6 +421,8 @@ func TestHostileContentIsFast(t *testing.T) {
 	write(t, root, "links.md", strings.Repeat("](", 1<<19))
 	write(t, root, "quotes.md", strings.Repeat("]( \"", 1<<18))
 	write(t, root, "bars.md", strings.Repeat("|-", 1<<19))
+	write(t, root, "text.md", strings.Repeat("some text ", maxFileBytes/10))
+	write(t, root, "attributes.md", strings.Repeat(" src='a\n> srcset=\"b,", 1<<14))
 	// yaml takes any of its line breaks before a directive, a CR too.
 	var tags strings.Builder
 	for i := range maxFileBytes / 20 {
