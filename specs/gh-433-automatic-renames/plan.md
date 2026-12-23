@@ -36,7 +36,8 @@ by hand.
    rewritten as raw commit objects, so message, author and encoding stay. A signature is dropped, and git's rebase signs
    again where it is set to. Every starting point of the branch other than the merge base becomes a parent of the
    rewritten base, so that a branch with merges replays only its own commits. A commit that changed something before the
-   rename step and nothing after it is skipped. All rewritten commits get the landing tip's record.
+   rename step and nothing after it is skipped. The rewritten base's message holds the branch's earlier last commit; when
+   it is read back, it counts only when it is a full commit ID in the branch's reflog. All rewritten commits get the landing tip's record.
 2. **Landing:** the three strategies call it in place of their rebase, and before the first push. For pull requests, the
    checks of B9, on every push of the branch, with `--force-with-lease=<ref>:<commit>`. Only inside a workspace.
 3. **One project, two names** (`internal/session`): a list of aliases, built once from the checkouts and used by
@@ -59,7 +60,7 @@ by hand.
   outside the reported places, a second application changes nothing, and no working link breaks.
 - Real temporary repositories with worktrees and a bare `origin` for A1–A8 and parts B and C; `gh` is a stub.
 - **The central test of B:** random histories on both sides, with and without the rename. The histories include
-  merges of the landing branch, several renames and aborted attempts. The branch with the rename
+  merges of the landing branch, several renames, reverts and aborted attempts. The branch with the rename
   conflicts only where the same history without it conflicts, and the landed files equal the rename step applied to the
   result without it.
 - Interruptions: a failure forced after each step (A4, C5), then a second run.

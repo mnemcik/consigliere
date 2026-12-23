@@ -17,8 +17,6 @@ since the analysis](#changes-since-the-analysis).
   workspace lands locally.
 - **The record:** `.cg/renames.json` in the workspace, versioned with it. It lists each rename: kind (project or area),
   old name, new name.
-- **Active entry:** an entry of the record on the landing tip whose old name isn't an item there again (after a revert, or
-  because someone reused the name).
 - **The rename step:** one function from a commit's files and a list of renames to new files. It works on git's objects,
   not on a checkout. Parts A and B both use it, so a branch gets exactly what the landing branch got.
 
@@ -66,7 +64,8 @@ since the analysis](#changes-since-the-analysis).
   (`projects/My Project Notes`), THEN the longer one is meant.
 - **A13** Only the old name changes, in the spelling its place needs. Line endings, all other text, other links, file
   modes and files without a reference stay byte for byte. In `.cg.json` only the key's text changes.
-- **A14** References to the old name of an active entry, which an older branch brought in, are rewritten as well.
+- **A14** References to an old name in the record that an older branch brought in are rewritten as well, unless that old
+  name is an item on the landing tip again.
 - **A15** WHEN the old name is left on a line of a text file (plain text, a file that isn't Markdown, a form that isn't
   covered, a file over 4 MiB), THEN the output lists file and line, up to 1000 per item, and the line is unchanged. For
   a file over 4 MiB it names only the file.
@@ -77,7 +76,7 @@ since the analysis](#changes-since-the-analysis).
 
 - **A17** An item gets its proposed name when the listing proposes one (N1–N4 of #368, over all checkouts)
   and the name is free on the landing tip too. The listing also shows an item that is on the landing tip and in no
-  checkout, and says so.
+  checkout, and says so. It reads the landing tip as git has it locally and doesn't fetch.
 - **A18** Every item in the listing shows a short ID: `p-` or `a-` and the first four or more hex digits of the name's
   SHA-256, as many as needed to be unique in the listing. An ID with more digits than needed is accepted too.
 - **A19** WHEN an item has no proposed name, THEN the run renames the others, leaves it, and says why, with its ID and
@@ -98,7 +97,9 @@ since the analysis](#changes-since-the-analysis).
   entries.
 - **A24** Entries are sorted and written the same way every time, so the same renames give the same file.
 - **A25** WHEN an old name that is in the record comes back as a new item and gets another new name, THEN the first
-  entry stays, and the output says that older branches still map the old name to the first.
+  entry stays, and the output says that older branches still map the old name to the first. While it has no new name,
+  the output and Claude's text (C8) say that it can also be a leftover of an older branch, whose files then belong in
+  the renamed folder. cg doesn't move those by itself (A22).
 
 ### The main checkout afterwards
 
@@ -111,7 +112,7 @@ since the analysis](#changes-since-the-analysis).
 - **A28** WHEN A26 or A27 can't be finished (a file in use on Windows), THEN the rename still counts, and the output says
   what is left to do.
 
-- **A29** A run changes nothing in any other worktree, paused or not, and no branch but the landing branch.
+- **A29** A run changes nothing in any other worktree, paused or not, and no branch but the landing branch and the one of A2.
 
 ### Unchanged in part A
 
@@ -124,48 +125,70 @@ conversion. `--apply` after `names` is no longer an unknown flag (L3 of #368).
 
 This is a new step in `cg worktree land`, in a workspace, before the branch is first pushed or moved.
 
+**When.** Only when the branch doesn't contain the landing tip yet, so that today's landing would rebase it. For pull
+requests, where today's landing never rebases, see B9.
+
+**Which renames.** Every entry of the record on the landing tip, except one that
+
+- was taken back there: the old name is an item on the landing tip, and the new one isn't; or
+- means something else on this branch: where the branch left the landing branch, the entry was already in the record and
+  the old name was an item. Then the old name is a newer project or area.
+
 **How.** Take the commit where the branch left the landing branch, and the branch's own commits. Apply the rename step to
-each of them, for every active entry. The first rewritten commit and the following ones then differ only by what the
-branch itself changed. Rebase those onto the landing tip.
+each of them. The first rewritten commit and the following ones then differ only by what the branch itself changed.
+Rebase those onto the landing tip.
 
 - The rename step changes nothing in a commit that already has the new names, so no commit is treated specially, and it
   doesn't matter which renames the branch already has. When it changes none of these commits, landing works as today.
-- A commit that did nothing but renames is left out. That covers a rename made by hand and what an earlier, aborted
-  attempt left behind.
+- A commit that did nothing but these renames is left out. That covers a rename made by hand and what an earlier,
+  aborted attempt left behind.
 - The commit that made the rename isn't needed. So it doesn't matter how it was merged or what else is in it.
-- cg stores nothing about this. The branch's own reflog has the old commits.
+- cg stores nothing outside the branch. Its reflog has the old commits, and the first rewritten commit names the
+  branch's last commit before the redo in its message. That commit never lands.
 
 Scenarios:
 
 - **B1** WHEN the branch had changed an index row or an `areas:` field with the old name, added a file to the old
   folder, or added a new use of the old name, THEN it lands without a conflict that the rename caused. Everything is
   under the new name, its commits keep message, author and author date, and nothing else on the landing branch
-  changes. This holds for all three landing strategies.
+  changes. This holds for all three landing strategies, with the limits of B9.
 - **B2** The same WHEN the landing branch was merged into the branch before the rename or after it, WHEN the rename's
   commit holds other changes (a squash merge), and WHEN several renames were made, some before and some after such a
   merge.
 - **B3** WHEN the branch itself had already renamed the folder to the same name by hand, THEN it lands as in B1.
 - **B4** WHEN the branch and the landing branch really disagree, THEN landing stops with the rebase open, as today,
   exits with today's code, and shows the conflict with the new names on both sides. The message also gives the commands
-  that end the rebase and bring the branch back to its last commit before this landing, by its commit ID. It says to run
-  them before pausing, because a pause can't push its backup from a rewritten branch.
+  that end the rebase and bring the branch back to its last commit before this landing. After an earlier aborted attempt
+  it gives the last commit before the first attempt too, and says that commits made since are only on the former. It says
+  to go back to the commit before the first attempt before pausing: a pause can't push its backup from a rewritten
+  branch.
 - **B5** After B4: WHEN the user resolves it, continues the rebase and lands again, THEN it lands. WHEN the user aborts
   the rebase, and maybe commits more, and lands again, THEN it lands as in B1 or stops as in B4, also when another
-  rename was made meanwhile. WHEN the user runs the printed commands, THEN the branch has its old commits, and landing
-  starts afresh.
-- **B6** WHEN an entry isn't active, THEN landing leaves its old name as it is on the branch. So after `git revert` of a
-  rename, with or without the record, a branch that has the old name lands without a conflict that the rename caused.
+  rename was made meanwhile. WHEN the user runs the printed commands, THEN the branch has the commits they name, and
+  landing starts afresh.
+- **B6** Taking a rename back:
+  - WHEN one of the branch's own commits removes an entry from the record (a `git revert` of the rename does), THEN
+    nothing is redone, a line says so, and landing goes on as today. The revert lands.
+  - WHEN the rename was reverted on the landing branch, with or without its entry in the record, THEN an older branch
+    lands with the old name and without a conflict that the rename caused.
+  - WHEN an older branch left files in the old folder on the landing branch, next to the new one, THEN other older
+    branches are still redone.
+  - WHEN the old name was given to a new project, and a branch started after that, THEN its work stays in the new
+    project.
 - **B7** WHEN tracked files have uncommitted changes, or an untracked file is where the renamed branch has a file, THEN
   landing exits 2, names them, and has changed nothing. Files git doesn't track in the old folder are moved as in A26.
 - **B8** WHEN a commit has both folders, and one file with different content in each, THEN nothing is redone; a line says
   so, and landing goes on as today.
-- **B9** WHEN the workspace lands through pull requests, THEN: with an open pull request for the branch, or when `gh`
-  can't tell, nothing is redone and a line says so. Without one, the branch is redone. Its copy on `origin` is replaced
-  when that copy still has old names, its last commit is in this branch's reflog or an ancestor of a commit there, and
-  it is still the last at that moment. This also holds when the user lands again after B4. A copy with any other commit
-  is never replaced: then nothing is redone, and the branch is pushed as today.
+- **B9** WHEN the workspace lands through pull requests, THEN nothing is redone, and a line says so, in these cases:
+  the branch has an open pull request; `gh` can't tell; the branch has a merge among its own commits, whose resolved
+  conflicts a rebase would lose; or its copy on `origin` can't be replaced. The branch is then pushed as today. Otherwise
+  it is redone. The copy on `origin` can be replaced when all of this holds: cg would redo the copy as well; its last
+  commit is in this branch's reflog, or an ancestor of a commit there; and it is still the last at the moment of the
+  push. The same replacement applies when the user lands again after B4.
 - **B10** WHEN a branch carries a pause cursor, THEN landing refuses as today, before any of this.
-- **B11** WHEN the workspace has no record, or none of the commits has an old name, THEN landing works as today.
+- **B11** WHEN the workspace has no record, or the branch already contains the landing tip (also when it was merged by hand
+  and old names are left in it), or none of the commits has an old name, THEN landing works as today. A later run
+  rewrites such references (A14).
 
 ### A paused project under its new name
 
@@ -207,9 +230,10 @@ This is part of `cg session pull-latest`, after its pull, for every landing stra
 - **C7** WHEN the workspace lands through pull requests, THEN cg changes nothing and asks Claude to offer the user
   `cg migrate names --apply`. It doesn't ask while the branch of an earlier run exists,
   locally or on `origin`, which is asked then (at most 3 seconds). When `origin` doesn't answer, it doesn't ask either.
-- **C8** WHEN an item on the landing tip can't be renamed by a run (no proposed name, or A21), THEN Claude is told how many need a decision and their IDs, and to run the
+- **C8** WHEN an item on the landing tip has no proposed name (A17), THEN Claude is told how many need a decision and their IDs, and to run the
   listing, suggest a name, ask the user and run the command with `--name`. That is repeated at each session start
-  while it is open, as for extension files.
+  while it is open, as for extension files. WHEN an item is a link or a submodule (A21), THEN one line says that it has
+  to be renamed by hand, once as in C5.
 - **C9** WHEN the pull brought a rename that another machine made, THEN A26 and A27 are done here too, right after the
   pull. Later starts try only the files that were left then, by their exact paths, so a new folder with an old name is
   never touched.
@@ -291,8 +315,9 @@ branch looks in the branch's reflog, and the redo keeps the branch and its reflo
    merge: it isn't needed. And nothing has to be remembered between two attempts.
    Tested in throwaway repositories (git 2.54, macOS) with prototypes that have fixed names: rows, fields, new files and
    a new project in one branch; the landing branch merged into the branch before a rename, after one, and between two;
-   two renames in a row; a rename commit with other changes; the same rename made by hand on the branch; a revert that
-   kept the record; a real conflict that was aborted, added to, landed again after another rename, and resolved; an
+   the landing tip merged by hand; two renames in a row; a rename commit with other changes; the same rename made by hand
+   on the branch; a revert on the landing branch that kept the record, and one on a branch; a leftover old folder; a
+   reused old name; a real conflict that was aborted, added to, landed again after another rename, and resolved; an
    ignored file in the old folder; a file in the way; and a case-only rename. Not tested: pushing. Two branches that
    change neighbouring rows of an index still conflict. They do so without any rename, too.
 3. **After an aborted rebase** (left open by the last review): B5.
@@ -303,4 +328,5 @@ branch looks in the branch's reflog, and the redo keeps the branch and its reflo
 7. **An existing branch of an earlier run** stops `--apply` in workspaces that land through pull requests (A2), so cg
    never replaces a pull request that someone may be reviewing.
 8. **Not covered there:** collisions on a branch (B8), a name that comes back (A25, B6), `gh` that can't tell whether a
-   pull request is open (B9), and git checkouts inside a project folder (A26).
+   pull request is open and branches with merges in workspaces that land through pull requests (B9), and git checkouts
+   inside a project folder (A26).
