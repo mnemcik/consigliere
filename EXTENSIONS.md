@@ -124,7 +124,8 @@ convention `dest` lives under `notes/`. If the workspace has a `notes/INDEX.md`,
 `cg` adds a pointer row inside an `ext:foo`-marked region so `remove` is exact.
 `dest` can't be in `.claude/hooks/`, `.cg/` or `.git/`, or be
 `.claude/settings.json`, `.claude/settings.local.json`, `.cg.json` or a file
-another installed extension has.
+another installed extension has. The `.claude/` and `.git/` places are refused
+in every subfolder too.
 
 ### `hooks` — wire Claude Code hooks
 
