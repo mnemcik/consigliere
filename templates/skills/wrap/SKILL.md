@@ -256,13 +256,14 @@ Never use `--force` here, and never move a file: copy it, then let the original 
 |---|---|---|---|
 | The session's own worktree and branch | Landed, nothing uncommitted, every ignored file decided | It has unclear ignored files | cg refuses for any other reason, or another live session uses it |
 | A worktree this session made in another repo | The same; a merged pull request counts as landed | The same | The same |
-| A worktree another session made, or you can't tell who made it | Never | Never | Always; mention it only when this session worked in it |
+| A worktree another session made, or you can't tell who made it | Never | Never | Always; mention it only when this session changed something in it |
 | A local branch this session made in another repo, without a worktree | Its pull request is verified merged | Never | Anything else |
 | Scratch files this session made | They have no further use, and you can say what they were for | They might be useful, or may hold the only copy of a secret | – |
 | Files this session didn't make, outside its worktrees | Never | Never | Leave them alone and don't list them |
-| Remote branches in other repos, background processes | Never | Never | See "Background processes" |
+| Remote branches in other repos | Never | Never | Leave them alone and don't list them |
+| Background processes | Never | Never | Listed, see "Background processes" |
 
-**Pause mode:** every worktree stays, because the work resumes there. Skip steps 1 to 3 and 6. Branches and scratch files follow the same rules; a scratch file the resumed work may need stays.
+**Pause mode:** every worktree stays, because the work resumes there. Run step 1 to know what there is, then skip steps 2, 3 and 6. Branches and scratch files follow the same rules; a scratch file the resumed work may need stays.
 
 #### Checks before a worktree goes
 
@@ -284,28 +285,31 @@ Anything else isn't verified: `gh` missing or not logged in, no pull request, `O
 
 Run them before Phase 9 releases the session claim, which deletes the record of the session's worktrees.
 
-1. **Collect.** The session's own worktree is the one it worked in, when that isn't the workspace's main checkout. When the session's work hasn't landed (Phase 7), it stays. List the worktrees in other repos with `cg worktree list --session` (columns `REPO`, `BRANCH`, `PATH`), and add those this conversation shows you created. That list can hold the session's own worktree too; step 3 handles that one. A worktree's `<slug>` is the `SLUG` column of `cg worktree list --repo '<repo>'` for its path. Do this while the session's own worktree still exists: once it is gone, `cg worktree list --session` may print nothing.
-2. **Remove the other repos' worktrees that pass the checks.** From outside the worktree:
+1. **Collect.** The session's own worktree is the one it worked in, when that isn't the workspace's main checkout. When the session's work hasn't landed (Phase 7), it stays. List the worktrees in other repos with `cg worktree list --session` (columns `REPO`, `BRANCH`, `PATH`), and add those this conversation shows you created. A worktree's `<slug>` is the `SLUG` column of `cg worktree list --repo '<repo>'` for its path. Do this while the session's own worktree still exists: once it is gone, `cg worktree list --session` may print nothing. Note the last commit of each branch now (`git -C '<path>' rev-parse --short HEAD`), because the summary names it and cg doesn't print it.
+2. **Remove the other repos' worktrees that pass the checks.** For one without a `SLUG`, see "A worktree cg doesn't manage" below. From outside the worktree:
 
    ```sh
    cg worktree remove --repo '<repo>' --check-ignored -- '<slug>'
    ```
 
-   cg refuses (exit 2) when something could be lost. Go by the start of its error line, never by text elsewhere in the output:
+   When this succeeds, everything was landed and clean, and the worktree is gone; an open pull request doesn't matter then. cg refuses (exit 2) when something could be lost. Go by the start of its error line, never by text elsewhere in the output:
    - `Error: unlanded commits on branch`: cg can't always recognise a squash merge. When the pull request is verified merged, run the command again with `--merged-head '<headRefOid>'` before the `--`. When it isn't, the worktree stays.
    - `Error: undecided ignored files in worktree`: go on with step 4. The paths are on the lines that start with `undecided`.
    - Any other error, also an unknown flag from an older cg: the worktree stays, with cg's reason in the summary.
-3. **Check the session's own worktree.** `git -C '<path>' status --porcelain --untracked-files=all` must print nothing. Then run `cg worktree ignored -- '<slug>'`. It prints one line per ignored path: `identical`, `recreatable` or `undecided`, a tab, the path, a tab, a detail; nothing at all means there are no ignored files. The worktree stays when the command fails, prints a `note:` (it is locked or has a submodule), or prints anything else (an older cg prints its help).
-4. **Decide each undecided path and each scratch file, then ask once.** Look at the contents first; for a folder, at everything in it.
-   - **It can clearly be made again:** it goes. That needs both: you can name the command that made it (a build, install or test this session ran, or one the repo defines), and the look shows nothing else in it. A git repository, a note, data or a possible secret inside makes it unclear.
-   - **It is worth keeping and its place is clear:** copy it there in step 5 without asking; then the original goes. An identical file already there counts as saved. Never copy over a different file, and never copy a possible secret without asking.
+3. **Check the session's own worktree.** `git -C '<path>' status --porcelain --untracked-files=all` must print nothing. Then run `cg worktree ignored -- '<slug>'` in the workspace; its `SLUG` is in `cg worktree list`. It prints one line per ignored path: `identical`, `recreatable` or `undecided`, a tab, the path, a tab, a detail; nothing at all means there are no ignored files. The worktree stays when the command fails, prints a `note:` (it is locked or has a submodule), or prints anything else (an older cg prints its help).
+4. **Decide each undecided path and each scratch file, then ask once.** Look at the contents first; for a folder, at everything in it. Take the first of these that fits:
+   - **It is worth keeping and its place is clear:** copy it there in step 5 without asking; then the original goes. The place is clear when the user named it or the workspace's rules decide it; a place you merely find sensible isn't. An identical file already there counts as saved. When a different file is there, it is unclear: never copy over it or add to it without asking. The same for a possible secret.
+   - **An undecided path that can clearly be made again:** it goes. That needs both: you can name the command that made it (a build, install or test this session ran, or one the repo defines), and the look shows nothing else in it. A git repository, a note, data or a possible secret inside makes it unclear.
+   - **A scratch file this session made that has no further use:** it goes, when you can say what it was for and it holds nothing the user might want and no possible secret.
    - **Everything else is unclear.** Ask one question for the whole wrap, over all worktrees and scratch files. For each file, say what it seems to be and what you recommend: delete it, or keep it and where. Never show the value of a secret.
+
+   A listed folder goes or stays as a whole. To keep one file of it, copy that file out in step 5; then the folder can go.
 
    A worktree with an undecided path whose detail says that it can't be named stays, and isn't part of the question.
 
    When nobody answers, or nobody is there, what is unclear stays, its worktree complete, and the summary names it with the reason. The session's work has already landed, so nothing waits for the answer.
-5. **Copy what is kept,** and check that each copy matches its original. Commit and land the copies that belong in the workspace from the session's own worktree, by the rules of Phase 7 (in pause mode, commit them to the session branch and push it as Phase 7 does). When a copy hasn't landed, because the workspace lands through pull requests or the landing failed, the worktree or scratch file it came from stays, and so does the session's own worktree. In pause mode, a committed copy is enough for a scratch file to go.
-6. **Remove the rest.** Read `cg active --all --json` again, because time may have passed. Leave the session's own worktree (`cd` to the workspace's main checkout). Remove the worktrees of other repos first and the session's own last. Name each decided path once, as cg listed it, and repeat `--merged-head` where step 2 needed it:
+5. **Copy what is kept,** with its content unchanged, and check that each copy matches its original. Add what the workspace asks for beside it, such as a line in an index. Commit and land the copies that belong in the workspace from the session's own worktree, by the rules of Phase 7 (in pause mode, commit them to the session branch and push it as Phase 7 does). When a copy hasn't landed, because the workspace lands through pull requests or the landing failed, the worktree or scratch file it came from stays, and so does the session's own worktree. In pause mode, a committed copy is enough for a scratch file to go.
+6. **Remove the rest.** Read `cg active --all --json` again, because time may have passed. Leave the session's own worktree (`cd` to the workspace's main checkout). Remove the worktrees of other repos first and the session's own last. Name each decided path once, as cg listed it (none when nothing was undecided), and repeat `--merged-head` where step 2 needed it:
 
    ```sh
    cg worktree remove --repo '<repo>' --check-ignored --discard '<path>' --discard '<path>' -- '<slug>'
@@ -314,14 +318,18 @@ Run them before Phase 9 releases the session claim, which deletes the record of 
 
    Never pass `--discard` for a path that step 4 didn't decide. When cg refuses now, the worktree stays with cg's reason; don't ask a second question.
 
-   **A worktree cg doesn't manage** (its path isn't `<repo>--<slug>`, so it has no `SLUG`) goes only when it is this session's, no other live session uses it, it is on a branch other than the landing branch, and all of this holds. Otherwise it stays, without a question.
-   - Its last commit is on the landing branch (`git -C '<repo>' fetch origin`, then `git -C '<path>' merge-base --is-ancestor HEAD 'origin/<landing branch>'`; without `origin`, the local landing branch), or its pull request is verified merged.
-   - `git -C '<path>' status --porcelain --untracked-files=all --ignored` and `git -C '<path>' submodule status` both succeed and print nothing.
-
-   Then run `git -C '<repo>' worktree remove -- '<path>'` and `git -C '<repo>' branch -D -- '<branch>'`.
 7. **Delete merged branches and finished scratch files.**
    - For each local branch this session made in another repo that has no worktree: when its pull request is verified merged, run `git -C '<repo>' branch -D -- '<branch>'`. When the branch is checked out in the repo's main checkout, first switch that to the default branch, only when `git -C '<repo>' status --porcelain --untracked-files=all` prints nothing. Otherwise the branch stays.
    - Delete the scratch files that step 4 let go, each by its name, never by a pattern.
+
+#### A worktree cg doesn't manage
+
+Its path isn't `<repo>--<slug>`, so `cg worktree list --repo '<repo>'` shows no `SLUG` for it. It never becomes part of the question. In step 6 it goes only when it is this session's, no other live session uses it, it is on a branch other than the landing branch, and all of this holds:
+
+- Its last commit is on the landing branch (`git -C '<repo>' fetch origin`, then `git -C '<path>' merge-base --is-ancestor HEAD 'origin/<landing branch>'`; without `origin`, the local landing branch), or its pull request is verified merged.
+- `git -C '<path>' status --porcelain --untracked-files=all --ignored` and `git -C '<path>' submodule status` both succeed and print nothing. Any ignored file keeps it, also one that can be made again, because cg doesn't check these worktrees.
+
+Then run `git -C '<repo>' worktree remove -- '<path>'` and `git -C '<repo>' branch -D -- '<branch>'`.
 
 #### Background processes
 
@@ -329,7 +337,7 @@ If this session started long-running background processes (dev servers, file wat
 
 #### What the summary says
 
-One line per thing, in plain words: what went, and what stayed and why. Name the last commit of each deleted branch, so that it can be restored. For example:
+One line per thing, in plain words: what went, and what stayed and why. Where the user can settle it, say how, for example by merging the pull request. In pause mode, name the other repos' worktrees too. Name the last commit of each deleted branch, so that it can be restored. For example:
 
 - Removed the working copy for `fix-login`; its changes are in the main version (branch `session/fix-login`, last commit `abc1234`).
 - Kept the working copy for `new-report`: its pull request is still open.
