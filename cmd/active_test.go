@@ -209,6 +209,24 @@ func TestActiveAllJSON(t *testing.T) {
 	}
 }
 
+// C2 of the spec for #434: --all says when a record couldn't be read, so that
+// nobody takes the listing for complete.
+func TestActiveAllUnreadable(t *testing.T) {
+	requireGit(t)
+	repo, _, _, _ := activeFixture(t)
+	dir := session.ContextDir(repo)
+	if err := os.WriteFile(filepath.Join(dir, "broken.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errOut, err := runActiveCmd(t, repo, "--all", "--json", "--session-id", "me")
+	if recs, _ := decodeActive(t, out); err != nil || len(recs) != 5 || strings.Count(errOut, "warning:") != 1 || !strings.Contains(errOut, "session broken,") {
+		t.Errorf("%v, %d records\n%s", err, len(recs), errOut)
+	}
+	if _, errOut, err := runActiveCmd(t, repo, "--json", "--session-id", "me"); err != nil || errOut != "" {
+		t.Errorf("without --all: %v\n%s", err, errOut)
+	}
+}
+
 // #290 criterion 4: --all with --slugs is refused, nothing on stdout.
 func TestActiveAllRefusesSlugs(t *testing.T) {
 	requireGit(t)

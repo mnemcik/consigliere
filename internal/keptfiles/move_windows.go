@@ -25,11 +25,10 @@ type fileRenameInformation struct {
 // itself, not what a link or junction points to) and renames it with
 // RootDirectory set to toDir's handle, so no path is looked up again: a
 // directory swapped for a junction after the handles were opened can't
-// redirect it. Another volume fails, and the caller copies then.
+// redirect it. Another volume fails.
 func renameAt(fromDir, toDir *os.File, name string) error {
 	// The lookup relative to a handle walks every component of name, and a
-	// junction on the way would be followed: take only one component. (The
-	// copy fallback goes through os.Root, which splits on both separators.)
+	// junction on the way would be followed: take only one component.
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `\/`) {
 		return windows.ERROR_INVALID_NAME
 	}

@@ -857,27 +857,6 @@ func StatusPorcelain(ctx context.Context, dir string) (string, error) {
 	return Run(ctx, dir, "status", "--porcelain", "--untracked-files=all")
 }
 
-// IgnoredPaths returns the ignored paths in the working tree at dir, relative
-// to its top level with `/` separators: the `!!` entries of git status. A
-// directory that is ignored as a whole is one entry, with a trailing `/`
-// (--ignored=matching: a directory holding a tracked file is never one, its
-// ignored files are listed instead); --untracked-files=all lists the ignored
-// files inside untracked directories one by one, whatever
-// status.showUntrackedFiles says.
-func IgnoredPaths(ctx context.Context, dir string) ([]string, error) {
-	out, err := RunCleanRaw(ctx, dir, "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all")
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for _, e := range parseStatusZ(out) {
-		if e.ignored {
-			paths = append(paths, e.path)
-		}
-	}
-	return paths, nil
-}
-
 // MergeFFOnly fast-forward-merges ref into the current branch of dir, failing
 // (rather than creating a merge commit) when a fast-forward isn't possible.
 func MergeFFOnly(ctx context.Context, dir, ref string) error {
