@@ -674,9 +674,8 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			return nil, err
 		}
 	}
-	// What the run only deletes may be in a reserved place.
 	for _, dest := range dropped {
-		if err := checkInsideWorkspace(root, rootReal, dest, skillFiles); err != nil {
+		if err := dests.checkSkillDelete(dest); err != nil {
 			return nil, err
 		}
 	}
@@ -824,7 +823,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 	}
 	for _, d := range plan.gone {
-		if err := checkInsideWorkspace(root, rootReal, d.dir, skillFiles); err != nil {
+		if err := dests.checkSkillDelete(d.dir); err != nil {
 			return nil, err
 		}
 	}
@@ -1480,7 +1479,9 @@ func CheckSkillPaths(root string, targets []string, l *Ledger) error {
 	}
 	for _, s := range l.Skills {
 		for _, t := range s.Targets {
-			if err := dests.check(SkillDir(t, s.Name), destSkill); err != nil {
+			// The run may only delete there: what it installs is checked when
+			// it is planned.
+			if err := dests.checkSkillDelete(SkillDir(t, s.Name)); err != nil {
 				return err
 			}
 		}

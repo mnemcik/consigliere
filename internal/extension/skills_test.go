@@ -587,11 +587,50 @@ func TestRemoveSkillsInAReservedPlace(t *testing.T) {
 	if _, _, err := runSkills(t, root, clone, oneSkill("s"), skillRunOpts{old: l}); err == nil || !strings.Contains(err.Error(), "reserved place") {
 		t.Errorf("update: %v", err)
 	}
+	for _, tt := range []struct {
+		targets []string
+		refused bool
+	}{{[]string{"claude"}, true}, {[]string{"agents"}, false}, {nil, false}} {
+		if err := CheckSkillPaths(root, tt.targets, l); (err != nil) != tt.refused {
+			t.Errorf("cg init with targets %v: %v", tt.targets, err)
+		}
+	}
 	if err := RemoveSkills(root, l, &ApplyOptions{}, &SkillReport{}); err != nil {
 		t.Fatal(err)
 	}
 	if exists(filepath.Join(root, ".cg", "skills", "s")) {
 		t.Error("the skill is still there")
+	}
+}
+
+// Nothing in .git is deleted as a skill, neither a file nor an empty folder.
+func TestRemoveSkillsLeavesGitAlone(t *testing.T) {
+	clone := skillClone(t, "s", map[string]string{"a.md": "a"})
+	for _, to := range []string{".git/info", ".git/hooks", ".git"} {
+		root := gitWorkspace(t)
+		l, _ := mustRunSkills(t, root, clone, oneSkill("s"), skillRunOpts{})
+		if err := os.RemoveAll(filepath.Join(root, ".claude", "skills")); err != nil {
+			t.Fatal(err)
+		}
+		mine := putFile(t, root, to+"/s/a.md", "mine")
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(to), "s", "empty"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		putLink(t, filepath.Join("..", filepath.FromSlash(to)), root, ".claude/skills")
+		putLink(t, filepath.Join("..", filepath.FromSlash(to)), root, ".claude/hooks") // another reserved place there
+		if err := RemoveSkills(root, l, &ApplyOptions{}, &SkillReport{}); err == nil || !strings.Contains(err.Error(), "leads into .git") {
+			t.Errorf("%s: err = %v", to, err)
+		}
+		if !exists(mine) || !exists(filepath.Join(filepath.Dir(mine), "empty")) {
+			t.Errorf("%s: something was deleted", to)
+		}
+		// Without the link there is nothing to delete, and the skill goes.
+		if err := os.Remove(filepath.Join(root, ".claude", "skills")); err != nil {
+			t.Fatal(err)
+		}
+		if err := RemoveSkills(root, l, &ApplyOptions{}, &SkillReport{}); err != nil {
+			t.Errorf("%s: without the link: %v", to, err)
+		}
 	}
 }
 

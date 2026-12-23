@@ -132,6 +132,30 @@ func (c *destChecker) checkReserved(rel string) error {
 	return nil
 }
 
+// checkSkillDelete refuses rel, a skill file or folder the run only deletes, when
+// it leads outside the workspace or into .git. Other reserved places are fine,
+// so that a skill installed there can go. In .git cg can't tell a file of the
+// user's from its own: git lists none, so none counts as edited.
+func (c *destChecker) checkSkillDelete(rel string) error {
+	if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
+		return err
+	}
+	var git []reservedPlace
+	for _, p := range c.reservedPlaces {
+		if p.rel == ".git" || strings.HasPrefix(p.rel, ".git/") {
+			git = append(git, p)
+		}
+	}
+	place, err := c.placeAt(rel, git)
+	if err != nil {
+		return err
+	}
+	if place != "" {
+		return fmt.Errorf("%s leads into .git, where cg deletes no skill files; remove the link that leads there and run the command again", session.Neutralise(rel))
+	}
+	return nil
+}
+
 // checkEdited refuses rel, a file an extension adds text to, when it leads
 // outside the workspace or into a reserved place.
 func (c *destChecker) checkEdited(rel string) error {
@@ -157,12 +181,17 @@ func (c *destChecker) checkTextPlace(rel string) error {
 // reservedAt returns the reserved place that rel is, or is in, as written or
 // where it leads, or "". It fails when it can't tell.
 func (c *destChecker) reservedAt(rel string) (string, error) {
+	return c.placeAt(rel, c.reservedPlaces)
+}
+
+// placeAt is reservedAt for some of the reserved places.
+func (c *destChecker) placeAt(rel string, places []reservedPlace) (string, error) {
 	at, err := c.locate(rel)
 	if err != nil {
 		return "", fmt.Errorf("can't tell where %s leads: %w", session.Neutralise(rel), err)
 	}
 	written := destKey(CleanDest(rel))
-	for _, p := range c.reservedPlaces {
+	for _, p := range places {
 		if p.err != nil {
 			return "", fmt.Errorf("can't tell where %s leads: %w", p.rel, p.err)
 		}
