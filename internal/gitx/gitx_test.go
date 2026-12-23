@@ -191,6 +191,34 @@ func TestClearRepoEnv(t *testing.T) {
 	}
 }
 
+// ClearRepoLocation drops what chooses a repository and keeps the settings.
+func TestClearRepoLocation(t *testing.T) {
+	if !Available() {
+		t.Skip("git not available on PATH")
+	}
+	gone := []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
+	for _, v := range gone {
+		t.Setenv(v, filepath.Join(t.TempDir(), "none"))
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "test.key")
+	t.Setenv("GIT_CONFIG_VALUE_0", "here")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'test.other'='there'")
+	if err := ClearRepoLocation(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range gone {
+		if _, set := os.LookupEnv(v); set {
+			t.Errorf("%s still set", v)
+		}
+	}
+	for key, want := range map[string]string{"test.key": "here", "test.other": "there"} {
+		if got, err := Run(context.Background(), t.TempDir(), "config", "--get", key); err != nil || got != want {
+			t.Errorf("%s = %q, %v", key, got, err)
+		}
+	}
+}
+
 // hasGitVar matches names as the platform does: case-insensitively on
 // Windows.
 func TestHasGitVar(t *testing.T) {
