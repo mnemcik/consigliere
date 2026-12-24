@@ -3,6 +3,7 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -258,20 +259,36 @@ func TestHiddenEditsConflictedAttributes(t *testing.T) {
 }
 
 // C1: in a partial clone, content git doesn't have yet isn't fetched to compare it.
+// git would want it to compare line endings, and to read attributes that aren't on disk.
 func TestHiddenEditsPartialClone(t *testing.T) {
-	ctx, origin := hiddenRepo(t, "a", "b")
+	ctx, origin := hiddenRepo(t, "a", "b", "c", "sub/.gitattributes", "sub/d")
+	if v := hiddenGit(t, ctx, origin, "version"); !gitAtLeast(v, 2, 45) {
+		t.Skipf("%s can't be told not to fetch", v)
+	}
 	hiddenGit(t, ctx, origin, "config", "uploadpack.allowFilter", "true")
 	dir := filepath.Join(t.TempDir(), "clone")
 	hiddenGit(t, ctx, origin, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://"+filepath.ToSlash(origin), dir)
+	hiddenGit(t, ctx, dir, "config", "core.autocrlf", "true")
 	hiddenGit(t, ctx, dir, "read-tree", "HEAD")
-	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "a", "b")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "a", "b", "c", "sub/d")
 	writeFile(t, dir, "a", "1\n")
 	writeFile(t, dir, "b", "2\n")
+	writeFile(t, dir, "c", "2\r\n")
+	writeFile(t, dir, "sub/d", "1\n")
 	before := len(gitFiles(t, dir))
-	wantHidden(t, ctx, dir, "b")
+	wantHidden(t, ctx, dir, "b", "c")
 	if after := len(gitFiles(t, dir)); after != before {
 		t.Errorf("the .git folder had %d files, now %d", before, after)
 	}
+}
+
+// gitAtLeast reports whether version, as git version prints it, is major.minor or later.
+func gitAtLeast(version string, major, minor int) bool {
+	var a, b int
+	if _, err := fmt.Sscanf(version, "git version %d.%d", &a, &b); err != nil {
+		return false
+	}
+	return a > major || a == major && b >= minor
 }
 
 // The user's settings for an index neither hide an edit nor start a program.

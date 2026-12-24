@@ -29,8 +29,8 @@ import (
 //
 // git compares the files itself, through an index of their own that has the same
 // entries without the marks. It is deleted when the function returns. The worktree, its
-// index and its marks stay as they are, and nothing is fetched into a partial clone. As
-// in any git status, git may run the clean filters the attributes name.
+// index and its marks stay as they are, and git 2.45 or later fetches nothing into a
+// partial clone. As in any git status, git may run the clean filters the attributes name.
 //
 // A file with exactly the bytes git has for it is no edit either, also when the filters
 // or line endings would now make something else of them.
@@ -81,7 +81,9 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	env = append(env, "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
+	// In a partial clone, git would fetch content it wants for line endings or attributes
+	// and doesn't have. It can compare without. git before 2.45 may not know this setting.
+	env = append(env, "GIT_INDEX_FILE="+filepath.Join(tmp, "index"), "GIT_NO_LAZY_FETCH=1")
 	git := func(args ...string) ([]byte, error) {
 		// Settings that would mark the entries again, write outside tmp, start the
 		// file monitor or a hook from the hooks folder, or leave out an entry
