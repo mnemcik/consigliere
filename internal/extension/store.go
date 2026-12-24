@@ -139,16 +139,15 @@ func treePath(key, commit string) string {
 	return filepath.Join(ExtensionsDir(), "trees", key+"@"+commit)
 }
 
-// mirrorOf reports whether dir is a mirror made for exactly repo: the one URL it
-// records is repo's.
+// mirrorOf reports whether dir is a mirror made for exactly repo, and one git can
+// use: the one URL it records is repo's.
 func mirrorOf(dir string, repo gitx.Repo) bool {
 	if !dirExists(dir) {
 		return false
 	}
-	// The mirror's own file, not the user's settings, and read from the mirror's
-	// folder: the current one may hold a repository git can't read.
-	out, err := gitx.RunCleanRaw(context.Background(), dir, "--git-dir=.", "config", "--file", "config",
-		"--null", "--get-all", "remote.origin.url")
+	// The mirror's own settings, not the user's. --local fails when git doesn't
+	// take dir for a repository: a damaged one, or another user's.
+	out, err := gitx.RunBareRaw(context.Background(), dir, "config", "--local", "--null", "--get-all", "remote.origin.url")
 	return err == nil && string(out) == repo.Raw()+"\x00"
 }
 

@@ -648,6 +648,13 @@ func TestStoreIgnoresTheEnvironmentsRepository(t *testing.T) {
 	if HasCommit(ctx, enclosing, foreign) {
 		t.Error("read the repository around a damaged mirror")
 	}
+	link := filepath.Join(t.TempDir(), "link.git")
+	if err := os.Symlink(enclosing, link); err != nil {
+		t.Skipf("can't create a link: %v", err)
+	}
+	if HasCommit(ctx, link, foreign) {
+		t.Error("read the repository around a damaged mirror that is a link")
+	}
 }
 
 // Old entries stay in use whatever the current folder's repository and the
@@ -694,5 +701,149 @@ func TestOldStoreEntriesInAnyFolder(t *testing.T) {
 				t.Errorf("BlobContent = %q, %v", b, err)
 			}
 		})
+	}
+}
+
+// git's check of who owns a repository applies to the store's mirrors.
+func TestStoreKeepsGitsOwnerCheck(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	repo := gitx.NewRepo(newRepo(t))
+	commit := stored(t, repo)
+	blob, err := gitx.Run(ctx, repo.Raw(), "rev-parse", "HEAD:f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror := MirrorDir(repo)
+	ref := &workspace.ExtensionRef{Name: "demo", Repo: repo, Commit: commit}
+
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none")) // no safe.directory
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	if HasCommit(ctx, mirror, commit) {
+		t.Error("used another user's mirror")
+	}
+	if b, err := BlobContent(ctx, ref, blob); err == nil {
+		t.Errorf("BlobContent read %q from another user's mirror", b)
+	}
+	old, tree := asOldEntry(t, repo, repo, commit)
+	if mirrorOf(old, repo) || SourceRoot(ref) == tree {
+		t.Error("another user's old mirror counts as the repo's")
+	}
+}
+
+// A damaged old mirror isn't used, nor the repository around it: cg makes its
+// own.
+func TestDamagedOldMirrorIsReplaced(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	repo := gitx.NewRepo(newRepo(t))
+	commit := stored(t, repo)
+	mirror, tree := asOldEntry(t, repo, repo, commit)
+	if err := os.Remove(filepath.Join(mirror, "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	// The store lies in a repository with the same remote.
+	home := os.Getenv("XDG_CONFIG_HOME")
+	for _, args := range [][]string{{"init", "--quiet"}, {"remote", "add", "origin", repo.Raw()}, {"fetch", "--quiet", "origin"}} {
+		if _, err := gitx.Run(ctx, home, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mirrorOf(mirror, repo) {
+		t.Error("a damaged mirror counts as the repo's")
+	}
+	if got, err := FetchTree(ctx, repo, commit); err != nil || got == tree {
+		t.Errorf("FetchTree = %s, %v, want a new tree", got, err)
+	}
+	if got := MirrorDir(repo); got != mirrorPath(repoKey(repo.Raw())) || !mirrorOf(got, repo) {
+		t.Errorf("MirrorDir = %s, want a new mirror", got)
+	}
+}
+
+// The store may be reached through a link, and an old mirror gives way to a
+// newer one or when it records a second URL.
+func TestWhichMirrorIsUsed(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	setUp := func(t *testing.T) (repo gitx.Repo, old string) {
+		t.Helper()
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		repo = gitx.NewRepo(newRepo(t))
+		commit := stored(t, repo)
+		old, _ = asOldEntry(t, repo, repo, commit)
+		if got := MirrorDir(repo); got != old {
+			t.Fatalf("MirrorDir = %s, want the old %s", got, old)
+		}
+		return repo, old
+	}
+	t.Run("a newer one", func(t *testing.T) {
+		repo, old := setUp(t)
+		dir := mirrorPath(repoKey(repo.Raw()))
+		if _, err := gitx.Run(ctx, "", "clone", "--quiet", "--bare", old, dir); err != nil {
+			t.Fatal(err)
+		}
+		if got := MirrorDir(repo); got != dir {
+			t.Errorf("MirrorDir = %s, want %s", got, dir)
+		}
+	})
+	t.Run("a second URL", func(t *testing.T) {
+		repo, old := setUp(t)
+		config := filepath.Join(old, "config")
+		if _, err := gitx.Run(ctx, "", "config", "--file", config, "remote.origin.url", "https://example.com/other"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gitx.Run(ctx, "", "config", "--file", config, "--add", "remote.origin.url", repo.Raw()); err != nil {
+			t.Fatal(err)
+		}
+		if got := MirrorDir(repo); got == old {
+			t.Error("used a mirror that records another URL first")
+		}
+	})
+	t.Run("through a link", func(t *testing.T) {
+		home := t.TempDir()
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(home, link); err != nil {
+			t.Skipf("can't create a link: %v", err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", link)
+		repo := gitx.NewRepo(newRepo(t))
+		commit := stored(t, repo)
+		old, tree := asOldEntry(t, repo, repo, commit)
+		if got := MirrorDir(repo); got != old {
+			t.Errorf("MirrorDir = %s, want %s", got, old)
+		}
+		if got, err := FetchTree(ctx, repo, commit); err != nil || got != tree {
+			t.Errorf("FetchTree = %s, %v, want %s", got, err, tree)
+		}
+	})
+}
+
+// Without a mirror, an old file version is read from the clone an entry had
+// before the store.
+func TestBlobContentFromALegacyClone(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	repo := gitx.NewRepo(newRepo(t))
+	blob, err := gitx.Run(ctx, repo.Raw(), "rev-parse", "HEAD:f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitx.Run(ctx, "", "clone", "--quiet", repo.Raw(), CloneDir("demo")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := BlobContent(ctx, &workspace.ExtensionRef{Name: "demo", Repo: repo}, blob)
+	if err != nil || string(b) != "main" {
+		t.Errorf("BlobContent = %q, %v", b, err)
 	}
 }

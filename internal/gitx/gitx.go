@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,32 +99,75 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 // process environment, e.g. GIT_TERMINAL_PROMPT=0 so a read against a remote
 // without credentials fails instead of waiting on an interactive prompt.
 func RunEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	return runEnv(ctx, dir, os.Environ, env, readsRemote(args), args)
+	return runEnv(ctx, dir, nil, env, readsRemote(args), args)
 }
 
 // RunBare is RunEnv for the bare repository at dir and no other: neither a
 // repository the environment names nor, when dir is damaged, one it lies in.
-// The settings in the environment stay, since a remote may need them.
+// The settings in the environment stay, since a remote may need them. git finds
+// the repository itself, so its check of who owns dir (safe.directory) applies.
 func RunBare(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	base, err := locatedEnv(ctx)
+	base, err := bareEnv(ctx, dir)
 	if err != nil {
 		return "", err
 	}
-	// GIT_DIR is relative to dir, where git runs. GIT_NAMESPACE isn't among the
-	// variables git lists, and would choose other refs of a local remote.
-	own := append([]string{"GIT_DIR=.", "GIT_NAMESPACE="}, env...)
-	return runEnv(ctx, dir, func() []string { return base }, own, readsRemote(args), args)
+	return runEnv(ctx, dir, base, env, readsRemote(args), args)
+}
+
+// RunBareRaw is RunBare returning stdout unmodified.
+func RunBareRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	env, err := bareEnv(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return runRaw(newCommand(ctx, dir, env, readsRemote(args), args), args)
+}
+
+// bareEnv is the environment in which git, run in dir, finds the bare
+// repository there or none.
+func bareEnv(ctx context.Context, dir string) ([]string, error) {
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// git looks from the folder dir really is, so the limit is that one's parent.
+	at, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if at, err = filepath.EvalSymlinks(at); err != nil {
+		return nil, err
+	}
+	// One setting more than the environment has: use a bare repository that git
+	// found itself, also when the user's settings say to use only a named one.
+	n := 0
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GIT_CONFIG_COUNT="); ok && v != "" {
+			if n, err = strconv.Atoi(v); err != nil || n < 0 {
+				return nil, fmt.Errorf("invalid GIT_CONFIG_COUNT %q", v)
+			}
+		}
+	}
+	return append(slices.Clone(env),
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(at),
+		// Not among the variables git lists, and it would choose other refs of a
+		// local remote.
+		"GIT_NAMESPACE=",
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=safe.bareRepository", n),
+		fmt.Sprintf("GIT_CONFIG_VALUE_%d=all", n),
+		fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1)), nil
 }
 
 // RunLimited is RunEnv for a command that isn't a remote read by name but can
 // fetch: in a partial clone, any command that needs an object the clone left
 // out, such as a checkout. It gets the transport allow-list a fetch gets.
 func RunLimited(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	return runEnv(ctx, dir, os.Environ, env, true, args)
+	return runEnv(ctx, dir, nil, env, true, args)
 }
 
-// runEnv runs git with env layered on the environment base returns.
-func runEnv(ctx context.Context, dir string, base func() []string, env []string, limited bool, args []string) (string, error) {
+// runEnv runs git with env layered on the environment base (nil for the
+// process's own).
+func runEnv(ctx context.Context, dir string, base, env []string, limited bool, args []string) (string, error) {
 	remote := limited || touchesRemote(args)
 	if remote {
 		// Git translates its own messages under LANG, and classifyRemote
@@ -131,9 +175,12 @@ func runEnv(ctx context.Context, dir string, base func() []string, env []string,
 		// env comes after it, so an explicit LC_ALL still wins.
 		env = append([]string{"LC_ALL=C"}, env...)
 	}
-	var full []string
+	full := base
 	if len(env) > 0 {
-		full = append(base(), env...)
+		if full == nil {
+			full = os.Environ()
+		}
+		full = append(slices.Clone(full), env...)
 	}
 	cmd := newCommand(ctx, dir, full, limited, args)
 	var out, errb bytes.Buffer

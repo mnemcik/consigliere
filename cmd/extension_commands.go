@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -37,6 +39,9 @@ func verifiedManifest(e *workspace.ExtensionRef) (dir string, m *extension.Manif
 	m, err = extension.LoadManifest(dir)
 	if err == nil {
 		err = m.Validate()
+	}
+	if errors.Is(err, fs.ErrNotExist) && !gitx.Available() {
+		return "", nil, errors.New("its source isn't on this machine, or cg can't check it, because git isn't on PATH")
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("can't read its manifest (%w)", err)

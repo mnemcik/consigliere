@@ -484,6 +484,9 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, cfg *workspace.
 	// one of them that some entry didn't get applied from is removed again,
 	// so the next cg init restores that entry instead of taking its source
 	// for present. (A tree two entries share stays only when both applied.)
+	// One case stays: an older cg's tree that this run left aside because its
+	// mirror lacked the commit. Once a fetch brought that commit, the next cg
+	// init takes the tree for present and skips the entry.
 	var fetched []string
 	fetchedSet := map[string]bool{} // fetched, as a set
 	// Sources missing when the run starts. A tree this run creates for an

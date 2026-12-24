@@ -443,3 +443,17 @@ func TestFailedInitKeepsAnOldTree(t *testing.T) {
 		t.Errorf("source after the failed run = %s, want a new tree, removed again", got)
 	}
 }
+
+// Without git cg can't check an old tree, and says so.
+func TestOldStoreEntryWithoutGit(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	ws := newWorkspace(t)
+	repo := extRepoForStore(t)
+	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	asOldEntry(t, cfgHome, repo, repo, entryFor(t, ws).Commit)
+	t.Setenv("PATH", t.TempDir())
+	dispatchErr(t, []string{"demo"}, "git isn't on PATH")
+}

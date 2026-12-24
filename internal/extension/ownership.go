@@ -172,7 +172,7 @@ func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([
 		if !dirExists(dir) {
 			continue
 		}
-		if out, err := gitx.RunCleanRaw(ctx, dir, "--git-dir=.", "cat-file", "blob", id); err == nil {
+		if out, err := gitx.RunBareRaw(ctx, dir, "cat-file", "blob", id); err == nil {
 			return out, nil
 		}
 	}
