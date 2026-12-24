@@ -439,6 +439,9 @@ func TestUpdateFailsOrStopsAtEveryWrite(t *testing.T) {
 					t.Fatal(err)
 				} else if findRef(cfg.Extensions, name) == nil {
 					name = "cg-tool" // it stopped after the last step
+				} else {
+					// C5 refuses a rename without it.
+					mustExist(t, extension.LedgerPath(ws, "tool"))
 				}
 				mustRunExt(t, c.cfgHome, ws, "update", name)
 				sameFiles(t, fmt.Sprintf("stopped at change %d", n), files(t, ws), want)
@@ -462,10 +465,13 @@ func TestUpdateFailsOrStopsAtEveryWrite(t *testing.T) {
 func TestStoppedInstallFinishesTheRename(t *testing.T) {
 	requireGit(t)
 	c := newRenameCase(t)
-	for _, n := range []int{1, 4, 9, 13} {
+	for n := 1; ; n++ {
 		ws := copyWorkspace(t, c.ws)
 		if !stopAt(t, n, func() { mustRunExt(t, c.cfgHome, ws, "install", c.repo) }) {
-			t.Fatalf("no change %d", n)
+			if n < 12 {
+				t.Errorf("only %d changes", n-1)
+			}
+			break
 		}
 		mustRunExt(t, c.cfgHome, ws, "install", c.repo)
 		wantToolRenamed(t, ws)
