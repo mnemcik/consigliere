@@ -16,7 +16,8 @@ import (
 func TestRestoreGivesLinksBack(t *testing.T) {
 	outside := putFile(t, t.TempDir(), "x", "theirs\n")
 	for name, target := range map[string]string{"inside": "real", "outside": outside, "nothing": "none"} {
-		for _, own := range []bool{true, false} {
+		for _, how := range []string{"own", "plain", "if touched"} {
+			own := how == "own"
 			if name == "outside" && !own {
 				continue // only a hook file may lead outside
 			}
@@ -27,11 +28,15 @@ func TestRestoreGivesLinksBack(t *testing.T) {
 			snap := newSnapshot(root)
 			remove, write := removeFile, writeFileMode
 			var err error
-			if own {
+			switch how {
+			case "own":
 				remove, write = removeOwnFile, writeOwnFile
 				err = snap.captureOwn("d/link")
-			} else {
+			case "plain":
 				err = snap.capture(filepath.Join(root, "d", "link"))
+			default:
+				err = snap.captureIfTouched(filepath.Join(root, "d", "link"))
+				snap.touch(filepath.Join(root, "d", "link"))
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -48,14 +53,14 @@ func TestRestoreGivesLinksBack(t *testing.T) {
 				"nothing": func() error { return nil },
 			} {
 				if err := change(); err != nil {
-					t.Fatalf("%s, own %v, %s: %v", name, own, step, err)
+					t.Fatalf("%s, %s, %s: %v", name, how, step, err)
 				}
 				snap.restore()
 				if got, err := os.Readlink(filepath.Join(root, "d", "link")); err != nil || got != target {
-					t.Errorf("%s, own %v, %s: link to %q (%v), want %q", name, own, step, got, err, target)
+					t.Errorf("%s, %s, %s: link to %q (%v), want %q", name, how, step, got, err, target)
 				}
 				if got := tree(t, root); !sameTree(got, before) {
-					t.Errorf("%s, own %v, %s: %v, want %v", name, own, step, got, before)
+					t.Errorf("%s, %s, %s: %v, want %v", name, how, step, got, before)
 				}
 			}
 			if got, err := os.ReadFile(outside); err != nil || string(got) != "theirs\n" { //nolint:gosec // a test's own file
@@ -77,7 +82,7 @@ func sameTree(a, b map[string]string) bool {
 	return true
 }
 
-// Another program's change to a file the run captured but didn't change stays.
+// A captured file that is still as it was isn't written again.
 func TestRestoreLeavesUnchangedFilesAlone(t *testing.T) {
 	root := t.TempDir()
 	p := putFile(t, root, "a", "same\n")
@@ -137,9 +142,9 @@ func TestRemoveLeftoverLedgers(t *testing.T) {
 		{"none", nil, false},
 	} {
 		root := t.TempDir()
-		p := putFile(t, root, ".cg/ext/tool.json", "{}")
-		if err := RemoveLeftoverLedgers(root, tc.installed); err != nil {
-			t.Fatal(err)
+		p := putFile(t, root, ".cg/ext/tool.json", `{"name": "tool", "version": "1.0.0"}`)
+		if left, err := RemoveLeftoverLedgers(root, tc.installed); err != nil || len(left) > 0 {
+			t.Fatal(left, err)
 		}
 		if _, err := os.Stat(p); os.IsNotExist(err) != tc.gone {
 			t.Errorf("%s: %v", tc.name, err)
@@ -220,4 +225,32 @@ func TestUndoNamesWhatIsLeft(t *testing.T) {
 	if err := (&Undo{}).Restore(first); !errors.Is(err, first) || err.Error() != "first" {
 		t.Errorf("nothing to undo: %v", err)
 	}
+}
+
+// Only a ledger of the old name is deleted, not whatever a cloned repository
+// has at that place.
+func TestLeftoverThatIsNoLedgerStays(t *testing.T) {
+	installed := []workspace.ExtensionRef{{Name: "cg-tool", Repo: gitx.NewRepo(CgRepository())}}
+	stays := func(what, root, file string) {
+		t.Helper()
+		left, err := RemoveLeftoverLedgers(root, installed)
+		if err != nil || len(left) != 1 || !strings.Contains(left[0], ".cg/ext/tool.json stays") {
+			t.Errorf("%s: %q, %v", what, left, err)
+		}
+		if _, err := os.Lstat(file); err != nil {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	for _, body := range []string{"{}", "notes", `{"name": "other", "version": "1.0.0"}`, `{"name": "tool", "notes": ["../x"]}`} {
+		root := t.TempDir()
+		stays(body, root, putFile(t, root, ".cg/ext/tool.json", body))
+	}
+	const good = `{"name": "tool", "version": "1.0.0"}`
+	root, away := t.TempDir(), t.TempDir()
+	file := putFile(t, away, "tool.json", good)
+	putLink(t, away, root, ".cg/ext")
+	stays("a folder outside", root, file)
+	root = t.TempDir()
+	putLink(t, putFile(t, root, ".git/tool.json", good), root, ".cg/ext/tool.json")
+	stays("a link into .git", root, filepath.Join(root, ".git", "tool.json"))
 }

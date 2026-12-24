@@ -144,7 +144,7 @@ func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
-	installed, err := settleNames(root, cfg.Extensions, []namedManifest{{m: m, repo: repo, path: path}}, extInstallSwitchSource)
+	installed, err := settleNames(cmd.ErrOrStderr(), root, cfg.Extensions, []namedManifest{{m: m, repo: repo, path: path}}, extInstallSwitchSource)
 	if err != nil {
 		return err
 	}
@@ -596,7 +596,7 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, cfg *workspace.
 		e := &out[r.at]
 		named[i] = namedManifest{m: r.m, dir: r.manifestDir, repo: e.Repo, path: e.Path, entry: e, restored: extension.ValidCommit(e.Commit)}
 	}
-	settled, err := settleNames(root, out, named, false)
+	settled, err := settleNames(commandErr(cmd), root, out, named, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1071,7 +1071,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	if !ok {
 		return notInstalledError(cfg, name)
 	}
-	if err := extension.RemoveLeftoverLedgers(root, cfg.Extensions); err != nil {
+	if err := removeLeftoverLedgers(cmd.ErrOrStderr(), root, cfg.Extensions); err != nil {
 		return err
 	}
 	if !extension.ValidName(name) {
@@ -1228,7 +1228,7 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 		u := &updates[i]
 		named[i] = namedManifest{m: u.m, dir: u.manifestDir, repo: u.ref.Repo, path: u.ref.Path, entry: &targets[i]}
 	}
-	installed, err := settleNames(root, cfg.Extensions, named, false)
+	installed, err := settleNames(cmd.ErrOrStderr(), root, cfg.Extensions, named, false)
 	if err != nil {
 		return err
 	}

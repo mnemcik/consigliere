@@ -157,16 +157,31 @@ func renameMarkers(root string, old *Ledger) error {
 // left behind: the one of x, when installed, the entries of .cg.json, has cg-x
 // from a source that may use the name, and no x. Otherwise an extension x that
 // someone installs later would take it for its own.
-func RemoveLeftoverLedgers(root string, installed []workspace.ExtensionRef) error {
+//
+// Anything else at that place stays, and left says why: only a ledger of x that
+// cg would read is one it may delete.
+func RemoveLeftoverLedgers(root string, installed []workspace.ExtensionRef) (left []string, err error) {
 	for i := range installed {
 		x, ok := strings.CutPrefix(installed[i].Name, ReservedPrefix)
 		if !ok || !ValidName(x) || Reserved(x) || !MayKeepReserved(installed[i].Repo) ||
 			slices.ContainsFunc(installed, func(e workspace.ExtensionRef) bool { return e.Name == x }) {
 			continue
 		}
+		old, err := (*Ledger)(nil), CheckLedger(root, x)
+		if err == nil {
+			old, err = EntryLedger(root, &workspace.ExtensionRef{Name: x})
+		}
+		if err != nil {
+			left = append(left, fmt.Sprintf("%s stays: extension %q had its ledger there before it was renamed, but this isn't one cg can read (%s); delete it if you don't need it",
+				ledgerFile(x), installed[i].Name, session.Neutralise(err.Error())))
+			continue
+		}
+		if old == nil {
+			continue
+		}
 		if err := RemoveLedger(root, x); err != nil {
-			return fmt.Errorf("deleting the ledger that %q left under its old name: %w", installed[i].Name, err)
+			return left, fmt.Errorf("deleting the ledger that %q left under its old name: %w", installed[i].Name, err)
 		}
 	}
-	return nil
+	return left, nil
 }

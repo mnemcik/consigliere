@@ -667,8 +667,13 @@ func TestRenameRefused(t *testing.T) {
 			cfg.UpsertExtension(&e)
 		})
 		for _, args := range [][]string{{"update"}, {"update", "tool"}, {"install", c.repo, "--force"}} {
-			refused(t, ws, args, `"tool" is now called "cg-tool", and both are installed`, "cg extension remove tool")
+			refused(t, ws, args, `"tool" is now called "cg-tool", and both are installed`, "`cg extension remove tool`, then `cg extension update cg-tool`")
 		}
+		mustRunExt(t, c.cfgHome, ws, "remove", "tool")
+		if err := os.Remove(filepath.Join(ws, "notes", "tool-b.md")); err != nil { // edited, so it was kept
+			t.Fatal(err)
+		}
+		mustRunExt(t, c.cfgHome, ws, "update", "cg-tool")
 	})
 	t.Run("listed twice", func(t *testing.T) {
 		ws := copyWorkspace(t, c.ws)
@@ -802,6 +807,23 @@ func TestLeftoverLedgerGoes(t *testing.T) {
 				sameFiles(t, "with both installed", files(t, ws), before)
 			}
 		})
+	}
+}
+
+// A file there that isn't one stays, with a warning, and the command goes on.
+func TestLeftoverThatIsNoLedgerIsReported(t *testing.T) {
+	requireGit(t)
+	c := newRenameCase(t)
+	mustRunExt(t, c.cfgHome, c.ws, "update")
+	p := extension.LedgerPath(c.ws, "tool")
+	mustWrite(t, p, "mine\n")
+	for _, args := range [][]string{{"update"}, {"install", c.other}, {"remove", "other"}} {
+		if out := mustRunExt(t, c.cfgHome, c.ws, args...); !strings.Contains(out, "warning: .cg/ext/tool.json stays") {
+			t.Errorf("%v: no warning:\n%s", args, out)
+		}
+		if got := readFile(t, p); got != "mine\n" {
+			t.Errorf("%v: %q", args, got)
+		}
 	}
 }
 

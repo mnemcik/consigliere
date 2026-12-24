@@ -897,7 +897,11 @@ func (s *snapshot) restore() (left []string) {
 	// files goes before those files are written back.
 	for i := len(s.files) - 1; i >= 0; i-- {
 		f := &s.files[i]
-		if f.ifTouched && !s.touched[f.path] {
+		given := f.path
+		if f.linkPath != "" {
+			given = f.linkPath // f.path may be where the link leads
+		}
+		if f.ifTouched && !s.touched[given] {
 			continue
 		}
 		if f.link != "" {

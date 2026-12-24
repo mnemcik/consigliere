@@ -52,9 +52,10 @@ const reservedRule = "names starting with " + extension.ReservedPrefix + " are f
 // extension of the same name from another source (B1), which switchSource
 // allows, and a rename it can't carry out (C5). --force skips none of them.
 //
-// It also deletes the old ledger of a rename that was cut off at its end (C7).
-func settleNames(root string, installed []workspace.ExtensionRef, incoming []namedManifest, switchSource bool) ([]workspace.ExtensionRef, error) {
-	if err := extension.RemoveLeftoverLedgers(root, installed); err != nil {
+// It also deletes the old ledger of a rename that was cut off at its end (C7),
+// and writes to warn when something else is in its place.
+func settleNames(warn io.Writer, root string, installed []workspace.ExtensionRef, incoming []namedManifest, switchSource bool) ([]workspace.ExtensionRef, error) {
+	if err := removeLeftoverLedgers(warn, root, installed); err != nil {
 		return nil, err
 	}
 	settled := slices.Clone(installed)
@@ -90,6 +91,16 @@ func settleNames(root string, installed []workspace.ExtensionRef, incoming []nam
 	}
 	sort.Strings(lines)
 	return nil, cgerr.New(cgerr.ExitUsage, "%s\nno extension was applied", strings.Join(lines, "\n"))
+}
+
+// removeLeftoverLedgers is extension.RemoveLeftoverLedgers with its warnings
+// written to warn.
+func removeLeftoverLedgers(warn io.Writer, root string, installed []workspace.ExtensionRef) error {
+	left, err := extension.RemoveLeftoverLedgers(root, installed)
+	for _, l := range left {
+		_, _ = fmt.Fprintf(warn, "warning: %s\n", l)
+	}
+	return err
 }
 
 // settleName is settleNames for one extension. renames is the index in installed
@@ -133,7 +144,7 @@ func settleName(installed []workspace.ExtensionRef, in *namedManifest, switchSou
 		}
 		switch {
 		case isInstalled:
-			return -1, fmt.Sprintf("extension %q is now called %q, and both are installed; run `cg extension remove %s`, then run this command again", plain, name, plain)
+			return -1, fmt.Sprintf("extension %q is now called %q, and both are installed; run `cg extension remove %s`, then `cg extension update %s`", plain, name, plain, name)
 		case count > 1:
 			return -1, fmt.Sprintf("extension %q is now called %q, but .cg.json lists %q %d times; delete all but one of its entries there, then run this command again", plain, name, plain, count)
 		}
