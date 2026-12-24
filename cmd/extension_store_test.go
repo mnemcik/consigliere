@@ -288,12 +288,12 @@ func asOldEntry(t *testing.T, cfgHome, repo, owner, commit string) string {
 	return tree
 }
 
-// namedExtRepo is makeExtRepo in a folder called name, with its path resolved as
-// an install records it.
-func namedExtRepo(t *testing.T, name, manifest string) string {
+// extRepoForStore creates an extension repo with a command in a folder called
+// ext, and returns its path resolved as an install records it.
+func extRepoForStore(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join(resolvedPath(t, t.TempDir()), name)
-	if err := os.Rename(makeExtRepo(t, manifest), dir); err != nil {
+	dir := filepath.Join(resolvedPath(t, t.TempDir()), "ext")
+	if err := os.Rename(makeExtRepo(t, storeCommandManifest), dir); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -319,7 +319,7 @@ const storeCommandManifest = `{"manifest":2,"name":"demo","version":"1.0.0","des
 func TestOldStoreEntryOfAnotherRepoIsNotUsed(t *testing.T) {
 	requireGit(t)
 	cfgHome := t.TempDir()
-	other, repo := namedExtRepo(t, "ext", storeCommandManifest), namedExtRepo(t, "ext", storeCommandManifest)
+	other, repo := extRepoForStore(t), extRepoForStore(t)
 	commitFile(t, other, "bin/cg-demo", "#!/bin/sh\necho other\n")
 	commitFile(t, repo, "bin/cg-demo", "#!/bin/sh\necho own\n")
 
@@ -377,7 +377,7 @@ func TestOldStoreEntriesKeepWorking(t *testing.T) {
 	requireGit(t)
 	cfgHome := t.TempDir()
 	ws := newWorkspace(t)
-	repo := namedExtRepo(t, "ext", storeCommandManifest)
+	repo := extRepoForStore(t)
 	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
@@ -403,7 +403,7 @@ func TestFailedInitKeepsAnOldTree(t *testing.T) {
 	requireGit(t)
 	cfgHome := t.TempDir()
 	ws := newWorkspace(t)
-	repo := namedExtRepo(t, "ext", storeCommandManifest)
+	repo := extRepoForStore(t)
 	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}

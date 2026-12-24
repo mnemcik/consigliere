@@ -145,8 +145,9 @@ func mirrorOf(dir string, repo gitx.Repo) bool {
 	if !dirExists(dir) {
 		return false
 	}
-	// The mirror's own file, not the user's settings.
-	out, err := gitx.RunCleanRaw(context.Background(), "", "config", "--file", filepath.Join(dir, "config"),
+	// The mirror's own file, not the user's settings, and read from the mirror's
+	// folder: the current one may hold a repository git can't read.
+	out, err := gitx.RunCleanRaw(context.Background(), dir, "--git-dir=.", "config", "--file", "config",
 		"--null", "--get-all", "remote.origin.url")
 	return err == nil && string(out) == repo.Raw()+"\x00"
 }
@@ -168,7 +169,7 @@ func oldTreeOf(repo gitx.Repo, commit string) bool {
 	}
 	belongs := mirrorOf(mirror, repo)
 	if belongs {
-		_, err := gitx.RunClean(context.Background(), mirror, "cat-file", "-e", commit+"^{commit}")
+		_, err := gitx.RunBare(context.Background(), mirror, nil, "cat-file", "-e", commit+"^{commit}")
 		belongs = err == nil
 	}
 	known, _ := checkedOldTrees.LoadOrStore(key, belongs)
@@ -232,7 +233,7 @@ func ensureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, erro
 		{config, "remote.origin.fetch", "+refs/heads/*:refs/heads/*"},
 		{config, "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"},
 	} {
-		if _, err := gitx.Run(ctx, staging, args...); err != nil {
+		if _, err := gitx.RunBare(ctx, staging, nil, args...); err != nil {
 			return "", err
 		}
 	}
@@ -253,17 +254,17 @@ func ensureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, erro
 // points its HEAD at the remote's default branch, so "" keeps resolving to the
 // default branch after an upstream rename.
 func fetchMirror(ctx context.Context, dir string) error {
-	if _, err := gitx.Run(ctx, dir, "fetch", "--quiet", "--prune", "origin"); err != nil {
+	if _, err := gitx.RunBare(ctx, dir, nil, "fetch", "--quiet", "--prune", "origin"); err != nil {
 		return err
 	}
-	out, err := gitx.Run(ctx, dir, "ls-remote", "--symref", "origin", "HEAD")
+	out, err := gitx.RunBare(ctx, dir, nil, "ls-remote", "--symref", "origin", "HEAD")
 	if err != nil {
 		return nil // HEAD is a convenience; the fetch itself succeeded
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if rest, ok := strings.CutPrefix(line, "ref: "); ok {
 			if target, _, ok := strings.Cut(rest, "\t"); ok && strings.HasPrefix(target, "refs/heads/") {
-				_, _ = gitx.Run(ctx, dir, "symbolic-ref", "HEAD", target)
+				_, _ = gitx.RunBare(ctx, dir, nil, "symbolic-ref", "HEAD", target)
 			}
 			break
 		}
@@ -277,7 +278,7 @@ func ResolveCommit(ctx context.Context, mirror, ref string) (string, error) {
 	if ref == "" {
 		ref = "HEAD"
 	}
-	out, err := gitx.Run(ctx, mirror, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+	out, err := gitx.RunBare(ctx, mirror, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
 	if err != nil || !ValidCommit(out) {
 		return "", fmt.Errorf("ref %q not found", ref)
 	}
@@ -291,13 +292,13 @@ func ResolveCommit(ctx context.Context, mirror, ref string) (string, error) {
 // such commits are installed: a commit the mirror still holds after upstream
 // dropped it (a force push, a deleted branch) is no longer published code.
 func Reachable(ctx context.Context, mirror, commit string) bool {
-	out, err := gitx.Run(ctx, mirror, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit, "refs/heads", "refs/tags")
+	out, err := gitx.RunBare(ctx, mirror, nil, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit, "refs/heads", "refs/tags")
 	return err == nil && out != ""
 }
 
 // HasCommit reports whether the mirror holds commit.
 func HasCommit(ctx context.Context, mirror, commit string) bool {
-	_, err := gitx.Run(ctx, mirror, "cat-file", "-e", commit+"^{commit}")
+	_, err := gitx.RunBare(ctx, mirror, nil, "cat-file", "-e", commit+"^{commit}")
 	return err == nil
 }
 
@@ -334,14 +335,14 @@ func ExportTree(ctx context.Context, repo gitx.Repo, mirror, commit string) (dir
 	index := staging + ".index"
 	defer func() { _ = os.Remove(index) }()
 	env := []string{"GIT_INDEX_FILE=" + index}
-	if _, err := gitx.RunEnv(ctx, mirror, env, "read-tree", commit); err != nil {
+	if _, err := gitx.RunBare(ctx, mirror, env, "read-tree", commit); err != nil {
 		return "", false, err
 	}
 	// The tree holds the repo's own bytes on every machine: the user's
 	// core.autocrlf (on by default with Git for Windows) would otherwise write
 	// CRLF, which breaks shell scripts and makes the tree differ per machine.
 	// The extension's own .gitattributes still apply.
-	if _, err := gitx.RunEnv(ctx, mirror, env, "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+	if _, err := gitx.RunBare(ctx, mirror, env, "-c", "core.autocrlf=false", "-c", "core.eol=lf",
 		"--work-tree="+staging, "checkout-index", "--all"); err != nil {
 		return "", false, err
 	}

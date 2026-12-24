@@ -1,6 +1,7 @@
 package extension
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -568,5 +569,107 @@ func TestRepoKeyUnchangedWithoutCredentials(t *testing.T) {
 		if k := repoKey(repo); !strings.HasPrefix(k, prefix) {
 			t.Errorf("repoKey(%q) = %q, want prefix %q", repo, k, prefix)
 		}
+	}
+}
+
+// The store's git commands work on the repo's own mirror, also when the
+// environment names another repository, as it does in a git hook.
+func TestStoreIgnoresTheEnvironmentsRepository(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	otherDir, dir := newRepo(t), newRepo(t)
+	if _, err := gitx.Run(ctx, otherDir, "commit", "--quiet", "--allow-empty", "-m", "only in other"); err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := gitx.Run(ctx, otherDir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := gitx.Run(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitx.Run(ctx, otherDir, "tag", "v9.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(otherDir, ".git", "index")
+	before, err := os.ReadFile(index) //nolint:gosec // test temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_DIR", filepath.Join(otherDir, ".git"))
+	t.Setenv("GIT_INDEX_FILE", index)
+
+	repo := gitx.NewRepo(dir)
+	if commit := stored(t, repo); commit != own {
+		t.Errorf("stored %s, want the repo's %s", commit, own)
+	}
+	if got, err := FetchTree(ctx, repo, foreign); err == nil {
+		t.Errorf("FetchTree = %s for a commit of the environment's repository", got)
+	}
+	if got := gitx.LatestTag(ctx, MirrorDir(repo)); got != "" {
+		t.Errorf("LatestTag = %q, from the environment's repository", got)
+	}
+	if after, err := os.ReadFile(index); err != nil || !bytes.Equal(after, before) { //nolint:gosec // test temp dir
+		t.Errorf("the environment's index changed (err %v)", err)
+	}
+
+	// A damaged mirror inside another repository doesn't stand for that one.
+	enclosing := filepath.Join(otherDir, "mirror.git")
+	if err := os.MkdirAll(enclosing, 0o755); err != nil { //nolint:gosec // test temp dir
+		t.Fatal(err)
+	}
+	if HasCommit(ctx, enclosing, foreign) {
+		t.Error("read the repository around a damaged mirror")
+	}
+}
+
+// Old entries stay in use whatever the current folder's repository and the
+// user's git settings are.
+func TestOldStoreEntriesInAnyFolder(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	for name, setUp := range map[string]func(t *testing.T){
+		"a repository git can't read": func(t *testing.T) {
+			dir := newRepo(t)
+			if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("[broken\n"), 0o644); err != nil { //nolint:gosec // test fixture
+				t.Fatal(err)
+			}
+			t.Chdir(dir)
+		},
+		"bare repositories only when named": func(t *testing.T) {
+			settings := filepath.Join(t.TempDir(), "gitconfig")
+			if err := os.WriteFile(settings, []byte("[safe]\n\tbareRepository = explicit\n"), 0o644); err != nil { //nolint:gosec // test fixture
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_CONFIG_GLOBAL", settings)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			repo := gitx.NewRepo(newRepo(t))
+			commit := stored(t, repo)
+			blob, err := gitx.Run(ctx, repo.Raw(), "rev-parse", "HEAD:f")
+			if err != nil {
+				t.Fatal(err)
+			}
+			mirror, tree := asOldEntry(t, repo, repo, commit)
+			setUp(t)
+			ref := &workspace.ExtensionRef{Name: "demo", Repo: repo, Commit: commit}
+			if got := SourceRoot(ref); got != tree {
+				t.Errorf("SourceRoot = %s, want %s", got, tree)
+			}
+			if got, err := EnsureMirror(ctx, repo, true); err != nil || got != mirror {
+				t.Errorf("EnsureMirror = %s, %v, want %s", got, err, mirror)
+			}
+			if b, err := BlobContent(ctx, ref, blob); err != nil || string(b) != "main" {
+				t.Errorf("BlobContent = %q, %v", b, err)
+			}
+		})
 	}
 }

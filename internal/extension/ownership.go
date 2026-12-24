@@ -164,15 +164,15 @@ func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([
 	if !ValidCommit(id) { // a blob id has the same shape as a commit id
 		return nil, fmt.Errorf("invalid blob id %q", id)
 	}
-	dirs := []string{MirrorDir(ref.Repo)}
+	gitDirs := []string{MirrorDir(ref.Repo)}
 	if ValidName(ref.Name) {
-		dirs = append(dirs, CloneDir(ref.InstalledAs()))
+		gitDirs = append(gitDirs, filepath.Join(CloneDir(ref.InstalledAs()), ".git"))
 	}
-	for _, dir := range dirs {
+	for _, dir := range gitDirs {
 		if !dirExists(dir) {
 			continue
 		}
-		if out, err := gitx.RunRaw(ctx, dir, "cat-file", "blob", id); err == nil {
+		if out, err := gitx.RunCleanRaw(ctx, dir, "--git-dir=.", "cat-file", "blob", id); err == nil {
 			return out, nil
 		}
 	}

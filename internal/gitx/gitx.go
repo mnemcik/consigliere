@@ -98,17 +98,30 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 // process environment, e.g. GIT_TERMINAL_PROMPT=0 so a read against a remote
 // without credentials fails instead of waiting on an interactive prompt.
 func RunEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	return runEnv(ctx, dir, env, readsRemote(args), args)
+	return runEnv(ctx, dir, os.Environ, env, readsRemote(args), args)
+}
+
+// RunBare is RunEnv for the bare repository at dir and no other: neither a
+// repository the environment names nor, when dir is damaged, one it lies in.
+// The settings in the environment stay, since a remote may need them.
+func RunBare(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	base, err := locatedEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	own := append([]string{"GIT_DIR=."}, env...) // relative to dir, where git runs
+	return runEnv(ctx, dir, func() []string { return base }, own, readsRemote(args), args)
 }
 
 // RunLimited is RunEnv for a command that isn't a remote read by name but can
 // fetch: in a partial clone, any command that needs an object the clone left
 // out, such as a checkout. It gets the transport allow-list a fetch gets.
 func RunLimited(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	return runEnv(ctx, dir, env, true, args)
+	return runEnv(ctx, dir, os.Environ, env, true, args)
 }
 
-func runEnv(ctx context.Context, dir string, env []string, limited bool, args []string) (string, error) {
+// runEnv runs git with env layered on the environment base returns.
+func runEnv(ctx context.Context, dir string, base func() []string, env []string, limited bool, args []string) (string, error) {
 	remote := limited || touchesRemote(args)
 	if remote {
 		// Git translates its own messages under LANG, and classifyRemote
@@ -118,7 +131,7 @@ func runEnv(ctx context.Context, dir string, env []string, limited bool, args []
 	}
 	var full []string
 	if len(env) > 0 {
-		full = append(os.Environ(), env...)
+		full = append(base(), env...)
 	}
 	cmd := newCommand(ctx, dir, full, limited, args)
 	var out, errb bytes.Buffer
@@ -569,9 +582,9 @@ func Checkout(ctx context.Context, dir, ref string) error {
 // (a clean state, not an error). It sorts by version (so v2.0.0 > v1.10.0 >
 // v1.9.0) across all tags in the repo — not just those reachable from HEAD — so
 // `cg extension update` finds a newer tag even when the current checkout is
-// behind it.
+// behind it. dir is a bare repository (RunBare).
 func LatestTag(ctx context.Context, dir string) string {
-	out, err := Run(ctx, dir, "tag", "--sort=-v:refname")
+	out, err := RunBare(ctx, dir, nil, "tag", "--sort=-v:refname")
 	if err != nil || out == "" {
 		return ""
 	}

@@ -75,7 +75,8 @@ hex characters of the URL's SHA-256, which keeps it readable, free of path
 traversal, and tied to that one URL. Up to 2.11.0 it had 12 hex characters. cg
 still uses a mirror with such a name when the URL recorded in it is the requested
 one, and a tree when that mirror also holds the tree's commit. Otherwise it
-leaves the old entry alone and makes its own. A
+leaves the old entry alone and makes its own. When upstream has dropped the
+commit and the mirror no longer holds it, run `cg extension update`. A
 local repo is recorded and keyed by its absolute, symlink-resolved path. The
 mirror fetches only branches and tags, and follows the remote's default branch.
 Only a commit that is on a branch or tag, as of the store's last fetch, is installed or restored.
