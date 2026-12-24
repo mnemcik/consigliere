@@ -96,9 +96,14 @@ func TestMayUseReservedNeedsAFolder(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for p, want := range map[string]bool{dir: true, filepath.Join(dir, "gone"): true, file: false} {
-		if MayUseReserved(gitx.NewRepo(p)) != want {
-			t.Errorf("MayUseReserved(%s) = %v", p, !want)
+	for p, want := range map[string]struct{ use, keep bool }{
+		dir:                        {true, true},
+		filepath.Join(dir, "gone"): {false, true},
+		file:                       {false, false},
+	} {
+		repo := gitx.NewRepo(p)
+		if use, keep := MayUseReserved(repo), MayKeepReserved(repo); use != want.use || keep != want.keep {
+			t.Errorf("%s: may use %v, may keep %v", p, use, keep)
 		}
 	}
 }

@@ -168,6 +168,10 @@ func checkSkills(c *skillCheck) ([]string, error) {
 
 	var lines, warnings []string
 	reserved := reservedSkillNames()
+	mayUseReserved := extension.MayUseReserved
+	if c.restore {
+		mayUseReserved = extension.MayKeepReserved
+	}
 	names := slices.Sorted(maps.Keys(c.incoming))
 	others := slices.Sorted(maps.Keys(final))
 	for _, name := range names {
@@ -176,7 +180,7 @@ func checkSkills(c *skillCheck) ([]string, error) {
 			targets := in.skills[skill]
 			framework := slices.Contains(reserved, skill)
 			// #440 A5: names starting with cg- are for cg's own skills.
-			prefixed := strings.HasPrefix(skill, extension.ReservedPrefix) && !extension.MayUseReserved(c.repos[name])
+			prefixed := strings.HasPrefix(skill, extension.ReservedPrefix) && !mayUseReserved(c.repos[name])
 			if (framework || prefixed) && forClaude(c.root, targets) {
 				ref, installed := findRefByName(c.installed, name)
 				ships := installed && shipsForClaude(c.root, ref, skill)
@@ -184,7 +188,13 @@ func checkSkills(c *skillCheck) ([]string, error) {
 				case framework && !c.restore && !ships:
 					lines = append(lines, fmt.Sprintf("skill %q of extension %q has the name of the framework's skill or command %q, for target claude", skill, name, skill))
 				case prefixed && !c.restore && (!ships || !extension.SameSource(ref.Repo, c.repos[name])):
-					lines = append(lines, fmt.Sprintf("skill %q of extension %q, for target claude: %s", skill, name, reservedRule))
+					line := fmt.Sprintf("skill %q of extension %q, for target claude: %s", skill, name, reservedRule)
+					// Without the installed version cg can't tell that it
+					// already ships the skill.
+					if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) {
+						line += "; if the installed version already has this skill, run `cg init` first: this machine doesn't have its source"
+					}
+					lines = append(lines, line)
 				case framework:
 					warnings = append(warnings, fmt.Sprintf("skill %q of extension %q hides the framework's skill or command %q in Claude Code", skill, name, skill))
 				default:

@@ -20,6 +20,17 @@ type namedManifest struct {
 	// entry is the .cg.json entry an update or cg init reads the manifest
 	// for, nil for an install.
 	entry *workspace.ExtensionRef
+	// restored says cg init reads it at the commit the entry records, which
+	// needs no source but the store.
+	restored bool
+}
+
+// mayUseReserved reports whether in may have a reserved name.
+func (in *namedManifest) mayUseReserved() bool {
+	if in.restored {
+		return extension.MayKeepReserved(in.repo)
+	}
+	return extension.MayUseReserved(in.repo)
 }
 
 // reservedRule says who may use a name starting with cg-.
@@ -36,17 +47,20 @@ const reservedRule = "names starting with " + extension.ReservedPrefix + " are f
 // switchSource allows. --force skips none of them.
 func settleNames(installed []workspace.ExtensionRef, incoming []namedManifest, switchSource bool) error {
 	var lines []string
-	for _, in := range incoming {
+	for i := range incoming {
+		in := &incoming[i]
 		if in.entry != nil && in.m.Name != in.entry.Name {
 			return cgerr.New(cgerr.ExitUsage, "%s in %s names %q, but .cg.json records %q",
 				extension.ManifestFile, session.Neutralise(in.dir), in.m.Name, in.entry.Name)
 		}
 		old, isInstalled := findRefByName(installed, in.m.Name)
 		source := session.Neutralise(in.repo.String())
-		if extension.Reserved(in.m.Name) && !extension.MayUseReserved(in.repo) {
+		if extension.Reserved(in.m.Name) && !in.mayUseReserved() {
 			line := fmt.Sprintf("extension %q from %s: %s, which come from %s (https or ssh) or from a folder on this machine",
 				in.m.Name, source, reservedRule, extension.CgRepository())
-			if isInstalled {
+			// Only when the installed one breaks the rule itself: removing a
+			// good one doesn't help.
+			if isInstalled && !extension.MayKeepReserved(old.Repo) {
 				line += fmt.Sprintf("; `cg extension remove %s` removes the installed one", in.m.Name)
 			}
 			lines = append(lines, line)

@@ -91,7 +91,7 @@ var extUpdateCmd = &cobra.Command{
 	RunE:  runExtUpdate,
 }
 
-func runExtInstall(cmd *cobra.Command, args []string) error {
+func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 	cmd.SilenceUsage = true
 	arg := args[0]
 	if !gitx.Available() {
@@ -137,7 +137,9 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 		repo = absLocalRepo(repo)
 	}
 
-	m, dest, commit, err := installFrom(cmd.Context(), repo, extInstallRef, path)
+	var trees newTrees
+	defer func() { retErr = trees.drop(retErr) }()
+	m, dest, commit, err := installFrom(cmd.Context(), repo, extInstallRef, path, &trees)
 	if err != nil {
 		return err
 	}
@@ -171,6 +173,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
+	trees.keep()
 	res, err := reapply(root, filepath.Join(dest, path), m, cfg.Extensions, prev, prevCertain, extInstallForce, run)
 	if err != nil {
 		return err
@@ -544,7 +547,7 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 			}
 			m, err = loadValidManifest(filepath.Join(tree, path))
 		} else {
-			m, tree, commit, err = installFrom(cmd.Context(), e.Repo, "", path)
+			m, tree, commit, err = installFrom(cmd.Context(), e.Repo, "", path, nil)
 		}
 		if err != nil {
 			return out, nil, err
@@ -564,7 +567,7 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 	// clean-up removes the fetched trees.
 	named := make([]namedManifest, len(todo))
 	for i, r := range todo {
-		named[i] = namedManifest{m: r.m, dir: r.manifestDir, repo: r.e.Repo, entry: r.e}
+		named[i] = namedManifest{m: r.m, dir: r.manifestDir, repo: r.e.Repo, entry: r.e, restored: extension.ValidCommit(r.e.Commit)}
 	}
 	if err := settleNames(out, named, false); err != nil {
 		return out, nil, err
@@ -622,12 +625,46 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 	return out, done, nil
 }
 
+// newTrees are the store trees an install or update created. cg init takes an
+// extension whose tree is in the store for restored, so a run that stops
+// before it applies anything removes them again (drop). Trees that were there,
+// or that another cg run created, are never among them.
+type newTrees struct{ dirs []string }
+
+// export is extension.EnsureTree that notes a tree it created. A nil t notes
+// nothing.
+func (t *newTrees) export(ctx context.Context, repo gitx.Repo, mirror, commit string) (string, error) {
+	dir, created, err := extension.ExportTree(ctx, repo, mirror, commit)
+	if created && t != nil {
+		t.dirs = append(t.dirs, dir)
+	}
+	return dir, err
+}
+
+// keep leaves the trees in the store: the run starts to apply them.
+func (t *newTrees) keep() { t.dirs = nil }
+
+// drop removes the trees of a run that ends with err, and returns err with
+// whatever couldn't be removed. Without an error it does nothing.
+func (t *newTrees) drop(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, dir := range t.dirs {
+		if rerr := os.RemoveAll(dir); rerr != nil {
+			err = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init", err, session.Neutralise(dir), rerr)
+		}
+	}
+	return err
+}
+
 // installFrom fetches repo into the machine-shared store, resolves ref (empty
 // means the default branch) to a commit, exports that commit's tree, and reads
 // and validates the manifest at <tree>/<path> (path empty = repo root). It
 // returns the manifest, the tree root and the commit. It does not touch the
 // workspace: callers apply the contributions and record the .cg.json entry.
-func installFrom(ctx context.Context, repo gitx.Repo, ref, path string) (m *extension.Manifest, tree, commit string, err error) {
+// trees, unless nil, gets the tree when this call created it.
+func installFrom(ctx context.Context, repo gitx.Repo, ref, path string, trees *newTrees) (m *extension.Manifest, tree, commit string, err error) {
 	mirror, err := extension.EnsureMirror(ctx, repo, true)
 	if err != nil {
 		return nil, "", "", cgerr.New(cgerr.ExitUsage, "fetching %s: %v", session.Neutralise(repo.String()), err)
@@ -636,7 +673,7 @@ func installFrom(ctx context.Context, repo gitx.Repo, ref, path string) (m *exte
 	if err != nil {
 		return nil, "", "", cgerr.New(cgerr.ExitUsage, "resolving %s: %v", session.Neutralise(repo.String()), repo.RedactErr(err))
 	}
-	tree, err = extension.EnsureTree(ctx, repo, mirror, commit)
+	tree, err = trees.export(ctx, repo, mirror, commit)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("exporting %s at %s: %w", session.Neutralise(repo.String()), commit[:12], repo.RedactErr(err))
 	}
@@ -1082,10 +1119,12 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	// Resolve every target and check the commands, skills and hook paths of the
 	// whole new set before
 	// applying any, so a conflict leaves every installed version in place.
+	var trees newTrees
+	defer func() { retErr = trees.drop(retErr) }()
 	updates := make([]pendingUpdate, len(targets))
 	incoming := map[string][]extension.CommandContribution{}
 	for i := range targets {
-		u, err := resolveUpdate(cmd.Context(), &targets[i])
+		u, err := resolveUpdate(cmd.Context(), &targets[i], &trees)
 		if err != nil {
 			return err
 		}
@@ -1133,6 +1172,7 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
+	trees.keep()
 
 	out := cmd.OutOrStdout()
 	keptFiles := newKeptFilesReport(out, root, ms)
@@ -1181,8 +1221,8 @@ type pendingUpdate struct {
 // branch when untagged. A subdir extension (path != "") shares one repo with
 // siblings, so whole-repo tags don't map to a single extension's version:
 // take the default branch and let the manifest's version field be the source
-// of truth.
-func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpdate, error) {
+// of truth. trees gets the tree when this call created it.
+func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef, trees *newTrees) (pendingUpdate, error) {
 	path, err := extension.CleanSubdir(ref.Path)
 	if err != nil {
 		return pendingUpdate{}, cgerr.New(cgerr.ExitUsage, "extension %q: %v", ref.Name, err)
@@ -1199,7 +1239,7 @@ func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpd
 	if err != nil {
 		return pendingUpdate{}, cgerr.New(cgerr.ExitUsage, "resolving %q: %v", ref.Name, err)
 	}
-	tree, err := extension.EnsureTree(ctx, ref.Repo, mirror, commit)
+	tree, err := trees.export(ctx, ref.Repo, mirror, commit)
 	if err != nil {
 		return pendingUpdate{}, fmt.Errorf("exporting %q at %s: %w", ref.Name, commit[:12], err)
 	}

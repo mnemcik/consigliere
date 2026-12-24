@@ -47,12 +47,22 @@ func CgRepository() string {
 // extensions are developed.
 func MayUseReserved(repo gitx.Repo) bool {
 	if folder, ok := localFolder(repo.Raw()); ok {
-		// git also reads a bundle file at such a path. A folder that is gone
-		// still counts: cg init restores from the store without it.
-		info, err := os.Stat(folder)
-		return errors.Is(err, fs.ErrNotExist) || (err == nil && info.IsDir())
+		info, err := os.Stat(folder) // git also reads a bundle file at such a path
+		return err == nil && info.IsDir()
 	}
 	return cgSource(repo.Raw())
+}
+
+// MayKeepReserved is MayUseReserved for an extension that is already installed
+// from repo: a folder that is gone still counts, because cg init restores a
+// recorded commit from the store without it.
+func MayKeepReserved(repo gitx.Repo) bool {
+	if folder, ok := localFolder(repo.Raw()); ok {
+		if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return MayUseReserved(repo)
 }
 
 // cgSource reports whether raw is one of cg's addresses, in an https or ssh

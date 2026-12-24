@@ -113,6 +113,15 @@ func TestInstalledReservedNameKeepsWorking(t *testing.T) {
 		`"contributes": { "git-hooks": [{ "hook": "post-commit", "script": "hooks/pc.sh" }],`, 1)
 	cfgHome, ws := t.TempDir(), hooksWorkspace(t)
 	repo := installRepo(t, cfgHome, ws, manifest)
+	// A note changed on both sides, so there is something to resolve.
+	const note = "notes/cg-demo.md"
+	for _, dir := range []string{ws, repo} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(note)), []byte("changed in "+filepath.Base(dir)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	updateExtRepo(t, repo, strings.Replace(manifest, "1.0.0", "1.0.1", 1), "")
+	mustRunExt(t, cfgHome, ws, "update", "cg-demo")
 	plain := installRepo(t, cfgHome, ws, commandsManifest("plain", "1.0.0", "plain"))
 	serveAs(t, map[string]string{otherRepoURL: repo})
 	recordedFrom(t, ws, "cg-demo", otherRepoURL)
@@ -125,7 +134,13 @@ func TestInstalledReservedNameKeepsWorking(t *testing.T) {
 	if got := ensureGitHooks(context.Background(), ws); len(got) > 0 {
 		t.Errorf("its git hook isn't approved: %v", got)
 	}
-	mustRunExt(t, cfgHome, ws, "pending")
+	if out := mustRunExt(t, cfgHome, ws, "pending"); !strings.Contains(out, note) {
+		t.Errorf("%s isn't pending:\n%s", note, out)
+	}
+	mustRunExt(t, cfgHome, ws, "resolve", "cg-demo", note, "--take")
+	if got := readFile(t, filepath.Join(ws, filepath.FromSlash(note))); got != "changed in "+filepath.Base(repo) {
+		t.Errorf("after resolve --take the note is %q", got)
+	}
 	mustRunExt(t, cfgHome, ws, "update", "plain")
 	if out, err := runInitForce(t, cfgHome, ws); err != nil {
 		t.Errorf("cg init with its source here: %v\n%s", err, out)
@@ -133,7 +148,7 @@ func TestInstalledReservedNameKeepsWorking(t *testing.T) {
 
 	before := snapshotDir(t, ws)
 	parts := []string{"cg-demo", otherRepoURL, "cg extension remove cg-demo"}
-	for _, args := range [][]string{{"update", "cg-demo"}, {"update"}, {"install", otherRepoURL}} {
+	for _, args := range [][]string{{"update", "cg-demo"}, {"update"}, {"install", otherRepoURL, "--force"}} {
 		out, err := runExtCfg(t, cfgHome, ws, args...)
 		wantRefused(t, ws, before, err, out, parts...)
 	}
@@ -144,6 +159,131 @@ func TestInstalledReservedNameKeepsWorking(t *testing.T) {
 	}
 	mustRunExt(t, cfgHome, ws, "remove", "cg-demo")
 	mustRunExt(t, cfgHome, ws, "update")
+}
+
+// A2, A3: update and a restore by cg init take a reserved name from cg's
+// repository and from a local folder, also once that folder is gone.
+func TestUpdateAndRestoreReservedName(t *testing.T) {
+	requireGit(t)
+	for _, local := range []bool{false, true} {
+		repo := makeExtRepo(t, commandsManifest("cg-demo", "1.0.0", "demo"))
+		serveAs(t, map[string]string{cgRepoURL: repo})
+		from := cgRepoURL
+		if local {
+			from = repo
+		}
+		cfgHome, ws := t.TempDir(), newWorkspace(t)
+		mustRunExt(t, cfgHome, ws, "install", from)
+		updateExtRepo(t, repo, commandsManifest("cg-demo", "1.1.0", "demo"), "")
+		if out := mustRunExt(t, cfgHome, ws, "update"); !strings.Contains(out, "v1.0.0 → v1.1.0") {
+			t.Errorf("%s: not updated:\n%s", from, out)
+		}
+		wantRestored(t, t.TempDir(), ws, "cg-demo")
+		if !local {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(cfgHome, "consigliere", "extensions", "trees")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(repo, repo+"-gone"); err != nil {
+			t.Fatal(err)
+		}
+		wantRestored(t, cfgHome, ws, "cg-demo")
+	}
+}
+
+func wantRestored(t *testing.T, cfgHome, ws, name string) {
+	t.Helper()
+	if done := restoredBy(t, cfgHome, ws); !strings.Contains(done, `extension "`+name+`" v`) {
+		t.Errorf("cg init didn't restore %s:\n%s", name, done)
+	}
+}
+
+// A5: a restore from a local folder that is gone doesn't warn of its skill.
+func TestRestoreReservedSkillWithoutItsFolder(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	repo := installRepo(t, cfgHome, ws, skillsManifest("demo", "1.0.0", "cg-help"))
+	if err := os.RemoveAll(filepath.Join(cfgHome, "consigliere", "extensions", "trees")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(repo, repo+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runInitForce(t, cfgHome, ws)
+	if err != nil || strings.Contains(out, "warning: ") {
+		t.Errorf("cg init: %v\n%s", err, out)
+	}
+}
+
+// restoredBy runs cg init and returns the lines of its summary that name a
+// restored extension. The summary goes to the real stdout.
+func restoredBy(t *testing.T, cfgHome, ws string) string {
+	t.Helper()
+	var lines []string
+	for line := range strings.Lines(captureStdout(t, func() {
+		if out, err := runInitForce(t, cfgHome, ws); err != nil {
+			t.Errorf("cg init: %v\n%s", err, out)
+		}
+	})) {
+		if strings.Contains(line, "re-installed at") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "")
+}
+
+// A6: a refused update or install leaves no source behind that the next cg init
+// takes for restored.
+func TestRefusedRunLeavesNoSource(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	repo := installRepo(t, cfgHome, ws, commandsManifest("cg-demo", "1.0.0", "demo"))
+	installRepo(t, cfgHome, ws, commandsManifest("plain", "1.0.0", "plain"))
+	mono := makeMonorepo(t, map[string]string{"bad": commandsManifest("cg-bad", "1.0.0", "bad"), "good": commandsManifest("good", "1.0.0", "good")})
+	const monoURL = "https://git.example.net/x/mono"
+	serveAs(t, map[string]string{otherRepoURL: repo, monoURL: mono})
+	recordedFrom(t, ws, "cg-demo", otherRepoURL)
+
+	newHome := t.TempDir()
+	for _, run := range []func() (string, error){
+		func() (string, error) { return runInitForce(t, newHome, ws) },
+		func() (string, error) { return runExtCfg(t, newHome, ws, "update") },
+		func() (string, error) { return runInitForce(t, newHome, ws) },
+	} {
+		out, err := run()
+		wantConflict(t, err, out, "cg-demo", otherRepoURL)
+	}
+	// A tree that was there before the run stays.
+	out, err := runExtCfg(t, cfgHome, ws, "update")
+	wantConflict(t, err, out, "cg-demo")
+	if done := restoredBy(t, cfgHome, ws); done != "" {
+		t.Errorf("a refused update removed a source it didn't fetch:\n%s", done)
+	}
+	mustRunExt(t, newHome, ws, "remove", "cg-demo")
+	wantRestored(t, newHome, ws, "plain")
+
+	// Another extension of the same repository at the same commit.
+	ws = newWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", monoURL, "--path", "good")
+	newHome = t.TempDir()
+	out, err = runExtCfg(t, newHome, ws, "install", monoURL, "--path", "bad")
+	wantConflict(t, err, out, "cg-bad")
+	wantRestored(t, newHome, ws, "good")
+}
+
+// The refusal names `cg extension remove` only when the installed one breaks the rule.
+func TestReservedNameHintSparesAGoodOne(t *testing.T) {
+	requireGit(t)
+	repo := makeExtRepo(t, commandsManifest("cg-demo", "1.0.0", "demo"))
+	serveAs(t, map[string]string{cgRepoURL: repo, otherRepoURL: repo})
+	ws := newWorkspace(t)
+	mustRunExt(t, t.TempDir(), ws, "install", cgRepoURL)
+	out, err := runExt(t, ws, "install", otherRepoURL, "--switch-source")
+	wantConflict(t, err, out, otherRepoURL)
+	if strings.Contains(err.Error(), "remove") {
+		t.Errorf("offers to remove cg's own: %v", err)
+	}
 }
 
 // A5: a skill named cg-… for Claude Code.
@@ -173,9 +313,17 @@ func TestReservedSkillPrefix(t *testing.T) {
 	if out := mustRunExt(t, cfgHome, ws, "update", "demo"); !strings.Contains(out, "warning: ") || !strings.Contains(out, rule) {
 		t.Errorf("no warning:\n%s", out)
 	}
-	if out, err := runInitForce(t, t.TempDir(), ws); err != nil || !strings.Contains(out, rule) {
+	// On a machine without its source cg can't tell, and says what to do.
+	newHome := t.TempDir()
+	releaseExtRepo(t, repo, with("1.1.1", "cg-help"))
+	before = snapshotDir(t, ws)
+	out, err = runExtCfg(t, newHome, ws, "update", "demo")
+	wantRefused(t, ws, before, err, out, rule, "run `cg init` first")
+	if out, err := runInitForce(t, newHome, ws); err != nil || !strings.Contains(out, rule) {
 		t.Errorf("restore: %v\n%s", err, out)
 	}
+	mustRunExt(t, newHome, ws, "update", "demo")
+	mustRunExt(t, cfgHome, ws, "update", "demo")
 	// From another source that skill is new.
 	third := "https://git.example.net/x/y"
 	serveAs(t, map[string]string{otherRepoURL: repo, third: repo})
