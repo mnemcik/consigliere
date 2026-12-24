@@ -55,3 +55,29 @@ func TestHookFolderJunctionWindows(t *testing.T) {
 		t.Errorf("the junction is gone: %v", err)
 	}
 }
+
+// #414 B3: the short name of SKILL.local.md is that file.
+func TestSkillFileShortNameWindows(t *testing.T) {
+	root := t.TempDir()
+	local := putFile(t, root, localRel, "mine")
+	out, err := exec.CommandContext(t.Context(), "cmd.exe", "/c", "dir", "/x", filepath.Dir(local)).CombinedOutput() //nolint:gosec // fixed tool, test temp dir
+	if err != nil {
+		t.Fatalf("dir /x: %v: %s", err, out)
+	}
+	short := ""
+	for _, f := range strings.Fields(string(out)) {
+		if strings.Contains(f, "~") && strings.HasPrefix(strings.ToUpper(f), "SKILL") {
+			short = f
+		}
+	}
+	if short == "" {
+		t.Skip("this volume makes no short names")
+	}
+	rel := ".claude/skills/s/" + short
+	c, err := newDestChecker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLocalRefusal(t, "install", c.check(rel, destSkill), rel)
+	wantLocalRefusal(t, "delete", c.checkSkillDelete(rel), rel)
+}

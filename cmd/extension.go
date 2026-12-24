@@ -358,6 +358,9 @@ func ensureGitHooks(ctx context.Context, dir string) []string {
 			msgs = append(msgs, fmt.Sprintf("git-hook scripts that will not run, because they do not match an extension installed on this machine: %s; cg extension install or update for the extension that ships them approves them", session.Neutralise(strings.Join(res.Unapproved, ", "))))
 		}
 	}
+	if len(res.BadNames) > 0 {
+		msgs = append(msgs, fmt.Sprintf("git-hook scripts that are not approved and will not run, because their name has a control character: %s; the extension's author has to rename them", session.Neutralise(strings.Join(res.BadNames, ", "))))
+	}
 	return msgs
 }
 
