@@ -149,8 +149,8 @@ func remoteKey(raw string) (key string, ok bool) {
 // reads it: an absolute path, or a file:// address without a host or with
 // localhost. A path that starts with two slashes or backslashes is a network
 // share on Windows, so it isn't one. Neither is a path with "..", which can lead
-// elsewhere through a link than its text says; install records a folder without
-// it.
+// elsewhere through a link than its text says; install records an existing plain
+// path without it.
 func localFolder(raw string) (string, bool) {
 	p := raw
 	if rest, ok := strings.CutPrefix(raw, "file://"); ok {

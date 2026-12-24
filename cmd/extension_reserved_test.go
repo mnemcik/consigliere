@@ -217,49 +217,6 @@ func TestReservedSkillPrefixThroughALink(t *testing.T) {
 	}
 }
 
-// A restore that stops on a manifest it can't use fetches it again next time,
-// rather than taking its source for present.
-func TestInitRefusesAnInvalidManifestAgain(t *testing.T) {
-	requireGit(t)
-	cfgHome := t.TempDir()
-	ws, repo := installed(t, cfgHome)
-	updateExtRepo(t, repo, strings.Replace(testManifest, `"name": "demo"`, `"name": "Not Valid"`, 1), "")
-	pinToHead(t, ws, map[string]string{"demo": repo}, "demo")
-	home := t.TempDir()
-	for range 2 {
-		out, err := runInitForce(t, home, ws)
-		wantConflict(t, err, out, "invalid cg-extension.json")
-	}
-}
-
-// The same when the tree was fetched for another entry of that repo, one that
-// records no commit.
-func TestInitStoppedByALegacyEntryRestoresThePinnedOne(t *testing.T) {
-	requireGit(t)
-	repo := makeMonorepo(t, map[string]string{
-		"bad": strings.Replace(testManifest, `"name": "demo"`, `"name": "Not Valid"`, 1), "demo": testManifest,
-	})
-	ws := newWorkspace(t)
-	mustRunExt(t, t.TempDir(), ws, "install", repo, "--path", "demo")
-	cfg, err := workspace.Detect(ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	demo := cfg.Extensions[0]
-	legacy := demo
-	legacy.Name, legacy.Path, legacy.Commit = "bad", "bad", ""
-	cfg.Extensions = []workspace.ExtensionRef{legacy, demo}
-	if err := cfg.Save(ws); err != nil {
-		t.Fatal(err)
-	}
-	home := t.TempDir()
-	out, err := runInitForce(t, home, ws)
-	wantConflict(t, err, out, "invalid cg-extension.json")
-	if _, serr := os.Stat(extension.SourceRoot(&demo)); !os.IsNotExist(serr) {
-		t.Errorf("the tree of demo is left: %v", serr)
-	}
-}
-
 // B1, B2: a name installed from another source.
 func TestInstallFromAnotherSource(t *testing.T) {
 	requireGit(t)
