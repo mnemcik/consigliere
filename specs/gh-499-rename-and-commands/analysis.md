@@ -1,6 +1,7 @@
 # Analysis — an extension command can undo part of the automatic rename (#499)
 
-Size **S**. Written against `main` at `7a50b05`.
+Size **M**: the triage said S, but the lock has to be taken in seven commands and in the pull. Written against `main` at
+`7a50b05`.
 
 ## Problem
 
@@ -16,10 +17,11 @@ The extension commands read the same files early and write them late:
 | `cg extension remove` | `.cg.json` | all of it (`cfg.Save`) | the files it removes |
 | `cg init --force` | `.cg.json` | all of it, and again for each restored extension | a fetch |
 
-A rename that lands in between is overwritten with what was read before it. No later rename repairs that: it looks for
-folders and files with an old name, and there are none left. The review of
-[#493](https://github.com/mnemcik/consigliere/pull/493#pullrequestreview-6501135388) reproduced it for an install that
-succeeds and for one that fails.
+A rename that lands in between is overwritten with what was read before it. No session start repairs that: it renames
+only when a folder or file with an old name is left. `cg migrate names --apply` run by hand does rewrite references to
+earlier renames, once the wrong files are committed and landed, but nothing tells the user to run it. The review of
+[#493](https://github.com/mnemcik/consigliere/pull/493#pullrequestreview-6501135388) reproduced the damage for an
+install that succeeds and for one that fails.
 
 More places have the same gap. They were found by reading the code, not by a run:
 
@@ -36,17 +38,29 @@ The rename already holds an OS file lock for its whole run: `cg-rename.lock` in 
 
 ## Recommendation
 
-**The commands take the rename's lock, before they read anything, and keep it until they end.** One helper takes it, and
-every command above goes through that helper. The rename itself doesn't change.
+**The commands take the rename's lock before they read anything, and keep it until they end.** One helper takes it, and
+every command above goes through that helper. What a rename does doesn't change.
 
 - What a command read stays true until it is done, so its save and its undo need no change.
 - The OS drops the lock when a process ends, however it ends. Nothing can be left locked.
 - Two of these commands at the same time also stop overwriting each other's `.cg.json`. The spec of #440 left that out.
-- The cost is waiting. The second one waits up to 60 seconds and then stops without a change. A rename at session start
-  that can't get the lock is tried again at the next session start, as now when another rename runs.
 
-The session-start pull takes the same lock, only while it moves the checkout. It can't wait long, because Claude Code
-ends the hook after 30 seconds. So after 2 seconds it skips the pull and says so; the next session start pulls.
+**The pull at session start** tries the lock once, before it looks at the checkout, and keeps it until the pull is done.
+When the lock is taken, it skips the pull and says so; the next session start pulls. It doesn't wait, because Claude
+Code ends the hook after 30 seconds and the fetch alone can take 25.
+
+**A git hook** can run one of these commands while cg moves the checkout: git runs `post-merge` hooks then, and
+extensions can ship them. That command would wait for the cg that is waiting for it. So cg marks the processes it starts
+while it holds the lock, and a command with that mark doesn't take the lock again.
+
+**What it costs:**
+
+- **Waiting.** The second one waits up to 60 seconds and then stops without a change. A rename at session start that
+  can't get the lock is tried again at the next session start, as now when another rename runs.
+- **A rename right after a command** finds the command's changes uncommitted in the main checkout, and git refuses to
+  overwrite them. A workspace that lands locally isn't renamed yet, and a session start says why. One that lands by
+  pushing is renamed on `origin`, and the main checkout gets it with a later pull. That is what happens today with any
+  uncommitted change to those files, and nothing is lost.
 
 ## Alternatives
 
@@ -57,14 +71,18 @@ ends the hook after 30 seconds. So after 2 seconds it skips the pull and says so
 - **The lock only for the writing part,** after the fetch. It makes the wait shorter, but everything checked before it
   (names, commands, skills, destinations) has to be checked again with the new `.cg.json`.
 - **A new lock at each place where cg moves a checkout,** taken by the extension commands too. It would also cover
-  `cg worktree land`. But a land would then wait for an extension's download, and could fail after its push. Too much
-  for this fix.
+  `cg worktree land`. But every land would then depend on a lock that an extension command keeps during its download,
+  and each place has to decide whether to wait, skip or refuse. More than this fix needs.
 
 ## What stays open
 
-- **`cg worktree land` in another session** can bring a rename that someone pushed into the main checkout during an
-  extension command. That rename also has to be new on `origin` since the last session start. Not covered.
-- **`git pull`, an editor or another program** doesn't know cg's lock. For what an undo overwrites then, see #494.
+- **`cg worktree land`** run during an extension command can also move the main checkout, with any change, a rename made
+  by hand included. The user or an agent starts a land, not cg by itself. It gets a follow-up issue.
+- **`git pull`, an editor, an extension's own program or another program** doesn't know cg's lock. For what an undo
+  overwrites then, see #494.
+
+For an old name that comes back in these ways, the docs name the repair: commit and land it, then run
+`cg migrate names --apply`.
 
 ## Related issues
 
