@@ -519,6 +519,9 @@ func foldName(s string) string {
 // keyWithin reports whether key p is key dir or below it.
 func keyWithin(dir, p string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 
+// ResolvePath is resolvePath for other packages.
+func ResolvePath(p string) (string, error) { return resolvePath(p) }
+
 // maxLinks bounds how many links resolvePath follows, as EvalSymlinks does.
 const maxLinks = 255
 

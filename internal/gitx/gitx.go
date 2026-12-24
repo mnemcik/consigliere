@@ -144,7 +144,7 @@ func bareEnv(ctx context.Context, dir string) ([]string, error) {
 	}
 	// The setting lets git find a bare repository, also when the user's own says
 	// to use only a named one.
-	found, err := runEnv(ctx, dir, env, nil, false, []string{"-c", "safe.bareRepository=all", "rev-parse", "--git-dir"})
+	found, err := runEnv(ctx, dir, env, nil, false, []string{"-c", "safe.bareRepository=all", revParse, "--git-dir"})
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func localEnvVars(ctx context.Context, env []string) ([]string, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	if err := run(cmd); err != nil {
-		return nil, runError([]string{"rev-parse", "--local-env-vars"}, err, errb.String())
+		return nil, runError([]string{revParse, "--local-env-vars"}, err, errb.String())
 	}
 	vars := strings.Fields(out.String())
 	if len(vars) == 0 {
@@ -522,6 +522,26 @@ func commonDir(ctx context.Context, dir string) (string, error) {
 	}
 	return common, nil
 }
+
+// OwnCommonDir is commonDir for the repository dir is in, whatever repository the
+// environment names. The settings in the environment stay: git can need them to
+// accept the repository (safe.directory). Git makes the path absolute itself, since
+// dir can lead through a link.
+func OwnCommonDir(ctx context.Context, dir string) (string, error) {
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	args := []string{revParse, "--path-format=absolute", "--git-common-dir"}
+	out, err := runRaw(newCommand(ctx, dir, env, false, args), args)
+	if err != nil {
+		return "", err
+	}
+	// Only git's line ending: a folder's name can end in a space.
+	return OSPath(strings.TrimSuffix(string(out), "\n")), nil
+}
+
+const revParse = "rev-parse"
 
 // refAbsent reports whether git is sure that no ref of exactly this name exists;
 // a broken one does. (show-ref --exists would say so too, but needs git 2.43 and
