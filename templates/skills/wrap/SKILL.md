@@ -201,7 +201,7 @@ If you spot something:
 
 In pause mode, write `projects/<slug>/resume.md` from the workspace's `templates/project/resume.md`. This file is the **single artifact that survives the session** — when the user comes back, it is the authoritative pickup context. Everything that's in your head right now and isn't already in code or in `log.md` must land here.
 
-**Write it into the folder the project already has in this worktree.** For a project that was renamed since, that folder can still have the old name: don't create one with the new name. It is renamed when the branch lands.
+**Write it into the folder the project already has in this worktree.** For a project that was renamed since, that folder can still have the old name: don't create one with the new name. It is usually renamed when the branch lands.
 
 Sections (the template enforces them):
 

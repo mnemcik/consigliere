@@ -225,7 +225,8 @@ paused.
 **With `cg migrate names --apply` there is nothing more to do.** Resume the project under its new name, as usual.
 `cg session set-context` finds the paused worktree, releases the claim of the session that paused it, and says that the
 folder there still has the old name. Work in that folder, and don't create one with the new name: `cg worktree land`
-renames it, with the references in the branch's commits. You can pause and resume the project again before that.
+usually renames it, with the references in the branch's commits. If the branch lands with the old name,
+`cg migrate names` lists it again. You can pause and resume the project again before that.
 
 **When the paused worktree is the only place that has the folder,** `--apply` can't rename it yet. You can resume it
 under the name `cg migrate names` proposes, if nothing else has that name. The branch lands with the old name, and

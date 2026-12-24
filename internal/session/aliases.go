@@ -102,25 +102,24 @@ func aliasesOf(cs []Checkout) *aliases {
 // again, next to the new one, doesn't count, and neither do several that are
 // paused and have one new name: as one project, they would hide each other. For the
 // same reason a rename that isn't in the main checkout's record doesn't count when a
-// project with the new name is paused too.
+// paused project has the new name already.
 func (a *aliases) useRecorded(in []folders, landed map[renamedItem]bool) {
 	paused := map[string][]string{} // by new name
 	for k, renamed := range a.recorded {
 		if k.kind != RenameProject {
 			continue
 		}
-		again, isPaused, newPaused := false, false, false
+		again, isPaused := false, false
 		for i := range in {
-			newPaused = newPaused || in[i].has[renamed] && HoldsPaused(in[i].Checkout, renamed)
-			if !in[i].has[k.old] {
+			if !in[i].has[k.old] && !otherSpelling(k.old) {
 				continue
 			}
 			// An old branch can hold anything: the main checkout says what is a
 			// project, when it is known.
-			again = again || in[i].Main == in[0].Main && in[i].has[renamed] && fileExists(filepath.Join(in[i].Dir, "projects", k.old, "README.md"))
+			again = again || in[i].Main == in[0].Main && in[i].has[k.old] && in[i].has[renamed] && fileExists(filepath.Join(in[i].Dir, "projects", k.old, "README.md"))
 			isPaused = isPaused || HoldsPaused(in[i].Checkout, k.old)
 		}
-		if again || isPaused && newPaused && !landed[k] {
+		if again || !landed[k] && pausedApart(in, k.old, renamed) {
 			continue
 		}
 		a.projects[k.old] = renamed
@@ -135,6 +134,25 @@ func (a *aliases) useRecorded(in []folders, landed map[renamedItem]bool) {
 			}
 		}
 	}
+}
+
+// otherSpelling reports whether the folder called name can be found although no
+// entry is spelled like it: macOS can spell a letter with an accent in two ways.
+func otherSpelling(name string) bool {
+	return PathSafe(name) && strings.ContainsFunc(name, func(r rune) bool { return r > unicode.MaxASCII })
+}
+
+// pausedApart reports whether a checkout has a paused project called renamed in
+// another folder than old's, found as find does, also in another case.
+func pausedApart(in []folders, old, renamed string) bool {
+	return slices.ContainsFunc(in, func(f folders) bool {
+		if !HoldsPaused(f.Checkout, renamed) {
+			return false
+		}
+		a, err := os.Stat(ResumeFile(f.Dir, renamed))
+		b, oerr := os.Stat(ResumeFile(f.Dir, old))
+		return err != nil || oerr != nil || !os.SameFile(a, b)
+	})
 }
 
 // propose fills a.proposed; in[0] is the main checkout. A name that is in use, or
@@ -328,9 +346,9 @@ func (l *lookup) spelled(c Checkout, project string, others []string) []string {
 		}
 	}
 	for _, n := range names {
-		// The folder of another name is listed above, but for a letter with an
-		// accent, which macOS can spell in two ways.
-		if PathSafe(n) && !slices.Contains(out, n) && (n == project || strings.ContainsFunc(n, func(r rune) bool { return r > unicode.MaxASCII })) {
+		// The folder of another name is listed above, unless it is spelled in
+		// another way.
+		if !slices.Contains(out, n) && (n == project || otherSpelling(n)) {
 			out = append(out, n)
 		}
 	}

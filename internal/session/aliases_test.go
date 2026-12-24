@@ -247,6 +247,18 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 			t.Errorf("landed: %+v", got)
 		}
 	})
+	t.Run("only the new name is paused", func(t *testing.T) {
+		cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}, {Dir: t.TempDir()}}
+		mkProject(t, cs[1].Dir, "Old One")
+		record(t, cs[1].Dir, Rename{RenameProject, "Old One", "new"})
+		if got := aliasesOf(cs).project("Old One"); got != "new" {
+			t.Errorf("nothing paused: %q", got)
+		}
+		writeResume(t, cs[2].Dir, "new", time.Now())
+		if got := aliasesOf(cs).project("Old One"); got != "Old One" {
+			t.Errorf("%q", got)
+		}
+	})
 	t.Run("both folders on an old branch", func(t *testing.T) {
 		cs := append(setup(t), Checkout{Dir: t.TempDir()})
 		mkProject(t, cs[0].Dir, "new")
@@ -273,6 +285,34 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 			t.Errorf("%q", got)
 		}
 	})
+}
+
+// Where case or the spelling of an accent doesn't count, a paused project is in
+// the way under any spelling that finds it.
+func TestRecordAgainstOtherSpellings(t *testing.T) {
+	for name, c := range map[string]struct{ old, oldFolder, newFolder string }{
+		"the new name in another case": {"Old One", "Old One", "New"},
+		"the old name's accent":        {"M\u00f4j", "Mo\u0302j", "new"},
+	} {
+		cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}}
+		writeResume(t, cs[1].Dir, c.oldFolder, time.Now())
+		writeResume(t, cs[0].Dir, c.newFolder, time.Now())
+		if !HoldsPaused(cs[1], c.old) || !HoldsPaused(cs[0], "new") {
+			t.Logf("%s: this file system tells the spellings apart", name)
+			continue
+		}
+		record(t, cs[1].Dir, Rename{RenameProject, c.old, "new"})
+		if got := aliasesOf(cs).project(c.old); got != c.old {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	// One folder isn't two projects.
+	cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}}
+	writeResume(t, cs[1].Dir, "Old-One", time.Now())
+	record(t, cs[1].Dir, Rename{RenameProject, "Old-One", "old-one"})
+	if got := aliasesOf(cs).project("Old-One"); got != "old-one" {
+		t.Errorf("only the case: %q", got)
+	}
 }
 
 // Names come only from checkouts that are where git says, through no link.

@@ -982,9 +982,12 @@ a paused folder that the main checkout doesn't have, and the other is the name
 has that name or would get it too. Nothing is renamed by this: the folder keeps
 its old name until its branch lands. An old name in the record doesn't count
 where its folder is a project of its own again (in the main checkout it has a
-`README.md`, next to the folder with the new name), or where several paused projects have the same
-new name. As long as the main checkout's record doesn't have the rename, it
-doesn't count either when a project with the new name is paused too.
+`README.md`, next to the folder with the new name), or where several paused
+projects have the same new name. As long as the main checkout's record doesn't
+have the rename, it doesn't count either when a paused project has the new name
+already, whether or not the old one is paused. The record of a checkout that is
+reached through a link, whose `projects` is a link, or that isn't where git
+lists it, isn't read; its project names still count as in use.
 
 `cg active` never lists the caller's own session (except with `--all`, below).
 It lists the pausing session's badge as `paused` while its project has a

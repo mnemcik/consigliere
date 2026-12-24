@@ -161,7 +161,7 @@ func canonical(p string) string {
 type Resume struct {
 	Project  string // the new name, for a renamed project
 	Folder   string // the project's folder in the checkout, which can have the old name
-	Recorded bool   // the record of renames has Folder, so landing the branch renames it
+	Recorded bool   // the record of renames has Folder, so landing the branch usually renames it
 	File     string
 	Checkout Checkout
 }
