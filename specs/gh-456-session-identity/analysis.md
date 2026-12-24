@@ -19,10 +19,15 @@ session to its role, and can't stop a session from merging past a required check
 Asked here: do sessions get an identity of their own, what may each role do with it, and what happens to the two
 accepted risks? It is a **"whether"** item first, then a **"how"** one.
 
-**In short.** Yes. Author sessions work as a second GitHub user that has no write access: they push to a fork and open
-pull requests from it, like any outside contributor. The maintainer side works as a GitHub App. The owner's account is
-only for the owner. Then no session is an admin, so the bypass ends, and the keys move out of the author sessions'
-reach. It ships in four steps. The first is a trial that can stop it cheaply.
+**In short.** Yes. Author sessions work as a GitHub App that can write pull requests and issues in the repos, but not
+their code. Their branches live in forks owned by a free GitHub organisation of the owner, and a second small App can
+push there and nowhere else. The maintainer side works as a GitHub App of its own. The owner's account is only for the
+owner. Then no session is an admin, so the bypass ends, and the keys move out of the author sessions' reach. It ships in
+four steps. The first is a trial that can stop it cheaply.
+
+**Updated 2026-12-24.** The first version proposed a second GitHub user for the authors. The owner chose an App instead
+([answer](https://github.com/mnemcik/consigliere/issues/456#issuecomment-8012687686)); this version works that out. The
+review records at the end say which version they covered.
 
 ## Current state (evidence)
 
@@ -58,7 +63,8 @@ list a bot's comments.
 **The author's steps lean on write access.** Without it these need another form: pushing the claim branch and finding an
 ended author's branch (both look at the repo, not at a fork), the reminder hook (it knows a repo by its `origin`),
 adding `needs-owner`, closing the original pull request in a take-over, and the check whether the owner maintains a
-repo (it reads the signed-in account's rights).
+repo (it reads the signed-in account's rights). An App that can write issues and pull requests keeps the label and the
+closing.
 
 **What GitHub offers on a personal account** (docs read 2026-12-23; the pages carry no date):
 
@@ -71,7 +77,7 @@ repo (it reads the signed-in account's rights).
 | Shown as | `<name>[bot]` | an ordinary user |
 | Works with `gh` and git | API and git over HTTPS yes; `GET /user` isn't on the [list of endpoints][iat] for App tokens, so `gh api user` can't be relied on | yes, unchanged |
 
-Four more facts matter:
+More facts that matter:
 
 - **An App can review and merge.** Both are on the list of App endpoints. A bot's approval satisfies the required
   review: #457's only approval is `coderabbitai[bot]`'s, and GitHub reports `reviewDecision: APPROVED`. That this also
@@ -82,13 +88,31 @@ Four more facts matter:
 - **A fork needs no write access.** Workflows of a pull request from a fork get no secrets and a read-only token
   ([events][events]). Someone with write access may have to approve each run ([approving runs][runs]); three of the four
   repos require that for every outside contributor. CONTRIBUTING already describes the path from a fork.
+- **An App has one set of permissions.** It is chosen for the App, and every installation is asked for all of it; only
+  a single token can be made narrower ([permissions][app-choose], [tokens][app-token]). So one App that can write code
+  in the forks could write code in the repos too. Keeping the two apart takes two Apps.
+- **A private App can be installed only on the account that owns it** ([visibility][app-vis]). So the App for the repos
+  belongs to the owner's account, and the App for the forks to the organisation. Neither has to be public.
+- **Opening a pull request from a fork needs two rights:** "Contents: write" on the fork for the push, and "Pull
+  requests: write" on the repo for the pull request. With different owners these are two tokens
+  ([create-pull-request's guide][cpr]; that guide shows it with a workflow's own token, not with an App of one's own,
+  and only with `maintainer-can-modify: false`). **GitHub's page speaks against it:** "you must have write access to
+  the head or the source branch" ([pull requests][pulls]). So this is the first thing the trial tries.
+- **Nobody but the fork's side can push to a fork that an organisation owns:** "You cannot give push permissions to a
+  fork owned by an organization" ([forks][forks]). The author updates its own branch, as today.
+- **Pull requests and issues are coarse, too.** The permission to comment also covers labels, types, "blocked by"
+  links, closing, and **editing or deleting comments by others**; the one for pull requests covers changing any pull
+  request's title and description, which become the commit on `main`, and dismissing reviews ([list][app-perms]).
+  GitHub's page on protected branches says dismissing takes write access; which one holds for an App is for the trial.
+- **`gh pr create` can't open a pull request from an organisation's fork** ("currently not supported", `gh` 2.97.0's own
+  help). The same request through `gh api` is documented.
 - **A private way to report weaknesses exists** for people without access: private vulnerability reporting is on in all
   four repos.
 
 **CodeRabbit and bots.** Its docs say "A bot needs an assigned seat to be reviewed" ([seats][cr-seat]). Whether that
 holds on the free open-source plan is unverified. It does approve a bot's pull request on command (release pull
-request #445). So with bot authors, its reviews may stop. An author that is an ordinary user
-avoids the question.
+request #445). So with bot authors, its reviews may stop. Decision 4 makes them optional, so
+that is a loss, not a blocker.
 
 **Keeping a credential away from a session.** Sessions run as the same user on the same machine, so file permissions
 don't separate them. Claude Code's sandbox can deny Bash commands named files and variables
@@ -122,9 +146,16 @@ CodeRabbit's, Claude Code's and Forgejo's docs.
 requested" (GitHub's pages disagree: [one][protected] says write access is enough, [the other][reviews] asks for an
 administrator); whether it needs the "Workflows" permission to merge a change to a workflow; how `gh` commands behave
 with an App's token in every form the plugin uses; how fast fork runs start once approved by a command; whether `gh`,
-git and containers work in the strict sandbox. All go into the trial.
+git and containers work in the strict sandbox. For the authors' Apps: that a token for the repo may open a pull request
+whose branch is in a fork only the other App can write to; that its approval doesn't count; whether its fork runs need
+an approval; whether CodeRabbit reviews it. All go into the trial.
 
 ## Related issues
+
+**Searched again 2026-12-24** for the change to an App: the titles of all open issues and of those closed since
+2026-09-25 in the four repos, and a text search for 12 terms (among them "GitHub App", "organization", "fork",
+"installation token", "[bot]" and "sandbox"). No new related issue; the rows below say what the change means. Twelve
+issues have a comment that still names the second user; each gets a corrected one once the owner has agreed.
 
 **Searched 2026-12-23:** consigliere, cg-extensions, cg-extensions-registry and claude-marketplace. Titles of all open
 issues (126, 49, 1, 63) and of those closed since 2026-09-24 (52, 22, 1, 29); a text search over all issues and pull
@@ -134,20 +165,20 @@ requests for 15 terms (among them "GitHub App", "machine account", "same account
 | Issue | What they have in common | What happens to it |
 |---|---|---|
 | #255 (closed) | split this question off; accepted the admin bypass (decision 9) and the readable key (decision 8) | its outcome stays; this analysis replaces both acceptances |
-| mnemcik/claude-marketplace#6, open: one session in both roles | the same missing enforcement | mostly solved here: an author session has no right to gate, approve or merge anything. Stays open for what identity can't see: a maintainer session that writes code |
+| mnemcik/claude-marketplace#6, open: one session in both roles | the same missing enforcement | mostly solved here: an author session can't gate or merge, and its approval should not count (the trial checks it). Stays open for what identity can't see: a maintainer session that writes code |
 | mnemcik/cg-extensions#49, open: Forgejo | needs its own trusted source for the gate | own item; decided for it: one account per role, authors without write access (AGit or a fork), and the gate is the maintainer account's approval, enforced by the allow lists and dismissed on a new push |
 | mnemcik/cg-extensions#45, open: the workflow as an extension | takes over the plugin's launcher and scripts | own item; it carries over the role identities |
 | mnemcik/cg-extensions#46, open: condition-checked CodeRabbit approve | exists because agents share one account and need a third party's approval | own item; with decision 4 its approve command is no longer needed in these repos, its probe and review commands are |
 | #295, open: merge queue | needs the repos in an organisation, which would also give finer roles | own item; this doesn't need the move and doesn't block it |
 | #297 and mnemcik/claude-marketplace#101, open: auto mode refuses delegated actions | the maintainer side's merge and approval | own items; an identity doesn't change what the permission layer sees |
-| mnemcik/claude-marketplace#96, open: the outside-contributor rule | asks to key a rule on the account | own item; it must name the author account, not "your own account", and keep it apart from real outside contributors |
-| mnemcik/claude-marketplace#102, open: an ordinary session becomes the orchestrator | the role's rights come with how the session was started | own item; such a session would only have the author identity, so the wrong start shows at once |
-| mnemcik/claude-marketplace#54, open: standing decisions | what counts as the owner's word; plans a throwaway test repository | own item; its rule "never the owner's word" gets a technical basis. The trial can use the same repository |
-| mnemcik/claude-marketplace#111, open: an author finds a weakness in released code | what an author may do with private findings | own item; decided for it: the author account reports through private vulnerability reporting, which also gives it access to that report. It sees an advisory the maintainer side drafted only when added to it |
+| mnemcik/claude-marketplace#96, open: the outside-contributor rule | asks to key a rule on the account | own item; it must name the authors' App, not "your own account", and keep it apart from real outside contributors |
+| mnemcik/claude-marketplace#102, open: an ordinary session becomes the orchestrator | the role's rights come with how the session was started | own item; such a session would only have the authors' identity, so the wrong start shows at once |
+| mnemcik/claude-marketplace#54, open: standing decisions | what counts as the owner's word; plans a throwaway test repository | own item; its rule "never the owner's word" gets a technical basis. The trial uses a repository of its own (spec, Q4) |
+| mnemcik/claude-marketplace#111, open: an author finds a weakness in released code | what an author may do with private findings | own item; decided for it, **changed**: the authors' App can't report privately. The permission for it would also show every draft advisory and allow publishing one. The author tells the orchestrator or the owner in the session, never on GitHub, and the maintainer App drafts the advisory |
 | mnemcik/claude-marketplace#91 and mnemcik/claude-marketplace#40, open: publishing advisories, and answering questions on them | the maintainer side's rights on advisories; the owner's word on security | own items; decided for them: the maintainer App may draft and comment; the owner publishes and answers from their own account. Not publishing is a rule for the App: the permission to draft also allows it |
-| mnemcik/cg-extensions#50, open: the author role starts at the assignment | its claim pushes a lock branch to the repo and sets a label, which an author without write access can't | own item, and its claim step has to change: the maintainer side takes the lock and sets the label when it assigns the item |
-| #292, open: issue templates set the type only for people with triage access | the author account has none | own item; more issues arrive without a type, and triage sets it, as for outside contributors |
-| mnemcik/claude-marketplace#67, open: nothing removes a finished item's branches | author branches move to the fork, where GitHub's automatic deletion doesn't reach | own item; its clean-up has to cover the fork |
+| mnemcik/cg-extensions#50, open: the author role starts at the assignment | its claim pushes a lock branch to the repo and sets a label | own item; **changed**: the authors' App can set the label, but still can't push to the repo. The lock branch can live in the shared fork |
+| #292, open: issue templates set the type only for people with triage access | the authors' App may set types | own item; **changed**: whether a type arrives with an author's issue depends on how it files it. Triage sets it where it is missing |
+| mnemcik/claude-marketplace#67, open: nothing removes a finished item's branches | author branches move to the forks, where GitHub's automatic deletion doesn't reach | own item; its clean-up has to cover the forks |
 
 **Looked at, left out:** cg-extensions#6 (closed; the account switcher's own bug), #334 (closed; Claude accounts, not
 GitHub ones), claude-marketplace#74 (closed; profiles, see Current state), #34, #59 and #69 there (`pr-owner-post`
@@ -167,26 +198,33 @@ to break a rule, by mistake or because text it read misled it.
 
 ## Options
 
-### Recommended — authors without write access, a GitHub App for the maintainer side
+### Recommended — authors as an App without write access to code, a GitHub App for the maintainer side
 
 | Identity | Used by | May | May not |
 |---|---|---|---|
-| **Author account** (a second GitHub user, invited to nothing) | author sessions, and any other session that works on these repos | what anyone on GitHub may: push to its own fork, open and update pull requests from it, comment, file issues, report a weakness privately | anything that needs write access: push to the repos, merge, approve so that it counts, set statuses, labels, releases, settings, secrets |
+| **Authors' App**, on the repos | author sessions, and any other session that works on these repos | open and update pull requests, comment, file issues, set labels and links | push to the repos, merge, approve so that it counts, set statuses, change releases, settings or secrets, see draft advisories |
+| **Push App**, on the forks only | the same sessions, for `git push` | push branches to the forks and run their workflows there | anything in the repos |
 | **Maintainer App** | intake and orchestrator | review, approve, merge, triage and label, approve fork runs, draft advisories, post the owner's relayed answers | change settings or protection |
 | **Gate App** (exists, #255) | `pr-gate`, run by the intake | set `impact-review` | anything else |
 | **Owner's account** | the owner, in the browser or a terminal of their own | everything | (not used by sessions) |
 
-The maintainer App's permissions, for the spec to confirm: write on Contents, Pull requests, Issues, Actions, Workflows
-and Repository security advisories; read on Checks and Commit statuses; no Administration, no Secrets.
+The forks belong to a free organisation whose only member is the owner. It holds one fork per repo, shared by all author
+sessions, each on its own branch.
+
+Permissions, for the spec to confirm. Authors' App: write on Pull requests and Issues; read on Contents, Actions,
+Checks and Commit statuses. Push App: write on Contents, Workflows and Actions. Maintainer App: write on Contents,
+Pull requests, Issues, Actions, Workflows and Repository security advisories; read on Checks and Commit statuses. None
+has Administration or Secrets.
 
 Four steps:
 
-1. **Trial.** On a throwaway test repository, one pull request goes through the whole flow with both identities, and
-   the open facts are answered (criterion 1). The owner creates the account, the App and the repository's settings.
-2. **Authors move.** The launcher starts author sessions signed in as the author account, on a clone of its fork. The
+1. **Trial.** On a throwaway test repository, pull requests go through the whole flow with the new identities, and
+   the open facts are answered (criterion 1). The owner creates the organisation and the Apps.
+2. **Authors move.** The launcher starts author sessions with tokens of the two author Apps, on a clone of the fork. The
    plugin takes the role accounts from its settings instead of asking who is signed in: they count as the owner's own
    sessions for triage and hand-overs, and never as the owner's word. The author's steps get their fork form. The
-   maintainer side approves the fork runs, on every new head and before "head ready". *What
+   scripts learn that these bots are sessions (today they skip bots). Where GitHub asks for it, the maintainer side
+   approves the fork runs, on every new head and before "head ready". *What
    this gives: every author post and push shows as such, and a mistaken merge, gate or settings change is refused. It is
    not proof yet, because the owner's login is still on the machine.*
 3. **Keys are separated.** Author sessions run with the sandbox in strict mode and with read rules that deny them the
@@ -196,38 +234,44 @@ Four steps:
    Protection then also applies to admins in the three cg repos (decision 3). *From here the admin bypass is closed and
    a new post by the owner's account is the owner's.* Older posts keep today's reading, from a date the owner sets.
 
-**Per repo:** the author account has write access to none. "Applies to admins" is switched on in the three cg repos; it
+**Per repo:** the authors' App can write code in none. "Applies to admins" is switched on in the three cg repos; it
 is already on in claude-marketplace, where nothing else changes.
 
 **If part of the trial fails:** without an App approval that counts, the approval stays CodeRabbit's as today. If the
-App can't dismiss a "changes requested", the owner does it, or CodeRabbit is set not to block. If fork runs are too slow
-or awkward, the owner decides again, with the runner-up as the proposal. If `gh` or git needs an exclusion from the
-sandbox, step 3 is not worth much, and the owner decides again on a separate operating-system user.
+App can't dismiss a "changes requested", the owner does it, or CodeRabbit is set not to block. If the authors' App
+can't work from the fork, the owner's fallback applies: an App with write access. If `gh` or git needs an exclusion
+from the sandbox, step 3 is not worth much, and the owner decides again on a separate operating-system user.
 
-- **Trade-off:** a second user account to keep, with its own e-mail and two-factor login, and the one free machine
-  account is then used. Its token is long-lived. Whoever steals it has no more
-  rights on GitHub than any stranger, but the workflow trusts the account, so the token gets an expiry date and can be
-  withdrawn at once. Fork runs need
-  an approval per push. Authors can't set labels or "blocked by" links, so `needs-owner` is set by the orchestrator on
-  the author's signal, or by the intake's sweep when an author was started by hand. Commits on `main` show the author
-  account as their author.
-- **Wrong choice when:** the workflow has to cover a private repo, where someone without access can't fork, or the
-  owner wants agent commits under their own name.
+- **Trade-off:** two Apps and an organisation to keep instead of one App, though none of them has a password, an
+  e-mail address or a login. Tokens end after an hour, so a stolen token is soon worthless; a stolen key isn't, and is
+  replaced in the browser. An author session can edit or delete comments, the owner's included, change any pull
+  request's title and description, and close or relabel things. Every session can do that today; no finer permission
+  exists. So the rules become: a comment of the owner that someone else edited, or a thread where one was deleted,
+  needs the owner's confirmation; and the intake checks title and description again right before it merges. Fork runs
+  may need an approval per push. CodeRabbit may not review a bot. Commits on `main` show the App as their author.
+- **Wrong choice when:** the workflow has to cover a private repo, because a free organisation can't hold a fork of
+  one, or the owner wants agent commits under their own name.
 - **Rabbit holes:** a general credential broker (keep it to "a token for this role"); an identity per session (the
   session's name in the text is enough); changing old comments; covering repos other people own.
 
-### Alternative — author sessions as a GitHub App with write access (runner-up)
+### Alternative — author sessions as one GitHub App with write access (runner-up, the owner's fallback)
 
-- **What:** as above, but authors sign in as their own App and push branches to the repos, as today.
-- **Trade-off:** branches, runs and labels work as now, tokens end after an hour, and several authors' Apps are
-  possible. But the App can also merge what is approved and gated, and change published releases. So it needs more: a
-  [ruleset][rulesets] that lets only the maintainer App update `main` (whether that works for an App on a personal repo
-  is an assumption, medium), the release secrets in an environment limited to `main` and release tags, a rule for
-  version tags, and a decision about releases, which no rule covers fully. `gh api user` can't be relied on, and
-  CodeRabbit may refuse a bot.
+- **What:** as above, but authors have one App and push branches to the repos, as today. No organisation, no forks.
+- **Trade-off:** simpler: one App, and branches, runs and claims work as now. But the App can also merge what is
+  approved and gated, and change published releases. So it needs more: a [ruleset][rulesets] that lets only the
+  maintainer App update `main` (whether that works for an App on a personal repo is an assumption, medium), the
+  release secrets in an environment limited to `main` and release tags, a rule for version tags, and a decision about
+  releases, which no rule covers fully.
 - **Wrong choice when:** no write access is the goal.
 - **Rabbit holes:** rebuilding with rules what a fork gives for free.
-- **Wins instead if:** the trial shows that fork runs or missing labels slow the flow too much, or a private repo joins.
+- **Wins instead if:** the trial shows that an App can't work from the fork, or a private repo joins.
+
+### Alternative — author sessions as a second GitHub user (not wanted by the owner)
+
+- **What:** a machine account without any access, working from its own fork. It was this analysis's first proposal.
+- **Trade-off:** it has the fewest rights of all, can't touch anyone's comments, and `gh` works unchanged. But it is a
+  human-like account with its own e-mail address and two-factor login, its token lives long, and only one is free.
+- **Wins instead if:** the owner changes their mind.
 
 ### Alternative — smallest thing that works: steps 1 and 2 only
 
@@ -248,6 +292,10 @@ sessions is growing. Not recommended.
 
 ### Considered and rejected
 
+- **One App for the authors, without write access.** Not possible: it couldn't push to the forks either, because an App
+  has the same permissions everywhere.
+- **Deploy keys for the push instead of the push App.** One key per fork, without an end date, to be kept in four
+  places. A push with one also shows no App. It stays a way out if the push App fails.
 - **Move the repos to an organisation.** It gives finer roles and "restrict who can push", but changes the Go module
   path and every install address (#295 lists the cost). The recommended option gives the separation without the move.
 - **An App acting on the owner's behalf.** Such posts are attributed to the user, with the App's badge on the avatar
@@ -259,14 +307,14 @@ sessions is growing. Not recommended.
 
 Proposed; a spec takes them over.
 
-1. WHEN the trial ends, THEN a table on the issue says for each of these whether it works: the author account opens and
-   updates a pull request from its fork, and its runs start once a command approves them; every `gh` form the plugin
-   uses, with the App's token; the App's approval counts; it dismisses a "changes requested"; it merges a pull request
-   that changes a workflow, a bot's included; CodeRabbit reviews the author account's pull request on request; `gh`, git
-   and a container run work in the strict sandbox, and which of them needs an exclusion.
-2. WHEN an author session posts, pushes or opens a pull request, THEN GitHub shows the author account; for the intake
-   and the orchestrator (from step 4), the maintainer App.
-3. WHEN the author account tries, in any of the four repos, to push a branch, merge, set `impact-review`, change a
+1. WHEN the trial ends, THEN a table on the issue says for each of these whether it works: the authors' App opens and
+   updates a pull request from the fork, and its runs start, if need be once a command approves them; every `gh` form
+   the plugin uses, with the App's token; the App's approval counts; it dismisses a "changes requested"; it merges a
+   pull request that changes a workflow, a bot's included; CodeRabbit reviews the authors' App's pull request on
+   request; `gh`, git and a container run work in the strict sandbox, and which of them needs an exclusion.
+2. WHEN an author session posts, pushes or opens a pull request, THEN GitHub shows one of the two author Apps; for the
+   intake and the orchestrator (from step 4), the maintainer App.
+3. WHEN an author App tries, in any of the four repos, to push a branch, merge, set `impact-review`, change a
    release or change a setting, THEN GitHub refuses. WHEN it approves a pull request, THEN the approval doesn't count.
 4. WHEN the maintainer App or an admin merges in one of the three cg repos without the gate or with a failing required
    check, THEN GitHub refuses (from step 4). WHEN the App changes protection, in any of the four, THEN GitHub refuses.
@@ -278,14 +326,17 @@ Proposed; a spec takes them over.
    doesn't start. Commands on the exclusion list are listed in the plugin's README as the known gap.
 7. WHEN a role's credential is missing or refused, THEN the session stops and says so. It never falls back to the
    owner's account.
-8. WHEN the owner's account posts (after step 4's date), THEN the rules take it as the owner's word. WHEN the maintainer
-   App relays an answer, THEN it counts only where decision 2 allows. WHEN the author account does, THEN it never
-   counts.
-9. WHEN the author account opens an issue or a pull request, THEN triage and review treat it as one of the owner's own
+8. WHEN the owner's account posts (after step 4's date), THEN the rules take it as the owner's word. WHEN the
+   maintainer App relays an answer, THEN it counts only where decision 2 allows. WHEN the authors' App posts, THEN it
+   never counts. WHEN someone else edited the owner's comment, or a comment in its thread was deleted, THEN it counts
+   only once the owner confirms it. WHEN the intake merges, THEN it has checked the title and description again right
+   before.
+9. WHEN the authors' App opens an issue or a pull request, THEN triage and review treat it as one of the owner's own
    sessions, not as an outside contributor's.
 10. WHEN the plugin has no role accounts configured, THEN it behaves as it does today.
-11. WHEN an author ends early and another continues, THEN the new one finds the pushed work in the fork and goes on from
-    it. WHEN an author without an orchestrator asks the owner something, THEN the item gets `needs-owner`.
+11. WHEN an author ends early and another continues, THEN the new one finds the pushed work in the shared fork and
+    goes on from it. WHEN an author without an orchestrator asks the owner something, THEN the item gets
+    `needs-owner`.
 12. WHEN a role session runs its workspace's end step (an author from step 3, any role from step 4), THEN the step
     succeeds without the owner's sign-in.
 13. WHEN an outside contributor or a release or dependency bot opens a pull request, THEN its path is as before.
@@ -297,27 +348,29 @@ new behaviour in every role; confirmed (triage said L).
 
 - **Order.** Protection applies to admins only after the maintainer App can approve and merge; otherwise every merge
   stops. An author session that is running at step 2 finishes its pull request on the old identity; new ones start on
-  the author account.
+  the Apps.
 - **Reversibility.** Each step is undone by emptying the plugin's settings and restoring the old protection. The owner
   can always do that in the browser, also when both identities are broken.
-- **Failure mid-way.** The App's token ends after an hour. A renewal that fails stops that session, not the others.
+- **Failure mid-way.** An App's token ends after an hour. A renewal that fails stops that session, not the others.
 - **The end step.** A session starts in a workspace whose end step may push to a private repo of the owner's, and `DONE`
   waits for it. Neither new identity can reach such a repo. So the end step gets a deploy key for that one
   repo ([docs][deploy]), never a token of the owner's account: before step 3 for author sessions, before step 4 for the
   maintainer side. Otherwise no role session could end.
-- **Fork runs.** Approving a run lets a pull request's code run on GitHub's machines, without secrets. For the author
-  account a command can do it after checking who opened the pull request. Real outside contributors keep today's look
+- **Fork runs.** Approving a run lets a pull request's code run on GitHub's machines, without secrets. For the authors'
+  App a command can do it after checking who opened the pull request. Real outside contributors keep today's look
   first.
 - **The maintainer App is powerful.** It can merge, and change releases. That is its job, and why its key is separated
   before it exists.
-- **A new account can be limited or flagged by GitHub** for automated activity. The terms allow a machine account for
-  automated tasks; the owner stays responsible for it.
+- **The organisation.** Its owner is the owner's own account, so a session that has the owner's login can change the
+  forks too, until step 4. It holds only public forks, no secrets.
+- **Workflows in the forks.** Actions has to be switched on per fork to test a branch before its pull request. Scheduled
+  workflows stay off in forks by default, and a fork has no secrets, so a release can't start there.
 - **The owner's other sign-ins.** The separation holds only where the owner isn't signed in: a browser profile a session
   can drive, an SSH key usable without confirmation, or a stored token would bring the owner's rights back. Step 4
   includes that check.
-- **Who may set up what.** Creating the account and the App, changing protection and storing keys are the owner's steps.
-  No session does them, for the same reason as in #255.
-- **Privacy.** The account's and the App's names are public. Keys, key locations and machine names stay out of the
+- **Who may set up what.** Creating the organisation and the Apps, changing protection and storing keys are the
+  owner's steps. No session does them, for the same reason as in #255.
+- **Privacy.** The organisation's and the Apps' names are public. Keys, key locations and machine names stay out of the
   repos.
 - **Cost.** None at GitHub.
 - **Who else is affected.** People who use the plugin without role accounts: nothing changes (criterion 10).
@@ -330,12 +383,14 @@ new behaviour in every role; confirmed (triage said L).
 
 | # | Decision | Recommended answer | Status |
 |---|---|---|---|
-| 1 | Which option? | Authors as a second GitHub user without write access, working from a fork; the maintainer side as a GitHub App; the owner's account only for the owner. Four steps. If the trial shows the fork doesn't work for authors, come back to the owner with the runner-up | open |
-| 2 | Which of the owner's answers may still be given in a session and posted for them? | All, posted by the maintainer App, except three that must come from the owner's own account on GitHub: the "merge it" for a release, anything about security, and changes to settings or permissions. An author session no longer posts the owner's agreement, also when started by hand: the owner posts it | open |
-| 3 | The admin bypass (#255, decision 9): apply protection to admins too? | Yes, in the three cg repos, at step 4. It also protects the owner from a slip; in an emergency they can switch it off | open |
-| 4 | Who gives the required approval? | The maintainer App, after its own clean review. `@coderabbitai approve` goes; CodeRabbit's reviews stay optional | open |
-| 5 | The readable key (#255, decision 8): how far to separate? | Deny it to author sessions with the strict sandbox and read rules (step 3), and accept that hooks, local tools and excluded commands such as containers could still read it. If the trial shows that `gh` or git must be excluded too, come back to the owner with a separate operating-system user for the maintainer side, which is stronger but splits the sessions over two logins | open |
-| 6 | Which sessions get which identity by default? | The author account for every session on these repos; the maintainer App only for an intake or orchestrator the launcher started | open |
+| 1 | Which option? | Authors as an App without write access to code, working from forks in an organisation; the maintainer side as a GitHub App; the owner's account only for the owner. Four steps. If the trial shows that the fork doesn't work for the App, the fallback is one App with write access | agreed 2026-12-23, changed by the owner the same day |
+| 1a | The authors' side needs two Apps, not one: accept that? | Yes. One for pull requests and issues in the repos, one that only pushes to the forks | open |
+| 1b | An App that can comment can also change what others wrote (comments, the title and description of pull requests), the owner included: accept that? | Yes, with the two rules named under the recommended option's trade-off | open |
+| 2 | Which of the owner's answers may still be given in a session and posted for them? | All, posted by the maintainer App, except three that must come from the owner's own account on GitHub: the "merge it" for a release, anything about security, and changes to settings or permissions. An author session no longer posts the owner's agreement, also when started by hand: the owner posts it | agreed 2026-12-23 |
+| 3 | The admin bypass (#255, decision 9): apply protection to admins too? | Yes, in the three cg repos, at step 4. It also protects the owner from a slip; in an emergency they can switch it off | agreed 2026-12-23 |
+| 4 | Who gives the required approval? | The maintainer App, after its own clean review. `@coderabbitai approve` goes; CodeRabbit's reviews stay optional | agreed 2026-12-23 |
+| 5 | The readable key (#255, decision 8): how far to separate? | Deny it to author sessions with the strict sandbox and read rules (step 3), and accept that hooks, local tools and excluded commands such as containers could still read it. If the trial shows that `gh` or git must be excluded too, come back to the owner with a separate operating-system user for the maintainer side, which is stronger but splits the sessions over two logins | agreed 2026-12-23 |
+| 6 | Which sessions get which identity by default? | The author Apps for every session on these repos; the maintainer App only for an intake or orchestrator the launcher started | agreed 2026-12-23 |
 
 ## Left for the spec
 
@@ -345,8 +400,7 @@ Points from the last review round that change no decision:
   work for authors that nobody assigned. Read its row above as "the claim step has to change"; how is decided there.
 - **The intake's sweep** lists only issues without `triaged`, so it has to be extended to find the question of an author
   started by hand.
-- **More for the trial:** whether the sandbox's weaker network setting makes `gh` work without an exclusion, and whether
-  the author account's token can file a private report.
+- **More for the trial:** whether the sandbox's weaker network setting makes `gh` work without an exclusion.
 - **Who closes** the original pull request when a stand-in takes over.
 
 ## Review
@@ -393,14 +447,52 @@ Points from the last review round that change no decision:
   related-issue rows for #292 and mnemcik/claude-marketplace#67; no private data.
 - Not verified: as in review 2; the scopes a private report needs.
 
+**After the change to an App** (analysis, `spec.md` and `plan.md` together, all uncommitted during the rounds)
+
+**Review 4** — analysis @ `aa23460`, spec @ `3c3b10f`, plan @ `6513df1` · 2026-12-24
+- Reviewers: doc-reviewer (builder check, claim check, missed option, hidden constraints, governing rules, consistency)
+- Tests: not applicable
+- Findings: 0 blocker, 7 should-fix, 5 nit → fixed: opening the pull request could fail for the wrong reason, and
+  GitHub's sentence against it is now quoted; the order of the gate check; targets for two sandbox checks; the owner's
+  own exclusions; pull request titles and deleted comments; deploy keys when only the push fails; the bot's id.
+  Dropped in validation: none.
+- Builder questions: 6 → answered in the text.
+- Verified true: permissions per endpoint; private Apps; organisation forks; `gh pr create`; `pr-head-ready`; the
+  sandbox setting names; no private data.
+- Not verified: what the trial answers; live settings of the repos (read by the author the same day).
+
+**Review 5** — analysis @ `2a806fd`, spec @ `4e3dbe5`, plan @ `f790312`, delta · 2026-12-24
+- Reviewers: doc-reviewer (delta)
+- Tests: not applicable
+- Findings: 0 blocker, 3 should-fix, 2 nit → fixed: opening is tested even when the push fails; criterion 8 has the two
+  new rules; a target for `gh pr checks` after an early stop; pull request 5 named; the order on pull request 2. Dropped
+  in validation: none.
+- Builder questions: 1 → answered in the text.
+- Verified true: round 4's findings resolved, apart from the one completed here; the new claims about settings and `gh`.
+- Not verified: as in review 4.
+
+**Review 6** — analysis @ `ab82e84`, spec @ `461bd9c`, plan @ `10c7001`, delta · 2026-12-24
+- Reviewers: doc-reviewer (delta)
+- Tests: not applicable
+- Findings: none. The round is clean. This record is the only change after it.
+- Builder questions: none.
+- Verified true: round 5's findings resolved; the order of the checks in the plan; no private data.
+- Not verified: what the trial answers. Noted by the reviewer: if a merge in T10 on pull request 2 goes through against
+  expectation, T3 and T7 need another pull request; that result goes back to the owner anyway.
+
 ## Verdict
 
-**Needs clarification:** the direction is clear, but the six decisions are the owner's, the trial still has to confirm
-the open facts before anything else is built, and the last review round wasn't clean (its fixes weren't reviewed again).
+**Needs clarification:** the direction is agreed. Open are decisions 1a and 1b, which the change to an App brought up,
+and the spec for the trial, which still has to confirm the open facts before anything else is built.
 
 ## Q→A log
 
-- (none yet)
+- **2026-12-23, all six decisions:** "as recommended"
+  ([answer](https://github.com/mnemcik/consigliere/issues/456#issuecomment-8011360760)).
+- **2026-12-23, decision 1:** "can we somehow do this with some service accounts rather than having to create separate
+  human like accounts?", then "as recommended" to an App without write access to code whose branches live in forks of an
+  organisation, with an App with write access as the fallback
+  ([answer](https://github.com/mnemcik/consigliere/issues/456#issuecomment-8012687686)).
 
 [protected]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches
 [terms]: https://docs.github.com/en/site-policy/github-terms/github-terms-of-service
@@ -414,6 +506,12 @@ the open facts before anything else is built, and the last review round wasn't c
 [events]: https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflows-in-forked-repositories
 [runs]: https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks
 [reviews]: https://docs.github.com/en/rest/pulls/reviews#dismiss-a-review-for-a-pull-request
+[app-choose]: https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app
+[app-token]: https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app
+[app-vis]: https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private
+[forks]: https://docs.github.com/en/pull-requests/reference/forks
+[pulls]: https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request
+[cpr]: https://github.com/peter-evans/create-pull-request/blob/main/docs/concepts-guidelines.md#pushing-to-a-fork-with-fine-grained-permissions
 [agit]: https://forgejo.org/docs/latest/user/agit-support/
 [cr-seat]: https://docs.coderabbit.ai/management/seat-assignment
 [deploy]: https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys#deploy-keys
