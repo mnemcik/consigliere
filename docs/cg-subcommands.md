@@ -1002,7 +1002,7 @@ use the session's workspace.
 | Claim | `cg session set-context` | Creates or updates the badge and clears its pause marker. If the project is paused (`projects/<slug>/resume.md` exists in any worktree of the workspace), the pausing session's badge is deleted: this session is resuming it, and the `cg worktree create <session-slug>` command for the worktree that holds the paused work is printed with the path of each `resume.md` (the command only when the slug taken from that worktree's branch, under the session branch prefix, is one `cg worktree create` accepts; for a branch under the prefix whose slug it doesn't accept, the notice says no command is given; the worktree's directory is always named). A renamed project is found under both names; the notice says so when its folder there still has the old one. |
 | Work | `cg session mark-dirty` (PostToolUse hook) | Sets `dirty` on the first file edit. |
 | End | `cg session release` (end-mode wrap) | Deletes the badge. |
-| Session closes | `cg session end` (Claude Code `SessionEnd` hook: exit, `/clear`, `/resume`, logout) | Deletes the badge if it is clean and the session did not pause its project. A dirty badge stays, because the worktree may hold unlanded work. |
+| Session closes | `cg session end` (Claude Code `SessionEnd` hook: exit, `/clear`, `/resume`, logout) | Deletes the badge if it is clean and the session did not pause its project. The pausing session's badge also stays when cg can't tell whether the project is still paused. A dirty badge stays, because the worktree may hold unlanded work. |
 | Pause | `cg session pause` (pause-mode wrap) | Sets the pause marker (`"paused": true`, `"pausedAt"`) on the badge, which stays. `cg active` reports the project as paused while `resume.md` exists. |
 
 `resume.md` is looked up in the caller's checkout and in the same workspace
@@ -1010,8 +1010,26 @@ directory of every other worktree of the repository (`git worktree list`). The
 pause-mode wrap leaves it in the session worktree on an unlanded branch, so a
 session started in the main checkout finds it there. The session-start gate
 lists every paused project with the path of its `resume.md`, whatever gate
-template the workspace uses. An unreadable directory in another worktree is
-skipped; only an error in the caller's own checkout is reported.
+template the workspace uses.
+
+cg can fail to look everywhere: git doesn't answer in time (the limit is 5 s for
+`cg session set-context` and `cg active`, and 400 ms for the two hooks, `cg
+session start-gate` and `cg session end`), git fails, or a folder in another
+worktree can't be read. Such a worktree is skipped, and what was found elsewhere
+is used, but cg doesn't take the project for not paused:
+
+- `cg session set-context` warns on stderr and gives the reason. The claim is
+  recorded, but no other session's claim is released. Run it again before
+  starting work.
+- `cg active` warns on stderr; its output and exit code stay the same. A badge
+  with the pause marker counts as `paused`.
+- The gate adds a notice that a paused project can be missing.
+- `cg session end` keeps a badge with the pause marker, without a message.
+
+A workspace outside git has no other worktrees, so none of this applies there. A
+worktree whose folder is missing counts as having no pause. An error in the
+caller's own checkout still fails `cg session set-context`, and `cg active` when
+it concerns a listed badge's project.
 
 A renamed project is one project under both names, for `cg session set-context`,
 `cg session end`, `cg active` and the gate; `cg active` and the gate show the

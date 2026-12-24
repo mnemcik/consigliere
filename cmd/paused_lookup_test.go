@@ -30,9 +30,11 @@ func brokenGit(t *testing.T, repo string) (mend func()) {
 func TestCommandsWhenPausesCantBeLookedUp(t *testing.T) {
 	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
 	clearSessionEnv(t)
+	t.Cleanup(func() { activeSlugs, activeJSON, activeAll = false, false, false })
 	cg := func(id string, args ...string) (out, errOut string) {
 		t.Helper()
 		t.Setenv("CG_SESSION_ID", id)
+		activeSlugs, activeJSON, activeAll = false, false, false
 		out, errOut, err := runCgSplit(t, repo, args...)
 		if err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, errOut)
