@@ -84,9 +84,6 @@ type Auto struct {
 	// the items reported last that have to be renamed by hand.
 	Said  string `json:"said,omitempty"`
 	Fixed string `json:"fixed,omitempty"`
-	// Since is the main checkout's commit before a pull whose renames a session
-	// start had no time to finish there, "" when there is none.
-	Since string `json:"since,omitempty"`
 	// Left are the files that couldn't be moved to a new folder.
 	Left []Move `json:"left,omitempty"`
 }
@@ -313,8 +310,8 @@ func Again(stays []Stays) []Move {
 // MoveAgain tries the moves that failed before in the main checkout, each for
 // its exact path. It returns how many it made, how many of those files git
 // ignored before and doesn't any more, and what is still left. A move
-// is dropped when its file is gone, or when git tracks it: then the old name is
-// in use again. When ctx ends, those it didn't get to come first in left.
+// is dropped when its file is gone, or when it could be made but git tracks the
+// file: then the old name is in use again. When ctx ends, those it didn't get to come first in left.
 func MoveAgain(ctx context.Context, root string, moves []Move) (moved, unignored int, left []Move) {
 	top := confirmedMainDir(ctx, root)
 	prefix, err := topPrefix(ctx, root)

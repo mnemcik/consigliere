@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -460,29 +461,36 @@ func TestSessionStartSaysWhatAPulledRenameUnignored(t *testing.T) {
 	}
 }
 
-// A pull that leaves no time for the files: the next start moves them.
+// A pull that leaves no time for the files: it is said, and no later start walks
+// the old folder, which can be a new project by then.
 func TestSessionStartWithoutTimeAfterThePull(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := applyWorkspace(t, "")
-	writeFile(t, repo, ".gitignore", "/projects/My Project/*.env\n")
-	commitAll(t, repo)
 	from := gitOut(t, repo, "rev-parse", "HEAD")
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
 	to := gitOut(t, repo, "rev-parse", "HEAD")
+	writeFile(t, repo, ".git/info/exclude", "a.env\n")
 	writeFile(t, repo, "projects/My Project/a.env", "x") // as the pull would have left it
-	user, claude := namesAtStart(ctx, repo, time.Now().Add(-namesLimits.hook-time.Second/2), &session.PullResult{From: from, To: to})
-	if len(user)+len(claude) != 0 || rename.ReadAuto(ctx, repo).Since != from {
-		t.Errorf("without time: %q, %q, remembered %+v", user, claude, rename.ReadAuto(ctx, repo))
+	was := namesLimits
+	defer func() { namesLimits = was }()
+	namesLimits.hook = time.Second
+	started := time.Now().Add(-time.Second)
+	for _, c := range []struct {
+		from string
+		said bool
+	}{{from, true}, {to, false}} {
+		user, claude := namesAtStart(ctx, repo, started, &session.PullResult{From: c.from, To: to})
+		if got := strings.Contains(strings.Join(user, ""), "there was no time to move"); got != c.said || !slices.Equal(user, claude) {
+			t.Errorf("%+v: user %q, Claude %q", c, user, claude)
+		}
 	}
-	if user, _ := startSession(t, repo); !strings.Contains(user, unignoredText) {
-		t.Errorf("the next start: %q", user)
-	}
-	if _, err := os.Stat(filepath.Join(repo, "projects", "my-project", "a.env")); err != nil {
+	namesLimits = was
+	silent(t, repo)
+	if _, err := os.Stat(filepath.Join(repo, "projects", "My Project", "a.env")); err != nil {
 		t.Error(err)
 	}
-	silent(t, repo)
 }
 
 func TestDoneTextWithNothingToSay(t *testing.T) {

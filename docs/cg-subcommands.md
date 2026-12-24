@@ -834,7 +834,8 @@ names. Without this, the branch would conflict with the rename or bring the old 
   run exists or `origin` doesn't answer within 3 seconds.
 - For names without a proposed one, Claude is asked at each start to suggest a name and ask the user.
 - When the pull brings a rename, files that git left in the old folder of the main checkout are moved. Those that can't
-  be moved are tried again at later starts, each by its exact path.
+  be moved are tried again at later starts, each by its exact path. When a slow pull leaves no time for this, it says so,
+  and they are to be moved by hand.
 
 The texts have no folder or file names, only counts and IDs. What cg remembers between two starts is in `cg-rename.json` in the
 repository's git folder; it is never committed, and when it is missing or damaged it counts as empty.

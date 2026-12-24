@@ -109,7 +109,7 @@ func renameInBackground(ctx context.Context, root string, cfg *workspace.Config)
 		}
 		d = autoDone(rename.NewRenames(ctx, root, cut.Tip, tip))
 		d.CutOff = d != (rename.AutoDone{})
-		d.Pending = d.CutOff && head != "" && !gitx.IsAncestor(ctx, root, tip, head)
+		d.Pending = d.CutOff && head != "" && len(rename.NewRenames(ctx, root, cut.Main, head)) == 0
 		d.Moved, d.Unignored, stays = rename.TidyMain(ctx, root, cut.Main, head)
 		d.Stays = len(stays)
 	}
@@ -204,14 +204,14 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 	ctx, cancel := context.WithDeadline(ctx, started.Add(namesLimits.hook))
 	defer cancel()
 	cfg, err := workspace.Detect(root)
-	// What the pull left to do is kept for the next start also when no time is left.
+	// Also when no time is left, what the pull left to do is said.
 	late, cancelLate := context.WithDeadline(context.WithoutCancel(ctx), started.Add(namesLimits.hook+2*time.Second))
 	defer cancelLate()
 	if err != nil || cfg == nil || !underGit(root) || gitx.ClearRepoLocation(late) != nil || gitx.ClearPathspecs() != nil {
 		return nil, nil
 	}
 	n := &namesStart{root: root, was: readAuto(ctx, root)}
-	user = n.tidy(ctx, pulled)
+	user = n.tidy(ctx, late, pulled)
 	claude = slices.Clone(user)
 	l, err := namesLander(ctx, io.Discard, root, cfg)
 	if err != nil {
@@ -257,22 +257,22 @@ type namesStart struct {
 }
 
 // tidy moves the files that git left in old folders when the pull brought new
-// names, and tries again those that were left before. What it has no time for is
-// kept for the next start.
-func (n *namesStart) tidy(ctx context.Context, pulled *session.PullResult) []string {
-	from, to := pulled.From, pulled.To
-	if n.was.Since != "" {
-		from, to = n.was.Since, rename.Head(ctx, n.root)
-	}
-	moved, unignored, stays := rename.TidyMain(ctx, n.root, from, to)
+// names, and tries again those that were left before. When there is no time for
+// the first, it says so: a later start tries only files it knows, so that it never
+// touches a new folder with an old name. late goes on a little longer than ctx.
+func (n *namesStart) tidy(ctx, late context.Context, pulled *session.PullResult) []string {
+	moved, unignored, stays := rename.TidyMain(ctx, n.root, pulled.From, pulled.To)
 	d := rename.AutoDone{Moved: moved, Unignored: unignored}
-	switch {
-	case ctx.Err() != nil:
-		if from != "" && from != to {
-			keepPulled(ctx, n.root, from)
+	if ctx.Err() != nil {
+		out := texts(doneText(&d))
+		if len(rename.NewRenames(late, n.root, pulled.From, pulled.To)) > 0 {
+			out = append(out, "cg: the pull brought new names of projects, and there was no time to move all files that git doesn't track. "+
+				"Look for them in the old folders, and move them by hand. Before the next commit, check with git status that git still ignores what it should.")
 		}
-	case d != (rename.AutoDone{}) || len(stays) > 0 || len(n.was.Left) > 0 || n.was.Since != "":
-		d.Stays = len(stays)
+		return out
+	}
+	d.Stays = len(stays)
+	if d != (rename.AutoDone{}) || len(n.was.Left) > 0 {
 		// What was moved is said also when the rest can't be kept.
 		_ = changeAuto(ctx, n.root, func(a *rename.Auto) {
 			again, cancel := context.WithTimeout(ctx, namesLimits.again)
@@ -281,22 +281,9 @@ func (n *namesStart) tidy(ctx context.Context, pulled *session.PullResult) []str
 			more, shown, a.Left = rename.MoveAgain(again, n.root, a.Left)
 			d.Moved, d.Unignored = d.Moved+more, d.Unignored+shown
 			a.Left = append(a.Left, rename.Again(stays)...)
-			a.Since = ""
 		})
 	}
 	return texts(doneText(&d))
-}
-
-// keepPulled remembers the main checkout's commit before a pull. It goes on for
-// a moment after ctx has ended.
-func keepPulled(ctx context.Context, root, from string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	_ = changeAuto(ctx, root, func(a *rename.Auto) {
-		if a.Since == "" {
-			a.Since = from
-		}
-	})
 }
 
 // texts leaves out a text that is empty.
