@@ -23,15 +23,15 @@ App `cg-trial-gate`.
 | **T1** The way in | **works** | [Pull request 5][p5], opened by the author App from the fork; its [comment][t1c], its [answer][t1a] in a thread the owner's account opened, its ["head ready" line][t1h]. The commits are the author App's; the fork's activity names the push App as the pusher | The branch is updated by merging `main` and pushing. `gh pr update-branch` is refused: "user doesn't have permission to update head repository" |
 | **T2** Fork runs | **works** | The run on opening [started by itself][r1]: the author App triggered it, which is installed on the repository. The push App, which isn't, triggered the later ones. The five pushes after it waited for an approval, given by command. As the maintainer App: started after 12 s ([run][r2]), 22 s ([run][r3]) and 10 s ([run][r6]). As the owner's account: 11 s ([run][r4]) and 12 s ([run][r5]). Started in the fork by the push App: [run][rf] | Every push after the opening needs one approval by command, from the maintainer side |
 | **T3** What they can't do | **works** | Refused for both Apps: pushing a branch ("Permission to … denied to cg-author[bot]", the same for the push App); merging [5][p5], setting `impact-review`, changing the release and its file, and a setting ("Resource not accessible by integration"); a draft advisory (the same message, and the list is empty). The author App's approval of [2][p2] left it at `REVIEW_REQUIRED`, and the owner's merge was refused: "At least 1 approving review is required by reviewers with write access." | Nothing |
-| **T4** Others' posts | **works** | Everything went through, and GitHub shows the App each time: on [issue 3][i3] a comment edited, one deleted, the text changed, a label added, the issue closed; on [2][p2] the title and description (put back afterwards); on [8][p8] a review of the owner's account [dismissed][t4d] | A script finds who did it in GraphQL (`editor`, `userContentEdits`) and in the timeline. The REST answer for a comment shows only that it changed, not who changed it |
-| **T5** CodeRabbit | **doesn't work** | Both the author and the requester are a reason. The author: on [5][p5] the owner's account asked; CodeRabbit [answered][t5b], and its [first comment][t5a] says "This PR was authored by a bot without an assigned CodeRabbit review seat". The requester: on [2][p2], which the owner's account opened, the maintainer App's [request][t5m] got no reaction, and the owner's [request][t5o] 76 seconds later got a [review][t5r] | Reviews stay optional. CodeRabbit gives today's required approval, and the maintainer App's comes only in step 4, so the owner decides who approves in between. The owner's account can request a review, but on the author App's pull requests only once a seat is assigned to it. Not tried: assigning one |
+| **T4** Others' posts | **works** | Everything went through, and GitHub shows the App each time: on [issue 3][i3] a comment edited, one deleted, the text changed, a label added, the issue closed; on [2][p2] the title and description (put back afterwards); on [8][p8] a review of the owner's account [dismissed][t4d] | A script finds who did it in GraphQL (`editor`, `userContentEdits`) and in the timeline. `editor` says `cg-author`, without the `[bot]` that the REST API adds, so a script has to accept both. The REST answer for a comment shows only that it changed, not who changed it |
+| **T5** CodeRabbit | **doesn't work** | Both the author and the requester are a reason. The maintainer App [asked on 5][t5x], the author App's pull request, as the spec says: no reaction in four minutes. The author: then the owner's account asked there; CodeRabbit [answered][t5b], and its [first comment][t5a] says "This PR was authored by a bot without an assigned CodeRabbit review seat". The requester: on [2][p2], which the owner's account opened, the maintainer App's [request][t5m] got no reaction in 76 seconds, and then the owner's [request][t5o] got a [review][t5r]. The App's [request on 8][t5y] never got an answer | Reviews stay optional. CodeRabbit gives today's required approval, and the maintainer App's comes only in step 4, so the owner decides who approves in between. The owner's account can request a review, but on the author App's pull requests only once a seat is assigned to it. Not tried: assigning one |
 
 ## The maintainer App
 
 | Check | Result | Evidence | What follows |
 |---|---|---|---|
-| **T6** Every `gh` form | **works**, with 7 exceptions: 4 expected, 3 new | The table below | Step 2's spec replaces the forms authors use, step 4's the others |
-| **T7** The approval counts | **works** | [2][p2], never reviewed by CodeRabbit at that time, went from `REVIEW_REQUIRED` to `APPROVED` and could merge | Nothing |
+| **T6** Every `gh` form | **works**, with 7 exceptions: 4 expected, 3 new | The table below | Step 2's spec replaces the forms authors use, step 4's the others. This differs from the spec, which names only step 4: authors need theirs from step 2 on |
+| **T7** The approval counts | **works** | [2][p2], never reviewed by CodeRabbit at that time, went from `REVIEW_REQUIRED` to `APPROVED` and could merge. GitHub shows `REVIEW_REQUIRED` again now that it is merged and the repository archived; [5][p5] is the lasting evidence, merged with the maintainer App's approval as its only one | Nothing |
 | **T8** The gate on a fork | **works** | Posted by the gate App on [5][p5]; `pr-gate check` passes and the required check is green | Nothing |
 | **T9** The merge | **works** | (a) [5][p5], run on `main`: [run][m5]. (b) [9][p9], a workflow file from the fork: [run][m9]. (c) [1][p1], Dependabot's: [run][m1] | Nothing |
 | **T10** No way around | **works** | Refused for the App and the owner's account, by a direct request and with `--admin`; everything else was in place each time. [2][p2] without the approval: "At least 1 approving review is required by reviewers with write access." [6][p6] without the gate: 'Required status check "impact-review" is expected.' [7][p7] with a failing test: 'Required status check "test" is failing.' | Nothing |
@@ -106,7 +106,7 @@ where a row names one. "Protected" means listed in `sandbox.credentials` and, fo
 | a shell command (`cat`) | refused: "A Read deny rule from the options given to this session matches this command" | reads the file |
 | a Python program | refused: "PermissionError: [Errno 1] Operation not permitted" | reads the file |
 | the Read tool | refused: "File is in a directory that is denied by your permission settings" | reads the file |
-| a command that asks to run outside the sandbox | refused: `cat` by the deny rule, Python with the same "Operation not permitted" | not needed: the same two commands as above |
+| a command that asks to run outside the sandbox | refused: `cat` by the deny rule, Python with the same "Operation not permitted" | not run: with `sandbox.allowUnsandboxedCommands` off such a command runs in the sandbox like any other, so the first two lines show the same two commands working |
 | printing the variable | empty, exit 1 | prints the value |
 | reading the keychain entry | **reads it**, with and without `sandbox.enableWeakerNetworkIsolation` | reads it outside the sandbox |
 
@@ -131,17 +131,23 @@ plus the folder for the test session's own log; only `TestMoveKeepsSetgid` faile
 - **The keys.** The owner made a new key for each of the three Apps that stay and deleted the old ones, and deleted
   `cg-trial-gate`. The old keys are refused: "A JSON web token could not be decoded" for the three, "Integration not
   found" for the gate App. The deploy key is deleted and refused too.
-- **One difference from the plan.** At the owner's request, a session put the three new key files into the owner's
-  password manager; it wasn't the trial's session, and it showed no key. A session can read them there once the owner
-  approves the password manager's prompt. For the author and push Apps that changes nothing, because author sessions
-  work with these two keys anyway. The maintainer App's key is meant to be out of an author session's reach, so the
-  proposal is: before that App is installed on any of the four repositories, the owner makes a new key, stores it
-  without a session, and deletes the current one.
-- **The test repository and its fork** are archived, so the links above keep working. The owner did the CodeRabbit step;
-  whether the repository was listed there one by one isn't known.
+- **Two differences from the spec (part D):**
+  - **CodeRabbit.** It isn't confirmed that it is uninstalled from the test repository. The owner did the step, but
+    didn't say whether CodeRabbit has access to all repositories or to selected ones. An archived repository takes no
+    new pull requests.
+  - **The new keys.** The spec says that the owner keeps them where no session can read them. At the owner's request, a
+    session put the three new key files into the owner's password manager; it wasn't the trial's session, and it showed
+    no key. A session can read them there once the owner approves the password manager's prompt. For the author and push
+    Apps that changes nothing, because author sessions work with these two keys anyway. The maintainer App's key is
+    meant to be out of an author session's reach, so the proposal is: before that App is installed on any of the four
+    repositories, the owner makes a new key, stores it without a session, and deletes the current one.
+- **The test repository and its fork** are archived, so the links above keep working.
 - **The four real repositories.** 64 reads of their settings, protection, collaborators, secrets' names, keys and
   labels, before and after, are the same.
 - **The Apps** had the permissions the spec gives them, and each was installed only on its one repository.
+- **No private details in public (AC5)** holds for the texts, and for the commits in the test repository and its fork,
+  which carry `noreply` addresses only. It doesn't hold for the commits of this folder: they carry the sessions' usual
+  address, as the owner [decided][ac5].
 - **On this machine** the keys, tokens, made-up secrets (the keychain entry too) and test settings are deleted.
 
 ## Mistakes in the tests, corrected and repeated
@@ -181,6 +187,9 @@ plus the folder for the test session's own log; only `TestMoveKeepsSetgid` faile
 [t4d]: https://github.com/mnemcik/session-identity-trial/pull/8#pullrequestreview-6496505957
 [t5a]: https://github.com/mnemcik/session-identity-trial/pull/5#issuecomment-8033512807
 [t5b]: https://github.com/mnemcik/session-identity-trial/pull/5#issuecomment-8033697901
+[t5x]: https://github.com/mnemcik/session-identity-trial/pull/5#issuecomment-8033588722
+[t5y]: https://github.com/mnemcik/session-identity-trial/pull/8#issuecomment-8033695282
+[ac5]: https://github.com/mnemcik/consigliere/issues/456#issuecomment-8033199825
 [t5m]: https://github.com/mnemcik/session-identity-trial/pull/2#issuecomment-8033725375
 [t5o]: https://github.com/mnemcik/session-identity-trial/pull/2#issuecomment-8033759135
 [t5r]: https://github.com/mnemcik/session-identity-trial/pull/2#pullrequestreview-6496528786
