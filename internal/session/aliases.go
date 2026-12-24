@@ -50,6 +50,16 @@ type folders struct {
 	real bool
 }
 
+// holds reports whether there is a folder called name, also when it is spelled in
+// another way on disk.
+func (f *folders) holds(name string) bool {
+	if f.has[name] || !otherSpelling(name) {
+		return f.has[name]
+	}
+	_, err := os.Lstat(filepath.Join(f.Dir, "projects", name))
+	return err == nil
+}
+
 // aliasesOf reads the aliases from the workspace's checkouts. Where two records
 // give an old name different new ones, the main checkout's counts, then the one
 // of the first checkout.
@@ -98,38 +108,37 @@ func aliasesOf(cs []Checkout) *aliases {
 	return a
 }
 
-// useRecorded fills a.projects. A recorded old name that is a project of its own
-// again, next to the new one, doesn't count, and neither do several that are
-// paused and have one new name: as one project, they would hide each other. For the
-// same reason a rename that isn't in the main checkout's record doesn't count when a
-// paused project has the new name already.
+// useRecorded fills a.projects. As one project, two would hide each other and take
+// each other's claims, so an old name doesn't count when it is a project of its own
+// again, next to the new one, and neither do several that have folders and one new
+// name. A rename that isn't in the main checkout's record doesn't count when the
+// new name is in use already, there or by a paused project.
 func (a *aliases) useRecorded(in []folders, landed map[renamedItem]bool) {
-	paused := map[string][]string{} // by new name
+	olds := map[string][]string{} // by new name: the old ones that have a folder
 	for k, renamed := range a.recorded {
 		if k.kind != RenameProject {
 			continue
 		}
-		again, isPaused := false, false
+		again, has := false, false
 		for i := range in {
-			if !in[i].has[k.old] && !otherSpelling(k.old) {
+			if !in[i].holds(k.old) {
 				continue
 			}
+			has = true
 			// An old branch can hold anything: the main checkout says what is a
 			// project, when it is known.
-			again = again || in[i].Main == in[0].Main && in[i].has[k.old] && in[i].has[renamed] && fileExists(filepath.Join(in[i].Dir, "projects", k.old, "README.md"))
-			isPaused = isPaused || HoldsPaused(in[i].Checkout, k.old)
+			again = again || in[i].Main == in[0].Main && in[i].has[renamed] && fileExists(filepath.Join(in[i].Dir, "projects", k.old, "README.md"))
 		}
-		if again || !landed[k] && pausedApart(in, k.old, renamed) {
-			continue
+		if has {
+			olds[renamed] = append(olds[renamed], k.old)
 		}
-		a.projects[k.old] = renamed
-		if isPaused {
-			paused[renamed] = append(paused[renamed], k.old)
+		if !again && (landed[k] || !inUse(in, k.old, renamed)) {
+			a.projects[k.old] = renamed
 		}
 	}
-	for _, olds := range paused {
-		if len(olds) > 1 {
-			for _, old := range olds {
+	for _, names := range olds {
+		if len(names) > 1 {
+			for _, old := range names {
 				delete(a.projects, old)
 			}
 		}
@@ -142,16 +151,23 @@ func otherSpelling(name string) bool {
 	return PathSafe(name) && strings.ContainsFunc(name, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
-// pausedApart reports whether a checkout has a paused project called renamed in
-// another folder than old's, found as find does, also in another case.
-func pausedApart(in []folders, old, renamed string) bool {
+// inUse reports whether another folder than old's has the name renamed: any in the
+// main checkout, or a paused project's in another one. It is found as find does,
+// also in another case.
+func inUse(in []folders, old, renamed string) bool {
 	return slices.ContainsFunc(in, func(f folders) bool {
-		if !HoldsPaused(f.Checkout, renamed) {
+		if !f.Main && !HoldsPaused(f.Checkout, renamed) {
 			return false
 		}
-		a, err := os.Stat(ResumeFile(f.Dir, renamed))
-		b, oerr := os.Stat(ResumeFile(f.Dir, old))
-		return err != nil || oerr != nil || !os.SameFile(a, b)
+		is, err := os.Stat(filepath.Join(f.Dir, "projects", renamed))
+		if err != nil {
+			return false
+		}
+		if !PathSafe(old) { // no folder of projects can have it
+			return true
+		}
+		was, err := os.Stat(filepath.Join(f.Dir, "projects", old))
+		return err != nil || !os.SameFile(is, was)
 	})
 }
 
@@ -182,7 +198,7 @@ func (a *aliases) propose(in []folders) {
 	}
 	for p, names := range users {
 		for name := range names {
-			if len(names) == 1 && name != p && ValidName(p) && !in[0].has[name] && a.recorded[renamedItem{RenameProject, name}] == "" &&
+			if len(names) == 1 && name != p && ValidName(p) && !in[0].holds(name) && a.recorded[renamedItem{RenameProject, name}] == "" &&
 				slices.ContainsFunc(in, func(f folders) bool { return f.real && f.has[name] && HoldsPaused(f.Checkout, name) }) {
 				a.proposed[name] = p
 			}
@@ -269,7 +285,8 @@ func readRenames(dir string) []byte {
 }
 
 // projectFolders returns the names in a checkout's projects folder, as they are
-// on disk.
+// on disk. A folder swapped for something else after its check is not caught; that
+// needs a writer racing cg, not content planted in advance.
 func projectFolders(dir string) []string {
 	dir = filepath.Join(dir, "projects")
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() { // opening a FIFO would block

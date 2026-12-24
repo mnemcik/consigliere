@@ -210,8 +210,9 @@ A pair in a record doesn't count:
 
 - when the old name is a project of its own again: in the main checkout, its folder has a `README.md` and the folder with
   the new name is there too;
-- when several paused projects have the same new name;
-- when a paused project has the new name already, as long as the main checkout's record doesn't have the pair.
+- when several old names in a record have the same new name, and more than one of them has a folder in any checkout;
+- when the main checkout's record doesn't have the pair, and the new name is already in use: the main checkout has a
+  folder with it, or a paused project in another folder has it.
 
 A proposed name counts only when no other folder in any checkout has it or would get it.
 

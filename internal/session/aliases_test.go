@@ -140,6 +140,38 @@ func claim(t *testing.T, ws, id, project string) {
 	}
 }
 
+// A session on an ordinary project leaves the claim of a paused one alone, though a
+// record on the paused one's branch says that they are one.
+func TestClaimsOfProjectsKeptApart(t *testing.T) {
+	for name, other := range map[string]string{
+		"the same new name":       "Old Two",
+		"the new name is in main": "new-one",
+	} {
+		t.Run(name, func(t *testing.T) {
+			mainWS, linkedWS := renamedPause(t, "Old One", "")
+			record(t, linkedWS, Rename{RenameProject, "Old One", "new-one"}, Rename{RenameProject, "Old Two", "new-one"})
+			mkProject(t, mainWS, other)
+			claim(t, mainWS, "pauser", "Old One")
+			if ok, err := MarkPaused(mainWS, "pauser", time.Now()); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+			claim(t, mainWS, "worker", other)
+			if retired, err := HandOver(mainWS, mainWS, "worker", other); err != nil || len(retired) != 0 {
+				t.Errorf("HandOver = %v, %v", retired, err)
+			}
+			opts := ActiveOptions{WorkspaceRoot: mainWS, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour}
+			got, err := ActiveProjects(mainWS, opts)
+			states := map[string]string{}
+			for _, p := range got {
+				states[p.Project] = string(p.State)
+			}
+			if want := map[string]string{"Old One": string(StatePaused), other: string(StateLive)}; err != nil || !reflect.DeepEqual(states, want) {
+				t.Errorf("active: %v, %v, want %v", states, err, want)
+			}
+		})
+	}
+}
+
 // A paused folder that isn't clearly the project with the proposed name stays a
 // project of its own.
 func TestNotTheProposedName(t *testing.T) {
@@ -240,6 +272,43 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 			t.Errorf("%+v", got)
 		}
 	})
+	readme := func(t *testing.T, dir, project string) {
+		t.Helper()
+		mkProject(t, dir, project)
+		if err := os.WriteFile(filepath.Join(dir, "projects", project, "README.md"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A session on the project that isn't paused takes no claim of the paused one.
+	apart := func(t *testing.T, cs []Checkout, other string) {
+		t.Helper()
+		l := newLookup(cs)
+		if got := l.paused(); len(got) != 1 || got[0].Project != "Old One" {
+			t.Errorf("paused: %+v", got)
+		}
+		if got, err := l.find(other); err != nil || len(got) != 0 {
+			t.Errorf("%s: %+v", other, got)
+		}
+		if one, two := l.names.project("Old One"), l.names.project(other); one != "Old One" || two != other {
+			t.Errorf("Old One is %q, %s is %q", one, other, two)
+		}
+	}
+	t.Run("two with one new name, one not paused", func(t *testing.T) {
+		cs := setup(t)
+		readme(t, cs[0].Dir, "Old Two")
+		apart(t, cs, "Old Two")
+		record(t, cs[0].Dir, Rename{RenameProject, "Old One", "new"}, Rename{RenameProject, "Old Two", "new"})
+		apart(t, cs, "Old Two")
+	})
+	t.Run("the main checkout has the new name, not paused", func(t *testing.T) {
+		cs := setup(t)
+		readme(t, cs[0].Dir, "new")
+		apart(t, cs, "new")
+		record(t, cs[0].Dir, Rename{RenameProject, "Old One", "new"})
+		if got, err := newLookup(cs).find("new"); err != nil || len(got) != 1 {
+			t.Errorf("landed: %+v", got)
+		}
+	})
 	t.Run("the new name is paused too", func(t *testing.T) {
 		cs := setup(t)
 		writeResume(t, cs[0].Dir, "new", time.Now())
@@ -266,6 +335,7 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 	t.Run("both folders on an old branch", func(t *testing.T) {
 		cs := append(setup(t), Checkout{Dir: t.TempDir()})
 		mkProject(t, cs[0].Dir, "new")
+		record(t, cs[0].Dir, Rename{RenameProject, "Old One", "new"})
 		mkProject(t, cs[2].Dir, "new")
 		mkProject(t, cs[2].Dir, "Old One")
 		if err := os.WriteFile(filepath.Join(cs[2].Dir, "projects", "Old One", "README.md"), nil, 0o600); err != nil {
@@ -277,6 +347,7 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 	})
 	t.Run("the old name is a project again", func(t *testing.T) {
 		cs := setup(t)
+		record(t, cs[0].Dir, Rename{RenameProject, "Old One", "new"})
 		mkProject(t, cs[0].Dir, "new")
 		mkProject(t, cs[0].Dir, "Old One")
 		if got := aliasesOf(cs).project("Old One"); got != "new" {
@@ -310,8 +381,29 @@ func TestRecordAgainstOtherSpellings(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
-	// One folder isn't two projects.
+	// So is a project that isn't paused: here it is one of its own again, and in
+	// the next case the main checkout has it.
+	const old, onDisk = "M\u00f4j", "Mo\u0302j"
 	cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}}
+	writeResume(t, cs[1].Dir, old, time.Now())
+	mkProject(t, cs[0].Dir, onDisk)
+	if _, err := os.Stat(filepath.Join(cs[0].Dir, "projects", old)); err != nil {
+		t.Log("this file system tells the spellings of an accent apart")
+	} else {
+		if got := aliasesOf(cs).project(old); got != old {
+			t.Errorf("in the main checkout: %q", got)
+		}
+		if err := os.WriteFile(filepath.Join(cs[0].Dir, "projects", onDisk, "README.md"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mkProject(t, cs[0].Dir, "new")
+		record(t, cs[0].Dir, Rename{RenameProject, old, "new"})
+		if got := aliasesOf(cs).project(old); got != old {
+			t.Errorf("a project again: %q", got)
+		}
+	}
+	// One folder isn't two projects.
+	cs = []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}}
 	writeResume(t, cs[1].Dir, "Old-One", time.Now())
 	record(t, cs[1].Dir, Rename{RenameProject, "Old-One", "old-one"})
 	if got := aliasesOf(cs).project("Old-One"); got != "old-one" {
