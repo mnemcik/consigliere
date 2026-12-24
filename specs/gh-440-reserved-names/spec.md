@@ -5,6 +5,10 @@ https://github.com/mnemcik/consigliere/issues/440#issuecomment-8012782187. Each 
 least one test. Written against `main` at `440d4c2`, with the agreed spec of #414 and its first pull request (#471) in
 mind: this work starts after #414 is finished. Order and pull requests: [plan.md](plan.md).
 
+Two points go beyond the agreement and need the owner's decision: **S1**, how long to wait between the cg release and
+the renamed extensions (plan, step 3), and **S2**, that a failed install or update is undone completely for every
+extension (C6).
+
 ## Terms
 
 - **Reserved name:** `cg`, or a name that starts with `cg-`.
@@ -13,8 +17,9 @@ mind: this work starts after #414 is finished. Order and pull requests: [plan.md
 - **Entry:** an extension's record in `.cg.json`. It holds the installed name, the repository and the folder in it.
 - **cg's repository:** `github.com/mnemcik/cg-extensions`, or a later address of it that is built into cg.
 - **The checked commands:** `cg extension install`, `cg extension update`, and `cg init` when it restores an extension.
-- **Refuse:** stop with an error before anything in the workspace changes. `--force` and `--switch-source` don't skip
-  it, unless a scenario says so.
+- **Refuse:** stop with an error before any extension is applied. Install and update have then changed nothing in the
+  workspace; `cg init` has written its own files by then, as today. `--force` and `--switch-source` don't skip it, unless
+  a scenario says so.
 - **Rename:** an installed extension `x` becomes `cg-x`.
 
 ## A. Reserved names
@@ -30,11 +35,12 @@ mind: this work starts after #414 is finished. Order and pull requests: [plan.md
   token in the https form, and in any letter case. So `http://`, an ssh host alias from the user's own configuration, a
   fork, and an address with any other character in it (`%`, `?`, `#`, `\`, a second `@`, a space) aren't cg's.
 - **A3** A folder on this machine is an absolute path, or a `file://` address without a host or with `localhost`. A
-  path that starts with two slashes or backslashes is a network share, and doesn't count.
+  path that starts with two slashes or backslashes, also after `file://`, is a network share, and doesn't count.
 - **A4** The environment variable that replaces the built-in catalogue (`CONSIGLIERE_EXTENSIONS_REGISTRY`) doesn't
   change A1 to A3.
 - **A5** Install and update refuse a skill whose name starts with `cg-`, for target `claude`, from a source that A1
-  doesn't accept. When the installed version already ships that skill, or `cg init` restores it, cg warns instead. The
+  doesn't accept. When the version installed from the same source already ships that skill, or `cg init` restores it, cg
+  warns instead. The
   names of cg's own skills and commands stay refused for every extension, as today.
 - **A6** An extension that is already installed and breaks A1 keeps working: its commands, launcher and hooks run, its
   git hooks stay approved, its pending files can be resolved, and it can be removed. Other extensions can be updated by
@@ -75,16 +81,20 @@ mind: this work starts after #414 is finished. Order and pull requests: [plan.md
   - any other change of an extension's name, or a rename from a source A1 doesn't accept;
   - a rename when `cg-x` is already installed as well; the user removes `x`;
   - installing an old version named `x` when `cg-x` from the same source and folder is installed;
-  - a rename when the text of one block stands under both names in a file.
-- **C6** When an install, an update or a rename fails before it is recorded in `.cg.json`, every file is as it was
-  before, and the old version keeps working. In a run over several extensions this holds for the one that failed; those
-  already finished stay updated, as today. *(Decision 2: this covers every install and update, not only a rename.)*
-- **C7** When a rename is cut off (the machine stops, the process is killed), running the same command again finishes
-  it, with the result of C2 to C4. A ledger of `x` that is left without an entry is deleted by the next update or
-  removal of `cg-x`.
+  - a rename when the text of one block stands under both names in a file;
+  - a rename when `.cg.json` lists `x` twice, which only a hand edit does.
+- **C6** When an install, an update, a rename or a restore by `cg init` fails before it is recorded in `.cg.json`, every
+  file of that extension is as it was before, and the old version keeps working. In a run over several extensions, those
+  already finished stay as they are and are recorded in `.cg.json`, also in `cg init`. *(S2: this covers every
+  extension, not only a rename.)*
+- **C7** When a rename is cut off (the machine stops, the process is killed) before `.cg.json` has the new name, running
+  `cg extension update` or the same install again finishes it, with the result of C2 to C4. Once `.cg.json` has the new
+  name, the rename counts as done: only the old ledger can be left, and the next update or removal of `cg-x` deletes it.
 - **C8** After a rename, cg says that `x` is now called `cg-x`, and once at the end of the run that open agent sessions
   have to be restarted.
 - **C9** Until someone updates, `x` works as before with the new cg.
+- **C10** While a rename is unfinished (C7), `cg extension remove x` refuses and says to run `cg extension update x`
+  first, so that nothing under the new name is left without an owner.
 
 ## D. What users type
 
@@ -101,8 +111,8 @@ mind: this work starts after #414 is finished. Order and pull requests: [plan.md
   don't change.
 - **E2** cg-extensions' CI fails when a manifest's name isn't `cg-` plus its folder.
 - **E3** Text an extension ships that contains its own installed name has the new one: the notes of `1password`,
-  `obsidian` and `spec-driven`, the `CLAUDE.md` text of `gh-account-resolver`, and what is found when the change is
-  made. The READMEs show `cg/tmux` for installing and `cg-tmux` for updating and removing.
+  `obsidian` and `spec-driven`, the `CLAUDE.md` text of `gh-account-resolver`, and any other text that names an
+  installed extension, its hook file or its markers. The READMEs show `cg/tmux` for installing and `cg-tmux` for updating and removing.
 - **E4** Each extension gets a new minor version. Its changelog says what the rename changes in a workspace, to update cg
   first on every machine that shares it, and to restart open sessions.
 - **E5** The registry's schema refuses a catalogue entry with a reserved name. All 14 entries have the new versions.
@@ -121,6 +131,8 @@ mind: this work starts after #414 is finished. Order and pull requests: [plan.md
 
 ## Not changed
 
+- An extension's own settings and state, also where they contain its old name: git config keys (`bundle-backup.dest`),
+  folders (`.claude/gh-account-resolver/`), status files and environment variables.
 - Commands, the names of existing skills, and the paths of notes and templates. If someone else's extension has one of
   those first, cg refuses its own extension and names both, as today.
 - What `Manifest.Validate` accepts, and the format of `.cg.json` and the ledger.
