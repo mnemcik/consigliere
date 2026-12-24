@@ -152,8 +152,8 @@ ready" line.
   (mnemcik/claude-marketplace#116).
 - **Until `check` passes,** the intake runs `approve` again on every wake and every sweep of its watch. GitHub starts no
   run while a pull request has a conflict with `main`: then `approve` says so, and the intake tells the author on the
-  pull request to merge `main`. When `approve` fails twice on one head for any other reason, the intake asks the owner
-  there, as for `pr-gate`.
+  pull request, once per head, to merge `main`. When `approve` fails twice on one head for any other reason, the intake
+  asks the owner there, as for `pr-gate`.
 
 Where no intake runs, the owner runs the command.
 
@@ -173,7 +173,8 @@ seat. For every other pull request nothing changes until step 4.
 - **The title and description are read again right before the merge.** If they differ from what was reviewed, the change
   is judged first.
 
-**C5. The scripts.** `pr-head-ready` and `pr-owner-post` get `--author LOGIN`, which the skills fill from the setting:
+**C5. The scripts.** `pr-head-ready` and `pr-owner-post` get `--author LOGIN` and `--owner LOGIN`, which the skills fill
+from the settings:
 
 - `pr-head-ready` finds its own account in a way that works for an App. A reply by `author_login` counts as an answer,
   and a line or mark by it counts like the owner's account's.
