@@ -124,12 +124,12 @@ func RecordedPaths(root string, installed []workspace.ExtensionRef) map[string]I
 }
 
 // LoadInstalledLedger is LoadLedger for an extension .cg.json lists: a ledger
-// hidden by a dangling symlink, its own or a folder's, is one that can't be read,
-// not a missing one. Every error names the ledger file and says what to do.
+// hidden by a dangling symlink, its own or a folder's, or by a file in a folder's
+// place is one that can't be read, not a missing one. Every error names the ledger file and says what to do.
 func LoadInstalledLedger(root, name string) (*Ledger, error) {
 	l, err := LoadLedger(root, name)
 	if err == nil && l == nil && ledgerLeadsNowhere(root, name) {
-		err = &fs.PathError{Op: "open", Path: LedgerPath(root, name), Err: errors.New("a link in its path leads to nothing")}
+		err = &fs.PathError{Op: "open", Path: LedgerPath(root, name), Err: errors.New("a link in its path leads to nothing, or a file is in a folder's place")}
 	}
 	if err == nil {
 		return l, nil
@@ -154,8 +154,8 @@ func LoadInstalledLedger(root, name string) (*Ledger, error) {
 
 // ledgerLeadsNowhere reports whether name's ledger, which LoadLedger didn't
 // find, has an entry all the same, or lies in a folder whose entry leads to
-// nothing: a dangling symlink. LoadLedger can't tell that from an extension with
-// no ledger.
+// nothing, a dangling symlink, or to a file (Git for Windows can check a link
+// out as one). LoadLedger can't tell that from an extension with no ledger.
 func ledgerLeadsNowhere(root, name string) bool {
 	ledger := LedgerPath(root, name)
 	ext := filepath.Dir(ledger) // .cg/ext, in .cg
@@ -163,8 +163,8 @@ func ledgerLeadsNowhere(root, name string) bool {
 		if _, err := os.Lstat(p); err != nil {
 			continue
 		}
-		_, err := os.Stat(p)
-		return p == ledger || err != nil
+		info, err := os.Stat(p)
+		return p == ledger || err != nil || !info.IsDir()
 	}
 	return false
 }

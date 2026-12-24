@@ -246,6 +246,7 @@ func TestBuildStopsOnALedgerThatCantBeOpened(t *testing.T) {
 	for name, setup := range map[string]func(t *testing.T, root string){
 		"linked ledger":     func(t *testing.T, root string) { link(t, root, ".cg/ext/demo.json") },
 		"linked .cg/ext":    func(t *testing.T, root string) { link(t, root, ".cg/ext") },
+		"file for .cg/ext":  func(t *testing.T, root string) { write(t, root, ".cg/ext", "../gone") },
 		"folder in its way": func(t *testing.T, root string) { write(t, root, ".cg/ext/demo.json/x", "") },
 	} {
 		t.Run(name, func(t *testing.T) {
