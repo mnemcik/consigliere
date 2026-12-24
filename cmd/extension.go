@@ -21,6 +21,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
+	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
 var extInstallRef string
@@ -99,10 +100,11 @@ func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 		return cgerr.New(cgerr.ExitUsage, "git is required to install extensions")
 	}
 
-	root, cfg, err := requireWorkspace(cmd)
+	root, cfg, release, err := requireLockedWorkspace(cmd)
 	if err != nil {
 		return err
 	}
+	defer release()
 
 	// A git URL or local path installs directly. Otherwise the arg must be a
 	// fully-qualified "<registry>/<extension>" name, resolved against that one
@@ -1023,6 +1025,63 @@ func requireWorkspace(cmd *cobra.Command) (string, *workspace.Config, error) {
 	return root, cfg, nil
 }
 
+// requireLockedWorkspace is requireWorkspace for a command that changes the
+// workspace: it reads the config once lockWorkspace has the lock.
+func requireLockedWorkspace(cmd *cobra.Command) (root string, cfg *workspace.Config, release func(), err error) {
+	if root, _, err = requireWorkspace(cmd); err != nil {
+		return "", nil, nil, err
+	}
+	if release, err = lockWorkspace(cmd, root); err != nil {
+		return "", nil, nil, err
+	}
+	locked := root
+	if root, cfg, err = requireWorkspace(cmd); err == nil && root != locked {
+		err = movedError(locked)
+	}
+	if err != nil {
+		release()
+		return "", nil, nil, err
+	}
+	return root, cfg, release, nil
+}
+
+// movedError is for a workspace that isn't at root any more once the lock is there.
+func movedError(root string) error {
+	return fmt.Errorf("the workspace at %s was moved while this waited, so nothing was changed; run it again", session.Neutralise(root))
+}
+
+// realPath returns where p leads, or p when that can't be told.
+func realPath(p string) string {
+	if at, err := extension.ResolvePath(p); err == nil {
+		return at
+	}
+	return p
+}
+
+// lockWorkspace keeps a rename, and every other command that calls it, from
+// changing the workspace at root until release is called. A command calls it
+// before it reads a file that it writes back later. Without git there is no
+// lock, and no rename either.
+func lockWorkspace(cmd *cobra.Command, root string) (release func(), err error) {
+	if cmd != nil {
+		cmd.SilenceUsage = true // a lock that stays busy is no wrong call
+	}
+	at := realPath(root) // underGit looks at the folders above it
+	if !gitx.Available() || !underGit(at) {
+		return func() {}, nil
+	}
+	release, err = worktree.LockWorkspace(commandContext(cmd), at, commandErr(cmd))
+	if err != nil {
+		return nil, err
+	}
+	// The command goes on with root, which can be a link that changed meanwhile.
+	if realPath(root) != at {
+		release()
+		return nil, movedError(root)
+	}
+	return release, nil
+}
+
 func printInstallSummary(cmd *cobra.Command, m *extension.Manifest, dest, source, qualified string, repo gitx.Repo, path string) {
 	out := cmd.OutOrStdout()
 	_, _ = fmt.Fprintf(out, "Installed %s v%s — %s\n", m.Name, session.Neutralise(m.Version), session.Neutralise(m.Description))
@@ -1063,10 +1122,11 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 	name := args[0]
 
-	root, cfg, err := requireWorkspace(cmd)
+	root, cfg, release, err := requireLockedWorkspace(cmd)
 	if err != nil {
 		return err
 	}
+	defer release()
 	ref, ok := findExtension(cfg, name)
 	if !ok {
 		return notInstalledError(cfg, name)
@@ -1175,10 +1235,11 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	if !gitx.Available() {
 		return cgerr.New(cgerr.ExitUsage, "git is required to update extensions")
 	}
-	root, cfg, err := requireWorkspace(cmd)
+	root, cfg, release, err := requireLockedWorkspace(cmd)
 	if err != nil {
 		return err
 	}
+	defer release()
 
 	first, targets := 0, slices.Clone(cfg.Extensions) // targets[i] is entry first+i
 	if len(args) == 1 {

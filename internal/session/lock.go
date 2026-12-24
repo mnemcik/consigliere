@@ -65,6 +65,20 @@ func acquireBadgeLock(path string) *os.File {
 	}
 }
 
+// TryLockFile takes the lock on the file at path without waiting, and makes the
+// file when there is none. busy says that another process has the lock. An entry
+// that isn't a regular file of its own, such as a link, is an error.
+func TryLockFile(path string) (release func(), busy bool, err error) {
+	f, busy, err := tryLockFile(path, true)
+	if err != nil || busy {
+		return nil, busy, err
+	}
+	if f == nil {
+		return nil, false, errors.ErrUnsupported
+	}
+	return func() { unlockFile(f) }, false, nil
+}
+
 // opOpen is the operation the open errors of badge, lock and folder checks
 // name.
 const opOpen = "open"

@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,72 +27,182 @@ const landLockName = "cg-land.lock"
 
 // Variables so tests can shorten them.
 var (
-	landLockWait = 60 * time.Second // give up waiting for another land
+	LockWait     = 60 * time.Second // give up waiting for a lock
 	landLockPoll = 50 * time.Millisecond
 )
 
 // acquireLandLock takes the land lock for the repository containing dir and
 // returns a function that releases it. It waits while another land holds the
-// lock and fails with ExitPushFail once landLockWait has passed.
+// lock and fails with ExitPushFail once LockWait has passed.
 func acquireLandLock(ctx context.Context, dir string, logf func(string, ...any)) (func(), error) {
-	return acquireLock(ctx, dir, landLockName, "land", logf)
+	path, err := landFile(ctx, dir, landLockName)
+	if err != nil {
+		return nil, err
+	}
+	release, err := acquireLock(ctx, path, "land", logf)
+	if err != nil {
+		return nil, err
+	}
+	return marked(release), nil
 }
 
-// renameLockName is the lock that one run of `cg migrate names --apply` holds
-// from beginning to end. It takes the land lock too while it lands.
+// renameLockName is the workspace's lock. One run of `cg migrate names --apply`
+// holds it from beginning to end, and takes the land lock too while it lands. So
+// does every command that reads the workspace's files and writes them back
+// later, or one would undo what the other did in between (#499).
 const renameLockName = "cg-rename.lock"
 
-// AcquireRenameLock is acquireLandLock for a run that renames projects and
-// areas.
+// envLockHeld is set for what cg starts while it holds the workspace's lock or
+// the land lock. A git hook that runs cg would otherwise wait for the cg that
+// waits for the hook.
+const envLockHeld = "CG_LOCK_HELD"
+
+// ErrBusy says that another process has the workspace's lock.
+var ErrBusy = errors.New("another cg command is working in this workspace")
+
+// AcquireRenameLock takes the workspace's lock for a run that renames projects
+// and areas. It waits as acquireLandLock does.
 func AcquireRenameLock(ctx context.Context, dir string, logw io.Writer) (func(), error) {
-	return acquireLock(ctx, dir, renameLockName, "rename", neutralLogf(logw))
+	path, err := workspaceLockFile(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return waitForWorkspace(ctx, path, neutralLogf(logw))
+}
+
+// TryLockWorkspace takes the workspace's lock without waiting. It fails with
+// ErrBusy when another process has it.
+func TryLockWorkspace(ctx context.Context, dir string) (func(), error) {
+	path, err := workspaceLockFile(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	release, err := tryLock(path)
+	if err != nil {
+		return nil, err
+	}
+	return marked(release), nil
+}
+
+// LockWorkspace takes the workspace's lock for a command that changes files of
+// the workspace at dir, which is in a git repository. It waits as
+// acquireLandLock does. When the lock can't be taken for another reason than
+// ErrBusy, or it is busy and what holds it can be waiting for this command
+// (envLockHeld), it warns on logw and the command goes on without it.
+func LockWorkspace(ctx context.Context, dir string, logw io.Writer) (func(), error) {
+	lock := func() (func(), error) { return AcquireRenameLock(ctx, dir, logw) }
+	mayWait := os.Getenv(envLockHeld) == ""
+	if !mayWait {
+		lock = func() (func(), error) { return TryLockWorkspace(ctx, dir) }
+	}
+	release, err := lock()
+	if err == nil {
+		return release, nil
+	}
+	if ctx.Err() != nil || mayWait && errors.Is(err, ErrBusy) {
+		return nil, err
+	}
+	neutralLogf(logw)("warning: this command isn't protected against a rename or another cg command at the same time: %v\n", err)
+	return func() {}, nil
+}
+
+// waitForWorkspace is TryLockWorkspace that waits for the lock at path.
+func waitForWorkspace(ctx context.Context, path string, logf func(string, ...any)) (func(), error) {
+	release, err := pollLock(ctx, path, func() { logf("%v; waiting for it to end\n", ErrBusy) })
+	if errors.Is(err, ErrBusy) {
+		return nil, cgerr.New(cgerr.ExitPushFail, "%w: waited %s for it, and nothing was changed. "+
+			"Run this again once it has ended: its lock ends with it, and there is no file to delete", err, LockWait)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return marked(release), nil
+}
+
+// marked sets envLockHeld until release is called.
+func marked(release func()) func() {
+	before, was := os.LookupEnv(envLockHeld)
+	_ = os.Setenv(envLockHeld, "1")
+	return func() {
+		// A rename holds both locks for a while: the mark stays with the first.
+		if was {
+			_ = os.Setenv(envLockHeld, before)
+		} else {
+			_ = os.Unsetenv(envLockHeld)
+		}
+		release()
+	}
 }
 
 // AcquireRenameStateLock is held only while what the renames at session start
 // remember is read and written.
 func AcquireRenameStateLock(ctx context.Context, dir string) (func(), error) {
-	return acquireLock(ctx, dir, "cg-rename-state.lock", "session start", func(string, ...any) {})
+	path, err := landFile(ctx, dir, "cg-rename-state.lock")
+	if err != nil {
+		return nil, err
+	}
+	return acquireLock(ctx, path, "session start", func(string, ...any) {})
 }
 
-// acquireLock takes the lock called name. what is what holds it, for messages.
-func acquireLock(ctx context.Context, dir, name, what string, logf func(string, ...any)) (func(), error) {
+// landFile is the file name in the shared git folder of the repository git
+// takes dir to be in.
+func landFile(ctx context.Context, dir, name string) (string, error) {
 	common, err := gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	path := filepath.Join(common, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644) //nolint:gosec // fixed name in the git dir
+	return filepath.Join(common, name), nil
+}
+
+// workspaceLockFile is the workspace's lock in the repository dir is in, whatever
+// repository the environment names.
+func workspaceLockFile(ctx context.Context, dir string) (string, error) {
+	common, err := gitx.OwnCommonDir(ctx, dir)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	deadline := time.Now().Add(landLockWait)
-	waiting := false
+	return filepath.Join(common, renameLockName), nil
+}
+
+// acquireLock takes the lock at path. what is what holds it, for messages.
+func acquireLock(ctx context.Context, path, what string, logf func(string, ...any)) (func(), error) {
+	release, err := pollLock(ctx, path, func() { logf("waiting for another session's %s to finish\n", what) })
+	if errors.Is(err, ErrBusy) {
+		return nil, cgerr.New(cgerr.ExitPushFail,
+			"another %s has held %s for over %s", what, session.Neutralise(path), LockWait)
+	}
+	return release, err
+}
+
+// pollLock takes the lock at path. It calls waiting once when it has to wait, and
+// fails with ErrBusy after LockWait.
+func pollLock(ctx context.Context, path string, waiting func()) (func(), error) {
+	deadline := time.Now().Add(LockWait)
 	for {
-		got, err := tryLockFile(f)
-		if err != nil {
-			_ = f.Close()
-			return nil, fmt.Errorf("locking %s: %w", session.Neutralise(path), err)
+		release, err := tryLock(path)
+		if !errors.Is(err, ErrBusy) || time.Now().After(deadline) {
+			return release, err
 		}
-		if got {
-			return func() {
-				_ = unlockFile(f)
-				_ = f.Close()
-			}, nil
-		}
-		if time.Now().After(deadline) {
-			_ = f.Close()
-			return nil, cgerr.New(cgerr.ExitPushFail,
-				"another %s has held %s for over %s", what, session.Neutralise(path), landLockWait)
-		}
-		if !waiting {
-			logf("waiting for another session's %s to finish\n", what)
-			waiting = true
+		if waiting != nil {
+			waiting()
+			waiting = nil
 		}
 		select {
 		case <-ctx.Done():
-			_ = f.Close()
 			return nil, ctx.Err()
 		case <-time.After(landLockPoll):
 		}
 	}
+}
+
+// tryLock takes the lock at path, or fails with ErrBusy.
+func tryLock(path string) (func(), error) {
+	release, busy, err := session.TryLockFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("locking %s: %w", session.Neutralise(path), err)
+	}
+	if busy {
+		return nil, ErrBusy
+	}
+	return release, nil
 }
