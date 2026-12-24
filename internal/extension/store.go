@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
@@ -23,10 +24,15 @@ import (
 //	extensions/mirrors/<key>.git      one bare mirror per repo URL, for git operations
 //	extensions/trees/<key>@<commit>/  one exported tree per commit, never modified
 //
-// <key> is derived from the repo URL (see repoKey). A workspace records the
-// commit it installed in .cg.json (ExtensionRef.Commit) and reads the extension
-// from <tree>/<path>. Entries without a commit predate the store and are read
-// from the legacy name-keyed clone (CloneDir) until their next install or update.
+// <key> is derived from the repo URL (see repoKey) and long enough to belong to
+// that URL alone. An older cg used a shorter one (oldRepoKey); such an entry is
+// used only after cg has checked which repo it belongs to. MirrorDir and TreeDir
+// make that choice, so every use of the store goes through it.
+//
+// A workspace records the commit it installed in .cg.json (ExtensionRef.Commit)
+// and reads the extension from <tree>/<path>. Entries without a commit predate
+// the store and are read from the legacy name-keyed clone (CloneDir) until their
+// next install or update.
 
 // commitRe matches a full SHA-1 or SHA-256 object name.
 var commitRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
@@ -37,15 +43,40 @@ func ValidCommit(c string) bool {
 	return commitRe.MatchString(c)
 }
 
+// The lengths of a key's parts. A long readable part is cut, so that store paths
+// stay within Windows' path limit.
+const (
+	keyHexLen    = 40
+	keyNameLen   = 40
+	oldKeyHexLen = 12
+)
+
 // repoKey names a repo in the store: its last path segment, made filename-safe,
-// plus 12 hex characters of the URL's SHA-256. The readable part is for people;
-// the hash makes keys collision-safe and free of path traversal. cg prints
-// store paths, so when the last segment could carry a URL's userinfo (an '@')
-// or a remote helper's address (a '::', when the address has no '/'), the
-// readable part is taken from the value with its credentials hidden
-// (gitx.RedactRepo) instead. Every other value keeps the key it always had, so
-// existing mirrors and trees are still found.
+// plus 40 hex characters of the URL's SHA-256. The readable part is for people;
+// the hash makes the key belong to one URL and keeps it free of path traversal.
 func repoKey(repo string) string {
+	name, hash := keyParts(repo)
+	if len(name) > keyNameLen { // ASCII only
+		name = strings.TrimRight(name[:keyNameLen], "-")
+	}
+	return name + "-" + hash[:keyHexLen]
+}
+
+// oldRepoKey is the key an older cg gave repo. Its hash is too short to say
+// which repo an entry belongs to, so an entry with this key is used only after
+// a check (see MirrorDir and TreeDir), and none is made any more.
+func oldRepoKey(repo string) string {
+	name, hash := keyParts(repo)
+	return name + "-" + hash[:oldKeyHexLen]
+}
+
+// keyParts returns the readable part of repo's key and its URL's SHA-256. cg
+// prints store paths, so when the last segment could carry a URL's userinfo (an
+// '@') or a remote helper's address (a '::', when the address has no '/'), the
+// readable part is taken from the value with its credentials hidden
+// (gitx.RedactRepo) instead. Every other value keeps the readable part it always
+// had, so an older cg's mirrors and trees are still found.
+func keyParts(repo string) (name, hash string) {
 	sum := sha256.Sum256([]byte(repo))
 	base := lastSegment(repo)
 	if strings.Contains(base, "@") || strings.Contains(base, "::") {
@@ -59,11 +90,11 @@ func repoKey(repo string) string {
 			b.WriteRune('-')
 		}
 	}
-	name := strings.Trim(b.String(), "-")
+	name = strings.Trim(b.String(), "-")
 	if name == "" {
 		name = "repo"
 	}
-	return name + "-" + hex.EncodeToString(sum[:6])
+	return name, hex.EncodeToString(sum[:])
 }
 
 // lastSegment is a repo value's last path segment, without a ".git" suffix.
@@ -71,15 +102,77 @@ func lastSegment(repo string) string {
 	return strings.TrimSuffix(path.Base(strings.TrimRight(filepath.ToSlash(repo), "/")), ".git")
 }
 
-// MirrorDir is the bare mirror of repo.
+// MirrorDir is the bare mirror of repo: the one an older cg made, when that is
+// there, belongs to repo and has no newer one beside it, else the one under
+// repo's key, whether it exists yet or not.
 func MirrorDir(repo gitx.Repo) string {
-	return filepath.Join(ExtensionsDir(), "mirrors", repoKey(repo.Raw())+".git")
+	dir := mirrorPath(repoKey(repo.Raw()))
+	if dirExists(dir) {
+		return dir
+	}
+	if old := mirrorPath(oldRepoKey(repo.Raw())); mirrorOf(old, repo) {
+		return old
+	}
+	return dir
 }
 
-// TreeDir is the exported tree of repo at commit. commit must satisfy
+// TreeDir is the exported tree of repo at commit: the one an older cg made, when
+// that is there, belongs to repo and has no newer one beside it, else the one
+// under repo's key, whether it exists yet or not. commit must satisfy
 // ValidCommit.
 func TreeDir(repo gitx.Repo, commit string) string {
-	return filepath.Join(ExtensionsDir(), "trees", repoKey(repo.Raw())+"@"+commit)
+	dir := treePath(repoKey(repo.Raw()), commit)
+	if dirExists(dir) {
+		return dir
+	}
+	if old := treePath(oldRepoKey(repo.Raw()), commit); dirExists(old) && oldTreeOf(repo, commit) {
+		return old
+	}
+	return dir
+}
+
+func mirrorPath(key string) string {
+	return filepath.Join(ExtensionsDir(), "mirrors", key+".git")
+}
+
+func treePath(key, commit string) string {
+	return filepath.Join(ExtensionsDir(), "trees", key+"@"+commit)
+}
+
+// mirrorOf reports whether dir is a mirror made for exactly repo: the one URL it
+// records is repo's.
+func mirrorOf(dir string, repo gitx.Repo) bool {
+	if !dirExists(dir) {
+		return false
+	}
+	// The mirror's own file, not the user's settings.
+	out, err := gitx.RunCleanRaw(context.Background(), "", "config", "--file", filepath.Join(dir, "config"),
+		"--null", "--get-all", "remote.origin.url")
+	return err == nil && string(out) == repo.Raw()+"\x00"
+}
+
+// checkedOldTrees holds oldTreeOf's answers.
+var checkedOldTrees sync.Map
+
+// oldTreeOf reports whether the tree an older cg exported for repo's old key at
+// commit belongs to repo. A tree doesn't record its repo, but it was exported
+// from the mirror with the same key: that one must be repo's and hold commit.
+//
+// The answer stays the same for the whole run, also when a fetch adds the commit
+// meanwhile: cg init compares the paths it gets before and after fetching.
+func oldTreeOf(repo gitx.Repo, commit string) bool {
+	mirror := mirrorPath(oldRepoKey(repo.Raw()))
+	key := [3]string{mirror, repo.Raw(), commit}
+	if known, ok := checkedOldTrees.Load(key); ok {
+		return known == true
+	}
+	belongs := mirrorOf(mirror, repo)
+	if belongs {
+		_, err := gitx.RunClean(context.Background(), mirror, "cat-file", "-e", commit+"^{commit}")
+		belongs = err == nil
+	}
+	known, _ := checkedOldTrees.LoadOrStore(key, belongs)
+	return known == true
 }
 
 // SourceRoot is the root of the extension source a workspace entry reads: the

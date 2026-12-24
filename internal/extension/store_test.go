@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 func TestRepoKeyIsSafeAndDistinct(t *testing.T) {
@@ -34,6 +35,223 @@ func TestRepoKeyIsSafeAndDistinct(t *testing.T) {
 	}
 	if got := repoKey("https://github.com/mnemcik/cg-extensions"); !strings.HasPrefix(got, "cg-extensions-") {
 		t.Errorf("readable part missing: %q", got)
+	}
+}
+
+// The key's hash is long enough to belong to one repo, a long readable part is
+// cut, and an older cg's key is still the one it wrote.
+func TestRepoKeyLengths(t *testing.T) {
+	const repo = "https://github.com/mnemcik/cg-extensions"
+	if got, want := oldRepoKey(repo), "cg-extensions-d78dc91b89e7"; got != want {
+		t.Errorf("oldRepoKey = %q, want %q", got, want)
+	}
+	if got := repoKey(repo); !strings.HasPrefix(got, "cg-extensions-d78dc91b89e7") || len(got) != len("cg-extensions-")+40 {
+		t.Errorf("repoKey = %q, want 40 hex characters after the name", got)
+	}
+	long := "https://github.com/o/" + strings.Repeat("a", 39) + "-" + strings.Repeat("b", 60)
+	if got := repoKey(long); !strings.HasPrefix(got, strings.Repeat("a", 39)+"-") || len(got) != 39+1+40 {
+		t.Errorf("repoKey of a long name = %q", got)
+	}
+	if got := oldRepoKey(long); len(got) != 100+1+12 {
+		t.Errorf("oldRepoKey of a long name = %q, want the whole name", got)
+	}
+}
+
+// asOldEntry gives the store's mirror of repo, and its tree at commit, the names
+// an older cg would have given those of owner. It returns the new paths.
+func asOldEntry(t *testing.T, repo, owner gitx.Repo, commit string) (mirror, tree string) {
+	t.Helper()
+	mirror, tree = mirrorPath(oldRepoKey(owner.Raw())), treePath(oldRepoKey(owner.Raw()), commit)
+	for from, to := range map[string]string{
+		mirrorPath(repoKey(repo.Raw())):       mirror,
+		treePath(repoKey(repo.Raw()), commit): tree,
+	} {
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return mirror, tree
+}
+
+// stored puts repo's mirror and its tree at the default branch in the store.
+func stored(t *testing.T, repo gitx.Repo) (commit string) {
+	t.Helper()
+	ctx := context.Background()
+	mirror, err := EnsureMirror(ctx, repo, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commit, err = ResolveCommit(ctx, mirror, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureTree(ctx, repo, mirror, commit); err != nil {
+		t.Fatal(err)
+	}
+	return commit
+}
+
+// An older cg's entries stay in use where they are, without the remote.
+func TestOldStoreEntriesStayInUse(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	dir := newRepo(t)
+	repo := gitx.NewRepo(dir)
+	commit := stored(t, repo)
+	mirror, tree := asOldEntry(t, repo, repo, commit)
+	if err := os.Rename(dir, dir+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := EnsureMirror(ctx, repo, false); err != nil || got != mirror {
+		t.Errorf("EnsureMirror = %s, %v, want %s", got, err, mirror)
+	}
+	if got, err := FetchTree(ctx, repo, commit); err != nil || got != tree {
+		t.Errorf("FetchTree = %s, %v, want %s", got, err, tree)
+	}
+	if got, created, err := ExportTree(ctx, repo, mirror, commit); err != nil || got != tree || created {
+		t.Errorf("ExportTree = %s, %v, %v, want %s, not created", got, created, err, tree)
+	}
+
+	// Without the tree, the old mirror still provides it.
+	if err := os.RemoveAll(tree); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := FetchTree(ctx, repo, commit); err != nil || got != treePath(repoKey(repo.Raw()), commit) {
+		t.Errorf("FetchTree from the old mirror = %s, %v", got, err)
+	}
+}
+
+// An entry with a repo's old name that belongs to another repo isn't used for
+// it, and stays as it is.
+func TestOldStoreEntryOfAnotherRepo(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	otherDir, dir := newRepo(t), newRepo(t)
+	commitOnBranch(t, dir, "own")
+	other, repo := gitx.NewRepo(otherDir), gitx.NewRepo(dir)
+	if _, err := gitx.Run(ctx, otherDir, "commit", "--quiet", "--allow-empty", "-m", "only in other"); err != nil {
+		t.Fatal(err)
+	}
+	commit := stored(t, other)
+	blob, err := gitx.Run(ctx, otherDir, "rev-parse", "HEAD:f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror, tree := asOldEntry(t, other, repo, commit)
+	ref := &workspace.ExtensionRef{Name: "demo", Repo: repo, Commit: commit}
+
+	if got := SourceRoot(ref); got == tree || dirExists(got) {
+		t.Errorf("SourceRoot = %s, want a tree that doesn't exist yet", got)
+	}
+	if b, err := BlobContent(ctx, ref, blob); err == nil {
+		t.Errorf("BlobContent read %q from another repo's mirror", b)
+	}
+	if got, err := FetchTree(ctx, repo, commit); err == nil {
+		t.Errorf("FetchTree = %s for a commit the repo doesn't have", got)
+	}
+	got, err := EnsureMirror(ctx, repo, true)
+	if err != nil || got != mirrorPath(repoKey(repo.Raw())) {
+		t.Fatalf("EnsureMirror = %s, %v, want one of its own", got, err)
+	}
+	if HasCommit(ctx, got, commit) {
+		t.Error("the repo's own mirror holds the other repo's commit")
+	}
+	if !mirrorOf(mirror, other) || !dirExists(tree) {
+		t.Error("the other repo's entry was changed")
+	}
+}
+
+// A tree with an old name is used only while its mirror is there and holds its
+// commit, and the answer doesn't change within a run.
+func TestOldTreeWithoutItsCommit(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	t.Run("no mirror", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		repo := gitx.NewRepo(newRepo(t))
+		commit := stored(t, repo)
+		mirror, tree := asOldEntry(t, repo, repo, commit)
+		if err := os.RemoveAll(mirror); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := FetchTree(ctx, repo, commit); err != nil || got == tree {
+			t.Errorf("FetchTree = %s, %v, want a new tree", got, err)
+		}
+	})
+	t.Run("commit missing until the next fetch", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		dir := newRepo(t)
+		repo := gitx.NewRepo(dir)
+		first := stored(t, repo)
+		mirror, _ := asOldEntry(t, repo, repo, first)
+		if _, err := gitx.Run(ctx, dir, "commit", "--quiet", "--allow-empty", "-m", "next"); err != nil {
+			t.Fatal(err)
+		}
+		next, err := gitx.Run(ctx, dir, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := treePath(oldRepoKey(repo.Raw()), next)
+		if err := os.MkdirAll(old, 0o755); err != nil { //nolint:gosec // test temp dir
+			t.Fatal(err)
+		}
+		before := TreeDir(repo, next)
+		if before == old {
+			t.Fatal("used a tree whose commit its mirror doesn't hold")
+		}
+		got, err := FetchTree(ctx, repo, next)
+		if err != nil || got != before {
+			t.Errorf("FetchTree = %s, %v, want %s", got, err, before)
+		}
+		if !HasCommit(ctx, mirror, next) {
+			t.Error("the old mirror wasn't fetched into")
+		}
+		if err := os.RemoveAll(got); err != nil {
+			t.Fatal(err)
+		}
+		if again := TreeDir(repo, next); again != before {
+			t.Errorf("TreeDir changed within the run to %s", again)
+		}
+	})
+}
+
+// The store works for a repo with the longest name GitHub allows, also where
+// paths are limited (Windows): fetching twice, exporting, and git reading a file.
+func TestStoreWithALongRepoName(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	short, err := os.MkdirTemp("", "r") // t.TempDir would make the repo's own paths too long
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	dir := filepath.Join(short, strings.Repeat("n", 100))
+	if err := os.Rename(newRepo(t), dir); err != nil {
+		t.Fatal(err)
+	}
+	repo := gitx.NewRepo(dir)
+	stored(t, repo)
+	if _, err := gitx.Run(ctx, dir, "commit", "--quiet", "--allow-empty", "-m", "next"); err != nil {
+		t.Fatal(err)
+	}
+	commit := stored(t, repo) // fetches into the mirror at its final place
+	tree := TreeDir(repo, commit)
+	if _, err := gitx.Run(ctx, "", "hash-object", "--no-filters", "--", filepath.Join(tree, "f")); err != nil {
+		t.Errorf("git can't read a file of the tree: %v", err)
+	}
+	if got, err := FetchTree(ctx, repo, commit); err != nil || got != tree {
+		t.Errorf("FetchTree = %s, %v, want %s", got, err, tree)
 	}
 }
 
@@ -335,8 +553,8 @@ func TestRepoKeyHidesCredentials(t *testing.T) {
 	}
 }
 
-// Values with no credential in their last segment keep the key they had
-// before credentials were hidden, so existing mirrors and trees are found.
+// Values with no credential in their last segment keep the readable part they
+// had before credentials were hidden, so an older cg's mirrors and trees are found.
 func TestRepoKeyUnchangedWithoutCredentials(t *testing.T) {
 	for repo, prefix := range map[string]string{
 		"https://github.com/o/r.git":             "r-",

@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,5 +260,186 @@ func TestRelativeLocalRepoPathsDoNotShareAMirror(t *testing.T) {
 	}
 	if r1, r2 := entryFor(t, ws1).Repo, entryFor(t, ws2).Repo; r1.Raw() == r2.Raw() || !filepath.IsAbs(r1.Raw()) {
 		t.Errorf("recorded repos %q and %q: want two distinct absolute paths", r1, r2)
+	}
+}
+
+// oldStoreName is the name an older cg gave repo in the store.
+func oldStoreName(repo string) string {
+	sum := sha256.Sum256([]byte(repo))
+	return filepath.Base(repo) + "-" + hex.EncodeToString(sum[:6])
+}
+
+// asOldEntry gives the store's mirror of repo and its tree at commit the names
+// an older cg would have given those of owner, and returns the tree's path. Both
+// are local repos with names that need no cleaning.
+func asOldEntry(t *testing.T, cfgHome, repo, owner, commit string) string {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	store := filepath.Join(cfgHome, "consigliere", "extensions")
+	tree := filepath.Join(store, "trees", oldStoreName(owner)+"@"+commit)
+	for from, to := range map[string]string{
+		extension.MirrorDir(gitx.NewRepo(repo)):       filepath.Join(store, "mirrors", oldStoreName(owner)+".git"),
+		extension.TreeDir(gitx.NewRepo(repo), commit): tree,
+	} {
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tree
+}
+
+// namedExtRepo is makeExtRepo in a folder called name, with its path resolved as
+// an install records it.
+func namedExtRepo(t *testing.T, name, manifest string) string {
+	t.Helper()
+	dir := filepath.Join(resolvedPath(t, t.TempDir()), name)
+	if err := os.Rename(makeExtRepo(t, manifest), dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// initForce runs cg init --force in ws.
+func initForce(t *testing.T, cfgHome, ws string) error {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Chdir(ws)
+	forceInit = true
+	t.Cleanup(func() { forceInit = false })
+	rootCmd.SetArgs([]string{"init", "--force"})
+	rootCmd.SetOut(new(bytes.Buffer))
+	rootCmd.SetErr(new(bytes.Buffer))
+	return rootCmd.Execute()
+}
+
+const storeCommandManifest = `{"manifest":2,"name":"demo","version":"1.0.0","description":"d","contributes":{"commands":[{"command":"demo","binary":"cg-demo"}]}}`
+
+// An entry in the store that has a repo's old name but belongs to another repo
+// is used by none of install, cg init and the extension's commands.
+func TestOldStoreEntryOfAnotherRepoIsNotUsed(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	other, repo := namedExtRepo(t, "ext", storeCommandManifest), namedExtRepo(t, "ext", storeCommandManifest)
+	commitFile(t, other, "bin/cg-demo", "#!/bin/sh\necho other\n")
+	commitFile(t, repo, "bin/cg-demo", "#!/bin/sh\necho own\n")
+
+	wsOther, ws := newWorkspace(t), newWorkspace(t)
+	if out, err := runExtCfg(t, cfgHome, wsOther, "install", other); err != nil {
+		t.Fatalf("install other: %v\n%s", err, out)
+	}
+	otherCommit := entryFor(t, wsOther).Commit
+	oldTree := asOldEntry(t, cfgHome, other, repo, otherCommit)
+
+	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	own := func(when string) {
+		t.Helper()
+		if got := readFile(t, mustDispatch(t, "demo").path); got != "#!/bin/sh\necho own\n" {
+			t.Errorf("%s, cg demo runs %q", when, got)
+		}
+	}
+	own("after the install")
+
+	// cg init restores the recorded commit from the repo itself.
+	ref := entryFor(t, ws)
+	for _, dir := range []string{extension.MirrorDir(ref.Repo), extension.SourceRoot(&ref)} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := initForce(t, cfgHome, ws); err != nil {
+		t.Fatalf("init --force: %v", err)
+	}
+	own("after cg init")
+
+	// An entry that records the repo with the other one's commit.
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Extensions[0].Commit = otherCommit
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	dispatchErr(t, []string{"demo"}, "can't read its manifest")
+	if err := initForce(t, cfgHome, ws); err == nil || !strings.Contains(err.Error(), "is not on any branch or tag") {
+		t.Errorf("init --force = %v, want the commit refused", err)
+	}
+	if got := readFile(t, filepath.Join(oldTree, "bin", "cg-demo")); got != "#!/bin/sh\necho other\n" {
+		t.Errorf("the other repo's tree changed: %q", got)
+	}
+}
+
+// What an older cg put in the store keeps working where it is, without the
+// remote.
+func TestOldStoreEntriesKeepWorking(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	ws := newWorkspace(t)
+	repo := namedExtRepo(t, "ext", storeCommandManifest)
+	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	tree := asOldEntry(t, cfgHome, repo, repo, entryFor(t, ws).Commit)
+	if err := os.Rename(repo, repo+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(tree, "bin", "cg-demo")
+	if got := mustDispatch(t, "demo").path; got != want {
+		t.Errorf("cg demo runs %s, want %s", got, want)
+	}
+	if err := initForce(t, cfgHome, ws); err != nil {
+		t.Fatalf("init --force: %v", err)
+	}
+	if got := mustDispatch(t, "demo").path; got != want {
+		t.Errorf("after cg init, cg demo runs %s, want %s", got, want)
+	}
+}
+
+// A cg init that fails removes the trees it made, never one that was there
+// before, also when a fetch during the run brings the old tree's commit.
+func TestFailedInitKeepsAnOldTree(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	ws := newWorkspace(t)
+	repo := namedExtRepo(t, "ext", storeCommandManifest)
+	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	asOldEntry(t, cfgHome, repo, repo, entryFor(t, ws).Commit)
+
+	// The workspace records a commit whose old tree is there and which the old
+	// mirror doesn't hold yet, and an extension that can't be restored.
+	commitFile(t, repo, "bin/cg-demo", "#!/bin/sh\necho v2\n")
+	next, err := gitx.Run(context.Background(), repo, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldTree := filepath.Join(cfgHome, "consigliere", "extensions", "trees", oldStoreName(repo)+"@"+next)
+	if err := os.MkdirAll(oldTree, 0o755); err != nil { //nolint:gosec // test temp dir
+		t.Fatal(err)
+	}
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Extensions[0].Commit = next
+	broken := cfg.Extensions[0]
+	broken.Name, broken.Commit = "broken", strings.Repeat("0", 40)
+	cfg.Extensions = append(cfg.Extensions, broken)
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := initForce(t, cfgHome, ws); err == nil || !strings.Contains(err.Error(), "is not on any branch or tag") {
+		t.Fatalf("init --force = %v, want the second extension refused", err)
+	}
+	if _, err := os.Stat(oldTree); err != nil {
+		t.Errorf("the old tree was removed: %v", err)
+	}
+	ref := cfg.Extensions[0]
+	if got := extension.SourceRoot(&ref); got == oldTree || pathExists(got) {
+		t.Errorf("source after the failed run = %s, want a new tree, removed again", got)
 	}
 }
