@@ -1,6 +1,6 @@
 //go:build windows
 
-package autoupdate
+package detach
 
 import "syscall"
 
@@ -11,8 +11,8 @@ const (
 	createNewProcessGroup = 0x00000200
 )
 
-// detachSysProcAttr starts the worker as a detached process in its own group so
+// sysProcAttr starts the process as a detached process in its own group so
 // it survives the parent exiting and has no console attached.
-func detachSysProcAttr() *syscall.SysProcAttr {
+func sysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: detachedProcess | createNewProcessGroup}
 }
