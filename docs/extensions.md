@@ -469,7 +469,8 @@ resolved, and it can be removed. Updating it is refused, and so are
 
 New **skills** whose name starts with `cg-` are reserved in the same way: see
 [Extension skills](#extension-skills). Commands, notes and templates are not:
-the first extension that has one keeps it.
+the first extension that has one keeps it. That goes for a note or template
+whose destination is in a skills or commands directory too.
 
 #### One source for each name
 
@@ -481,7 +482,8 @@ no other source to switch from.
 
 Two sources are the same when they are one repository on one host (https or
 ssh, any user name, the default port or none, with or without `.git` and a final
-`/`; the letter case of the path counts, except for cg's own repository), or one
+`/`; the letter case of the path counts, except for cg's own repository, and an
+ssh path that starts with `~`, or with `/` after `host:`, counts as written), or one
 folder on this machine, or two addresses of cg's repository. Anything else has
 to be the same text. The folder inside the repository doesn't count, so an
 extension can move within its repository.

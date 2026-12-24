@@ -43,8 +43,13 @@ func CgRepository() string {
 // name: cg's own repository, or a folder on this machine, which is how
 // extensions are developed.
 func MayUseReserved(repo gitx.Repo) bool {
-	_, local := localFolder(repo.Raw())
-	return local || cgSource(repo.Raw())
+	if folder, ok := localFolder(repo.Raw()); ok {
+		// git also reads a bundle file at such a path. A folder that is gone
+		// still counts: cg init restores from the store without it.
+		info, err := os.Stat(folder)
+		return err != nil || info.IsDir()
+	}
+	return cgSource(repo.Raw())
 }
 
 // cgSource reports whether raw is one of cg's addresses, in an https or ssh
@@ -97,7 +102,7 @@ var (
 	// so the host is the one git and curl connect to.
 	httpsRe = regexp.MustCompile(`^(?i:https)://(?:[^@/?#\\\s]*@)?` + hostPattern + `(:[0-9]+)?/` + pathPattern)
 	sshRe   = regexp.MustCompile(`^(?i:ssh)://(?:[^@/?#\\\s]*@)?` + hostPattern + `(:[0-9]+)?/` + pathPattern)
-	scpRe   = regexp.MustCompile(`^(?:[^@/:?#\\\s]+@)?` + hostPattern + `:/?` + pathPattern)
+	scpRe   = regexp.MustCompile(`^(?:[^@/:?#\\\s]+@)?` + hostPattern + `:` + pathPattern)
 )
 
 // remoteKey is one text for the spellings of a repository on a git host: https
@@ -120,7 +125,9 @@ func remoteKey(raw string) (key string, ok bool) {
 	}
 	path = strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
 	for _, seg := range strings.Split(path, "/") {
-		if seg == "" || seg == "." || seg == ".." {
+		// "host:/a/b" and "~x/b" are other places than "host:a/b" on a plain
+		// ssh server, so they count only as the text they are.
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, "~") {
 			return "", false
 		}
 	}

@@ -89,6 +89,20 @@ func TestCgSourceSpellings(t *testing.T) {
 	}
 }
 
+// #440 A3: a file isn't a folder; git could read it as a bundle.
+func TestMayUseReservedNeedsAFolder(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "x.bundle")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]bool{dir: true, filepath.Join(dir, "gone"): true, file: false} {
+		if MayUseReserved(gitx.NewRepo(p)) != want {
+			t.Errorf("MayUseReserved(%s) = %v", p, !want)
+		}
+	}
+}
+
 // #440 A3: what counts as a folder on this machine.
 func TestLocalFolder(t *testing.T) {
 	yes := []string{"/tmp/ext", "file:///tmp/ext", "file://localhost/tmp/ext", "file:///tmp/my%20ext"}
@@ -155,6 +169,9 @@ func TestSameSource(t *testing.T) {
 		{"https://example.com/a/b", "https://example.com@evil.example/a/b"},
 		{"https://example.com/a/b", "https://example.com/a/x/../b"},
 		{"https://example.com/a/b", "https://example.com/a/b?x"},
+		{"git@example.com:a/b", "git@example.com:/a/b"},
+		{"git@example.com:~/b", "me@example.com:~/b"},
+		{"ssh://git@example.com/~/b", "ssh://me@example.com/~/b"},
 		{"https://github.com/mnemcik/cg-extensions", "https://github.com/someone/cg-extensions"},
 		{dir, other},
 		{dir, "https://example.com" + slash},

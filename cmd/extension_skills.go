@@ -58,7 +58,7 @@ func reservedSkillNames() []string {
 
 // shipsForClaude reports whether installed extension e already ships skill
 // name for the claude target: its manifest at the recorded commit declares the
-// skill and its ledger records claude among the skill's targets. An extension
+// skill and its ledger records claude (see forClaude) among the skill's targets. An extension
 // whose tree can't be read ships nothing.
 func shipsForClaude(root string, e *workspace.ExtensionRef, name string) bool {
 	_, m, err := verifiedManifest(e)
@@ -70,11 +70,19 @@ func shipsForClaude(root string, e *workspace.ExtensionRef, name string) bool {
 		return false
 	}
 	for _, s := range led.Skills {
-		if s.Name == name && slices.Contains(s.Targets, "claude") {
+		if s.Name == name && forClaude(root, s.Targets) {
 			return true
 		}
 	}
 	return false
+}
+
+// forClaude reports whether skills installed for targets land where Claude Code
+// reads them: for the claude target, or for one whose directory is the same on
+// disk.
+func forClaude(root string, targets []string) bool {
+	_, ok := sameTargetIn(root, "claude", targets)
+	return ok
 }
 
 // extSkills is what one extension contributes to the skill-name check after
@@ -169,7 +177,7 @@ func checkSkills(c *skillCheck) ([]string, error) {
 			framework := slices.Contains(reserved, skill)
 			// #440 A5: names starting with cg- are for cg's own skills.
 			prefixed := strings.HasPrefix(skill, extension.ReservedPrefix) && !extension.MayUseReserved(c.repos[name])
-			if (framework || prefixed) && slices.Contains(targets, "claude") {
+			if (framework || prefixed) && forClaude(c.root, targets) {
 				ref, installed := findRefByName(c.installed, name)
 				ships := installed && shipsForClaude(c.root, ref, skill)
 				switch {

@@ -188,6 +188,41 @@ func TestReservedSkillPrefix(t *testing.T) {
 	wantRefused(t, ws, before, err, out, `"cg-more"`, rule)
 }
 
+// A5: a skill for another target lands in Claude Code's directory through a link.
+func TestReservedSkillPrefixThroughALink(t *testing.T) {
+	requireGit(t)
+	for _, skill := range []string{"cg-help", "wrap"} {
+		serveAs(t, map[string]string{otherRepoURL: makeExtRepo(t, skillsManifest("demo", "1.0.0", skill))})
+		ws := newWorkspace(t)
+		setTargets(t, ws, "agents")
+		for _, d := range []string{".claude", ".agents/skills"} {
+			if err := os.MkdirAll(filepath.Join(ws, filepath.FromSlash(d)), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(filepath.Join("..", ".agents", "skills"), filepath.Join(ws, ".claude", "skills")); err != nil {
+			t.Skipf("no symlinks: %v", err)
+		}
+		out, err := runExt(t, ws, "install", otherRepoURL)
+		wantConflict(t, err, out, `"`+skill+`"`, "for target claude")
+	}
+}
+
+// A restore that stops on a manifest it can't use fetches it again next time,
+// rather than taking its source for present.
+func TestInitRefusesAnInvalidManifestAgain(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	ws, repo := installed(t, cfgHome)
+	updateExtRepo(t, repo, strings.Replace(testManifest, `"name": "demo"`, `"name": "Not Valid"`, 1), "")
+	pinToHead(t, ws, map[string]string{"demo": repo}, "demo")
+	home := t.TempDir()
+	for range 2 {
+		out, err := runInitForce(t, home, ws)
+		wantConflict(t, err, out, "invalid cg-extension.json")
+	}
+}
+
 // B1, B2: a name installed from another source.
 func TestInstallFromAnotherSource(t *testing.T) {
 	requireGit(t)

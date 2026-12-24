@@ -546,6 +546,9 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 		} else {
 			m, tree, commit, err = installFrom(cmd.Context(), e.Repo, "", path)
 		}
+		if tree != "" {
+			users[tree]++ // counted before a failure, so the clean-up removes the tree
+		}
 		if err != nil {
 			return out, nil, err
 		}
@@ -557,7 +560,6 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 			prev = filepath.Join(tree, path)
 		}
 		todo = append(todo, restore{e: e, m: m, manifestDir: filepath.Join(tree, path), prev: prev, commit: commit, tree: tree})
-		users[tree]++
 		incoming[m.Name] = m.Contributes.Commands
 	}
 	// Before anything is applied; on an error, here and below, the deferred
