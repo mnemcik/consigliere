@@ -60,7 +60,23 @@ type RemoveOptions struct {
 	CheckIgnored bool
 	// Discard names ignored paths of the worktree that may go (CheckIgnored only).
 	Discard []string
+	// Backup says what happens to origin's copy of a landed session branch.
+	Backup BackupMode
 }
+
+// BackupMode is what a removal does with origin's copy of a session branch.
+type BackupMode int
+
+const (
+	// BackupKeep leaves origin alone: the repository isn't the session's workspace.
+	BackupKeep BackupMode = iota
+	// BackupPR deletes the copy when its last commit is the local tip or an
+	// ancestor of it. The copy is also a pull request's branch.
+	BackupPR
+	// BackupDirect also deletes it when it is at a pause's commit that the local
+	// branch had before a rebase or reset. Only pauses push it there.
+	BackupDirect
+)
 
 // branchLeftError is an error from after the worktree went: only the branch, if any,
 // is left.
@@ -250,6 +266,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	left, lerr := gitx.RefCommit(ctx, opt.Root, branchRef)
 	switch {
 	case judged != "":
+		backup := opt.backupOf(ctx, branch, judged, landing)
 		logf("deleting branch %s\n", branch)
 		if err := gitx.BranchDeleteAt(ctx, opt.Root, branch, judged); err != nil {
 			// It may have moved since that check: git then deleted nothing.
@@ -260,6 +277,9 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		}
 		if err := gitx.BranchForgetConfig(ctx, opt.Root, branch); err != nil {
 			logf("warning: could not remove the configuration of branch %s: %v\n", branch, err)
+		}
+		if backup != nil {
+			backup.delete(ctx, opt.Root, logf)
 		}
 	case opt.Force && (left != "" || lerr != nil):
 		logf("deleting branch %s\n", branch)
