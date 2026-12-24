@@ -54,10 +54,10 @@ With all seven empty, every session behaves as today.
 
 **A3. How a session gets its tokens.** `run` starts a small helper process next to the session. The helper reads the
 keys, makes one token per App, and writes them to a folder of this session's own that only the user can read. It renews
-each token well before its hour ends, also after the machine slept. `run` then becomes the
-command it starts (`exec`), so the session is still its window's own process and `DONE` closes the window as today. The
-helper ends with the session, also when the window is closed, and revokes both tokens. The session's environment points
-`gh` and git at that folder:
+each token well before its hour ends, also after the machine slept. `run` then becomes the command it starts (`exec`),
+so the session is still its window's own process and `DONE` closes the window as today. The helper ends with the
+session, also when the window is closed, and revokes both tokens. The session's environment points `gh` and git at that
+folder:
 
 - **`gh`** gets a config folder of its own (`GH_CONFIG_DIR`) with the author App's token. Inherited token variables
   (`GH_TOKEN`, `GITHUB_TOKEN`) are removed, because they would win.
@@ -208,7 +208,7 @@ when it is time.
 2. Install `cg-author-push` on the four forks, once they exist.
 3. Put a working copy of the two author keys where the launcher can read them, as files only he can read.
 4. Update the plugin, restart the orchestrator and the intake, and only then fill in the seven settings.
-5. Change what his workspace tells author sessions about pushing, where it names SSH. 
+5. Change what his workspace tells author sessions about pushing, where it names SSH.
 6. Allow the two new commands of the maintainer side (C2, C3) in the workspace where the intake runs, if Claude Code's
    automatic check refuses them.
 
@@ -252,10 +252,10 @@ the first real items. This step covers criteria 2, 3, 7, 9, 10, 11 and 13 of the
 ## Not in this step
 
 A `gh` wrapper that picks the account per repo, such as cg-extensions' `gh-account-resolver` with these repos in its
-map: it isn't supported together with the author Apps. An author there stops at B1, and the plugin's README says so. The
-owner's workspace doesn't use one. Also: the sandbox and denying keys (step 3); moving the maintainer side, protection
-for admins and removing the owner's login (step 4); a CodeRabbit seat; Forgejo; private repos (a free organisation can't
-hold their forks); renaming the mnemcik/cg-extensions#50 claim.
+map: it isn't supported together with the author Apps. An author there stops at B1, and the plugin's README says so.
+Also: the sandbox and denying keys (step 3); moving the maintainer side, protection for admins and removing the owner's
+login (step 4); a CodeRabbit seat; Forgejo; private repos (a free organisation can't hold their forks); the lock branch
+of mnemcik/cg-extensions#50.
 
 ## Related issues
 
