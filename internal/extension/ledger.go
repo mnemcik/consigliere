@@ -60,9 +60,9 @@ type Ledger struct {
 	Pending []PendingFile `json:"pending,omitempty"`
 
 	// keepFiles lists hook wrappers whose file Reverse keeps while it still
-	// unregisters them: on Windows they name, under another spelling, the file
-	// an update just installed (#406 A5, set by OrphanLedger) or another
-	// extension's file (#415, set by KeepOthersFiles).
+	// unregisters them: they name, under another spelling, a file the new
+	// version has (set by OrphanLedger) or another extension's file (#415, set
+	// by KeepOthersFiles).
 	keepFiles map[string]bool
 }
 

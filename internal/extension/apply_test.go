@@ -185,7 +185,7 @@ func TestOrphanLedger(t *testing.T) {
 		Templates:        []string{"templates/t.md"},                                                  // kept
 		Hooks:            []LedgerHook{{Event: "SessionStart", Wrapper: ".claude/hooks/demo-new.sh"}}, // wrapper changed
 	}
-	orphan := OrphanLedger(old, next)
+	orphan := OrphanLedger(t.TempDir(), old, next)
 	if orphan == nil {
 		t.Fatal("expected orphans")
 	}
@@ -204,15 +204,15 @@ func TestOrphanLedger(t *testing.T) {
 
 	gOld := &Ledger{Name: "demo", Gitignore: []string{"keep", "drop"}}
 	gNext := &Ledger{Name: "demo", Gitignore: []string{"keep"}}
-	if g := OrphanLedger(gOld, gNext); g == nil || len(g.Gitignore) != 1 || g.Gitignore[0] != "drop" {
+	if g := OrphanLedger(t.TempDir(), gOld, gNext); g == nil || len(g.Gitignore) != 1 || g.Gitignore[0] != "drop" {
 		t.Errorf("gitignore orphans wrong: %+v", g)
 	}
 
 	// Identical ledgers produce no orphans; nil old is nil.
-	if OrphanLedger(next, next) != nil {
+	if OrphanLedger(t.TempDir(), next, next) != nil {
 		t.Error("identical ledgers should have no orphans")
 	}
-	if OrphanLedger(nil, next) != nil {
+	if OrphanLedger(t.TempDir(), nil, next) != nil {
 		t.Error("nil old should yield nil")
 	}
 }
@@ -299,7 +299,7 @@ func TestApplyAndReverseGitHook(t *testing.T) {
 		t.Errorf("script not executable: %v", info.Mode())
 	}
 
-	if orphan := OrphanLedger(ledger, &Ledger{Name: "demo"}); orphan == nil || len(orphan.GitHooks) != 1 {
+	if orphan := OrphanLedger(root, ledger, &Ledger{Name: "demo"}); orphan == nil || len(orphan.GitHooks) != 1 {
 		t.Errorf("dropped git hook not reported as orphan: %+v", orphan)
 	}
 
@@ -461,11 +461,18 @@ func TestApplyHookFilters(t *testing.T) {
 // update` does: apply, then reverse what the new ledger no longer has.
 func update(t *testing.T, root string, old *Ledger, next *Manifest) *Ledger {
 	t.Helper()
-	l, err := ApplyWith(root, makeClone(t, next), next, ApplyOptions{Old: old, Force: true})
+	return updateFrom(t, root, makeClone(t, next), next, &ApplyOptions{Old: old, Force: true})
+}
+
+// updateFrom is update with the new version in clone and the given options.
+func updateFrom(t *testing.T, root, clone string, next *Manifest, opts *ApplyOptions) *Ledger {
+	t.Helper()
+	SettleRenames(root, clone, next, opts)
+	l, err := ApplyWith(root, clone, next, *opts)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if orphan := OrphanLedger(old, l); orphan != nil {
+	if orphan := OrphanLedger(root, opts.Old, l); orphan != nil {
 		if _, err := Reverse(root, orphan); err != nil {
 			t.Fatalf("reverse orphans: %v", err)
 		}

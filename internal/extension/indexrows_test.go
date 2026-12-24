@@ -155,7 +155,7 @@ func TestIndexRowsSkipANoteAlreadyLinked(t *testing.T) {
 	if len(next.IndexRows) != 0 {
 		t.Errorf("rows recorded: %+v", next.IndexRows)
 	}
-	if o := OrphanLedger(l, next); o == nil || len(o.IndexRows) != 1 {
+	if o := OrphanLedger(root, l, next); o == nil || len(o.IndexRows) != 1 {
 		t.Errorf("orphan of the dropped block = %+v", o)
 	}
 }
@@ -200,11 +200,11 @@ func TestIndexRowsRollBackOnError(t *testing.T) {
 func TestOrphanLedgerIndexRows(t *testing.T) {
 	row := LedgerIndexRow{File: "notes/INDEX.md", Marker: "ext:demo:index"}
 	old := &Ledger{Name: "demo", IndexRows: []LedgerIndexRow{row}}
-	if o := OrphanLedger(old, &Ledger{Name: "demo", IndexRows: []LedgerIndexRow{row}}); o != nil {
+	if o := OrphanLedger(t.TempDir(), old, &Ledger{Name: "demo", IndexRows: []LedgerIndexRow{row}}); o != nil {
 		t.Errorf("kept block reported orphaned: %+v", o)
 	}
 	moved := LedgerIndexRow{File: "docs/INDEX.md", Marker: row.Marker}
-	o := OrphanLedger(old, &Ledger{Name: "demo", IndexRows: []LedgerIndexRow{moved}})
+	o := OrphanLedger(t.TempDir(), old, &Ledger{Name: "demo", IndexRows: []LedgerIndexRow{moved}})
 	if o == nil || len(o.IndexRows) != 1 || o.IndexRows[0] != row {
 		t.Errorf("block in the old index not orphaned: %+v", o)
 	}
