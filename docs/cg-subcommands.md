@@ -826,8 +826,8 @@ names. Without this, the branch would conflict with the rename or bring the old 
   never beyond 27 seconds after its own start. The run ends after 10 minutes and asks for nothing on a terminal.
 - A result is reported once, now or at the next session start, to the user and to Claude. So is a failure, until a run
   succeeds or fails for another reason; every start tries again. When a run ends without knowing whether the rename has
-  landed (after 10 minutes, or when `origin` is lost during the push), it says once that it may have, unless the pull of
-  that start brought it. A run that is killed, for example by a restart, says nothing afterwards.
+  landed (after 10 minutes, or when `origin` is lost during the push), it says once that it may have, whatever the pull
+  of that start brought. A run that is killed, for example by a restart, says nothing afterwards.
 - What the command lists by name is only counted here: moved files that git ignored before and doesn't any more
   (`git status` shows them), files left in old folders, and index paths in `.cg.json` to correct.
 - With commits on the landing branch that `origin` doesn't have, nothing is renamed, and it says so once. In a workspace

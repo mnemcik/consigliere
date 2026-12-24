@@ -159,8 +159,12 @@ func (r *repo) Land(ctx context.Context, commit, parent, _, _ string) (Landed, e
 }
 
 func (r *repo) apply(names ...Named) (*Report, error) {
-	return Apply(r.ctx, &ApplyOptions{Root: r.dir, Checkouts: []session.Checkout{{Dir: r.dir, Own: true}},
-		ParseIndex: func(io.Reader) ([]namecheck.IndexRow, error) { return nil, nil }, Names: names, Lander: r})
+	return Apply(r.ctx, r.options(names...))
+}
+
+func (r *repo) options(names ...Named) *ApplyOptions {
+	return &ApplyOptions{Root: r.dir, Checkouts: []session.Checkout{{Dir: r.dir, Own: true}},
+		ParseIndex: func(io.Reader) ([]namecheck.IndexRow, error) { return nil, nil }, Names: names, Lander: r}
 }
 
 func (r *repo) mustApply(names ...Named) *Report {

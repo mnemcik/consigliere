@@ -231,3 +231,43 @@ func TestUnreadRecord(t *testing.T) {
 		t.Errorf("%v counts as read", err)
 	}
 }
+
+// endsAfterLanding is a lander whose landing leaves a file, for until.
+type endsAfterLanding struct {
+	*repo
+	mark string
+}
+
+func (l endsAfterLanding) Land(ctx context.Context, commit, parent, title, body string) (Landed, error) {
+	res, err := l.repo.Land(ctx, commit, parent, title, body)
+	return res, errors.Join(err, os.WriteFile(l.mark, nil, 0o600))
+}
+
+// The time ends right after the landing: the rename counts, and it is known that
+// files can have stayed.
+func TestApplyWithoutTimeForTheFiles(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.commit(map[string]any{"projects/My Project/README.md": "x"})
+	mark := filepath.Join(t.TempDir(), "landed")
+	o := r.options()
+	o.Lander = endsAfterLanding{r, mark}
+	rep, err := Apply(until{r.ctx, mark}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, unfinished := CountStays(rep.Stays); len(rep.Renamed) != 1 || rep.Pending || n != 0 || !unfinished {
+		t.Errorf("%+v", rep)
+	}
+}
+
+// A main checkout on a branch without a commit is only behind.
+func TestMainCheckoutWithoutACommit(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	commit := r.git("rev-parse", "main")
+	r.git("symbolic-ref", "HEAD", "refs/heads/unborn")
+	if dir, behind, err := mainCheckout(r.ctx, r.dir, commit); dir != "" || !behind || err != nil {
+		t.Errorf("%q, %v, %v", dir, behind, err)
+	}
+}

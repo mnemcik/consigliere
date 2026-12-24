@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -583,17 +585,15 @@ func runNames(t *testing.T, repo string) *rename.Auto {
 }
 
 // C9: a push that arrived without the run knowing. When the pull of the next start
-// brings it, the files move and nothing else is said.
+// brings it, the files move. That the rename may have landed is said all the same,
+// once: cg doesn't know that it was this one.
 func TestSessionStartAfterALostPush(t *testing.T) {
 	repo, origin, commit := lostPush(t)
 	writeFile(t, repo, ".git/info/exclude", "a.env\n")
 	writeFile(t, repo, "projects/My Project/a.env", "x")
 	mustGit(t, context.Background(), repo, "push", "--quiet", origin, commit+":refs/heads/main")
 	user, _ := startSession(t, repo)
-	wantLines(t, user, "Pulled origin/main", "moved to the new folders of renamed projects: 1.")
-	if strings.Contains(user, "may have landed") {
-		t.Errorf("it says %q", user)
-	}
+	wantLines(t, user, "Pulled origin/main", "moved to the new folders of renamed projects: 1.", "It may have landed")
 	silent(t, repo)
 }
 
@@ -610,6 +610,27 @@ func TestSessionStartSaysThatItMayHaveLanded(t *testing.T) {
 		if strings.Contains(user, "It may have landed") != want || strings.Contains(user, "couldn't rename") {
 			t.Errorf("want %v, it says %q", want, user)
 		}
+	}
+}
+
+// Refused credentials: nothing was pushed, so it is the plain failure. A landing
+// that the time limit ended can have worked.
+func TestWhenLandingIsUnsure(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	refuses := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	defer refuses.Close()
+	mustGit(t, ctx, repo, "config", "protocol.http.allow", "always")
+	mustGit(t, ctx, repo, "config", "remote.origin.pushurl", refuses.URL+"/x.git")
+	if got := runNames(t, repo); len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
+		t.Errorf("remembered %+v", got)
+	}
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	l := &nameLander{CommitLander: worktree.CommitLander{Dir: repo, LandingBranch: "main", Strategy: workspace.StrategyLocal, Log: io.Discard}}
+	if _, err := l.Land(ended, "x", "y", "", ""); err == nil || !l.unsure {
+		t.Errorf("%v, unsure %v", err, l.unsure)
 	}
 }
 

@@ -2,6 +2,7 @@ package gitx
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -262,5 +263,28 @@ func TestCleanEnvDropsPathspecVars(t *testing.T) {
 				t.Errorf("%s kept", v)
 			}
 		}
+	}
+}
+
+// overdue has ended, but stops no command: what git exits with is its own code,
+// as on Windows, where an ended command exits with 1.
+type overdue struct{ context.Context }
+
+func (overdue) Err() error { return context.DeadlineExceeded }
+
+func TestAsk(t *testing.T) {
+	ctx, dir := initRepo(t)
+	missing := []string{"rev-parse", "--verify", "--quiet", "refs/heads/none"}
+	if yes, err := Ask(ctx, dir, "rev-parse", "--git-dir"); !yes || err != nil {
+		t.Errorf("%v, %v", yes, err)
+	}
+	if yes, err := Ask(ctx, dir, missing...); yes || err != nil {
+		t.Errorf("no: %v, %v", yes, err)
+	}
+	if _, err := Ask(ctx, dir, "no-such-command"); err == nil {
+		t.Error("a failure is an answer")
+	}
+	if _, err := Ask(overdue{ctx}, dir, missing...); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("after the time: %v", err)
 	}
 }

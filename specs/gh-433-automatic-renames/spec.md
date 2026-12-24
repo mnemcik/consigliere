@@ -260,7 +260,7 @@ This is part of `cg session pull-latest`, after its pull, for every landing stra
   files. WHEN files stay, or may have stayed because the time ran out, THEN cg says so once, and that they have to be
   moved by hand. WHEN a run ends without knowing whether its commit has landed (the time limit, or `origin` lost during
   the push), THEN the next session start says once that the rename may have landed and that files can still be in the
-  old folders, unless that start's own pull brought the rename. A run that is killed before it has noted its result
+  old folders, whatever its own pull brought. A run that is killed before it has noted its result
   says nothing afterwards.
 - **C10** WHEN there is nothing to do, THEN session start adds no text.
 - **C11** No text for Claude or in the user's line holds a folder name or anything else from the workspace's files.

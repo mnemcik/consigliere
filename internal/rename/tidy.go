@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -359,14 +358,19 @@ func mainCheckout(ctx context.Context, root, commit string) (dir string, behind 
 	if err != nil {
 		return "", false, err
 	}
-	if len(list) == 0 || list[0].Bare || list[0].Misread {
+	if len(list) == 0 || list[0].Bare {
 		return "", false, nil
 	}
-	var no *exec.ExitError
-	if _, err := gitx.Run(ctx, list[0].Path, "merge-base", "--is-ancestor", commit, "HEAD"); errors.As(err, &no) && no.ExitCode() == 1 {
-		return "", true, nil
-	} else if err != nil {
-		return "", false, err
+	if list[0].Misread {
+		return "", false, errors.New("git's path of the main checkout can't be read")
+	}
+	for _, question := range [][]string{
+		{"rev-parse", "--verify", "--quiet", "HEAD"}, // no commit yet
+		{"merge-base", "--is-ancestor", commit, "HEAD"},
+	} {
+		if yes, err := gitx.Ask(ctx, list[0].Path, question...); err != nil || !yes {
+			return "", err == nil, err
+		}
 	}
 	prefix, err := topPrefix(ctx, root)
 	if err != nil {

@@ -227,7 +227,9 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 			claude = append(claude, offerNames(open.Renames))
 		}
 	case open.Renames > 0 && unpushed(ctx, l, tip):
-		why = saidAhead
+		if ctx.Err() == nil { // else git didn't answer
+			why = saidAhead
+		}
 	case open.Renames > 0:
 		n.run(ctx)
 	}
@@ -245,8 +247,6 @@ const saidAhead = "ahead"
 type namesStart struct {
 	root string
 	l    *nameLander
-	// brought is set when this start's pull brought new names.
-	brought bool
 }
 
 // tidy moves the files that git left in old folders when the pull brought new
@@ -257,7 +257,6 @@ func (n *namesStart) tidy(ctx, late context.Context, pulled *session.PullResult)
 	if err != nil {
 		return []string{"cg: it isn't known whether the pull brought new names of projects. " + lookInOldFolders}
 	}
-	n.brought = len(renames) > 0
 	d := rename.TidyMain(ctx, late, n.root, pulled.To, renames)
 	return texts(doneText(&d))
 }
@@ -334,8 +333,6 @@ func (n *namesStart) report(ctx context.Context, open rename.Open, why string) [
 			case d.Failure == "":
 				out = append(out, texts(doneText(d))...)
 				a.Said = ""
-			case rename.KindOf(d.Failure) == rename.FailedUnsure && n.brought:
-				// It has landed, and the files were looked at right after the pull.
 			case open.Renames == 0 && rename.KindOf(d.Failure) != rename.FailedUnsure:
 				// Nothing is left to rename, so nothing failed.
 			case d.Failure != a.Said:
