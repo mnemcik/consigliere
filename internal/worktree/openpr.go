@@ -68,11 +68,20 @@ func (r *redoer) openPR(ctx context.Context) string {
 
 // knownHost reports whether gh is known to be used for the host of repo, as ghRepo
 // gives it: github.com, the one in GH_HOST, or that of the repository gh chooses
-// itself. gh takes any host it is given for one of its own. A folder's full path
-// has no host, and gh refuses it.
+// itself. gh takes any host it is given for one of its own. With less than host,
+// owner and name it would choose the host itself, so that isn't known either. A
+// path that starts with a slash has no host, and gh refuses it; one that starts
+// with a drive counts as on another host.
 func (r *redoer) knownHost(ctx context.Context, repo string) bool {
-	host, _, _ := strings.Cut(repo, "/")
-	if host == "" || strings.EqualFold(host, "github.com") || strings.EqualFold(host, os.Getenv("GH_HOST")) {
+	parts := strings.Split(repo, "/")
+	host := parts[0]
+	if host == "" {
+		return true
+	}
+	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+		return false
+	}
+	if strings.EqualFold(host, "github.com") || strings.EqualFold(host, os.Getenv("GH_HOST")) {
 		return true
 	}
 	var view struct {
