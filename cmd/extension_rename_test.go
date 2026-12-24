@@ -698,6 +698,26 @@ func TestRenameRefused(t *testing.T) {
 		refused(t, ws, []string{"update"}, `"cg-tool"`, otherRepoURL, "names starting with cg- are for cg's own", "cg extension remove tool")
 		refused(t, ws, []string{"install", otherRepoURL, "--switch-source"}, `"cg-tool"`, otherRepoURL)
 	})
+	t.Run("no ledger", func(t *testing.T) {
+		ws := copyWorkspace(t, c.ws)
+		p := extension.LedgerPath(ws, "tool")
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"update"}, {"install", c.repo, "--force"}} {
+			refused(t, ws, args, `"tool" is now called "cg-tool"`, ".cg/ext/tool.json is missing", "from git")
+		}
+		if err := os.Symlink("nothing.json", p); err != nil {
+			t.Skipf("no symlinks: %v", err)
+		}
+		for _, args := range [][]string{{"update"}, {"install", c.repo, "--force"}} {
+			out, err := runExtCfg(t, c.cfgHome, ws, args...)
+			wantConflict(t, err, out, ".cg/ext/tool.json", "leads to nothing", "from git")
+			if cfg, err := workspace.Detect(ws); err != nil || findRef(cfg.Extensions, "tool") == nil {
+				t.Errorf("tool is no longer recorded: %v", err)
+			}
+		}
+	})
 	t.Run("a ledger that leads outside", func(t *testing.T) {
 		ws := copyWorkspace(t, c.ws)
 		p := extension.LedgerPath(ws, "tool")
@@ -825,5 +845,52 @@ func TestLedgersAreReadThroughEntryLedger(t *testing.T) {
 	}
 	if seen < 50 {
 		t.Errorf("only %d source files found", seen)
+	}
+}
+
+// A clone from before the store is keyed by name, so a renamed extension's has
+// the old one. Another source's clone of that name isn't touched.
+func TestPurgeFindsTheCloneUnderTheOldName(t *testing.T) {
+	requireGit(t)
+	c := newRenameCase(t)
+	mustRunExt(t, c.cfgHome, c.ws, "update")
+	clone := filepath.Join(filepath.Dir(legacyCloneDir(c.cfgHome)), "tool")
+	for _, tc := range []struct {
+		from string
+		gone bool
+	}{{c.repo, true}, {makeExtRepo(t, commandsManifest("tool", "1.0.0", "tool")), false}} {
+		if _, err := gitx.Run(context.Background(), "", "clone", "--quiet", tc.from, clone); err != nil {
+			t.Fatal(err)
+		}
+		if out := mustRunExt(t, c.cfgHome, copyWorkspace(t, c.ws), "remove", "cg-tool"); strings.Contains(out, "legacy clone left") != tc.gone {
+			t.Errorf("from %s: %s", tc.from, out)
+		}
+		mustRunExt(t, c.cfgHome, copyWorkspace(t, c.ws), "remove", "--purge", "cg-tool")
+		if _, err := os.Stat(clone); os.IsNotExist(err) != tc.gone {
+			t.Errorf("from %s: %v", tc.from, err)
+		}
+	}
+}
+
+// After a cut-off cg init, an update finishes what the docs say it does.
+func TestUpdateFinishesAStoppedInit(t *testing.T) {
+	requireGit(t)
+	c := newRenameCase(t)
+	mustRunExt(t, c.cfgHome, c.ws, "update")
+	want := files(t, c.ws)
+	ws, home := copyWorkspace(t, c.ws), t.TempDir()
+	hook := filepath.Join(ws, ".claude", "hooks", "cg-tool-gate.sh")
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if !stopAt(t, 1, func() { _, _ = runInitForce(t, home, ws) }) {
+		t.Fatal("cg init changed nothing")
+	}
+	mustRunExt(t, home, ws, "update")
+	got := files(t, ws)
+	for rel, body := range want {
+		if strings.HasPrefix(rel, ".claude/hooks/") && got[rel] != body {
+			t.Errorf("%s: %q, want %q", rel, got[rel], body)
+		}
 	}
 }

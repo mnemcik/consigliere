@@ -283,10 +283,11 @@ func renameOnDisk(root string, rs []diskRename, snap *snapshot) error {
 
 // undo gives the file its old name back, only while both names are still one
 // file: another program's file isn't replaced.
-func (r diskRename) undo(root string) {
+func (r diskRename) undo(root string) error {
 	if entryName(root, r.from) == path.Base(r.to) {
-		_ = renameFile(root, r.to, r.from)
+		return renameFile(root, r.to, r.from)
 	}
+	return nil
 }
 
 // reportRenames says for which files in rs git still has the old name, and how

@@ -527,24 +527,31 @@ cg doesn't rename any other extension. It refuses, and changes nothing, when
 - you install an old version named `x` while `cg-x` from the same source and
   folder is installed;
 - one block of text stands under both names in a file: delete one of the two;
+- the ledger `.cg/ext/x.json` is missing, so nothing says what to rename: restore
+  it from git;
 - `.cg.json` lists `x` twice: delete one of the entries.
 
 #### An update that fails or is cut off
 
 When an install, an update or a restore by `cg init` fails, cg puts every file of
-that extension back, so the version you had keeps working. Extensions that the
-same run already finished stay, and are recorded. One thing can be missing then:
-if the failed extension's entry records a source this run fetched, cg removes that
-source again. An extension of the run that was applied from the same source stays
+that extension back, so the version you had keeps working. The error names any
+file it couldn't put back, for example on a full disk: restore those from git.
+Extensions that the same run already finished stay, and are recorded. One thing
+can be missing then: if the failed extension's entry records a source this run
+fetched, cg removes that source again. An extension of the run that was applied from the same source stays
 recorded, but its commands don't run until you have fixed the failure and run
 `cg init --force`.
 
-A run that is cut off (the machine stops, the process is killed) can't put
-anything back. **Run the same command again before you do anything else with that
-extension.** It finishes the work, a rename included, unless its source has a
-newer version by then. Until then, a hook or a text can be in the workspace that no ledger
-records, and removing the extension or installing it from another source would
-leave it there.
+An install or update that is cut off (the machine stops, the process is killed)
+can't put anything back. **Run the same command again before you do anything else
+with that extension.** It finishes the work, a rename included, unless its source
+has a newer version by then. Until then, a hook or a text can be in the workspace
+that no ledger records, and removing the extension or installing it from another
+source would leave it there.
+
+After a `cg init` that was cut off, run `cg extension update` instead. A second
+`cg init` takes an extension whose source is already on the machine for restored,
+and doesn't apply it again.
 
 ### Install destinations
 

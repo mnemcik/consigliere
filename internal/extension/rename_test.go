@@ -1,8 +1,10 @@
 package extension
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
@@ -142,5 +144,70 @@ func TestRemoveLeftoverLedgers(t *testing.T) {
 		if _, err := os.Stat(p); os.IsNotExist(err) != tc.gone {
 			t.Errorf("%s: %v", tc.name, err)
 		}
+	}
+}
+
+// What a hook link outside the workspace leads to is never read, and so can't
+// end up in the workspace when the link can't be made again.
+func TestSnapshotReadsNothingThroughAHookLink(t *testing.T) {
+	root := t.TempDir()
+	putLink(t, putFile(t, t.TempDir(), "x", "theirs\n"), root, "hooks/x.sh")
+	snap := newSnapshot(root)
+	if err := snap.captureOwn("hooks/x.sh"); err != nil {
+		t.Fatal(err)
+	}
+	if f := snap.files[0]; f.data != nil || f.existed {
+		t.Errorf("read %q through the link", f.data)
+	}
+}
+
+// A hook that became a link to the same bytes during the run is put back as a file.
+func TestRestoreReplacesALinkToTheSameContent(t *testing.T) {
+	root := t.TempDir()
+	p := putFile(t, root, "hooks/x.sh", "same\n")
+	snap := newSnapshot(root)
+	if err := snap.captureOwn("hooks/x.sh"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	putLink(t, putFile(t, t.TempDir(), "x", "same\n"), root, "hooks/x.sh")
+	if left := snap.restore(); len(left) != 0 {
+		t.Errorf("not put back: %v", left)
+	}
+	if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("still a link: %v, %v", info, err)
+	}
+}
+
+// The error of a failed run names what couldn't be put back.
+func TestUndoNamesWhatIsLeft(t *testing.T) {
+	root := t.TempDir()
+	snap := newSnapshot(root)
+	for _, rel := range []string{"hooks/a.sh", "hooks/b.sh"} {
+		p := putFile(t, root, rel, "old\n")
+		if err := snap.captureOwn(rel); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full := errors.New("disk full")
+	AfterWrite = func(rel string) error {
+		if rel == "hooks/a.sh" {
+			return full
+		}
+		return nil
+	}
+	t.Cleanup(func() { AfterWrite = nil })
+	first := errors.New("first")
+	err := (&Undo{snap: snap}).Restore(first)
+	if !errors.Is(err, first) || !strings.Contains(err.Error(), "restore them from git: hooks/a.sh") || strings.Contains(err.Error(), "b.sh") {
+		t.Errorf("error %v", err)
+	}
+	if err := (&Undo{}).Restore(first); !errors.Is(err, first) || err.Error() != "first" {
+		t.Errorf("nothing to undo: %v", err)
 	}
 }

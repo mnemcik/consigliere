@@ -252,8 +252,9 @@ func applyOptionsFor(root, manifestDir string, m *extension.Manifest, e *workspa
 // ledger of a renamed extension goes last.
 //
 // Copied files the user changed are kept (see extension.ApplyWith). prevSource
-// is the manifest dir of the version being replaced, used as the base for a ledger that predates recorded file
-// blobs, and prevCertain says it is exactly the commit that was installed;
+// is the manifest dir of the version being replaced, used as the base for a
+// ledger that predates recorded file blobs, and prevCertain says it is exactly
+// the commit that was installed;
 // force overwrites unrecorded files in the way. installed are the settled
 // entries: a dropped file another of them has is kept.
 func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun, record func() error) (reapplyResult, error) {
@@ -287,18 +288,15 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 		res.KeptFiles = append(res.KeptFiles, keptFiles...)
 		kept, rerr := extension.Reverse(root, orphan)
 		if rerr != nil {
-			undo.Restore()
-			return res, fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr)
+			return res, undo.Restore(fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr))
 		}
 		res.Kept = kept
 	}
 	if err := ledger.Save(root); err != nil {
-		undo.Restore()
-		return res, fmt.Errorf("writing ledger for %q: %w", m.Name, err)
+		return res, undo.Restore(fmt.Errorf("writing ledger for %q: %w", m.Name, err))
 	}
 	if err := record(); err != nil {
-		undo.Restore()
-		return res, err
+		return res, undo.Restore(err)
 	}
 	if entry.Was != "" {
 		// The rename counts as done. A ledger that can't be deleted now is
@@ -1119,6 +1117,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	repo := ref.Repo // ref points into cfg
 	cfg.RemoveExtension(name)
 	if err := cfg.Save(root); err != nil {
 		return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
@@ -1129,19 +1128,43 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	_, _ = fmt.Fprintf(out, "Removed %s from this workspace\n", session.Neutralise(name))
 	// The store's trees are shared by every workspace on the machine and keyed
 	// by commit, so they stay; --purge deletes only a legacy name-keyed clone.
-	clone := extension.CloneDir(name)
-	if _, err := os.Stat(clone); err != nil {
-		return nil
-	}
-	if extRemovePurge {
-		if err := os.RemoveAll(clone); err != nil {
-			return fmt.Errorf("purging clone %s: %w", session.Neutralise(clone), err)
+	for _, clone := range legacyClones(cmd.Context(), cfg, name, repo) {
+		if _, err := os.Stat(clone); err != nil {
+			continue
 		}
-		_, _ = fmt.Fprintf(out, "  purged legacy clone: %s\n", session.Neutralise(clone))
-	} else {
-		_, _ = fmt.Fprintf(out, "  legacy clone left in place: %s (use --purge to delete)\n", session.Neutralise(clone))
+		if extRemovePurge {
+			if err := os.RemoveAll(clone); err != nil {
+				return fmt.Errorf("purging clone %s: %w", session.Neutralise(clone), err)
+			}
+			_, _ = fmt.Fprintf(out, "  purged legacy clone: %s\n", session.Neutralise(clone))
+		} else {
+			_, _ = fmt.Fprintf(out, "  legacy clone left in place: %s (use --purge to delete)\n", session.Neutralise(clone))
+		}
 	}
 	return nil
+}
+
+// legacyClones returns where the clones of the removed extension name, installed
+// from repo, may be: under its name, and for one of cg's own also under the name
+// it had before the rename, when the clone there is of the same source and cfg
+// has no extension of that name.
+func legacyClones(ctx context.Context, cfg *workspace.Config, name string, repo gitx.Repo) []string {
+	clones := []string{extension.CloneDir(name)}
+	plain, ok := strings.CutPrefix(name, extension.ReservedPrefix)
+	if !ok || !extension.ValidName(plain) || !extension.MayKeepReserved(repo) {
+		return clones
+	}
+	if _, used := findExtension(cfg, plain); used {
+		return clones
+	}
+	old := extension.CloneDir(plain)
+	if _, err := os.Stat(filepath.Join(old, ".git")); err != nil {
+		return clones // git would look for a repository further up
+	}
+	if from, err := gitx.RemoteURL(ctx, old, "origin"); err == nil && extension.SameSource(gitx.NewRepo(from), repo) {
+		clones = append(clones, old)
+	}
+	return clones
 }
 
 func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {

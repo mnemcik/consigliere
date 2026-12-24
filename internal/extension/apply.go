@@ -15,6 +15,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -225,24 +226,20 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 
 	l := &Ledger{Name: m.Name, Version: m.Version}
 	if err := renameOnDisk(root, opts.diskRenames, snap); err != nil {
-		snap.restore()
-		return nil, err
+		return nil, snap.undo(err)
 	}
 	if err := renameMarkers(root, opts.Old); err != nil {
-		snap.restore()
-		return nil, err
+		return nil, snap.undo(err)
 	}
 	if err := applyAll(root, cloneDir, m, l, plans, &opts); err != nil {
-		snap.restore() // workspace returns to its pre-apply state
-		return nil, err
+		return nil, snap.undo(err) // workspace returns to its pre-apply state
 	}
 	if len(skills.paths) > 0 || len(skills.skills) > 0 || len(skills.gone) > 0 {
 		if l.Files == nil {
 			l.Files = map[string]string{}
 		}
 		if err := applySkills(root, skills, l, snap, opts.SkillReport); err != nil {
-			snap.restore()
-			return nil, err
+			return nil, snap.undo(err)
 		}
 	}
 	reportRenames(opts.Context, root, opts.diskRenames, opts.SkillReport)
@@ -698,7 +695,8 @@ type fileSnapshot struct {
 	// ifTouched restores the file only when the run changed it (managed
 	// skill files): one the run didn't reach keeps whatever is there now.
 	ifTouched bool
-	// own says it is a hook file: a link at its path isn't followed.
+	// own says it is a hook file: a link at its path isn't followed, and may
+	// lead outside the workspace, so nothing is read through it.
 	own bool
 	// link is where a link at linkPath, the path as given, leads.
 	link, linkPath string
@@ -708,12 +706,14 @@ type fileSnapshot struct {
 // changed. It stays usable until .cg.json records the result (#440 C6).
 type Undo struct{ snap *snapshot }
 
-// Restore puts the files back. Before ApplyWith succeeded there are none: it
-// undoes its own failure.
-func (u *Undo) Restore() {
-	if u.snap != nil {
-		u.snap.restore()
+// Restore puts the files back after the failure err, and returns err, which also
+// names the files that couldn't be put back. Before ApplyWith succeeded there
+// are none: it undoes its own failure.
+func (u *Undo) Restore(err error) error {
+	if u.snap == nil {
+		return err
 	}
+	return u.snap.undo(err)
 }
 
 // captureInstall captures what the steps after ApplyWith may change: the files
@@ -781,6 +781,14 @@ func (s *snapshot) add(path string, f *fileSnapshot) error {
 			return err
 		}
 		f.linkPath = path
+		if f.own {
+			s.seen[path] = len(s.files)
+			s.files = append(s.files, *f)
+			return nil
+		}
+	}
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() && !info.IsDir() {
+		return fmt.Errorf("%s isn't a regular file", session.Neutralise(relTo(s.root, path)))
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -791,7 +799,7 @@ func (s *snapshot) add(path string, f *fileSnapshot) error {
 		// No file there (a directory a skill file replaces counts as
 		// none: its files are captured on their own).
 		f.wasDir = serr == nil && info.IsDir()
-		if f.link != "" && !f.own {
+		if f.link != "" {
 			// A link to nothing: the run creates its target, so that is
 			// what restore removes.
 			if at, rerr := resolvePath(path); rerr == nil {
@@ -850,7 +858,11 @@ func (f *fileSnapshot) unchanged() bool {
 	if !f.existed {
 		return false
 	}
-	info, err := os.Stat(f.path)
+	stat := os.Lstat // a link that came in place of the file is a change
+	if f.link != "" {
+		stat = os.Stat
+	}
+	info, err := stat(f.path)
 	if err != nil || info.Mode().Perm() != f.mode {
 		return false
 	}
@@ -858,10 +870,24 @@ func (f *fileSnapshot) unchanged() bool {
 	return err == nil && bytes.Equal(data, f.data)
 }
 
-// restore returns every captured file to its recorded state. It is best-effort:
-// it is only ever called on an already-failing path, so a restore error can't
-// improve the outcome and would only mask the original failure.
-func (s *snapshot) restore() {
+// undo restores after the failure err, and returns err, which also names the
+// files that couldn't be put back.
+func (s *snapshot) undo(err error) error {
+	left := s.restore()
+	if len(left) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w\nthese files couldn't be put back as they were; restore them from git: %s", err, strings.Join(left, ", "))
+}
+
+// restore returns every captured file to its recorded state. It does what it
+// can, and returns the paths of the files it couldn't put back.
+func (s *snapshot) restore() (left []string) {
+	check := func(rel string, err error) {
+		if name := session.Neutralise(rel); err != nil && !slices.Contains(left, name) {
+			left = append(left, name)
+		}
+	}
 	// Last captured first: a file written where a captured directory held
 	// files goes before those files are written back.
 	for i := len(s.files) - 1; i >= 0; i-- {
@@ -871,10 +897,10 @@ func (s *snapshot) restore() {
 		}
 		if f.link != "" {
 			if now, err := os.Readlink(f.linkPath); err != nil || now != f.link {
-				if replaceWithLink(s.root, relTo(s.root, f.linkPath), f.link) == nil && f.own {
-					continue
-				}
-			} else if f.own {
+				rel := relTo(s.root, f.linkPath)
+				check(rel, replaceWithLink(s.root, rel, f.link))
+			}
+			if f.own {
 				continue
 			}
 		}
@@ -884,9 +910,9 @@ func (s *snapshot) restore() {
 		rel := s.rel(f.path)
 		if f.own { // never a directory
 			if f.existed {
-				_ = writeOwnFile(s.root, rel, f.data, f.mode)
+				check(rel, writeOwnFile(s.root, rel, f.data, f.mode))
 			} else {
-				_ = removeOwnFile(s.root, rel)
+				check(rel, removeOwnFile(s.root, rel))
 			}
 			continue
 		}
@@ -907,15 +933,15 @@ func (s *snapshot) restore() {
 				}
 				_ = removeEmptyDir(s.root, rel)
 			}
-			_ = writeFileMode(s.root, rel, f.data, f.mode)
+			check(rel, writeFileMode(s.root, rel, f.data, f.mode))
 		} else if info, err := os.Lstat(f.path); err == nil && !info.IsDir() {
-			_ = removeFile(s.root, rel) // a file the run wrote; a directory is never removed here
+			check(rel, removeFile(s.root, rel)) // a file the run wrote; a directory is never removed here
 		} else if err == nil && info.IsDir() && !f.wasDir {
 			_ = removeEmptyDir(s.root, rel) // an empty directory the run left where nothing was (removed only if empty)
 		}
 	}
 	for i := len(s.renames) - 1; i >= 0; i-- {
-		s.renames[i].undo(s.root)
+		check(s.renames[i].from, s.renames[i].undo(s.root))
 	}
 	// Created directories, deepest first; one still holding a file restored
 	// above (or anything else) stays.
@@ -928,4 +954,5 @@ func (s *snapshot) restore() {
 			_ = removeEmptyDir(s.root, s.rel(d))
 		}
 	}
+	return left
 }
