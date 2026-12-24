@@ -554,7 +554,8 @@ func TestAreaIndexIsReserved(t *testing.T) {
 
 // linear fails the test when run allocates far more than four times as much
 // for 4n as for n. It compares memory and not times, which a busy machine
-// changes: work that is repeated for each part of a file copies text each time.
+// changes: work that is repeated for each part of a file mostly copies text each time. It
+// doesn't see work that allocates nothing.
 func linear(t *testing.T, n int, run func(n int)) {
 	t.Helper()
 	allocated := func(n int) uint64 {
@@ -572,7 +573,8 @@ func linear(t *testing.T, n int, run func(n int)) {
 	}
 }
 
-// A share key far down in a large file is found on its line.
+// A share key far down in a large file is found on its line, and many keys don't
+// make memory grow faster than the file.
 func TestManyShareKeysAreLinear(t *testing.T) {
 	c := &checkout{items: map[Kind]map[string]*Item{Project: {"My Project": {}}}}
 	linear(t, 100_000, func(n int) {

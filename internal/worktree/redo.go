@@ -77,7 +77,10 @@ func (r *redoer) rebase(ctx context.Context, ref, label string) (done bool, err 
 	case ctx.Err() != nil:
 		return false, ctx.Err()
 	case err != nil:
-		why = err.Error()
+		var not *rename.NotRedoneError
+		if why = gitSaid(err); errors.As(err, &not) {
+			why = not.Why
+		}
 	case redo == nil:
 		return false, nil
 	case r.refuse != nil:
@@ -135,6 +138,10 @@ func (r *redoer) checkFiles(ctx context.Context, redo *rename.Redone) error {
 	}
 	return nil
 }
+
+// gitSaid is an error that can have git's words, and in them names from the
+// workspace, as one quoted value.
+func gitSaid(err error) string { return session.Quote(gitError(err)) }
 
 func named(paths []string) string {
 	shown := make([]string, 0, maxNamed)
@@ -195,7 +202,7 @@ func (r *redoer) start(ctx context.Context, redo *rename.Redone, tip, label stri
 		return nil
 	}
 	if gitx.RebasingBranch(ctx, r.dir) == "" {
-		return fmt.Errorf("the rebase onto %s couldn't start, and nothing was changed: %s", label, gitError(err))
+		return fmt.Errorf("the rebase onto %s couldn't start, and nothing was changed. %s git says: %s", label, rename.DataNotice, gitSaid(err))
 	}
 	return cgerr.New(cgerr.ExitConflict, "rebase conflict — resolve with 'git rebase --continue' then re-run, "+
 		"or go back to the branch as it was with 'git rebase --abort'. Until it has finished, put no new files into the "+
@@ -213,7 +220,7 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		r.logf("note: %s couldn't be fetched, so cg can't tell whether projects or areas were renamed there: %s\n", landingBranch, gitError(err))
+		r.logf("note: %s couldn't be fetched, so cg can't tell whether projects or areas were renamed there: %s\n", landingBranch, gitSaid(err))
 		return "", nil
 	}
 	ref := "refs/remotes/origin/" + landingBranch
@@ -301,7 +308,7 @@ func (r *redoer) tidy(ctx context.Context) {
 	}
 	t, err := rename.TidyBranch(ctx, r.opt.Root)
 	if err != nil {
-		r.say("note: cg couldn't look for files left in the folders of renamed projects: %s\n", err)
+		r.say("note: cg couldn't look for files left in the folders of renamed projects: %s\n", gitSaid(err))
 		return
 	}
 	for _, m := range t.Moved {

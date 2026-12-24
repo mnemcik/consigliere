@@ -223,9 +223,10 @@ type copier struct {
 // recordFile is a record of renames in one commit, and what the copy has.
 type recordFile struct {
 	entries []session.Rename
-	blob    string // "" without one
-	broken  bool   // it can't be read
-	id      string // the copy's
+	unknown []string // the entries that don't count, without blanks
+	blob    string   // "" without one
+	broken  bool     // it can't be read
+	id      string   // the copy's
 }
 
 // prepare works out what becomes of each file, and reports whether any of the
@@ -394,16 +395,21 @@ func (c *copier) copyAll(ctx context.Context, own, from []*commit) error {
 }
 
 // takesBack fails when a commit of the branch removes a rename from the record,
-// as a revert of the rename does: its other changes belong to the old names.
+// as a revert of the rename does: its other changes belong to the old names. An
+// entry this cg doesn't know can be a rename too.
 func takesBack(one *commit, byID map[string]*commit) error {
 	if len(one.parents) == 0 {
 		return nil
 	}
-	for _, r := range byID[one.parents[0]].record.entries {
-		had := !slices.ContainsFunc(one.parents, func(p string) bool { return !slices.Contains(byID[p].record.entries, r) })
-		if had && !slices.Contains(one.record.entries, r) {
-			return &NotRedoneError{"commit " + one.id[:7] + " takes a rename back"}
-		}
+	parents := make([]recordFile, 0, len(one.parents))
+	for _, p := range one.parents {
+		parents = append(parents, byID[p].record)
+	}
+	if removes(one.record.entries, parents, func(r *recordFile) []session.Rename { return r.entries }) {
+		return &NotRedoneError{"commit " + one.id[:7] + " takes a rename back"}
+	}
+	if removes(one.record.unknown, parents, func(r *recordFile) []string { return r.unknown }) {
+		return &NotRedoneError{"commit " + one.id[:7] + " removes or changes an entry of the record of renames that this version of cg doesn't know"}
 	}
 	return nil
 }
@@ -493,11 +499,18 @@ func (c *copier) recordOf(ctx context.Context, e gitx.TreeEntry) (recordFile, er
 	}
 	r.entries = parsed.Entries
 	joined := session.Renames{Entries: slices.Clone(c.record.Entries), Ignored: slices.Clone(c.record.Ignored)}
+	has := map[string]bool{}
+	for _, one := range c.record.Ignored {
+		has[compact(one)] = true
+	}
 	for _, one := range parsed.Entries {
 		joined.Add(one)
 	}
 	for _, one := range parsed.Ignored {
-		if !slices.ContainsFunc(joined.Ignored, func(has json.RawMessage) bool { return sameJSON(has, one) }) {
+		key := compact(one)
+		r.unknown = append(r.unknown, key)
+		if !has[key] {
+			has[key] = true
 			joined.Ignored = append(joined.Ignored, one)
 		}
 	}
@@ -523,10 +536,35 @@ func (c *copier) recordOf(ctx context.Context, e gitx.TreeEntry) (recordFile, er
 	return r, nil
 }
 
-// sameJSON reports whether two values are the same apart from blanks.
-func sameJSON(a, b json.RawMessage) bool {
-	var x, y bytes.Buffer
-	return json.Compact(&x, a) == nil && json.Compact(&y, b) == nil && bytes.Equal(x.Bytes(), y.Bytes())
+// removes reports whether left lacks one of the entries that all the parents'
+// records have.
+func removes[E comparable](left []E, parents []recordFile, list func(*recordFile) []E) bool {
+	count := map[E]int{}
+	for i := range parents {
+		seen := map[E]bool{}
+		for _, e := range list(&parents[i]) {
+			if !seen[e] {
+				seen[e] = true
+				count[e]++
+			}
+		}
+	}
+	for _, e := range left {
+		delete(count, e)
+	}
+	for _, n := range count {
+		if n == len(parents) {
+			return true
+		}
+	}
+	return false
+}
+
+// compact is a value of the record, which is valid JSON, without blanks.
+func compact(raw json.RawMessage) string {
+	var b bytes.Buffer
+	_ = json.Compact(&b, raw)
+	return b.String()
 }
 
 // store makes the tree want from the last one, and checks that git took all of

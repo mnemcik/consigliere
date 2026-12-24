@@ -758,9 +758,9 @@ names. Without this, the branch would conflict with the rename or bring the old 
   overwrites those it ignores. A rebase that can't start exits 1, and nothing has changed.
 - **Uncommitted changes** in tracked files, or a file git doesn't track where a renamed one goes: exit code 2, and
   nothing has changed.
-- **Not done,** with a line that says why: when a commit of the branch takes a rename back, when one has a file under
-  both names with different content, or when cg can't make the copies or can't read the record that a commit changed.
-  The branch then lands as before.
+- **Not done,** with a line that says why: when a commit of the branch takes a rename back or removes an entry of the record that
+  this version of cg doesn't know, when one has a file under both names with different content, or when cg can't make
+  the copies or can't read the record that a commit changed. The branch then lands as before.
 - **With pull requests** also not done when the branch has an open pull request or `gh` can't tell, when it has a merge
   of its own, or when its copy on `origin` can't be replaced. cg replaces that copy only when it has old names too, all
   its commits were in this branch (by its reflog), and it doesn't change before the push. A commit you dropped from the

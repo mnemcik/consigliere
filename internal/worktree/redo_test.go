@@ -362,6 +362,31 @@ func TestLandKeepsUnknownEntries(t *testing.T) {
 		t.Errorf("%s", r.log.String())
 	}
 
+	// Taken out again on the branch, in either form.
+	for _, record := range []string{`{"renames":[]}`, "-"} {
+		r = newRenamed(t, workspace.StrategyLocal)
+		r.commit(r.root, "entry", map[string]string{session.RenamesFile: `{"renames":[` + idea + `]}`})
+		r.git(r.wt, "merge", "--quiet", "--ff-only", "main")
+		r.commit(r.wt, "out", map[string]string{"projects/Old One/a.md": "a\n", session.RenamesFile: record})
+		r.rename(oldProject)
+		before := r.git(r.wt, "rev-parse", "HEAD")
+		_ = r.land()
+		r.said("removes or changes an entry of the record of renames that this version of cg doesn't know")
+		if got := r.git(r.wt, "rev-parse", "session/s"); got != before {
+			t.Error("the branch was redone")
+		}
+	}
+
+	// A broken record from before the branch, repaired since, is no reason.
+	r = newRenamed(t, workspace.StrategyLocal)
+	r.commit(r.root, "broken", map[string]string{session.RenamesFile: "{"})
+	r.git(r.wt, "merge", "--quiet", "--ff-only", "main")
+	r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+	r.commit(r.root, "repaired", map[string]string{session.RenamesFile: "{\"renames\":[]}"})
+	r.rename(oldProject)
+	r.mustLand()
+	r.has("projects/new-one/a.md", "a\n")
+
 	r = newRenamed(t, workspace.StrategyLocal)
 	r.commit(r.wt, "broken", map[string]string{"projects/Old One/a.md": "a\n", session.RenamesFile: "{"})
 	r.rename(oldProject)
@@ -424,7 +449,7 @@ func TestLandRenameCannotStart(t *testing.T) {
 	err := r.land()
 	var coded *cgerr.CodedError
 	if err == nil || errors.As(err, &coded) || // cg exits 1 for an error without a code
-		!strings.Contains(err.Error(), "notes/way.md") {
+		!strings.Contains(err.Error(), rename.DataNotice+` git says: "error: `) || !strings.Contains(err.Error(), "notes/way.md") || !strings.HasSuffix(err.Error(), `"`) {
 		t.Fatalf("%v", err)
 	}
 	if r.git(r.wt, "symbolic-ref", "HEAD") != "refs/heads/session/s" || r.git(r.wt, "rev-parse", "HEAD") != before ||
