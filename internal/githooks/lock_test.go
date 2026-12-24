@@ -320,3 +320,44 @@ func isDispatcher(path string) bool {
 	kind, _, err := readHook(path)
 	return err == nil && kind == ownHook
 }
+
+// A symbolic link is the user's, also when it leads to a file that became cg's
+// dispatcher.
+func TestLinkToDispatcherIsKept(t *testing.T) {
+	setup := func(t *testing.T) (ctx context.Context, root, link string) {
+		ctx, root = repo(t)
+		writeHook(t, hookPath(t, ctx, root, "pre-commit"), userHook)
+		link = hookPath(t, ctx, root, "post-commit")
+		if err := os.Symlink("pre-commit", link); err != nil {
+			t.Skipf("no symbolic links: %v", err)
+		}
+		return ctx, root, link
+	}
+	kept := func(t *testing.T, link string) {
+		t.Helper()
+		if to, err := os.Readlink(link); err != nil || to != "pre-commit" {
+			t.Errorf("the user's link: %q, %v", to, err)
+		}
+	}
+	log := filepath.Join(t.TempDir(), "log")
+	t.Run("no script for the link's hook", func(t *testing.T) {
+		ctx, root, link := setup(t)
+		script(t, root, "pre-commit", "a", log)
+		ensure(t, ctx, root)
+		ensure(t, ctx, root)
+		kept(t, link)
+	})
+	t.Run("moved aside and put back", func(t *testing.T) {
+		ctx, root, link := setup(t)
+		script(t, root, "post-commit", "a", log)
+		ensure(t, ctx, root)
+		script(t, root, "pre-commit", "a", log)
+		ensure(t, ctx, root)
+		kept(t, link+preSuffix)
+		if err := os.Remove(filepath.Join(root, DirRel, "post-commit.d", "a")); err != nil {
+			t.Fatal(err)
+		}
+		ensure(t, ctx, root)
+		kept(t, link)
+	})
+}

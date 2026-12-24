@@ -370,7 +370,8 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      turn; if it doesn't get it, it leaves the hooks as they are and says so,
      and the next session start checks them again. Where cg can't use its lock
      (`cg-hooks.lock` in the git dir), it goes on without one, and warns when
-     it changed something.
+     it changed something: two cg runs at the same moment can then still lose
+     a hook of your own.
      When cg can't find out what it needs, because a `git` command or a read
      fails, it installs and removes no hook and warns with the error: a script
      that couldn't be checked is not taken for one that isn't approved. When

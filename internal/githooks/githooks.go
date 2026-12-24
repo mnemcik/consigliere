@@ -439,7 +439,7 @@ type hookKind int
 const (
 	noHook hookKind = iota
 	ownHook
-	foreignHook // any other, a broken symbolic link too
+	foreignHook // any other, and every symbolic link: cg makes none
 )
 
 // unreadableError reports a hook that is there and can't be read.
@@ -475,7 +475,7 @@ func readHook(path string) (kind hookKind, content string, err error) {
 	if err != nil {
 		return noHook, "", &unreadableError{err}
 	}
-	if strings.Contains(string(b), marker) {
+	if !link && strings.Contains(string(b), marker) {
 		return ownHook, string(b), nil
 	}
 	return foreignHook, string(b), nil
@@ -506,9 +506,10 @@ func cutOff(a, b string) bool {
 }
 
 // install writes the dispatcher at path, moving a foreign hook aside first.
-// The move never overwrites: os.Link fails when <hook>.pre-cg exists, so not even
-// a run without the lock can clobber a user's hook with a dispatcher. The
-// dispatcher then replaces the hook in one step, so there is always one to run.
+// The move of a regular file never overwrites: os.Link fails when <hook>.pre-cg
+// exists. The dispatcher then replaces the hook in one step, so there is always one
+// to run. Each step looks the paths up again, so only the lock keeps the user's
+// hook safe from another run in between.
 func install(path string, locked bool) (changed bool, err error) {
 	kind, content, err := readHook(path)
 	if err != nil {
