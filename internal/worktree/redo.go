@@ -237,7 +237,7 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 		}
 		at, err := gitx.RemoteBranchCommit(ctx, r.dir, "origin", r.branch)
 		switch {
-		case errors.Is(err, gitx.ErrNoBranch):
+		case errors.Is(err, gitx.ErrNoRemoteBranch):
 			return ""
 		case err != nil:
 			return "origin doesn't say where its copy of the branch is"

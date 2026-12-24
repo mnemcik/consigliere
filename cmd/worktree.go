@@ -516,6 +516,14 @@ cg moved the ignored files into a holding folder instead. Every cg worktree
 create and remove run deletes those folders once the time in their name is
 more than 14 days ago; a failure there is a warning.
 
+In the session's own workspace, when it lands through origin and its branch
+prefix is session/, an unforced removal also deletes session/<slug> on origin,
+the backup a /wrap pause pushed. It does so only while that branch ends at a
+commit the local branch ended with or contained, or, when the workspace doesn't
+land through pull requests, at a pause's commit the local branch had earlier,
+before a rebase or before a reset that dropped it. Otherwise it stays and cg
+says so. A failure there is a warning.
+
 Will not run from inside the worktree being removed.
 
 Exits 7 when origin cannot be reached or refuses the credentials: remove
@@ -573,6 +581,12 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		// name (--branch, Q4); with no worktree there, session/<slug>.
 		if opts.Branch, err = worktree.CheckedOutBranch(ctx, root, opts.Path(args[0]), opts.LandingBranch); err != nil {
 			return err
+		}
+	}
+	if badge := sessionBadgeRoot(ctx); !t.outside && badge != "" && samePath(badge, root) {
+		opts.Backup = worktree.BackupPR
+		if t.w.LandingStrategy == workspace.StrategyDirectToMain {
+			opts.Backup = worktree.BackupDirect
 		}
 	}
 	path := recordPath(opts.Path(args[0]))

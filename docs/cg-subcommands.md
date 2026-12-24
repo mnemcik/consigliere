@@ -162,6 +162,36 @@ The pull request's last commit, with GitHub's CLI:
 gh pr view <branch> --json state,baseRefName,headRefOid
 ```
 
+### The backup branch on `origin` (`remove`)
+
+A `/wrap pause` pushes `session/<slug>` to `origin` as a backup. Once the local branch
+has landed, nothing needs it any more, and the next pause of the same project couldn't
+push over it. So after `cg worktree remove` has deleted the local branch, it deletes
+that branch on `origin` too and prints its last commit. It does this only when:
+
+- the repository is the session's own workspace (`CG_WORKSPACE`, else the one around
+  the current directory), it lands through `origin`, and its branch prefix is
+  `session/`;
+- `--force` isn't given;
+- the last commit on `origin` is the local branch's last commit or an ancestor of it.
+  Where the workspace lands directly and not through pull requests, a commit of a
+  pause that the local branch had earlier counts too: it is in the branch's reflog and
+  has a `resume.md`. That is so after a rebase, and also when the session dropped the
+  paused work with a reset. The printed commit is then what is left to restore it from.
+
+In every other case the branch on `origin` stays. If it has a commit the local branch
+never had, cg says so. The deletion names the commit it expects (`--force-with-lease`),
+so a push that arrives in between keeps the branch. A branch on `origin` that is only a
+link to another one (a symbolic ref) stays, because git would delete the other one; a
+server without git's protocol version 2 doesn't show such a link. The branch also stays
+when git pushes to another URL than it fetches from, or to several: cg could then check
+one place and delete at another.
+
+If `origin` can't be reached or refuses, that is a warning: the removal itself is done
+and exits 0. Before the deletion, cg prints the command that repeats it, because a second
+`cg worktree remove` finds no local branch and doesn't look at `origin` again. The push
+runs the repository's `pre-push` hook, as cg's landing push does.
+
 ### Checking ignored files (`ignored`, `remove --check-ignored`)
 
 Ignored files (git's ignore rules: a local `.env`, notes, build output) don't make a
