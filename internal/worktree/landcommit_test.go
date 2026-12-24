@@ -95,6 +95,9 @@ func TestRenameLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	land()
+	if os.Getenv(envLockHeld) == "" {
+		t.Error("the end of the land took the mark of the rename away")
+	}
 	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	if _, err := AcquireRenameLock(short, l.Dir, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
