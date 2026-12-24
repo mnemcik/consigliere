@@ -399,6 +399,10 @@ func destKey(p string) string {
 	return foldName(vol) + strings.Join(segs, "/")
 }
 
+// DestKey is the form in which cg compares dest, a destination as a manifest or
+// ledger spells it, with others: equal for two names that some system takes as one.
+func DestKey(dest string) string { return destKey(CleanDest(dest)) }
+
 // foldName maps names that strings.EqualFold calls equal to one string, in
 // composed form (NFC), without the invisible formatting characters HFS+ ignores.
 // It folds the decomposed form, since a letter and its mark can fold on their own.

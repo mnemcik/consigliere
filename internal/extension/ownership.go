@@ -139,8 +139,12 @@ func decideCopy(b fileBase, disk, next string, force bool) copyDecision {
 // LegacyBases returns, for a ledger written before cg recorded file blobs, the
 // blob of each copied file as the previous source (sourceDir, holding that
 // version's manifest) shipped it: the best available record of what cg wrote.
-// It returns nil when the previous source can't be read.
+// It returns nil when the previous source can't be read, or there is none ("",
+// which would otherwise be the current folder).
 func LegacyBases(sourceDir string) map[string]string {
+	if sourceDir == "" {
+		return nil
+	}
 	m, err := LoadManifest(sourceDir)
 	if err != nil || m.Validate() != nil {
 		return nil

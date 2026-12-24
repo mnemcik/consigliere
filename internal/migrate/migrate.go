@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,8 +13,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/manifest"
-	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // itemDirs are the workspace trees that hold items.
@@ -103,7 +103,7 @@ func Build(root string, shipped fs.FS) (*Plan, error) {
 			if indexFiles[rel] {
 				return nil
 			}
-			if managed[rel] {
+			if managed(rel) {
 				p.Skipped = append(p.Skipped, rel)
 				return nil
 			}
@@ -180,41 +180,47 @@ func writeKeepMode(file, content string) error {
 	return os.WriteFile(file, []byte(content), info.Mode().Perm())
 }
 
-// managedNotes returns the notes cg or an extension ships: the framework notes
-// recorded in .cg/manifest.json and the notes in every extension ledger under
-// .cg/ext/. Their `## Meta` stays in the body so `cg sync` and
-// `cg extension update` keep delivering them (DEC-012).
-func managedNotes(root string) (map[string]bool, error) {
-	out := map[string]bool{}
+// managedNotes returns a check for the notes cg or an extension ships: the
+// framework notes recorded in .cg/manifest.json and the notes in the ledger of
+// every extension in .cg.json. Their `## Meta` stays in the body so `cg sync`
+// and `cg extension update` keep delivering them (DEC-012). A ledger cg can't
+// use is an error, since its notes would be converted.
+func managedNotes(root string) (func(rel string) bool, error) {
 	m, err := manifest.Load(root)
 	if err != nil {
 		return nil, err
 	}
-	if m != nil {
-		for n := range m.Notes {
-			out[n] = true
-		}
-	}
-	ledgers, err := filepath.Glob(filepath.Join(root, ".cg", "ext", "*.json"))
+	cfg, err := workspace.Detect(root)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading %s: %w", workspace.ConfigFile, err)
 	}
-	for _, l := range ledgers {
-		b, err := os.ReadFile(l) //nolint:gosec // a ledger under the workspace's .cg/ext
-		if err != nil {
-			return nil, err
-		}
-		var led struct {
-			Notes []string `json:"notes"`
-		}
-		if err := json.Unmarshal(b, &led); err != nil {
-			return nil, fmt.Errorf("%s: %w", session.Neutralise(l), err)
-		}
-		for _, n := range led.Notes {
-			out[n] = true
+	shipped := map[string]bool{} // by extension.DestKey
+	if cfg != nil {
+		for i := range cfg.Extensions {
+			name := cfg.Extensions[i].Name
+			if !extension.ValidName(name) {
+				continue // no install wrote a ledger for it
+			}
+			l, err := extension.LoadLedger(root, name)
+			if err != nil {
+				return nil, fmt.Errorf("reading the ledger .cg/ext/%s.json: %w; nothing was changed", name, err)
+			}
+			if l == nil {
+				continue
+			}
+			for _, n := range l.Notes {
+				shipped[extension.DestKey(n)] = true
+			}
 		}
 	}
-	return out, nil
+	return func(rel string) bool {
+		if m != nil {
+			if _, ok := m.Notes[rel]; ok {
+				return true
+			}
+		}
+		return shipped[extension.DestKey(rel)]
+	}, nil
 }
 
 // Content returns the converted text of a planned change.

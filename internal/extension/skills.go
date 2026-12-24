@@ -1563,15 +1563,20 @@ func CheckSkillPaths(root string, targets []string, l *Ledger) error {
 
 // inSkillNamedDir reports, for a skill whose target this cg doesn't know (so
 // its directory isn't known either), whether f is a workspace path below a
-// directory named after the skill, and isn't the workspace's own file there.
+// directory named after the skill, and isn't the workspace's own file in any
+// such directory: each may be the skill's.
 func inSkillNamedDir(f, name string) bool {
 	if !validWorkspacePath(f) {
 		return false
 	}
-	dir, file, ok := strings.Cut(f, "/"+name+"/")
+	segs := strings.Split(f, "/")
+	last := len(segs) - 1
 	// Only the file at the top of the skill's directory is the workspace's,
 	// as for a known target.
-	return ok && dir != "" && file != "" && !isSkillLocal(file)
+	if last > 0 && isSkillLocal(segs[last]) && destKey(segs[last-1]) == destKey(name) {
+		return false
+	}
+	return last > 1 && slices.Contains(segs[1:last], name)
 }
 
 // skillFileText reports whether a skill file path, as install records it and a

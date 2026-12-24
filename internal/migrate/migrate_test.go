@@ -49,6 +49,7 @@ func TestBuildAndApply(t *testing.T) {
 	write(t, root, "notes/mine.md", metaItem)
 	write(t, root, ".cg/manifest.json", `{"schemaVersion":1,"notes":{"notes/framework.md":{"hash":"x"}}}`)
 	write(t, root, ".cg/ext/demo.json", `{"name":"demo","notes":["notes/from-extension.md"]}`)
+	write(t, root, ".cg.json", `{"type":"consigliere","extensions":[{"name":"demo"}]}`)
 
 	plan, err := Build(root, shippedFS)
 	if err != nil {
@@ -163,5 +164,65 @@ func TestBuildReportsUnconvertibleFiles(t *testing.T) {
 	}
 	if len(plan.Errors) != 1 || len(plan.Changes) != 0 {
 		t.Errorf("errors = %q, changes = %d", plan.Errors, len(plan.Changes))
+	}
+}
+
+// #414 C1: only the ledgers of installed extensions count, and one that cg can't
+// use stops the migration, by name.
+func TestBuildReadsInstalledLedgers(t *testing.T) {
+	const good = `{"name":"demo","notes":["notes/x.md"]}`
+	for _, tt := range []struct {
+		name, config, ledger string
+		skipped              bool
+		wantErr              string
+	}{
+		{"installed", `{"type":"consigliere","extensions":[{"name":"demo"}]}`, good, true, ""},
+		{"not installed", `{"type":"consigliere"}`, good, false, ""},
+		{"not installed, broken", `{"type":"consigliere"}`, `{`, false, ""},
+		{"invalid name", `{"type":"consigliere","extensions":[{"name":"../ext/demo"}]}`, good, false, ""},
+		{"no ledger", `{"type":"consigliere","extensions":[{"name":"other"}]}`, good, false, ""},
+		{"not JSON", `{"type":"consigliere","extensions":[{"name":"demo"}]}`, `{`, false, ".cg/ext/demo.json"},
+		{"another name", `{"type":"consigliere","extensions":[{"name":"demo"}]}`, `{"name":"x"}`, false, ".cg/ext/demo.json"},
+		{"a path outside", `{"type":"consigliere","extensions":[{"name":"demo"}]}`, `{"name":"demo","notes":["../x.md"]}`, false, ".cg/ext/demo.json"},
+		{"broken config", `{`, good, false, ".cg.json"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			write(t, root, "notes/x.md", metaItem)
+			write(t, root, ".cg/ext/demo.json", tt.ledger)
+			write(t, root, ".cg.json", tt.config)
+			plan, err := Build(root, shippedFS)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want one naming %s", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(plan.Skipped) == 1; got != tt.skipped || len(plan.Changes)+len(plan.Skipped) != 1 {
+				t.Errorf("skipped %v, changes %+v", plan.Skipped, plan.Changes)
+			}
+		})
+	}
+}
+
+// #414 C2: a note recorded under another spelling of its name is the extension's.
+func TestBuildSkipsOtherSpellings(t *testing.T) {
+	for _, recorded := range []string{"./notes/x.md", "notes//x.md", "notes/sub/../x.md", "Notes/X.md", "notes/x.md."} {
+		root := t.TempDir()
+		write(t, root, "notes/x.md", metaItem)
+		write(t, root, "notes/mine.md", metaItem)
+		write(t, root, ".cg/ext/demo.json", `{"name":"demo","notes":["`+recorded+`"]}`)
+		write(t, root, ".cg.json", `{"type":"consigliere","extensions":[{"name":"demo"}]}`)
+		plan, err := Build(root, shippedFS)
+		if err != nil {
+			t.Errorf("%s: %v", recorded, err)
+			continue
+		}
+		if strings.Join(plan.Skipped, " ") != "notes/x.md" || len(plan.Changes) != 1 {
+			t.Errorf("%s: skipped %v, %d changes", recorded, plan.Skipped, len(plan.Changes))
+		}
 	}
 }
