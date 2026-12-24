@@ -512,29 +512,7 @@ func sameName(a, b string) bool {
 // commonDir returns the git directory that every worktree of dir's repository
 // shares.
 func commonDir(ctx context.Context, dir string) (string, error) {
-	return commonDirIn(ctx, dir, nil)
-}
-
-// OwnCommonDir is commonDir for the repository dir is in, whatever repository the
-// environment names. The settings in the environment stay: git can need them to
-// accept the repository (safe.directory).
-func OwnCommonDir(ctx context.Context, dir string) (string, error) {
-	env, err := locatedEnv(ctx)
-	if err != nil {
-		return "", err
-	}
-	// Git's answer can be relative to where dir really is.
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		return "", err
-	}
-	return commonDirIn(ctx, dir, env)
-}
-
-const revParse = "rev-parse"
-
-// commonDirIn is commonDir in the environment env (nil for the process's own).
-func commonDirIn(ctx context.Context, dir string, env []string) (string, error) {
-	common, err := runEnv(ctx, dir, env, nil, false, []string{revParse, "--git-common-dir"})
+	common, err := Run(ctx, dir, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return "", err
 	}
@@ -544,6 +522,21 @@ func commonDirIn(ctx context.Context, dir string, env []string) (string, error) 
 	}
 	return common, nil
 }
+
+// OwnCommonDir is commonDir for the repository dir is in, whatever repository the
+// environment names. The settings in the environment stay: git can need them to
+// accept the repository (safe.directory). Git makes the path absolute itself, since
+// dir can lead through a link.
+func OwnCommonDir(ctx context.Context, dir string) (string, error) {
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	common, err := runEnv(ctx, dir, env, nil, false, []string{revParse, "--path-format=absolute", "--git-common-dir"})
+	return OSPath(common), err
+}
+
+const revParse = "rev-parse"
 
 // refAbsent reports whether git is sure that no ref of exactly this name exists;
 // a broken one does. (show-ref --exists would say so too, but needs git 2.43 and

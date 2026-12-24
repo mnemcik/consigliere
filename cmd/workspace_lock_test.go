@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -284,20 +285,25 @@ func TestCommandsTakeTheLock(t *testing.T) {
 	writeFile(t, base, "ideas/one.md", migrateItem)
 	commitAll(t, base)
 
-	for _, args := range [][]string{
-		{"extension", "install", beta},
-		{"extension", "update", "alpha"},
-		{"extension", "remove", "alpha"},
-		{"extension", "resolve", "alpha", "notes/alpha.md", "--take"},
-		{"init", "--force"},
-		{"sync", "--apply"},
-		{"migrate", "--apply"},
+	for _, c := range []struct {
+		args []string
+		late string // a file it reads that only comes while it waits
+	}{
+		{[]string{"extension", "install", beta}, ""},
+		{[]string{"extension", "update", "alpha"}, ""},
+		{[]string{"extension", "remove", "alpha"}, ""},
+		{[]string{"extension", "resolve", "alpha", "notes/alpha.md", "--take"}, ".cg/ext/alpha.json"},
+		{[]string{"init", "--force"}, ""},
+		{[]string{"sync", "--apply"}, ".cg/manifest.json"},
+		{[]string{"migrate", "--apply"}, "ideas/one.md"},
 	} {
+		args := c.args
 		t.Run(strings.Join(args[:2], " "), func(t *testing.T) {
 			ws := copyWorkspace(t, base)
-			if args[0] == "sync" {
-				p := filepath.Join(ws, "CLAUDE.md")
-				mustWrite(t, p, strings.Replace(readFile(t, p), "## Idea Capture", "## Old Heading", 1))
+			if c.late != "" {
+				if err := os.Remove(filepath.Join(ws, c.late)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			release := sync.OnceFunc(holdLock(t, ws))
 			defer release()
@@ -311,10 +317,17 @@ func TestCommandsTakeTheLock(t *testing.T) {
 			// What changes in the meantime stays: it reads the files after the wait.
 			cfg := filepath.Join(ws, ".cg.json")
 			mustWrite(t, cfg, strings.Replace(readFile(t, cfg), "{", `{"share": {"owner": "Meanwhile"},`, 1))
+			if c.late != "" {
+				writeFile(t, ws, c.late, readFile(t, filepath.Join(base, c.late)))
+			}
 			commitAll(t, ws)
 			release()
-			if out, err := p.end(); err != nil || strings.Contains(out, saysUnprotected) {
+			out, err := p.end()
+			if err != nil || strings.Contains(out, saysUnprotected) || strings.Contains(out, "workspace has no") {
 				t.Errorf("%v\n%s", err, out)
+			}
+			if args[0] == "migrate" && readFile(t, filepath.Join(ws, c.late)) == migrateItem {
+				t.Error("the item that came while it waited isn't converted")
 			}
 			if got := readFile(t, cfg); !strings.Contains(got, "Meanwhile") {
 				t.Errorf("a change made while it waited is gone:\n%s", got)
@@ -324,7 +337,7 @@ func TestCommandsTakeTheLock(t *testing.T) {
 			defer holdLock(t, ws)()
 			before = files(t, ws)
 			t.Setenv(envTestLockWait, "50ms")
-			out, err := startCg(t, ws, args...).end()
+			out, err = startCg(t, ws, args...).end()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != cgerr.ExitPushFail {
 				t.Errorf("%v\n%s", err, out)
@@ -419,26 +432,87 @@ func TestLockIgnoresGitDir(t *testing.T) {
 	}
 }
 
-// C2: a workspace in a subfolder of its repository, entered through a link that
-// stands in another repository.
+// makeLink makes a link to a folder: on Windows a junction, which needs no rights.
+func makeLink(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if out, err := exec.CommandContext(t.Context(), "cmd.exe", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil { //nolint:gosec // fixed tool, test temp dirs
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+}
+
+// C2: a workspace in a subfolder of its repository, entered through a link.
 func TestLockThroughALink(t *testing.T) {
 	requireGit(t)
 	repo, other := newGitRepo(t, filepath.Join(t.TempDir(), "r"), "ws", `{"type":"consigliere"}`), hooksWorkspace(t)
-	link := filepath.Join(other, "a", "link")
-	if err := os.Mkdir(filepath.Dir(link), 0o750); err != nil {
+	ws, outside := filepath.Join(repo, "ws"), t.TempDir()
+	if err := os.Mkdir(filepath.Join(other, "a"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(repo, "ws"), link); err != nil {
-		t.Skip("no links here:", err)
-	}
-	defer holdLock(t, filepath.Join(repo, "ws"))()
 	t.Setenv(envTestLockWait, "50ms")
-	t.Setenv("PWD", link) // else the process sees where the link leads
-	if out, err := startCg(t, link, "extension", "remove", "alpha").end(); err == nil || !strings.Contains(out, saysWaiting) {
-		t.Errorf("%v\n%s", err, out)
+	for name, c := range map[string]struct{ target, link, dir string }{
+		"in another repository":  {ws, filepath.Join(other, "a", "link"), ""},
+		"outside any repository": {ws, filepath.Join(outside, "ws"), ""},
+		"above the workspace":    {repo, filepath.Join(outside, "repo"), "ws"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			makeLink(t, c.target, c.link)
+			dir := filepath.Join(c.link, c.dir)
+			defer holdLock(t, ws)()
+			t.Setenv("PWD", dir) // else the process sees where the link leads
+			for _, args := range [][]string{{"init", "--force"}, {"extension", "remove", "alpha"}} {
+				if out, err := startCg(t, dir, args...).end(); err == nil || !strings.Contains(out, saysWaiting) {
+					t.Errorf("%v: %v\n%s", args, err, out)
+				}
+			}
+			if _, err := worktree.TryLockWorkspace(context.Background(), dir); !errors.Is(err, worktree.ErrBusy) {
+				t.Errorf("the pull would go on: %v", err)
+			}
+		})
 	}
 	if _, err := os.Stat(filepath.Join(other, ".git", "cg-rename.lock")); !os.IsNotExist(err) {
 		t.Errorf("a lock in the other repository: %v", err)
+	}
+}
+
+// A link to the workspace that leads to another one after the wait: the lock isn't
+// that one's, so nothing is changed there.
+func TestLinkChangesDuringTheWait(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a link to a process's folder can't be replaced while it runs")
+	}
+	first, second := linkedWorkspace(t), linkedWorkspace(t)
+	link := filepath.Join(t.TempDir(), "link")
+	for _, args := range [][]string{{"init", "--force"}, {"sync", "--apply"}, {"migrate", "--apply"}, {"extension", "remove", "alpha"}} {
+		t.Run(args[0], func(t *testing.T) {
+			_ = os.Remove(link)
+			makeLink(t, first, link)
+			release := sync.OnceFunc(holdLock(t, first))
+			defer release()
+			t.Setenv("PWD", link)
+			before := files(t, second)
+			p := startCg(t, link, args...)
+			if !p.says(saysWaiting) {
+				t.Fatalf("it didn't wait:\n%s", p.out.String())
+			}
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			makeLink(t, second, link)
+			release()
+			out, err := p.end()
+			// The others got the real path from git, and stay in the first one.
+			usesLink := args[0] == "init" || args[0] == "sync"
+			if usesLink && (err == nil || !strings.Contains(out, "was moved")) {
+				t.Errorf("%v\n%s", err, out)
+			}
+			wantSameFiles(t, before, files(t, second))
+		})
 	}
 }
 

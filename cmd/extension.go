@@ -1036,7 +1036,7 @@ func requireLockedWorkspace(cmd *cobra.Command) (root string, cfg *workspace.Con
 	}
 	locked := root
 	if root, cfg, err = requireWorkspace(cmd); err == nil && root != locked {
-		err = fmt.Errorf("the workspace is no longer at %s; run this again", session.Neutralise(locked))
+		err = movedError(locked)
 	}
 	if err != nil {
 		release()
@@ -1045,18 +1045,38 @@ func requireLockedWorkspace(cmd *cobra.Command) (root string, cfg *workspace.Con
 	return root, cfg, release, nil
 }
 
+// movedError is for a workspace that isn't at root any more once the lock is there.
+func movedError(root string) error {
+	return fmt.Errorf("the workspace at %s was moved while this waited, so nothing was changed; run it again", session.Neutralise(root))
+}
+
+// realPath returns where p leads, or p when that can't be told.
+func realPath(p string) string {
+	if at, err := extension.ResolvePath(p); err == nil {
+		return at
+	}
+	return p
+}
+
 // lockWorkspace keeps a rename, and every other command that calls it, from
 // changing the workspace at root until release is called. A command calls it
 // before it reads a file that it writes back later. Without git there is no
 // lock, and no rename either.
 func lockWorkspace(cmd *cobra.Command, root string) (release func(), err error) {
-	if at, err := filepath.EvalSymlinks(root); err == nil {
-		root = at // underGit looks at the folders above it
-	}
-	if !gitx.Available() || !underGit(root) {
+	at := realPath(root) // underGit looks at the folders above it
+	if !gitx.Available() || !underGit(at) {
 		return func() {}, nil
 	}
-	return worktree.LockWorkspace(commandContext(cmd), root, commandErr(cmd))
+	release, err = worktree.LockWorkspace(commandContext(cmd), at, commandErr(cmd))
+	if err != nil {
+		return nil, err
+	}
+	// The command goes on with root, which can be a link that changed meanwhile.
+	if realPath(root) != at {
+		release()
+		return nil, movedError(root)
+	}
+	return release, nil
 }
 
 func printInstallSummary(cmd *cobra.Command, m *extension.Manifest, dest, source, qualified string, repo gitx.Repo, path string) {
