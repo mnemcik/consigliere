@@ -203,6 +203,8 @@ func TestActiveProjectsReadsOnlyRegularBadges(t *testing.T) {
 		linked = false // e.g. Windows without the symlink privilege
 		t.Logf("symlink not created, link case not checked: %v", err)
 	}
+	unread := map[string]bool{}
+	opts.Unreadable = func(id string, _ error) { unread[id] = true }
 
 	got, err := ActiveProjects(root, opts)
 	if err != nil {
@@ -213,5 +215,8 @@ func TestActiveProjectsReadsOnlyRegularBadges(t *testing.T) {
 	}
 	if !got[0].MTime.Equal(mt) {
 		t.Errorf("MTime = %v, want %v", got[0].MTime, mt)
+	}
+	if !unread["dir"] || unread["linked"] != linked || unread["real"] {
+		t.Errorf("reported as unreadable: %v (link checked: %t)", unread, linked)
 	}
 }

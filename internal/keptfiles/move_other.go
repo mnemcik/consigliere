@@ -8,7 +8,7 @@ import (
 )
 
 // renameAt has no handle-relative, no-replace rename on this platform, so
-// every path takes the copy through the roots.
+// nothing is moved.
 func renameAt(_, _ *os.File, _ string) error {
 	return errors.ErrUnsupported
 }

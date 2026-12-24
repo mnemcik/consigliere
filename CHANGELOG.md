@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.9.0](https://github.com/mnemcik/consigliere/compare/v2.8.0...v2.9.0) (2026-12-23)
+
+
+### Features
+
+* rename old project and area names with cg migrate names --apply ([#462](https://github.com/mnemcik/consigliere/issues/462)) ([1d954cc](https://github.com/mnemcik/consigliere/commit/1d954cce271c3629bac45d230a17aad989f0043d))
+* the wrap cleans up what is safe and asks once about the rest ([#465](https://github.com/mnemcik/consigliere/issues/465)) ([945da51](https://github.com/mnemcik/consigliere/commit/945da51d28a776b00c767cfa281ac8c8235bb27b))
+
 ## [2.8.0](https://github.com/mnemcik/consigliere/compare/v2.7.0...v2.8.0) (2026-12-23)
 
 
