@@ -1,6 +1,10 @@
 package extension
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -100,9 +104,9 @@ func RecordedPaths(root string, installed []workspace.ExtensionRef) map[string]I
 			continue
 		}
 		h := InstallPaths{name: name}
-		l, err := LoadLedger(root, name)
+		l, err := LoadInstalledLedger(root, name)
 		switch {
-		case err != nil, l == nil && ledgerLeadsNowhere(root, name):
+		case err != nil:
 			h.Unreadable = true
 		case l != nil:
 			for _, w := range l.Hooks {
@@ -117,6 +121,35 @@ func RecordedPaths(root string, installed []workspace.ExtensionRef) map[string]I
 		out[name] = h
 	}
 	return out
+}
+
+// LoadInstalledLedger is LoadLedger for an extension .cg.json lists: a ledger
+// hidden by a dangling symlink, its own or a folder's, is one that can't be read,
+// not a missing one. Every error names the ledger file and says what to do.
+func LoadInstalledLedger(root, name string) (*Ledger, error) {
+	l, err := LoadLedger(root, name)
+	if err == nil && l == nil && ledgerLeadsNowhere(root, name) {
+		err = &fs.PathError{Op: "open", Path: LedgerPath(root, name), Err: errors.New("a link in its path leads to nothing")}
+	}
+	if err == nil {
+		return l, nil
+	}
+	file := ledgerSubdir + "/" + name + ".json"
+	fix := "restore it from git"
+	var pathErr *fs.PathError
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &pathErr):
+		if errors.Is(err, fs.ErrPermission) {
+			fix = "make it readable"
+		}
+		err = pathErr.Err // without the path, which file names
+	case errors.As(err, &syntaxErr), errors.As(err, &typeErr):
+	default:
+		return nil, err // validate's, which name the file and the fix
+	}
+	return nil, fmt.Errorf("%s can't be read (%w); %s, then run the command again", file, err, fix)
 }
 
 // ledgerLeadsNowhere reports whether name's ledger, which LoadLedger didn't

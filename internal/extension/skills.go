@@ -1021,7 +1021,7 @@ func checkLedgerSkills(l *Ledger, onLoad bool) error {
 				})
 				ok = inKnown || unknown && inSkillNamedDir(f, s.Name)
 				if unknown && isLocalInNamedDir(f, s.Name) {
-					ok = false
+					return fmt.Errorf("%s records %q for skill %q, which may be the workspace's own %s; %s", ledgerRel(l), f, s.Name, SkillLocalFile, ledgerFix(l))
 				}
 			}
 			if !ok {
@@ -1581,7 +1581,7 @@ func inSkillNamedDir(f, name string) bool {
 // directory may be the skill's, and the file there the workspace's own.
 func isLocalInNamedDir(f, name string) bool {
 	dir, file := path.Split(f)
-	return isSkillLocal(file) && destKey(path.Base(dir)) == destKey(name)
+	return destKey(file) == destKey(SkillLocalFile) && destKey(path.Base(dir)) == destKey(name)
 }
 
 // skillFileText reports whether a skill file path, as install records it and a

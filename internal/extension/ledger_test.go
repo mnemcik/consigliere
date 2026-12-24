@@ -324,6 +324,7 @@ func TestLoadLedgerUnknownTargetSkillLocalInAnyNamedFolder(t *testing.T) {
 		".future/demo/demo/SKILL.local.md":            false,
 		".future/skills/demo/x/demo/skill.LOCAL.md":   false,
 		".future/skills/demo/x/Demo/SKILL.local.md":   false,
+		".future/skills/demo/SKILL\u200b.local.md":    false, // some systems ignore the character
 		".future/demo/skills/demo/SKILL.md":           true,
 		".future/demo/skills/demo/sub/SKILL.local.md": true,
 		"demo/SKILL.md": false, // no target's folder above it, as before
@@ -339,8 +340,12 @@ func TestLoadLedgerUnknownTargetSkillLocalInAnyNamedFolder(t *testing.T) {
 	for targets, ok := range map[string]bool{`"claude","future-tool"`: false, `"claude"`: true} {
 		root := t.TempDir()
 		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":[`+targets+`],"files":[".claude/skills/demo/demo/SKILL.local.md"]}]}`)
-		if _, err := LoadLedger(root, "p"); (err == nil) != ok {
+		_, err := LoadLedger(root, "p")
+		if (err == nil) != ok {
 			t.Errorf("targets %s: err = %v, want loaded %v", targets, err, ok)
+		}
+		if err != nil && !strings.Contains(err.Error(), "the workspace's own SKILL.local.md") {
+			t.Errorf("targets %s: err = %v, want the reason", targets, err)
 		}
 	}
 }

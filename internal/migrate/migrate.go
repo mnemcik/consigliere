@@ -201,10 +201,7 @@ func managedNotes(root string) (func(rel string) bool, error) {
 			if !extension.ValidName(name) {
 				continue // no install wrote a ledger for it
 			}
-			l, err := extension.LoadLedger(root, name)
-			if file := ".cg/ext/" + name + ".json"; err != nil && !strings.Contains(err.Error(), file) {
-				err = fmt.Errorf("%s can't be read (%w); restore it from git, then run the command again", file, err)
-			}
+			l, err := extension.LoadInstalledLedger(root, name)
 			if err != nil {
 				return nil, fmt.Errorf("nothing was changed: %w", err)
 			}

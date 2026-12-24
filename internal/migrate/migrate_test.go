@@ -229,3 +229,37 @@ func TestBuildSkipsOtherSpellings(t *testing.T) {
 		}
 	}
 }
+
+// A ledger that is there but can't be opened isn't a missing one: a link that
+// leads to nothing, its own or a folder's, or a folder in its place.
+func TestBuildStopsOnALedgerThatCantBeOpened(t *testing.T) {
+	link := func(t *testing.T, root, rel string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "gone"), p); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	for name, setup := range map[string]func(t *testing.T, root string){
+		"linked ledger":     func(t *testing.T, root string) { link(t, root, ".cg/ext/demo.json") },
+		"linked .cg/ext":    func(t *testing.T, root string) { link(t, root, ".cg/ext") },
+		"folder in its way": func(t *testing.T, root string) { write(t, root, ".cg/ext/demo.json/x", "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			write(t, root, "notes/x.md", metaItem)
+			write(t, root, ".cg.json", `{"type":"consigliere","extensions":[{"name":"demo"}]}`)
+			setup(t, root)
+			_, err := Build(root, shippedFS)
+			if err == nil {
+				t.Fatal("no error, so the extension's notes would be converted")
+			}
+			if n := strings.Count(err.Error(), "demo.json"); n != 1 || !strings.Contains(err.Error(), ".cg/ext/demo.json can't be read") || !strings.Contains(err.Error(), "restore it from git") {
+				t.Errorf("err = %v, want one naming the ledger once, with the fix", err)
+			}
+		})
+	}
+}
