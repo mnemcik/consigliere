@@ -24,7 +24,7 @@ own identity on purpose. Steps 3 and 4 close that. Step 2 stops mistakes, and sh
 
 ## A. The identity (`pr-workflow` plugin)
 
-**A1. Settings.** Six new options, all strings, empty by default, all or none:
+**A1. Settings.** Seven new options, all strings, empty by default, all or none:
 
 | Option | Meaning |
 |---|---|
@@ -32,30 +32,29 @@ own identity on purpose. Steps 3 and 4 close that. Step 2 stops mistakes, and sh
 | `author_app_client_id`, `author_app_key_file` | the author App |
 | `push_app_client_id`, `push_app_key_file` | the push App |
 | `fork_owner` | the organisation that holds the forks |
+| `owner_login` | the owner's own login, so that no script has to guess it from the account `gh` is signed in as |
 
 They follow the gate App's rules: allowed characters, absolute key paths, optional in a profile, always passed for a
 profiled run (empty when the profile has none), never changed by an agent. `author_login` must not be in `bot_logins`.
 The launcher and `pr-identity` read them themselves, from the profile or else from the `pr-workflow@…` entries of the
 user settings; nobody passes them. No settings file, or no such entry, means not configured, wherever the plugin runs
-from. A settings file that can't be read, or two entries that differ in one of the six options, refuse the start of an
+from. A settings file that can't be read, or two entries that differ in one of the seven options, refuse the start of an
 author; other roles start as today. Settings managed for the whole machine aren't read, as today; B1 catches that case.
-With all six empty, every session behaves as today.
+With all seven empty, every session behaves as today.
 
 **A2. One new command, `pr-identity`**, in the plugin's `bin/` (Bash 3.2, `jq`, `openssl`, `curl`, `gh`, `git`):
 
 | Subcommand | Does |
 |---|---|
-| `check` | verifies the setup: both keys work, `author_login` is the author App's, each App is installed where it should be, every repo in `author_repos` or `intake_repos` (today the four) has its fork, and **neither App has more rights than the trial's [table](../gh-456-session-identity/spec.md#a-setup)**, or is installed on the other's repos |
+| `check` | verifies the setup: both keys work, `author_login` is the author App's, each App is installed where it should be, every repo in `author_repos` or `intake_repos` (today the four) has its fork, `owner_login` is an admin of each of those repos, and **neither App has more rights than the trial's [table](../gh-456-session-identity/spec.md#a-setup)**, or is installed on the other's repos |
 | `checkout OWNER/REPO DIR [--branch NAME]` | makes an author's clone (A5) |
 | `run -- COMMAND…` | starts a command with the identity (A3). The launcher uses it; the owner uses it to start an author by hand |
-| `whoami --expect LOGIN` | says which account `gh` works as here, and the owner's login. Fails unless the account is LOGIN, and unless `gh`, asked about each of the repos by name (`gh api repos/<owner/repo>`), doesn't report a right to push there. The second part catches a `gh` wrapper that switches accounts per repo; the message then names the wrapper |
+| `whoami --expect LOGIN` | says which account `gh` works as here, and the owner's login (`owner_login`). Fails unless the account is LOGIN and each of the repos, read by name (`gh api repos/<owner/repo>`), answers without a right to push. A failed read fails it too. The second part catches a `gh` wrapper that switches accounts per repo; the message then names the wrapper |
 | `fork -- gh …` | runs one `gh` command as the push App, for the fork's workflows |
 
 **A3. How a session gets its tokens.** `run` starts a small helper process next to the session. The helper reads the
 keys, makes one token per App, and writes them to a folder of this session's own that only the user can read. It renews
-each token well before its hour ends, also after the machine slept. Before it switches, `run` reads which account `gh`
-works as and keeps that as the owner's login for the session. It refuses to start unless that account is an admin of
-every repo in A2's `check`, because on a machine with several accounts another one may be active. `run` then becomes the
+each token well before its hour ends, also after the machine slept. `run` then becomes the
 command it starts (`exec`), so the session is still its window's own process and `DONE` closes the window as today. The
 helper ends with the session, also when the window is closed, and revokes both tokens. The session's environment points
 `gh` and git at that folder:
@@ -121,10 +120,9 @@ These apply only when configured; otherwise today's text stands.
 - **B10. A weakness in released code** goes to the orchestrator, or to the owner in the session, never on GitHub. The
   App can't report it privately. The full rule stays mnemcik/claude-marketplace#111.
 - **B11. After the merge** the author deletes its branch in the fork. GitHub's automatic deletion doesn't reach there.
-- **B12. Who the owner is.** `gh api user` fails for an App (T6). The owner's login is the one `pr-identity run` kept at
-  the start (A3), and `whoami` prints it, also for an author started by hand. Wherever the author's rules say "the
-  owner's account" they mean that login, the shared text on standing decisions included. There, records by
-  `author_login` count as the author's, and it isn't an outside contributor.
+- **B12. Who the owner is.** `gh api user` fails for an App (T6). The owner's login is `owner_login` (A1), and `whoami`
+  prints it. Wherever the author's rules say "the owner's account" they mean that login, the shared text on standing
+  decisions included. There, records by `author_login` count as the author's, and it isn't an outside contributor.
 - **B13. The maintainer side's approval has a text,** so the next "head ready" line has to name it with `--ack`, like
   any review.
 
@@ -152,8 +150,10 @@ ready" line.
 - **For these pull requests only, "CI is green" also requires `pr-fork-runs check` to pass:** no run on that head waits
   or is still going, and one exists where the repo has such workflows. `pr-watch` can show `ci=SUCCESS` meanwhile
   (mnemcik/claude-marketplace#116).
-- **Until `check` passes,** the intake runs `approve` again on every wake and every sweep of its watch. When GitHub
-  refuses the approval twice, it asks the owner on the pull request, as for `pr-gate`.
+- **Until `check` passes,** the intake runs `approve` again on every wake and every sweep of its watch. GitHub starts no
+  run while a pull request has a conflict with `main`: then `approve` says so, and the intake tells the author on the
+  pull request to merge `main`. When `approve` fails twice on one head for any other reason, the intake asks the owner
+  there, as for `pr-gate`.
 
 Where no intake runs, the owner runs the command.
 
@@ -207,10 +207,8 @@ when it is time.
 1. Install `cg-author` on the four repos.
 2. Install `cg-author-push` on the four forks, once they exist.
 3. Put a working copy of the two author keys where the launcher can read them, as files only he can read.
-4. Update the plugin, restart the orchestrator and the intake, and only then fill in the six settings.
-5. Change what his workspace tells author sessions about pushing, where it names SSH. Where a workspace uses a `gh`
-   wrapper that picks the account per repo, take the repos' owner out of its map for author sessions. Until then B1
-   stops every author there, and its message says why.
+4. Update the plugin, restart the orchestrator and the intake, and only then fill in the seven settings.
+5. Change what his workspace tells author sessions about pushing, where it names SSH. 
 6. Allow the two new commands of the maintainer side (C2, C3) in the workspace where the intake runs, if Claude Code's
    automatic check refuses them.
 
@@ -253,9 +251,11 @@ the first real items. This step covers criteria 2, 3, 7, 9, 10, 11 and 13 of the
 
 ## Not in this step
 
-The sandbox and denying keys (step 3); moving the maintainer side, protection for admins and removing the owner's login
-(step 4); a CodeRabbit seat; Forgejo; private repos (a free organisation can't hold their forks); renaming the
-mnemcik/cg-extensions#50 claim.
+A `gh` wrapper that picks the account per repo, such as cg-extensions' `gh-account-resolver` with these repos in its
+map: it isn't supported together with the author Apps. An author there stops at B1, and the plugin's README says so. The
+owner's workspace doesn't use one. Also: the sandbox and denying keys (step 3); moving the maintainer side, protection
+for admins and removing the owner's login (step 4); a CodeRabbit seat; Forgejo; private repos (a free organisation can't
+hold their forks); renaming the mnemcik/cg-extensions#50 claim.
 
 ## Related issues
 

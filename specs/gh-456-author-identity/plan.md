@@ -18,8 +18,8 @@ stays open for steps 3 and 4.
   itself. B changes what the roles do.
 - **While steps 6 and 7 run,** the orchestrator starts no other author, so that a problem touches one item only.
 - **Sessions running at step 5** finish on the old identity (C7).
-- **If step 6 or 7 fails,** the owner empties the six settings, and the next author starts as today. A branch in a fork
-  can be fetched from there by anyone.
+- **If step 6 or 7 fails,** the owner empties the seven settings, and the next author starts as today. A branch in a
+  fork can be fetched from there by anyone.
 - **Undo, at any time:** empty the settings. To cut the Apps off at once, suspend or uninstall them in the browser.
 - **Pull requests C and D** say `Refs #456`, never a closing word, and start with `docs:`.
 - **Tests:** the plugin's own test scripts, run in a container and on macOS, with a fake GitHub. New ones for
