@@ -288,6 +288,11 @@ func runExtDiff(cmd *cobra.Command, args []string) error {
 
 func runExtResolve(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
+	_, _, release, err := requireLockedWorkspace(cmd)
+	if err != nil {
+		return err
+	}
+	defer release()
 	t, err := loadPending(cmd, args[0], args[1])
 	if err != nil {
 		return err

@@ -270,6 +270,16 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	// Without waiting: the hook has little time. Any other failure to lock is no
+	// reason not to pull.
+	release, err := worktree.TryLockWorkspace(cmd.Context(), cwd)
+	if errors.Is(err, worktree.ErrBusy) {
+		notices = append(notices, "Auto-pull skipped: "+err.Error()+". The next session start tries again.")
+		return nil
+	}
+	if err == nil {
+		defer release()
+	}
 	pulled = session.PullLatest(cmd.Context(), cwd, landingBranch)
 	if pulled.SystemMessage != "" {
 		notices = append(notices, pulled.SystemMessage)

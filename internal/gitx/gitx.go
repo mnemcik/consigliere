@@ -144,7 +144,7 @@ func bareEnv(ctx context.Context, dir string) ([]string, error) {
 	}
 	// The setting lets git find a bare repository, also when the user's own says
 	// to use only a named one.
-	found, err := runEnv(ctx, dir, env, nil, false, []string{"-c", "safe.bareRepository=all", "rev-parse", "--git-dir"})
+	found, err := runEnv(ctx, dir, env, nil, false, []string{"-c", "safe.bareRepository=all", revParse, "--git-dir"})
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func localEnvVars(ctx context.Context, env []string) ([]string, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
 	if err := run(cmd); err != nil {
-		return nil, runError([]string{"rev-parse", "--local-env-vars"}, err, errb.String())
+		return nil, runError([]string{revParse, "--local-env-vars"}, err, errb.String())
 	}
 	vars := strings.Fields(out.String())
 	if len(vars) == 0 {
@@ -512,7 +512,25 @@ func sameName(a, b string) bool {
 // commonDir returns the git directory that every worktree of dir's repository
 // shares.
 func commonDir(ctx context.Context, dir string) (string, error) {
-	common, err := Run(ctx, dir, "rev-parse", "--git-common-dir")
+	return commonDirIn(ctx, dir, nil)
+}
+
+// OwnCommonDir is commonDir for the repository dir is in, whatever repository the
+// environment names. The settings in the environment stay: git can need them to
+// accept the repository (safe.directory).
+func OwnCommonDir(ctx context.Context, dir string) (string, error) {
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	return commonDirIn(ctx, dir, env)
+}
+
+const revParse = "rev-parse"
+
+// commonDirIn is commonDir in the environment env (nil for the process's own).
+func commonDirIn(ctx context.Context, dir string, env []string) (string, error) {
+	common, err := runEnv(ctx, dir, env, nil, false, []string{revParse, "--git-common-dir"})
 	if err != nil {
 		return "", err
 	}

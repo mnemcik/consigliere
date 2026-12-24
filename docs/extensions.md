@@ -435,6 +435,22 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 
 **Every workspace file is written atomically.** Install, update, remove and rollback write each file (copied notes, templates, hook wrappers, git-hook scripts, `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger, `.cg.json`) to a temp file in the same directory and rename it into place. A hook or shim run by a parallel session therefore sees the old file or the new one, never a half-written one. A failed write leaves the previous file intact. Copied files get a fixed mode (`0644`, or `0755` for hook and git-hook scripts); `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger and `.cg.json` keep the mode they have, and a new one gets `0644` regardless of the umask. A file without its owner write bit is refused rather than replaced. This checks the mode bits, not access rights, so it also refuses root, and it doesn't catch a writable-looking file owned by someone else. A symlink is followed, so its target is replaced and the link survives. For an extension's files that holds only [inside the workspace](#install-destinations), and hook wrappers and git-hook scripts may not be links at all. Hard links to a replaced file keep the old content.
 
+### One command at a time
+
+`cg extension install`, `update`, `remove` and `resolve`, `cg init`, `cg sync --apply` and `cg migrate --apply` change
+the same files as a [rename of projects and areas](renaming-projects-and-areas.md), which can start by itself at session
+start. So in a workspace that is a git repository, they take turns:
+
+- A command that finds another one at work says that it waits. After 60 seconds it ends with exit code 4 and has changed
+  nothing: run it again later. The lock ends with the command that has it, also when that is killed, so there is never
+  a file to delete.
+- The pull at session start doesn't wait. It is skipped, says so, and the next session start tries again.
+- When the lock can't be taken, for example because the `.git` folder isn't writable, the command warns that it isn't
+  protected and does its work. So does a command in a git hook that another cg command set off, when that one has the
+  lock: it would wait for a command that waits for the hook.
+
+Commands that only read, such as `cg extension list`, never wait.
+
 ### Names and sources
 
 An extension has two names. The **installed name** is the `name` in its manifest:
