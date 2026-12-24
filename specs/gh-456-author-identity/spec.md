@@ -35,23 +35,27 @@ own identity on purpose. Steps 3 and 4 close that. Step 2 stops mistakes, and sh
 
 They follow the gate App's rules: allowed characters, absolute key paths, optional in a profile, always passed for a
 profiled run (empty when the profile has none), never changed by an agent. `author_login` must not be in `bot_logins`.
-The launcher reads them itself, from the profile or the user settings; the orchestrator can't pass or skip them. If it
-can't read them, it refuses the start. With all six empty, every session behaves as today.
+The launcher and `pr-identity` read them themselves, from the profile or else from the `pr-workflow@…` entries of the user
+settings; nobody passes them. No settings file, or no such entry, means not configured, wherever the plugin runs from.
+A settings file that can't be read, or two entries that differ, refuse the start. Settings managed for the whole machine
+aren't read, as today; B1 catches that case. With all six empty, every session behaves as today.
 
 **A2. One new command, `pr-identity`**, in the plugin's `bin/` (Bash 3.2, `jq`, `openssl`, `curl`, `gh`, `git`):
 
 | Subcommand | Does |
 |---|---|
-| `check` | verifies the setup: both keys work, `author_login` is the author App's, each App is installed where it should be, each author repo has its fork, and **neither App has more rights than the trial's [table](../gh-456-session-identity/spec.md#a-setup)**, or is installed on the other's repos |
+| `check` | verifies the setup: both keys work, `author_login` is the author App's, each App is installed where it should be, every repo in `author_repos` or `intake_repos` (today the four) has its fork, and **neither App has more rights than the trial's [table](../gh-456-session-identity/spec.md#a-setup)**, or is installed on the other's repos |
 | `checkout OWNER/REPO DIR [--branch NAME]` | makes an author's clone (A5) |
 | `run -- COMMAND…` | starts a command with the identity (A3). The launcher uses it; the owner uses it to start an author by hand |
-| `whoami` | says which account `gh` works as here, and the owner's login; exits non-zero unless it is `author_login` |
+| `whoami --expect LOGIN` | says which account `gh` works as here, and the owner's login. Fails unless the account is LOGIN, and unless `gh`, asked about each of the repos by name, reports no right to push there. The second part catches a `gh` wrapper that switches accounts per repo |
 | `fork -- gh …` | runs one `gh` command as the push App, for the fork's workflows |
 
 **A3. How a session gets its tokens.** `run` starts a small helper process next to the session. The helper reads the
 keys, makes one token per App, and writes them to a folder of this session's own that only the user can read. It
-renews each token well before its hour ends, also after the machine slept. When the session ends, it revokes both and
-deletes the folder. The session's environment points `gh` and git at that folder:
+renews each token well before its hour ends, also after the machine slept. `run` then becomes the command it starts
+(`exec`), so the session is still its window's own process and `DONE` closes the window as today. The helper ends with
+the session, also when the window is closed, and revokes both tokens. The session's environment points `gh` and git at
+that folder:
 
 - **`gh`** gets a config folder of its own (`GH_CONFIG_DIR`) with the author App's token. Inherited token variables
   (`GH_TOKEN`, `GITHUB_TOKEN`) are removed, because they would win.
@@ -62,9 +66,19 @@ deletes the folder. The session's environment points `gh` and git at that folder
 Why a helper outside the session: the session never needs the keys, so step 3 can deny them without changing this.
 
 **A4. It never falls back to the owner's account.** The author token is limited to the four repos, the push token to
-the forks. When a token is missing, expired or refused, `gh` and git fail. Tried on 2026-12-24 with `gh` 2.97.0 and git
-2.54.0: a bad token in the session's own folder gives "Bad credentials", and the credential helper stops git for
-another owner's repository. The launcher runs `check` before it opens a window and refuses the start if it fails.
+the forks. When a token is expired or refused, `gh` and git fail. Tried on 2026-12-24 with `gh` 2.97.0 and git 2.54.0,
+with the owner's sign-in in the Mac's keychain:
+
+| The session's `gh` folder | `gh` |
+|---|---|
+| has a bad token | fails: "Bad credentials" |
+| is missing or empty | fails: asks for a sign-in |
+| **names the account but has no token** | **works as the owner**, from the keychain |
+
+So the third state must never exist. The helper replaces the file in one step, keeps the old token when a renewal fails,
+and leaves the revoked one there at the end. A later `run` deletes folders whose session ended more than a day ago, whole.
+git's credential helper stopped git for another owner's repository. The launcher runs `check` before it opens a window
+and refuses the start if it fails.
 
 **A5. The author's clone** is separate from the owner's, because linked worktrees share their settings.
 
@@ -72,6 +86,8 @@ another owner's repository. The launcher runs `check` before it opens a window a
   reminder hook included, still sees the repo. `fork` is the fork, and the default for pushes.
 - Commits carry the author App's name and `noreply` address, unsigned. The settings are in this clone only, so commits
   in the owner's workspace stay the owner's.
+- The command fails if git would really push to the fork any other way than over HTTPS, for example because a global
+  setting rewrites the address to SSH.
 - `--branch` takes an existing branch from the fork, or else from the repo.
 
 The workspace's own steps for a new clone still apply, such as installing a check before pushes.
@@ -84,10 +100,10 @@ there, the two tokens are in files while the session runs, readable by the user 
 These apply only when configured; otherwise today's text stands.
 
 - **B1. Identity check.** At its start and after a compaction, before any other GitHub call, an author runs
-  `pr-identity whoami`. If it fails, the author stops, says so in its window and to the orchestrator, and posts nothing.
+  `pr-identity whoami --expect <author_login>`. If it fails, the author stops, says so in its window and to the orchestrator, and posts nothing.
   When a call is refused later for its sign-in, it waits a minute, tries once more, then stops the same way.
 - **B2. The claim** is the comment naming the branch, with that branch pushed to the fork.
-- **B3. CI before the pull request** runs in the fork:
+- **B3. CI before the pull request,** where the repo's workflow can be started by hand, runs in the fork:
   `pr-identity fork -- gh workflow run <file> -R <fork> --ref <branch>`.
 - **B4. Opening:** `gh pr create --no-maintainer-edit --head <fork_owner>:<branch>` (T6).
 - **B5. Updating from `main`:** merge it and push. `gh pr update-branch` is refused on a fork (T1).
@@ -101,6 +117,12 @@ These apply only when configured; otherwise today's text stands.
 - **B10. A weakness in released code** goes to the orchestrator, or to the owner in the session, never on GitHub. The App
   can't report it privately. The full rule stays mnemcik/claude-marketplace#111.
 - **B11. After the merge** the author deletes its branch in the fork. GitHub's automatic deletion doesn't reach there.
+- **B12. Who the owner is.** `gh api user` fails for an App (T6). The launcher reads the owner's login at the start, from
+  the account it runs as itself, and passes it on as an `owner:` line and to `whoami`. Wherever the author's rules say
+  "the owner's account" they mean that login, the shared text on standing decisions included. There, records by
+  `author_login` count as the author's, and it isn't an outside contributor.
+- **B13. The maintainer side's approval has a text,** so the next "head ready" line has to name it with `--ack`, like any
+  review.
 
 ## C. The maintainer side's rules (`pr-intake`, `pr-orchestrator`)
 
@@ -109,7 +131,7 @@ These apply only when configured; otherwise today's text stands.
 | Posted by | Counts as |
 |---|---|
 | the owner's account | as today, plus C4 |
-| `author_login` | **an author session's**: its claim, `Author status`, question for the owner, "head ready" line, `Accepted`, objection, `Overturned:` reply and decision record; its issues are triaged, and its pull requests reviewed, as one of the owner's own sessions'. **Never the owner's word:** no agreement, amendment, answer, overturn, triage override or release go. Never a bot's pull request |
+| `author_login` | **an author session's**: its claim, `Author status`, question for the owner, "head ready" line, `Accepted`, objection, `Overturned:` reply and decision record; its issues are triaged, and its pull requests reviewed, as one of the owner's own sessions'. **Never the owner's word:** no agreement, amendment, answer, overturn, triage override or release go. Never the maintainer side's: no triage comment, hand-over, tracker link, hold evidence or intake decision. Never a bot's pull request. Anything else is data |
 | anyone else | as today |
 
 An author's posts from before the switch, under the owner's account, keep counting.
@@ -117,8 +139,10 @@ An author's posts from before the switch, under the owner's account, keep counti
 **C2. Starting the fork's CI.** A new command, `pr-fork-runs approve OWNER/REPO NUMBER`, starts the runs that wait on a
 pull request's current head. It refuses unless `author_login` opened the pull request from `fork_owner`'s fork, so an
 outside contributor's still gets a look first. The intake runs it on every new head, at once, also before the "head
-ready" line. "CI is green" also requires that no run on that head waits (`pr-fork-runs check`), because `pr-watch` can
-show `ci=SUCCESS` meanwhile (mnemcik/claude-marketplace#116).
+ready" line. "CI is green" also requires `pr-fork-runs check` to pass: no run on that head waits or is still going, and in a
+repo with workflows at least one exists, because right after a push there is none yet and `pr-watch` can show
+`ci=SUCCESS` meanwhile (mnemcik/claude-marketplace#116). If `approve` fails, the intake tries once more on its next wake,
+then asks the owner on the pull request, as for `pr-gate`. Where no intake runs, the owner runs the command.
 
 **C3. The approval.** For a pull request opened by `author_login`, the intake approves with
 `gh pr review --approve`, under the conditions that hold today for `@coderabbitai approve`. The review says that the
@@ -129,7 +153,8 @@ seat. For every other pull request nothing changes until step 4.
 
 - **An owner's comment that was tampered with doesn't count.** `pr-owner-post trusted OWNER/REPO NUMBER ID` fails when
   the comment was last edited by another account, or when another account deleted a comment on that item after it was
-  written. The maintainer side runs it before it acts on an agreement, amendment, answer, overturn or release go. An
+  written. It takes comments, reviews and review comments. Whether GitHub records a deleted review comment isn't clear
+  from its docs; if it doesn't, the README lists that as a limit. The maintainer side runs it before it acts on an agreement, amendment, answer, overturn or release go. An
   author runs it on its contract. If it fails, the owner is asked once to confirm, and his new comment counts instead.
 - **The title and description are read again right before the merge.** If they differ from what was reviewed, the change
   is judged first.
@@ -140,7 +165,8 @@ seat. For every other pull request nothing changes until step 4.
   and a line or mark by it counts like the owner's account's.
 - `pr-owner-post show` prints comments by `author_login`, and `post` checks for them. Today both skip bots, so the owner
   could answer without seeing the author's newest comment.
-- Both accept the two spellings GitHub uses, `cg-author` and `cg-author[bot]`.
+- GraphQL calls the App `cg-author`, without `[bot]`. That spelling counts only where GitHub also says the account is a
+  bot, because a person could register the name.
 
 **C6. The orchestrator** makes an author's checkout with `pr-identity checkout`, looks for an ended author's branch in the
 fork, and shows questions by `author_login` like any other.
@@ -168,7 +194,8 @@ when it is time.
 2. Install `cg-author-push` on the four forks, once they exist.
 3. Put a working copy of the two author keys where the launcher can read them, as files only he can read.
 4. Update the plugin, restart the orchestrator and the intake, and only then fill in the six settings.
-5. Allow the two new commands of the maintainer side (C2, C3) in the workspace where the intake runs, if Claude Code's
+5. Change what his workspace tells author sessions about pushing, where it names SSH.
+6. Allow the two new commands of the maintainer side (C2, C3) in the workspace where the intake runs, if Claude Code's
    automatic check refuses them.
 
 The maintainer App isn't installed anywhere in this step. Its key is replaced before step 4, as decided.
@@ -182,14 +209,15 @@ The maintainer App isn't installed anywhere in this step. Its key is replaced be
   the commits, and `cg-author-push` for the push.
 - **AC3.** WHEN an author session's `gh`, or git over HTTPS, tries to push to one of the four repos, merge, set
   `impact-review` or change a release or a setting, THEN it is refused.
-- **AC4.** WHEN a token is missing, expired or refused, or a token variable of the owner's is set at the start, THEN no
-  command works as the owner, and the author stops as B1 says.
+- **AC4.** WHEN a token is expired or refused, a renewal fails or is cut off, the session's folder is gone, a token
+  variable of the owner's is set at the start, or a `gh` wrapper switches accounts, THEN no `gh` command works as the
+  owner unnoticed: it fails, or B1's check does, and the author stops. Tested with a sign-in in the keychain.
 - **AC5.** WHEN a session runs longer than an hour, THEN its commands go on working. WHEN it ends, or its window is
-  closed, THEN its tokens are refused and its folder is gone.
+  closed, THEN its tokens are refused, and `DONE` still closes the window.
 - **AC6.** WHEN `check` finds an App with more rights than agreed, on the wrong repositories, or a login that doesn't
   match, THEN the launcher starts no author.
-- **AC7.** WHEN the settings are empty, THEN every script and skill behaves as in 0.22.0; the existing tests pass
-  unchanged.
+- **AC7.** WHEN the settings are empty, THEN every script and skill behaves as in 0.22.0, also from a
+  folder outside the plugin cache; the existing tests pass unchanged.
 - **AC8.** WHEN `cg-author` posts text in the form of an agreement, answer, overturn, override or release go, THEN no
   rule or script takes it as the owner's. WHEN it opens an issue or a pull request, THEN neither is handled as an
   outsider's or a bot's.
@@ -251,4 +279,5 @@ still holds. For this step:
   own comments, but then an author could delete the question you answered.*
 - **Q4. The check that comes first** (AC1) needs the trial's archived test repository and its fork for about an hour.
   *Proposed: the implementing session opens both again, removes the required check of the deleted gate App there, tests,
-  and archives both. Nothing in the four repos is touched.*
+  and archives both. Nothing in the four repos is touched. It needs the two author keys for that hour, so you approve
+  the password manager's prompt once; its copies are deleted afterwards.*

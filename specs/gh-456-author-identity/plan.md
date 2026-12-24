@@ -5,7 +5,7 @@ stays open for steps 3 and 4.
 
 | # | Step | Who | Done when |
 |---|---|---|---|
-| 1 | **Check the approval first** (AC1, Q4): open the test repository and its fork again, one pull request by the author App, the owner's account approves and merges it, archive both | first author session, on today's identity | the result is on #456. If GitHub doesn't count the approval: stop, back to the owner |
+| 1 | **Check the approval first** (AC1, Q4): open the test repository and its fork again, one pull request by the author App, the owner's account approves and merges it, archive both. The owner approves the password manager's prompt for the two keys | first author session, on today's identity | the result is on #456. If GitHub doesn't count the approval: stop, back to the owner |
 | 2 | claude-marketplace, pull request A: the settings, `pr-identity`, the launcher (spec A) | same session | merged; nothing changes, because the settings are empty |
 | 3 | claude-marketplace, pull request B: the rules and the other scripts (B, C), the README (D3) | same session | merged; still off |
 | 4 | Make the forks (D1, Q2), then post the owner's checklist (E) | same session | the forks exist; the checklist is on #456 |
@@ -26,4 +26,5 @@ stays open for steps 3 and 4.
   `pr-identity` and `pr-fork-runs`; more cases for `pr-session`, `pr-head-ready`, `pr-owner-post` and the skills' text.
   What only a real GitHub can show is in steps 1, 6 and 7.
 - **Riskiest part:** the helper that renews tokens (A3). Tested with a token lifetime of seconds, a killed window, a
-  session that crashes, a refused renewal and a simulated sleep.
+  session that crashes, a refused or cut-off renewal and a simulated sleep, each time with another sign-in in reach that
+  must not be used.
