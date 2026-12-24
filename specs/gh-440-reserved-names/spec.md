@@ -89,12 +89,11 @@ extension (C6).
   extension, not only a rename.)*
 - **C7** When a rename is cut off (the machine stops, the process is killed) before `.cg.json` has the new name, running
   `cg extension update` or the same install again finishes it, with the result of C2 to C4. Once `.cg.json` has the new
-  name, the rename counts as done: only the old ledger can be left, and the next update or removal of `cg-x` deletes it.
+  name, the rename counts as done, and only the old ledger can be left. The next install, update or removal of any
+  extension first deletes such a ledger: one of `x`, while `.cg.json` has `cg-x` from a source A1 accepts and no `x`.
 - **C8** After a rename, cg says that `x` is now called `cg-x`, and once at the end of the run that open agent sessions
   have to be restarted.
 - **C9** Until someone updates, `x` works as before with the new cg.
-- **C10** While a rename is unfinished (C7), `cg extension remove x` refuses and says to run `cg extension update x`
-  first, so that nothing under the new name is left without an owner.
 
 ## D. What users type
 
@@ -136,6 +135,9 @@ extension (C6).
 - Commands, the names of existing skills, and the paths of notes and templates. If someone else's extension has one of
   those first, cg refuses its own extension and names both, as today.
 - What `Manifest.Validate` accepts, and the format of `.cg.json` and the ledger.
+- A command other than the one that was cut off. An update that is cut off can leave a hook or text that no ledger
+  records, today as after a rename (C7). Running the update again settles it; removing `x` instead, or installing it
+  from another source, can leave those parts behind. The documentation says to run the update again first.
 - `cg extension remove` when it fails partway: that part of #449 stays there.
 - Two cg runs at the same time in one workspace.
 - A name isn't a signature. The rule says which repository an extension comes from, and extensions still aren't signed.

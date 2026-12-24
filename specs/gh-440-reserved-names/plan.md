@@ -37,7 +37,8 @@ extensions up by name.
 - **One reader.** `extension.EntryLedger(root, entry)` loads an installed extension's ledger under `Was` and returns it
   with the new name; hook paths and index markers stay as they are on disk. `SourceRoot`, `verifiedManifest` and
   `previousSource` take the entry already and use `Was` for the name they expect. Every caller of `LoadLedger` for an
-  installed extension moves to `EntryLedger`. A new install has no entry, and reads by the manifest's name, as today. A test that reads the source, like `TestGitRunsOnlyThroughGitx`, fails when
+  installed extension moves to `EntryLedger`. For a new install, which has no entry, it reads by the
+  manifest's name, as today. A test that reads the source, like `TestGitRunsOnlyThroughGitx`, fails when
   another file calls `LoadLedger`.
 - **The rule** is in `internal/extension/names.go`: `Reserved(name)`, `CgSource(repo)` and `SameSource(a, b)`. An address
   is matched by one strict pattern for each form, not cleaned up first, so whatever the pattern doesn't know isn't cg's.
@@ -58,9 +59,11 @@ extensions up by name.
   `.cg.json` is saved, and also covers every file the old ledger records, both ledgers and `.cg.json`. This is one path
   for install, update and restore. It solves the part of #449 about updates. `reinstallMissingExtensions` gets the
   configuration and saves it after each extension; today `cg init` saves once at the end, and not after an error.
-- **Order (C7, C10).** The first write of a rename is the new ledger's file with only the name and version. While that
-  file exists and `.cg.json` still has only `x`, the rename is unfinished; that is how `remove` knows. Then the files, the
-  full new ledger, `.cg.json`, and last the old ledger is deleted. So the entry in `.cg.json` always has its own ledger.
+- **Order (C7).** The files, the new ledger, `.cg.json`, and last the old ledger is deleted. So the entry in `.cg.json`
+  always has its own ledger. An unfinished rename needs no record of its own: every step gives the same result when it
+  runs again. `settleNames` deletes a left-over old ledger, and `remove` calls the same function for it.
+- **Git hooks.** `ensureGitHooks` also runs when a later extension of the run fails, once one was recorded. Otherwise the
+  scripts of a finished rename wouldn't run until the next session starts.
 - **`.cg.json`.** A new `ReplaceExtension` changes the entry in place; `UpsertExtension` would add it at the end.
 
 ## Tests
@@ -70,7 +73,8 @@ extensions up by name.
 - Each scenario of A, B and C in the three commands, with extensions from a local folder. For cg's repository, the tests
   replace the list of addresses.
 - C6: an error after each write of a rename and of a plain update, one test case for each write, comparing the whole
-  workspace with its state before; the same for the second of two extensions in update and in `cg init`. C7: the same places, but stopping without the undo, then running again, and `remove x` (C10).
+  workspace with its state before; the same for the second of two extensions in update and in `cg init`. C7: the same places, but stopping without the undo, then running again, and a new `x`
+  from someone else installed while the old ledger is still there.
 - C2 and C3 with CRLF files, with text before and after each block, with another extension's blocks between, and with a
   notes index that has moved.
 - All of it runs on Linux, macOS and Windows. `make check`, and CI on the pushed branch before each pull request opens.
@@ -78,8 +82,8 @@ extensions up by name.
 
 ## The trial, before step 4 merges
 
-In a copy of a real workspace, in a temporary folder, with its own home folder and so its own cg configuration, using the
-released cg:
+In a copy of a real workspace, in a temporary folder, with its own home folder, `XDG_CONFIG_HOME` unset and a git name and
+e-mail set there, so that cg's configuration and store are its own, using the released cg:
 
 1. Before anything else, make the copy harmless: remove its git remotes, and unset `bundle-backup.dest` and every other
    git setting that points outside the copy. The backup hook would otherwise write into the real backup on the first
