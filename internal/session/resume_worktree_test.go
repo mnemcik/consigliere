@@ -89,6 +89,7 @@ func TestResumeSkipsUnreadableOtherWorktree(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs POSIX permissions and a non-root user")
 	}
+	widerLimit(t)
 	mainWS, linkedWS := pausedWorktreeRepo(t, "")
 	dir := filepath.Join(linkedWS, "projects", "p")
 	if err := os.Chmod(dir, 0o000); err != nil {

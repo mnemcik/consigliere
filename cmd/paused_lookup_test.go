@@ -82,7 +82,9 @@ func TestCommandsWhenPausesCantBeLookedUp(t *testing.T) {
 			t.Errorf("%v: %q", args, out)
 		}
 	}
-	runHook(t, repo, map[string]any{"session_id": "sA", "cwd": repo}, "session", "end")
+	if out := runHook(t, repo, map[string]any{"session_id": "sA", "cwd": repo}, "session", "end"); out != "" {
+		t.Errorf("session end printed %q", out)
+	}
 	if !hasBadge("sA") {
 		t.Error("session end deleted the pausing session's badge")
 	}

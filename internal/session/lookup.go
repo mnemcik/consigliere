@@ -26,8 +26,9 @@ type Lookup struct {
 	names *aliases
 	// folders are the entries of each checkout's projects folder.
 	folders [][]string
-	// problems are why it is incomplete whatever is asked; ownProblem is one in
-	// the caller's own checkout, which Find returns as an error instead.
+	// problems are why it is incomplete whatever is asked. ownProblem is that the
+	// caller's own projects folder can't be listed. Only Paused gives it: Find
+	// asks for a file by name, and returns the error when it can't.
 	problems   []string
 	ownProblem string
 }
@@ -75,6 +76,10 @@ func newLookup(cs []Checkout) *Lookup {
 	seen := map[string]bool{}
 	misread := false
 	for _, c := range cs {
+		// Before the check for a folder seen already: what git's list gives for
+		// its path can be the folder of another worktree. One that git says is
+		// gone holds no pause, like any missing folder.
+		misread = misread || c.Misread && !c.Prunable
 		dir := canonical(c.Dir)
 		if seen[dir] {
 			continue
@@ -89,7 +94,6 @@ func newLookup(cs []Checkout) *Lookup {
 				l.problems = append(l.problems, p)
 			}
 		}
-		misread = misread || c.Misread
 		l.cs = append(l.cs, c)
 		l.folders = append(l.folders, folders)
 	}

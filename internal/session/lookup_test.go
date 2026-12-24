@@ -153,6 +153,49 @@ func TestLookupUnreadableWorktree(t *testing.T) {
 	})
 }
 
+// R2: a worktree whose path git's list doesn't give clearly makes the lookup
+// incomplete, also when what it gives is a folder the lookup has already.
+func TestLookupMisreadWorktree(t *testing.T) {
+	own, other := t.TempDir(), t.TempDir()
+	for _, dir := range []string{own, other} {
+		cs := []Checkout{{Dir: own, Own: true}, {Dir: other}, {Dir: dir, Misread: true}}
+		if got, err := newLookup(cs).Find("p"); err != nil || !got.Unknown() || !strings.Contains(got.Incomplete, "path of a worktree") {
+			t.Errorf("read as %s: %+v, %v", dir, got, err)
+		}
+		cs[2].Prunable = true
+		if got := newLookup(cs).Paused(); got.Incomplete != "" {
+			t.Errorf("gone, read as %s: %+v", dir, got)
+		}
+	}
+}
+
+// The same with git's own list. Windows has no such folder names.
+func TestLookupMisreadWorktreeFromGit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder name can't end in a space or hold a line break on Windows")
+	}
+	for name, suffix := range map[string]string{"space": " ", "line break": "\nfoo"} {
+		t.Run(name, func(t *testing.T) {
+			widerLimit(t)
+			mainWS, _ := pausedWorktreeRepo(t, "")
+			odd := mainWS + suffix
+			if _, err := gitx.Run(context.Background(), mainWS, "worktree", "add", "--quiet", "-b", "session/odd", odd); err != nil {
+				t.Fatal(err)
+			}
+			writeResume(t, odd, "hidden", time.Now())
+			if got, err := lookUp(mainWS).Find("hidden"); err != nil || !got.Unknown() {
+				t.Errorf("Find = %+v, %v; want unknown", got, err)
+			}
+			if err := os.RemoveAll(odd); err != nil {
+				t.Fatal(err)
+			}
+			if got := lookUp(mainWS).Paused(); got.Incomplete != "" {
+				t.Errorf("gone: %+v", got)
+			}
+		})
+	}
+}
+
 // A worktree path with characters that mean something in a pattern hides nothing.
 func TestLookupPatternInPath(t *testing.T) {
 	ws := filepath.Join(t.TempDir(), "ws [1]")
