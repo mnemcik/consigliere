@@ -31,6 +31,9 @@ func TestCommandsRefuseNames(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%s of %s isn't refused\n%s", what, dest, out)
 			}
+			if n := strings.Count(err.Error(), `extension "demo"`); n != 1 {
+				t.Errorf("%s of %s names the extension %d times: %v", what, dest, n, err)
+			}
 			for _, part := range []string{`extension "demo"`, "cg extension remove", "rename the file"} {
 				if !strings.Contains(err.Error()+out, part) {
 					t.Errorf("%s of %s: %v\n%s\nwant %q in it", what, dest, err, out, part)

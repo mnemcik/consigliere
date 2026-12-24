@@ -644,7 +644,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			}
 			for _, f := range s.files {
 				dest := dir + "/" + f.rel
-				if err := checkNames(m.Name, dest, destSkill); err != nil {
+				if err := checkNames(dest, destSkill); err != nil {
 					return nil, err
 				}
 				mode := os.FileMode(0o644)

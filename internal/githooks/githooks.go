@@ -72,7 +72,9 @@ var ErrHooksPath = errors.New("core.hooksPath is set")
 // workspace's .cg/git-hooks/<hook>.d/, each with the hook's arguments and its
 // stdin (buffered once, since several scripts read it). The workspace root and
 // the approved scripts come from cg-hooks.allow. A script that is not listed,
-// or whose content changed, is skipped with a warning. A script without the
+// or whose content changed, is skipped with a warning, and so is one with a
+// control character in its name: a line break in it would match the list's line
+// of another script. A script without the
 // execute bit (committed from Windows, or with core.fileMode=false) runs
 // through sh. The dispatcher exits non-zero if any script failed, which only
 // matters for pre-* hooks.
@@ -101,9 +103,16 @@ if [ ! -d "$root/.cg/git-hooks/$hook.d" ] && grep -q " .cg/git-hooks/$hook.d/" "
 	echo "cg: approved $hook scripts not found under $root; run a cg command there (e.g. cg sync --apply) to refresh" >&2
 	case "$hook" in pre-*) exit 1 ;; esac
 fi
+c1=$(printf '\302[\200-\237]') # U+0080 to U+009F in UTF-8
 for script in "$root/.cg/git-hooks/$hook.d"/*; do
 	[ -f "$script" ] || continue
-	rel=".cg/git-hooks/$hook.d/$(basename "$script")"
+	name=${script##*/}
+	shown=$(printf '%s' "$name" | LC_ALL=C tr '\001-\037\177' '[?*]' | LC_ALL=C sed "s/$c1/?/g")
+	if [ "$shown" != "$name" ]; then
+		printf '%s\n' "cg: not running .cg/git-hooks/$hook.d/$shown: a script with a control character in its name is never approved" >&2
+		continue
+	fi
+	rel=".cg/git-hooks/$hook.d/$name"
 	oid=$(git hash-object --no-filters -- "$script") || continue
 	if ! grep -qxF "$oid $rel" "$allow"; then
 		echo "cg: not running $rel: it is not an approved extension script (cg extension install or update approves it)" >&2

@@ -100,7 +100,7 @@ func (c *destChecker) check(rel string, kind destKind) error {
 		return c.checkNotInGit(rel, "where cg installs no hook files; replace the link between them with a real folder and run the command again")
 	}
 	if kind == destSkill {
-		if err := c.checkNotSkillLocal(rel); err != nil {
+		if err := c.checkNotSkillLocal(rel, false); err != nil {
 			return err
 		}
 		if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
@@ -112,12 +112,12 @@ func (c *destChecker) check(rel string, kind destKind) error {
 	return c.checkReserved(rel, kind)
 }
 
-// checkNames refuses rel, where the extension called name installs a file, when
+// checkNames refuses rel, where an extension installs a file, when
 // the name of a file or folder in it has a control character or, for a note,
 // template or skill file, is a Windows device name. A hook file's name starts
 // with the extension's, so it can't be one. Only the commands that install call
 // it (not check), so what an older cg installed keeps working.
-func checkNames(name, rel string, kind destKind) error {
+func checkNames(rel string, kind destKind) error {
 	why := ""
 	if session.HasControl(rel) {
 		why = "has a control character in its name"
@@ -133,8 +133,8 @@ func checkNames(name, rel string, kind destKind) error {
 	if why == "" {
 		return nil
 	}
-	return fmt.Errorf("extension %q: %s %s; its author has to rename the file (cg extension remove removes an installed extension)",
-		session.Neutralise(name), session.Neutralise(rel), why)
+	return fmt.Errorf("%s %s; its author has to rename the file (cg extension remove removes an installed extension)",
+		session.Neutralise(rel), why)
 }
 
 // checkOwnFile refuses rel when something other than a regular file is there.
@@ -172,20 +172,15 @@ func (c *destChecker) checkReserved(rel string, kind destKind) error {
 	return nil
 }
 
-// checkNotSkillLocal refuses rel, a skill file, when it leads to the workspace's
-// own SKILL.local.md of that skill: by another name of the file, such as its
-// Windows short name, or through a link. A SKILL.local.md that is itself a link
-// to rel is fine, so its own entry counts and not where it leads. A rel that
-// isn't in a skill's folder passes.
-func (c *destChecker) checkNotSkillLocal(rel string) error {
-	skill := ""
-	for _, t := range skillTargets {
-		if rest, ok := strings.CutPrefix(rel, t.Dir+"/"); ok {
-			if name, file, _ := strings.Cut(rest, "/"); file != "" {
-				skill = name
-			}
-		}
-	}
+// checkNotSkillLocal refuses rel, a skill file to write or, with del, to delete,
+// when it leads to the workspace's own SKILL.local.md of that skill: by another
+// name of the file, such as its Windows short name, or through a link. A
+// SKILL.local.md that is itself a link to rel is fine, so its own entry counts
+// and not where it leads. For a file to write, a name that is the same on some
+// systems counts too; for one to delete, only what is one file here, so that
+// what is installed can go. A rel that isn't in a skill's folder passes.
+func (c *destChecker) checkNotSkillLocal(rel string, del bool) error {
+	target, skill := skillOf(rel)
 	if skill == "" {
 		return nil
 	}
@@ -193,33 +188,57 @@ func (c *destChecker) checkNotSkillLocal(rel string) error {
 	if err != nil {
 		return err
 	}
-	entry := filepath.Join(folder, path.Base(rel)) // rel's own entry, behind the links above it
 	leads, err := c.locate(rel)
 	if err != nil {
 		return err
 	}
+	// rel's own entry, behind the links above it, and where it leads.
+	at := []string{filepath.Join(folder, path.Base(rel)), leads}
 	for _, t := range skillTargets {
 		local := t.Dir + "/" + skill + "/" + SkillLocalFile
-		at, err := c.locate(path.Dir(local))
+		dir, err := c.locate(path.Dir(local))
 		if err != nil {
-			return err
-		}
-		at = filepath.Join(at, SkillLocalFile)
-		same := destKey(entry) == destKey(at) || destKey(leads) == destKey(at)
-		if own, err := os.Lstat(at); err == nil && !same {
-			for _, p := range []string{entry, leads} {
-				if info, err := os.Lstat(p); err == nil && os.SameFile(info, own) {
-					same = true
-				}
+			if t.Dir == target {
+				return err
 			}
+			continue // a broken folder of another target doesn't concern rel
 		}
-		if same {
-			return fmt.Errorf("%s leads to %s, the workspace's own file, which cg never writes or deletes; "+
-				"remove the link between them, or have the extension's author rename the file, and run the command again",
-				session.Neutralise(rel), session.Neutralise(local))
+		own := filepath.Join(dir, SkillLocalFile)
+		if !slices.ContainsFunc(at, func(p string) bool {
+			return p == own || !del && destKey(p) == destKey(own) || sameEntry(p, own)
+		}) {
+			continue
 		}
+		rel, local := session.Neutralise(rel), session.Neutralise(local)
+		if del {
+			return fmt.Errorf("%s leads to %s, the workspace's own file, which cg never deletes; "+
+				"remove the link between them, but not %s, and run the command again", rel, local, SkillLocalFile)
+		}
+		return fmt.Errorf("%s leads to %s, or does on some systems, and that is the workspace's own file, which cg never writes; "+
+			"remove the link between them, or if there is none, the extension's author has to rename the file", rel, local)
 	}
 	return nil
+}
+
+// skillOf returns the target folder and the name of the skill that rel is a file
+// of, or "" for both.
+func skillOf(rel string) (dir, name string) {
+	for _, t := range skillTargets {
+		if rest, ok := strings.CutPrefix(rel, t.Dir+"/"); ok {
+			if name, file, _ := strings.Cut(rest, "/"); file != "" {
+				return t.Dir, name
+			}
+		}
+	}
+	return "", ""
+}
+
+// sameEntry reports whether a and b are there and one file, without following a
+// link at either.
+func sameEntry(a, b string) bool {
+	ai, aerr := os.Lstat(a)
+	bi, berr := os.Lstat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
 }
 
 // checkSkillDelete refuses rel, a skill file or folder the run only deletes, when
@@ -227,7 +246,7 @@ func (c *destChecker) checkNotSkillLocal(rel string) error {
 // so that a skill installed there can go. In .git cg can't tell a file of the
 // user's from its own: git lists none, so none counts as edited.
 func (c *destChecker) checkSkillDelete(rel string) error {
-	if err := c.checkNotSkillLocal(rel); err != nil {
+	if err := c.checkNotSkillLocal(rel, true); err != nil {
 		return err
 	}
 	if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
@@ -623,12 +642,12 @@ func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
 	}
 	hooks, gitHooks := hookDests(m)
 	for _, p := range slices.Concat(hooks, gitHooks) {
-		if err := checkNames(m.Name, p, destHook); err != nil {
+		if err := checkNames(p, destHook); err != nil {
 			return err
 		}
 	}
 	for _, p := range copyDests(m) {
-		if err := checkNames(m.Name, p, destCopy); err != nil {
+		if err := checkNames(p, destCopy); err != nil {
 			return err
 		}
 	}

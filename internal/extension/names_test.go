@@ -43,7 +43,7 @@ func TestCheckDestinationsRefusesNames(t *testing.T) {
 				t.Errorf("%s %q isn't refused", kind, dest)
 				continue
 			}
-			for _, part := range []string{want, `extension "demo"`, "cg extension remove", "rename the file"} {
+			for _, part := range []string{want, "cg extension remove", "rename the file"} {
 				if !strings.Contains(err.Error(), part) {
 					t.Errorf("%s %q: err = %q, want %q in it", kind, dest, err, part)
 				}
@@ -82,7 +82,7 @@ func TestSkillFileNamesAreRefused(t *testing.T) {
 		root := t.TempDir()
 		clone := skillClone(t, "demo", map[string]string{f: "x"})
 		_, _, err := runSkills(t, root, clone, oneSkill("demo"), skillRunOpts{})
-		if err == nil || !strings.Contains(err.Error(), `extension "demo"`) || !strings.Contains(err.Error(), "rename the file") {
+		if err == nil || !strings.Contains(err.Error(), "rename the file") {
 			t.Errorf("%q: err = %v", f, err)
 		}
 		if got := tree(t, root); len(got) != 1 { // the folder itself
@@ -183,12 +183,55 @@ func TestSkillFileLinkedToSkillLocal(t *testing.T) {
 				t.Fatal(err)
 			}
 			for what, err := range map[string]error{"install": c.check(rel, destSkill), "delete": c.checkSkillDelete(rel)} {
-				if tt.refused {
+				// A name that only some systems take as the same is no reason
+				// not to delete a file.
+				if tt.refused && (what == "install" || !strings.Contains(rel, "LOCAL")) {
 					wantLocalRefusal(t, what, err, rel)
 				} else if err != nil {
 					t.Errorf("%s: %v", what, err)
 				}
 			}
 		})
+	}
+}
+
+// A skill file whose name is SKILL.local.md on some systems only can be removed.
+func TestRemoveASkillFileNamedLikeSkillLocal(t *testing.T) {
+	const rel = ".claude/skills/s/SKILL.local\u200b.md"
+	root := gitWorkspace(t)
+	l, _ := mustRunSkills(t, root, skillClone(t, "s", map[string]string{"a.md": "a"}), oneSkill("s"), skillRunOpts{})
+	if err := os.Rename(filepath.Join(root, ".claude", "skills", "s", "a.md"), filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		t.Fatal(err)
+	}
+	for i, f := range l.Skills[0].Files {
+		if strings.HasSuffix(f, "/a.md") {
+			l.Skills[0].Files[i], l.Files[rel] = rel, l.Files[f]
+			delete(l.Files, f)
+		}
+	}
+	c, err := newDestChecker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLocalRefusal(t, "install", c.check(rel, destSkill), rel[:len(".claude/skills/s/SKILL.local")]+"?.md")
+	if err := RemoveSkills(root, l, &ApplyOptions{}, &SkillReport{}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(root, filepath.FromSlash(rel))) {
+		t.Error("the file is still there")
+	}
+}
+
+// A broken folder of a target the skill isn't installed for stops nothing.
+func TestSkillsWithABrokenOtherTarget(t *testing.T) {
+	with := skillClone(t, "s", map[string]string{"a.md": "a"})
+	root := gitWorkspace(t)
+	l, _ := mustRunSkills(t, root, with, oneSkill("s"), skillRunOpts{})
+	putLink(t, "skills", root, ".agents/skills") // a link to itself
+	if _, _, err := runSkills(t, root, skillClone(t, "s", nil), oneSkill("s"), skillRunOpts{old: l}); err != nil {
+		t.Errorf("update: %v", err)
+	}
+	if err := RemoveSkills(root, l, &ApplyOptions{}, &SkillReport{}); err != nil {
+		t.Errorf("remove: %v", err)
 	}
 }

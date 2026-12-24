@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -461,7 +462,7 @@ func TestScriptNamesWithControlCharacters(t *testing.T) {
 	}
 	ctx, root := repo(t)
 	log := filepath.Join(t.TempDir(), "log")
-	bad := []string{"demo-a\nb", "demo-c\x01d"}
+	bad := []string{"demo-good\nb", "demo-good\n", "demo-c\x1b[31md", "demo-e\u0085"}
 	for _, name := range append([]string{"demo-good"}, bad...) {
 		script(t, root, "post-commit", name, log)
 	}
@@ -476,6 +477,27 @@ func TestScriptNamesWithControlCharacters(t *testing.T) {
 	allow := read(t, filepath.Join(common, AllowFile))
 	if n := strings.Count(allow, "\n"); n != 2 || !strings.HasSuffix(allow, "/demo-good\n") {
 		t.Errorf("approved list:\n%q", allow)
+	}
+	// The dispatcher says so too, without the advice, and runs none of them, also
+	// not one with the content of the approved script.
+	good, err := os.ReadFile(filepath.Join(root, DirRel, "post-commit.d", "demo-good"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range bad {
+		if err := os.WriteFile(filepath.Join(root, DirRel, "post-commit.d", name), good, 0o755); err != nil { //nolint:gosec // test hook
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "commit", "--allow-empty", "-m", "x").CombinedOutput() //nolint:gosec // test repository
+	if err != nil {
+		t.Fatalf("commit: %v\n%s", err, out)
+	}
+	if got := read(t, log); got != "demo-good \n" {
+		t.Errorf("ran: %q", got)
+	}
+	if n := strings.Count(string(out), "is never approved"); n != len(bad) || strings.Contains(string(out), "install or update") || strings.ContainsAny(string(out), "\x1b\u0085") {
+		t.Errorf("dispatcher said %q", out)
 	}
 	// Only such scripts: no dispatcher.
 	if err := os.Remove(filepath.Join(root, DirRel, "post-commit.d", "demo-good")); err != nil {
