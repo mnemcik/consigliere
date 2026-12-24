@@ -1,9 +1,9 @@
 package autoupdate
 
 import (
-	"context"
 	"os"
-	"os/exec"
+
+	"github.com/mnemcik/consigliere/internal/detach"
 )
 
 // workerEnvFlag marks a cg invocation as the detached auto-update worker so it
@@ -27,29 +27,5 @@ func Bootstrap(disabled bool) {
 		return
 	}
 
-	exe, err := os.Executable()
-	if err != nil {
-		return
-	}
-	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-	if err != nil {
-		return
-	}
-	defer func() { _ = devNull.Close() }() // child keeps its own fd post-exec
-
-	// Background context (no cancellation): the worker is fire-and-forget and
-	// must outlive this process.
-	// #nosec G204 -- exe is our own path from os.Executable(), not user input.
-	cmd := exec.CommandContext(context.Background(), exe)
-	cmd.Env = append(os.Environ(), workerEnvFlag+"=1")
-	cmd.Stdin = devNull
-	cmd.Stdout = devNull
-	cmd.Stderr = devNull
-	cmd.SysProcAttr = detachSysProcAttr()
-
-	if err := cmd.Start(); err != nil {
-		return
-	}
-	// Release so we don't keep a zombie/handle; the child runs on its own.
-	_ = cmd.Process.Release()
+	_, _ = detach.Start("", []string{workerEnvFlag + "=1"})
 }

@@ -159,8 +159,12 @@ func (r *repo) Land(ctx context.Context, commit, parent, _, _ string) (Landed, e
 }
 
 func (r *repo) apply(names ...Named) (*Report, error) {
-	return Apply(r.ctx, &ApplyOptions{Root: r.dir, Checkouts: []session.Checkout{{Dir: r.dir, Own: true}},
-		ParseIndex: func(io.Reader) ([]namecheck.IndexRow, error) { return nil, nil }, Names: names, Lander: r})
+	return Apply(r.ctx, r.options(names...))
+}
+
+func (r *repo) options(names ...Named) *ApplyOptions {
+	return &ApplyOptions{Root: r.dir, Checkouts: []session.Checkout{{Dir: r.dir, Own: true}},
+		ParseIndex: func(io.Reader) ([]namecheck.IndexRow, error) { return nil, nil }, Names: names, Lander: r}
 }
 
 func (r *repo) mustApply(names ...Named) *Report {
@@ -751,7 +755,7 @@ func TestOpenFolderAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = dst.Close() }()
-	if moved, _ := moveFiles(src, dst, "projects/Old One"); len(moved) != 1 || r.read("projects/new/a") != "a" || r.read("notes/n") != "x" {
+	if moved, _ := moveFiles(r.ctx, src, dst, "projects/Old One"); len(moved) != 1 || r.read("projects/new/a") != "a" || r.read("notes/n") != "x" {
 		t.Errorf("moved %d", len(moved))
 	}
 }

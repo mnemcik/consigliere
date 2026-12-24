@@ -1,11 +1,11 @@
 //go:build !windows
 
-package autoupdate
+package detach
 
 import "syscall"
 
-// detachSysProcAttr starts the worker in its own session (Setsid) so it fully
+// sysProcAttr starts the process in its own session (Setsid) so it fully
 // detaches from the parent's controlling terminal and process group.
-func detachSysProcAttr() *syscall.SysProcAttr {
+func sysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setsid: true}
 }
