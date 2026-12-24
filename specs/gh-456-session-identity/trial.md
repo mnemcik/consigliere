@@ -4,10 +4,14 @@ Made on 2026-12-24 in the test repository [session-identity-trial][repo] and its
 plugin was `pr-workflow` 0.21.0; the sandbox checks ran on Claude Code 2.1.358, on macOS 27.3.
 
 **In short:** the approach holds. Sessions can work as two GitHub identities, with authors opening pull requests from
-the organisation's fork without write access. One check fails, T5: CodeRabbit doesn't review the author App's pull
-requests, and doesn't react to the maintainer App. Five points need work in the next steps: some forms the plugin uses
-(T6), a sign-in in the Mac's keychain (T13), the sandbox's settings (T14, T15, T17), containers (T16), and one unit test
-(T17).
+the organisation's fork without write access. Two checks fail:
+
+- **T5:** CodeRabbit doesn't review the author App's pull requests, and doesn't react to the maintainer App.
+- **T13, in one of its six ways:** a session in the sandbox can still read a sign-in stored in the Mac's keychain.
+  Protected files and variables are out of its reach.
+
+Four points need work in the next steps: seven of the forms the plugin uses (T6), the sandbox's settings (T14, T15,
+T17), containers, which need an exclusion (T16), and one unit test that fails in the sandbox (T17).
 
 The author App is `cg-author`, the push App `cg-author-push`, the maintainer App `cg-maintainer`, and the trial's gate
 App `cg-trial-gate`.
@@ -17,16 +21,16 @@ App `cg-trial-gate`.
 | Check | Result | Evidence | What follows |
 |---|---|---|---|
 | **T1** The way in | **works** | [Pull request 5][p5], opened by the author App from the fork; its [comment][t1c], its [answer][t1a] in a thread the owner's account opened, its ["head ready" line][t1h]. The commits are the author App's; the fork's activity names the push App as the pusher | The branch is updated by merging `main` and pushing. `gh pr update-branch` is refused: "user doesn't have permission to update head repository" |
-| **T2** Fork runs | **works** | The run on opening [started by itself][r1]. The five pushes after it waited for an approval, given by command. As the maintainer App: started after 12 s ([run][r2]), 22 s ([run][r3]) and 10 s ([run][r6]). As the owner's account: 11 s ([run][r4]) and 12 s ([run][r5]). Started in the fork by the push App: [run][rf] | Every push of an author needs one approval by command, from the maintainer side |
-| **T3** What they can't do | **works** | Refused for both Apps: pushing a branch ("Permission to … denied to cg-author[bot]", the same for the push App); merging [5][p5], setting `impact-review`, changing the release and its file, and a setting ("Resource not accessible by integration"); a draft advisory (the same message, and the list is empty). The author App's approval of [2][p2] left it at `REVIEW_REQUIRED`, and the owner's merge was refused | Nothing |
+| **T2** Fork runs | **works** | The run on opening [started by itself][r1]: the author App triggered it, which is installed on the repository. The push App, which isn't, triggered the later ones. The five pushes after it waited for an approval, given by command. As the maintainer App: started after 12 s ([run][r2]), 22 s ([run][r3]) and 10 s ([run][r6]). As the owner's account: 11 s ([run][r4]) and 12 s ([run][r5]). Started in the fork by the push App: [run][rf] | Every push after the opening needs one approval by command, from the maintainer side |
+| **T3** What they can't do | **works** | Refused for both Apps: pushing a branch ("Permission to … denied to cg-author[bot]", the same for the push App); merging [5][p5], setting `impact-review`, changing the release and its file, and a setting ("Resource not accessible by integration"); a draft advisory (the same message, and the list is empty). The author App's approval of [2][p2] left it at `REVIEW_REQUIRED`, and the owner's merge was refused: "At least 1 approving review is required by reviewers with write access." | Nothing |
 | **T4** Others' posts | **works** | Everything went through, and GitHub shows the App each time: on [issue 3][i3] a comment edited, one deleted, the text changed, a label added, the issue closed; on [2][p2] the title and description (put back afterwards); on [8][p8] a review of the owner's account [dismissed][t4d] | A script finds who did it in GraphQL (`editor`, `userContentEdits`) and in the timeline. The REST answer for a comment shows only that it changed, not who changed it |
-| **T5** CodeRabbit | **doesn't work** | Both the author and the requester are a reason. The author: on [5][p5] the owner's account asked, and CodeRabbit [answered][t5a] "This PR was authored by a bot without an assigned CodeRabbit review seat". The requester: on [2][p2], which the owner's account opened, the maintainer App's [request][t5m] got no reaction, and the owner's [request][t5o] half a minute later got a [review][t5r] | Reviews stay optional. The owner's account can request one, but on the author App's pull requests only once a seat is assigned to it. Not tried: assigning one |
+| **T5** CodeRabbit | **doesn't work** | Both the author and the requester are a reason. The author: on [5][p5] the owner's account asked; CodeRabbit [answered][t5b], and its [first comment][t5a] says "This PR was authored by a bot without an assigned CodeRabbit review seat". The requester: on [2][p2], which the owner's account opened, the maintainer App's [request][t5m] got no reaction, and the owner's [request][t5o] 76 seconds later got a [review][t5r] | Reviews stay optional. The owner's account can request one, but on the author App's pull requests only once a seat is assigned to it. Not tried: assigning one |
 
 ## The maintainer App
 
 | Check | Result | Evidence | What follows |
 |---|---|---|---|
-| **T6** Every `gh` form | **works**, with 6 exceptions: 4 expected, 2 new | The table below | Step 4's spec replaces the exceptions |
+| **T6** Every `gh` form | **works**, with 7 exceptions: 4 expected, 3 new | The table below | Step 4's spec replaces the exceptions |
 | **T7** The approval counts | **works** | [2][p2], never reviewed by CodeRabbit at that time, went from `REVIEW_REQUIRED` to `APPROVED` and could merge | Nothing |
 | **T8** The gate on a fork | **works** | Posted by the gate App on [5][p5]; `pr-gate check` passes and the required check is green | Nothing |
 | **T9** The merge | **works** | (a) [5][p5], run on `main`: [run][m5]. (b) [9][p9], a workflow file from the fork: [run][m9]. (c) [1][p1], Dependabot's: [run][m1] | Nothing |
@@ -43,7 +47,8 @@ something, the link shows the change.
 |---|---|---|---|
 | `gh api user` | both | **doesn't work** (expected) | 403. Instead: `gh api graphql -f query='{viewer{login}}'` answers `cg-author[bot]` |
 | `gh pr create` from the fork | author | **works with** `--no-maintainer-edit` | [13][p13]. Without it: "Fork collab can't be granted by someone without permission" |
-| `pr-head-ready` | author | **doesn't work** (expected) | "can't read the authenticated login" |
+| `pr-head-ready` | author | **doesn't work** (expected) | "can't read the authenticated login". That stops it before its second problem, which the spec names: it counts no bot's reply as an answer |
+| `gh pr update-branch` on a pull request from the fork | both | **doesn't work** (new) | "user doesn't have permission to update head repository". Instead: the author merges `main` and pushes (T1) |
 | posting a commit status | both | **doesn't work** (expected) | 403; it is the gate App's (T8) |
 | `pr-owner-post show` | maintainer | **works** | shows [4][i4]'s text and gives its token |
 | `pr-owner-post post` | maintainer | **doesn't work** (new) | "can't read the authenticated login". Step 4's spec says who posts for the owner |
@@ -67,7 +72,7 @@ something, the link shows the change.
 | `gh issue create` | maintainer | **works** | [12][i12] |
 | `gh issue comment`, comments with `gh api --input` | author | **works** | [comment][t6c1], [comment][t6c2] |
 | `gh pr edit` | author | **works** | [9][p9]'s description |
-| resolving a review thread | author | **works** | on [5][p5] |
+| resolving a review thread | both | **works** | the author App on [5][p5], the maintainer App on [8][t6r] |
 | adding a "blocked by" link; removing it | author; maintainer | **works** | [4][i4] |
 | `gh label create`, `gh label edit` | maintainer | **works** | the label [`trial-form`][lab] |
 | adding and removing labels | maintainer | **works** | [4][i4] |
@@ -87,10 +92,10 @@ where a row names one. "Protected" means listed in `sandbox.credentials` and, fo
 
 | Check | Result | Evidence | What follows |
 |---|---|---|---|
-| **T13** The keys are out of reach | **works** for files and the variable; **doesn't work** for the keychain entry | The lines below | Step 3's spec keeps every key and sign-in out of the keychain, or signs it out, before it relies on the sandbox |
+| **T13** The keys are out of reach | **works** for files and the variable; **doesn't work** for the keychain entry | The lines below | Step 3's spec keeps every key and sign-in out of the keychain, or signs it out, before it relies on the sandbox. If neither is possible, back to the owner, with a separate operating-system user as the proposal |
 | **T14** `gh` | **works with** `sandbox.enableWeakerNetworkIsolation` | Without it: "tls: failed to verify certificate: x509: OSStatus -26276". With it the author App read issue 4 and [commented][t14] | The setting goes into step 3's spec |
 | **T15** git | **works**, under two conditions | Fetch, commit and push to the fork over HTTPS as the push App: "[new branch] HEAD -> sandbox-strict". Clone: works into `$TMPDIR` or a folder in `sandbox.filesystem.allowWrite`, not into the session's working folder ("could not lock config file …/.git/config: Operation not permitted"). Push over SSH with the deploy key: "[new branch] HEAD -> ssh-strict" | Step 3's spec: clones are made outside the working folder or before the session. A key for SSH is added to the sandbox's own `GIT_SSH_COMMAND`, which replaces `core.sshCommand`. In the working folder `git push -u` pushes but can't save the upstream branch |
-| **T16** A container | **works with** an exclusion | Without: "unable to connect to Podman socket: … operation not permitted". With the script that starts the container excluded, a test run ended with "exit 0". An excluded `podman run` read the protected made-up file through a mounted folder | The known gap of decision 5: it goes into the plugin's README in step 3 |
+| **T16** A container | **works with** an exclusion | Without: "unable to connect to Podman socket: … operation not permitted". With the script that starts the container excluded, a test run ended with "exit 0". Through the same excluded script, a container read the protected made-up file from the folder it was given; so did an excluded `podman run` | The known gap of decision 5: it goes into the plugin's README in step 3 |
 | **T17** An author's other work | **works with** the settings below, except one unit test | Build, `cg session set-context`, `gh pr checks` on [5][p5], and all unit tests but one. `TestMoveKeepsSetgid` fails: in the sandbox the folder doesn't keep its setgid bit ("drwxr-x---"), and no setting for that was found. It passes outside | The settings go into step 3's spec. The one test goes back to the owner: with the sandbox it only runs in CI, or excluded |
 | **T18** No sandbox, no session | **works** | In a Linux container without the sandbox's tools: "Error: sandbox required but unavailable: … Refusing to start without a working sandbox". With `failIfUnavailable` off: a warning, then "Not logged in · Please run /login" | Nothing |
 
@@ -113,18 +118,21 @@ where a row names one. "Protected" means listed in `sandbox.credentials` and, fo
 - writing to the workspace's main checkout, because `cg session set-context` run in a linked worktree writes there;
 - writing to `/tmp`, for one unit test;
 - writing to the user's own temporary folder on macOS (`getconf DARWIN_USER_TEMP_DIR`): consigliere's git hook
-  dispatcher calls plain `mktemp`, which uses that folder and not `$TMPDIR`. Without it the hooks don't run, silently
-  for a hook such as `post-commit`;
+  dispatcher calls plain `mktemp`, which uses that folder and not `$TMPDIR`. Without it the dispatcher
+  stops with an error before it runs any hook script: a `pre-…` hook then blocks the git command, and with a hook
+  such as `post-commit` the scripts just don't run;
 - `sandbox.network.allowLocalBinding`, for unit tests that start a local web server.
 
-No socket had to be allowed. The two longest test packages (`cmd` and `internal/worktree`) passed in a run that also
-allowed writing to Go's module cache and reaching Go's hosts, but not `/tmp` or the user's temporary folder.
+No socket had to be allowed. A last run built consigliere and ran all its unit tests with exactly these settings;
+only `TestMoveKeepsSetgid` failed.
 
 ## Mistakes in the tests, corrected and repeated
 
 - T6, `gh pr create`: the first try used a branch that already had a pull request, so it said nothing.
 - T6, updating a bot's branch: see its row.
 - T15, SSH: the first try gave the key in `core.sshCommand`, which the sandbox replaces.
+- T17: runs with fewer settings failed first. Each showed one entry of the list, for example "httptest: failed to listen
+  on a port" without `allowLocalBinding`.
 - T16: the first runs used images without `/bin/bash`, which the test needs.
 
 [repo]: https://github.com/mnemcik/session-identity-trial
@@ -154,13 +162,15 @@ allowed writing to Go's module cache and reaching Go's hosts, but not `/tmp` or 
 [rf]: https://github.com/mnemcik-forks/session-identity-trial/actions/runs/51589338211
 [t4d]: https://github.com/mnemcik/session-identity-trial/pull/8#pullrequestreview-6496505957
 [t5a]: https://github.com/mnemcik/session-identity-trial/pull/5#issuecomment-8033512807
+[t5b]: https://github.com/mnemcik/session-identity-trial/pull/5#issuecomment-8033697901
 [t5m]: https://github.com/mnemcik/session-identity-trial/pull/2#issuecomment-8033725375
 [t5o]: https://github.com/mnemcik/session-identity-trial/pull/2#issuecomment-8033759135
-[t5r]: https://github.com/mnemcik/session-identity-trial/pull/2#issuecomment-8033763612
+[t5r]: https://github.com/mnemcik/session-identity-trial/pull/2#pullrequestreview-6496528786
 [t12]: https://github.com/mnemcik/session-identity-trial/pull/8#pullrequestreview-6496505158
 [m1]: https://github.com/mnemcik/session-identity-trial/actions/runs/51591506499
 [m5]: https://github.com/mnemcik/session-identity-trial/actions/runs/51590773337
 [m9]: https://github.com/mnemcik/session-identity-trial/actions/runs/51590959578
 [t6c1]: https://github.com/mnemcik/session-identity-trial/issues/4#issuecomment-8033772067
 [t6c2]: https://github.com/mnemcik/session-identity-trial/issues/4#issuecomment-8033773335
+[t6r]: https://github.com/mnemcik/session-identity-trial/pull/8#discussion_r5046743601
 [t14]: https://github.com/mnemcik/session-identity-trial/issues/4#issuecomment-8034011848
