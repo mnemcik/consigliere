@@ -28,7 +28,8 @@ type Lookup struct {
 	folders [][]string
 	// problems are why it is incomplete whatever is asked. ownProblem is that the
 	// caller's own projects folder can't be listed. Only Paused gives it: Find
-	// asks for a file by name, and returns the error when it can't.
+	// asks for a file by name, and returns the error when it can't. Without the
+	// list, Find can miss a pause under a renamed project's old name.
 	problems   []string
 	ownProblem string
 }
@@ -77,8 +78,9 @@ func newLookup(cs []Checkout) *Lookup {
 	misread := false
 	for _, c := range cs {
 		// Before the check for a folder seen already: what git's list gives for
-		// its path can be the folder of another worktree. One that git says is
-		// gone holds no pause, like any missing folder.
+		// its path can be the folder of another worktree. One that git calls
+		// prunable is usually gone and holds no pause, like any missing folder;
+		// one that git can't look into is missed.
 		misread = misread || c.Misread && !c.Prunable
 		dir := canonical(c.Dir)
 		if seen[dir] {
