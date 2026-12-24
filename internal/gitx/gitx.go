@@ -98,17 +98,74 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 // process environment, e.g. GIT_TERMINAL_PROMPT=0 so a read against a remote
 // without credentials fails instead of waiting on an interactive prompt.
 func RunEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	return runEnv(ctx, dir, env, readsRemote(args), args)
+	return runEnv(ctx, dir, nil, env, readsRemote(args), args)
+}
+
+// RunBare is RunEnv for the bare repository at dir and no other: neither a
+// repository the environment names nor, when dir is damaged, one it lies in.
+// The settings in the environment stay, since a remote may need them.
+func RunBare(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	base, err := bareEnv(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	return runEnv(ctx, dir, base, env, readsRemote(args), args)
+}
+
+// RunBareRaw is RunBare returning stdout unmodified.
+func RunBareRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	env, err := bareEnv(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return runRaw(newCommand(ctx, dir, env, readsRemote(args), args), args)
+}
+
+// InitBare makes the folder dir a bare repository, whatever repository the
+// environment names.
+func InitBare(ctx context.Context, dir string) error {
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = runEnv(ctx, dir, env, nil, false, []string{"init", "-q", "--bare"})
+	return err
+}
+
+// bareEnv returns the environment that names the bare repository at dir, once
+// git has found it there by itself. git checks who owns a repository
+// (safe.directory) only when it finds it, not when it is told where it is. The
+// two are separate commands, which relies on only the user being able to write
+// to the store.
+func bareEnv(ctx context.Context, dir string) ([]string, error) {
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The setting lets git find a bare repository, also when the user's own says
+	// to use only a named one.
+	found, err := runEnv(ctx, dir, env, nil, false, []string{"-c", "safe.bareRepository=all", "rev-parse", "--git-dir"})
+	if err != nil {
+		return nil, err
+	}
+	if found != "." { // a repository further up, or one in a .git folder in dir
+		return nil, fmt.Errorf("git can't use %s as a repository", dir)
+	}
+	// GIT_DIR is relative to dir, where git runs. GIT_NAMESPACE isn't among the
+	// variables git lists, and would choose other refs of a local remote.
+	return append(slices.Clone(env), "GIT_DIR=.", "GIT_NAMESPACE="), nil
 }
 
 // RunLimited is RunEnv for a command that isn't a remote read by name but can
 // fetch: in a partial clone, any command that needs an object the clone left
 // out, such as a checkout. It gets the transport allow-list a fetch gets.
 func RunLimited(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	return runEnv(ctx, dir, env, true, args)
+	return runEnv(ctx, dir, nil, env, true, args)
 }
 
-func runEnv(ctx context.Context, dir string, env []string, limited bool, args []string) (string, error) {
+// runEnv runs git with env layered on the environment base (nil for the
+// process's own).
+func runEnv(ctx context.Context, dir string, base, env []string, limited bool, args []string) (string, error) {
 	remote := limited || touchesRemote(args)
 	if remote {
 		// Git translates its own messages under LANG, and classifyRemote
@@ -116,9 +173,12 @@ func runEnv(ctx context.Context, dir string, env []string, limited bool, args []
 		// env comes after it, so an explicit LC_ALL still wins.
 		env = append([]string{"LC_ALL=C"}, env...)
 	}
-	var full []string
+	full := base
 	if len(env) > 0 {
-		full = append(os.Environ(), env...)
+		if full == nil {
+			full = os.Environ()
+		}
+		full = append(slices.Clone(full), env...)
 	}
 	cmd := newCommand(ctx, dir, full, limited, args)
 	var out, errb bytes.Buffer
@@ -569,9 +629,9 @@ func Checkout(ctx context.Context, dir, ref string) error {
 // (a clean state, not an error). It sorts by version (so v2.0.0 > v1.10.0 >
 // v1.9.0) across all tags in the repo — not just those reachable from HEAD — so
 // `cg extension update` finds a newer tag even when the current checkout is
-// behind it.
+// behind it. dir is a bare repository (RunBare).
 func LatestTag(ctx context.Context, dir string) string {
-	out, err := Run(ctx, dir, "tag", "--sort=-v:refname")
+	out, err := RunBare(ctx, dir, nil, "tag", "--sort=-v:refname")
 	if err != nil || out == "" {
 		return ""
 	}
