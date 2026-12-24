@@ -95,6 +95,26 @@ func TestTidyMainLeavesANewProject(t *testing.T) {
 	}
 }
 
+// When it can't be found out where the files are, that is said, but only for
+// projects: an area is one file, and git tracks it.
+func TestTidyMainWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	r, _ := tidyFixture(t)
+	head := r.git("rev-parse", "HEAD")
+	ended, cancel := context.WithCancel(r.ctx)
+	cancel()
+	area := []session.Rename{{Kind: session.RenameArea, Old: "Old", New: "new"}}
+	if d := TidyMain(r.ctx, ended, r.dir, head, oldToNew); d != (AutoDone{Unfinished: true}) {
+		t.Errorf("no time: %+v", d)
+	}
+	if d := TidyMain(r.ctx, r.ctx, r.dir, strings.Repeat("1", 40), oldToNew); d != (AutoDone{Unfinished: true}) {
+		t.Errorf("git fails: %+v", d)
+	}
+	if d := TidyMain(r.ctx, ended, r.dir, head, area); d != (AutoDone{}) {
+		t.Errorf("an area: %+v", d)
+	}
+}
+
 func TestAutoFile(t *testing.T) {
 	t.Parallel()
 	r := newRepo(t)
@@ -112,12 +132,6 @@ func TestAutoFile(t *testing.T) {
 		if got := ReadAuto(r.ctx, r.dir); got.Said != "" || got.Done != nil {
 			t.Errorf("%.20q: %+v", text, got)
 		}
-	}
-	if err := os.WriteFile(file, []byte(`{"run":{"commit":"--output=x"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := ReadAuto(r.ctx, r.dir); got.Run != nil {
-		t.Errorf("not an ID: %+v", got.Run)
 	}
 	if left, _ := filepath.Glob(file + ".*"); len(left) != 0 {
 		t.Errorf("left: %q", left)

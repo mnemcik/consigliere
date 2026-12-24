@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -104,19 +105,17 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 		if aerr != nil || berr != nil {
 			continue
 		}
-		if k != namecheck.Project || os.SameFile(a, b) { // at most the spelling, without asking git
-			_, s := tidyOne(ctx, ws, root, prefix, k, from, to, keepProjects)
-			t.Stays = append(t.Stays, s...)
-			continue
-		}
-		ignored, err := untracked(ctx, root, prefix+from+"/", "--ignored")
-		if ctx.Err() != nil {
-			t.Stays = append(t.Stays, Stays{Path: from, Why: noTime})
-			continue
-		}
-		if err != nil {
-			t.Stays = append(t.Stays, Stays{Path: from, Why: "git can't tell which files in it are ignored"})
-			continue
+		var ignored []string
+		if k == namecheck.Project && !os.SameFile(a, b) { // else at most the spelling changes
+			ignored, err = untracked(ctx, root, prefix+from+"/", "--ignored")
+			if ctx.Err() != nil {
+				t.Stays = append(t.Stays, Stays{Path: from, Why: noTime})
+				continue
+			}
+			if err != nil {
+				t.Stays = append(t.Stays, Stays{Path: from, Why: "git can't tell which files in it are ignored"})
+				continue
+			}
 		}
 		files, s := tidyOne(ctx, ws, root, prefix, k, from, to, keepProjects)
 		for _, p := range files {
@@ -357,11 +356,17 @@ func bare(err error) error {
 // there is none that has commit. behind is set when it only lacks the commit.
 func mainCheckout(ctx context.Context, root, commit string) (dir string, behind bool, err error) {
 	list, err := gitx.WorktreeList(ctx, root)
-	if err != nil || len(list) == 0 || list[0].Bare || list[0].Misread {
-		return "", false, nil //nolint:nilerr // CheckMainCheckout has read the list before
+	if err != nil {
+		return "", false, err
 	}
-	if !gitx.IsAncestor(ctx, list[0].Path, commit, "HEAD") {
+	if len(list) == 0 || list[0].Bare || list[0].Misread {
+		return "", false, nil
+	}
+	var no *exec.ExitError
+	if _, err := gitx.Run(ctx, list[0].Path, "merge-base", "--is-ancestor", commit, "HEAD"); errors.As(err, &no) && no.ExitCode() == 1 {
 		return "", true, nil
+	} else if err != nil {
+		return "", false, err
 	}
 	prefix, err := topPrefix(ctx, root)
 	if err != nil {

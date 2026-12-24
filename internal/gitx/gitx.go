@@ -938,17 +938,6 @@ func CommitishExists(ctx context.Context, dir, rev string) bool {
 	return ok(ctx, dir, "cat-file", "-e", rev+"^{commit}")
 }
 
-// ObjectMissing reports whether dir has no object with the full ID id. It is an
-// error when git can't tell.
-func ObjectMissing(ctx context.Context, dir, id string) (bool, error) {
-	_, err := Run(ctx, dir, "cat-file", "-e", id)
-	var exit *exec.ExitError
-	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return true, nil
-	}
-	return false, err
-}
-
 // Push runs `git push <remote> <refspec> --quiet` in dir.
 func Push(ctx context.Context, dir, remote, refspec string) error {
 	_, err := Run(ctx, dir, "push", remote, refspec, "--quiet")

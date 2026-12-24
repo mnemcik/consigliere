@@ -64,16 +64,12 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	switch {
 	case gitx.IsAncestor(ctx, root, local, remote):
 		// Clean fast-forward available.
-		if err := gitx.MergeFFOnly(ctx, root, remoteRef); err != nil {
+		if err := gitx.MergeFFOnly(ctx, root, remote); err != nil {
 			return PullResult{SystemMessage: fmt.Sprintf(
 				"Auto-pull: fast-forward of %s in %s failed (%v). Resolve manually.", shownBranch, shownRoot, err)}
 		}
-		newSHA, err := gitx.RevParse(ctx, root, "HEAD")
-		if err != nil {
-			newSHA = remote // what it was moved to
-		}
-		return PullResult{From: local, To: newSHA,
-			SystemMessage: fmt.Sprintf("Pulled %s into %s → %s", shownRef, shownRoot, Neutralise(short(newSHA)))}
+		return PullResult{From: local, To: remote,
+			SystemMessage: fmt.Sprintf("Pulled %s into %s → %s", shownRef, shownRoot, Neutralise(short(remote)))}
 	case gitx.IsAncestor(ctx, root, remote, local):
 		return PullResult{} // local is ahead — nothing to pull
 	default:

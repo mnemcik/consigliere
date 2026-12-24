@@ -825,8 +825,9 @@ names. Without this, the branch would conflict with the rename or bring the old 
 - The run is a process of its own (`cg session rename-names`, internal). The hook waits for it at most 5 seconds, and
   never beyond 27 seconds after its own start. The run ends after 10 minutes and asks for nothing on a terminal.
 - A result is reported once, now or at the next session start, to the user and to Claude. So is a failure, until a run
-  succeeds or fails for another reason; every start tries again. What a run did that was cut
-  off, for example by a restart, is found out and reported by the next one.
+  succeeds or fails for another reason; every start tries again. When a run ends without knowing whether the rename has
+  landed (after 10 minutes, or when `origin` is lost during the push), it says once that it may have, unless the pull of
+  that start brought it. A run that is killed, for example by a restart, says nothing afterwards.
 - What the command lists by name is only counted here: moved files that git ignored before and doesn't any more
   (`git status` shows them), files left in old folders, and index paths in `.cg.json` to correct.
 - With commits on the landing branch that `origin` doesn't have, nothing is renamed, and it says so once. In a workspace
@@ -835,8 +836,8 @@ names. Without this, the branch would conflict with the rename or bring the old 
 - For names without a proposed one, Claude is asked at each start to suggest a name and ask the user.
 - When the pull brings a rename, files that git left in the old folder of the main checkout are moved. Only
   for an item that was there under its old name before the pull, and not from a folder with a `README.md` that git doesn't
-  track: that is a new project. No later start moves files. When some stay, or can have stayed because the time ran out
-  or a run was cut off, it says so once, and they are to be moved by hand.
+  track: that is a new project. No later start moves files. When some stay, or can have stayed because the time ran out,
+  it says so once, and they are to be moved by hand.
 
 The texts have no folder or file names, only counts and IDs. What cg remembers between two starts is in `cg-rename.json` in the
 repository's git folder; it is never committed, and when it is missing or damaged it counts as empty.

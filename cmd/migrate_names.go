@@ -166,9 +166,8 @@ func landingTip(ctx context.Context, root string, cfg *workspace.Config) *namech
 // nameLander lands the commit of a rename, as rename.Lander.
 type nameLander struct {
 	worktree.CommitLander
-	// before is called with the commit before it is landed, when it is set. Its
-	// error keeps the commit from landing.
-	before func(ctx context.Context, commit string) error
+	// unsure is set when landing ended without knowing whether the commit landed.
+	unsure bool
 }
 
 func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (*nameLander, error) {
@@ -218,12 +217,10 @@ func ownSettings(ctx context.Context, root string) (bool, error) {
 }
 
 func (l *nameLander) Land(ctx context.Context, commit, parent, title, body string) (rename.Landed, error) {
-	if l.before != nil {
-		if err := l.before(ctx, commit); err != nil {
-			return rename.Landed{}, err
-		}
-	}
 	res, err := l.CommitLander.Land(ctx, commit, parent, title, body)
+	var coded *cgerr.CodedError
+	lost := errors.As(err, &coded) && coded.Code == cgerr.ExitRemote && !errors.Is(err, gitx.ErrRemoteAuth)
+	l.unsure = err != nil && (lost || ctx.Err() != nil)
 	if errors.Is(err, worktree.ErrMoved) {
 		err = rename.ErrMoved
 	}

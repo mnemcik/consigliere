@@ -18,6 +18,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
+	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
 // startSession runs the session-start hook in repo, and returns what it says to
@@ -188,11 +189,17 @@ func TestTwoSessionStartsTogether(t *testing.T) {
 			t.Errorf("%v\n%s", err, outs[i].String())
 		}
 	}
-	for deadline := time.Now().Add(time.Minute); gitOut(t, repo, "rev-list", "--count", "HEAD") == before || rename.ReadAuto(context.Background(), repo).Run != nil; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); gitOut(t, repo, "rev-list", "--count", "HEAD") == before; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("no run finished")
 		}
 	}
+	// Free once the run has noted its result.
+	release, err := worktree.AcquireRenameLock(context.Background(), repo, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
 	// One hook says it to the user and to Claude. On a slow machine neither does,
 	// and the next start does.
 	said := outs[0].String() + outs[1].String()
@@ -239,7 +246,7 @@ func TestSessionStartRenameFails(t *testing.T) {
 	if user, _ := startSession(t, repo); user != renamedLine {
 		t.Errorf("after that: %q", user)
 	}
-	if got := rename.ReadAuto(context.Background(), repo); got.Said != "" || got.Run != nil {
+	if got := rename.ReadAuto(context.Background(), repo); got.Said != "" {
 		t.Errorf("remembered: %+v", got)
 	}
 }
@@ -298,7 +305,7 @@ func TestSessionStartThroughPullRequests(t *testing.T) {
 	if out, err := runSession(t, repo, "", "rename-names", repo); err != nil || out != "" {
 		t.Errorf("a run: %v, %q", err, out)
 	}
-	if got := rename.ReadAuto(ctx, repo); got.Run != nil || len(got.Done) != 0 {
+	if got := rename.ReadAuto(ctx, repo); len(got.Done) != 0 {
 		t.Errorf("the run tried to rename: %+v", got)
 	}
 	if gitOut(t, repo, "rev-parse", "HEAD") != head || gitOut(t, repo, "for-each-ref", "refs/heads", "--format=%(refname)") != "refs/heads/main" ||
@@ -384,30 +391,21 @@ func TestSessionStartFinishesAPulledRename(t *testing.T) {
 	}
 }
 
-// C12: a file that can't be read counts as empty. A run that was cut off after
-// it landed is reported, and the files it didn't move stay.
-func TestSessionStartAfterACutOffRun(t *testing.T) {
-	ctx := context.Background()
+// C12: a file that can't be read counts as empty, and what an earlier build of cg
+// noted there is no failure. No later start moves files or looks for a run.
+func TestSessionStartWithAnotherFile(t *testing.T) {
 	repo, _ := applyWorkspace(t, "")
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	landed := gitOut(t, repo, "rev-parse", "HEAD")
-	writeFile(t, repo, ".git/cg-rename.json", "{")
-	silent(t, repo)
 	writeFile(t, repo, "projects/My Project/left.txt", "x")
 	writeFile(t, repo, ".git/info/exclude", "left.txt\n")
-	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: landed}}).Write(ctx, repo); err != nil {
-		t.Fatal(err)
+	for _, text := range []string{"{", `{"run":{"commit":"` + gitOut(t, repo, "rev-parse", "HEAD") + `"}}`, `{"run":{"tip":"x","main":""},"left":[{"from":"a","to":"b"}]}`} {
+		writeFile(t, repo, ".git/cg-rename.json", text)
+		silent(t, repo)
 	}
-	user, _ := startSession(t, repo)
-	wantLines(t, user, renamedLine, "That run was cut off. Files that git doesn't track can still be in the old folders", ".cg/renames.json has the old and the new names.")
-	silent(t, repo)
 	if _, err := os.Stat(filepath.Join(repo, "projects", "My Project", "left.txt")); err != nil {
 		t.Error(err)
-	}
-	if got := gitOut(t, repo, "status", "--porcelain"); got != "" {
-		t.Errorf("status:\n%s", got)
 	}
 }
 
@@ -477,7 +475,7 @@ func TestSessionStartWithoutTimeAfterThePull(t *testing.T) {
 		said bool
 	}{{from, true}, {to, false}} {
 		user, claude := namesAtStart(ctx, repo, started, &session.PullResult{From: c.from, To: to})
-		if got := strings.Contains(strings.Join(user, ""), "There was no time to move"); got != c.said || !slices.Equal(user, claude) {
+		if got := strings.Contains(strings.Join(user, ""), "cg couldn't finish moving files"); got != c.said || !slices.Equal(user, claude) {
 			t.Errorf("%+v: user %q, Claude %q", c, user, claude)
 		}
 	}
@@ -517,8 +515,8 @@ func TestSessionStartWithTheMainCheckoutElsewhere(t *testing.T) {
 	silent(t, repo)
 }
 
-// A run that only finishes one that was cut off lands nothing, and neither does
-// one that finds commits which origin doesn't have.
+// A run lands nothing when it finds commits that origin doesn't have, or nothing
+// left to rename.
 func TestSessionRenameRunLandsNothing(t *testing.T) {
 	ctx := context.Background()
 	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
@@ -532,7 +530,7 @@ func TestSessionRenameRunLandsNothing(t *testing.T) {
 		if gitOut(t, origin, "rev-parse", "main") != before {
 			t.Errorf("%s: something was pushed", why)
 		}
-		if got := rename.ReadAuto(ctx, repo); got.Run != nil || len(got.Done) != 0 {
+		if got := rename.ReadAuto(ctx, repo); len(got.Done) != 0 {
 			t.Errorf("%s: remembered %+v", why, got)
 		}
 	}
@@ -549,45 +547,30 @@ func TestSessionRenameRunLandsNothing(t *testing.T) {
 	run("only a reference to an earlier rename")
 }
 
-// A run that was cut off right after its push: git here doesn't know of it yet.
-func TestSessionRenameFindsAnUnnoticedPush(t *testing.T) {
-	ctx := context.Background()
-	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
-	t.Setenv("CLAUDE_PROJECT_DIR", repo)
-	head := gitOut(t, repo, "rev-parse", "HEAD")
-	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
-		t.Fatal(err)
-	}
-	landed := gitOut(t, repo, "rev-parse", "HEAD")
-	mustGit(t, ctx, repo, "reset", "--quiet", "--hard", head)
-	mustGit(t, ctx, repo, "update-ref", "refs/remotes/origin/main", head)
-	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: landed}}).Write(ctx, repo); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runSession(t, repo, "", "rename-names", repo); err != nil {
-		t.Fatal(err)
-	}
-	got := rename.ReadAuto(ctx, repo)
-	if got.Run != nil || len(got.Done) != 1 || got.Done[0] != (rename.AutoDone{Projects: 1, Areas: 1, CutOff: true, Pending: true}) {
-		t.Errorf("remembered %+v", got)
-	}
-}
-
 // lostPush is a workspace whose run could read origin and not push to it, so that
 // it isn't known whether the push arrived. commit is what it wanted to land.
-func lostPush(t *testing.T) (repo, origin, head, commit string) {
+func lostPush(t *testing.T) (repo, origin, commit string) {
 	t.Helper()
 	ctx := context.Background()
 	repo, origin = applyWorkspace(t, workspace.StrategyDirectToMain)
 	t.Setenv("CLAUDE_PROJECT_DIR", repo)
-	head = gitOut(t, repo, "rev-parse", "HEAD")
 	mustGit(t, ctx, repo, "config", "remote.origin.pushurl", unreachable)
 	got := runNames(t, repo)
-	if got.Run == nil || len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
+	if len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedUnsure {
 		t.Fatalf("remembered %+v", got)
 	}
 	mustGit(t, ctx, repo, "config", "--unset", "remote.origin.pushurl")
-	return repo, origin, head, got.Run.Commit
+	// Nothing refers to the commit, so git fsck finds it.
+	found := gitOut(t, repo, "fsck", "--unreachable", "--no-reflogs", "--no-progress")
+	for _, l := range strings.Split(found, "\n") {
+		if id, ok := strings.CutPrefix(l, "unreachable commit "); ok {
+			commit = strings.TrimSpace(id)
+		}
+	}
+	if commit == "" {
+		t.Fatalf("no commit in %q", found)
+	}
+	return repo, origin, commit
 }
 
 const unreachable = "https://127.0.0.1:1/x.git"
@@ -599,72 +582,46 @@ func runNames(t *testing.T, repo string) *rename.Auto {
 	return rename.ReadAuto(context.Background(), repo)
 }
 
-// A run that loses origin can have pushed all the same: the next one finds out.
-func TestSessionRenameAfterOriginWasLost(t *testing.T) {
-	repo, origin, head, commit := lostPush(t)
+// C9: a push that arrived without the run knowing. When the pull of the next start
+// brings it, the files move and nothing else is said.
+func TestSessionStartAfterALostPush(t *testing.T) {
+	repo, origin, commit := lostPush(t)
+	writeFile(t, repo, ".git/info/exclude", "a.env\n")
+	writeFile(t, repo, "projects/My Project/a.env", "x")
 	mustGit(t, context.Background(), repo, "push", "--quiet", origin, commit+":refs/heads/main")
-	if gitOut(t, repo, "rev-parse", "HEAD") != head {
-		t.Fatal("the checkout moved")
-	}
-	if got := runNames(t, repo); got.Run != nil || len(got.Done) != 2 || got.Done[1] != (rename.AutoDone{Projects: 1, Areas: 1, CutOff: true, Pending: true}) {
-		t.Errorf("remembered %+v", got)
-	}
-}
-
-// A push that didn't arrive, and then the same rename by someone else: cg claims
-// nothing. Neither does it after a run that couldn't even read origin.
-func TestSessionRenameClaimsOnlyItsOwn(t *testing.T) {
-	ctx := context.Background()
-	repo, _, _, _ := lostPush(t)
-	// Made in the same second on the same parent, both commits would be one.
-	writeFile(t, repo, "ideas/other.md", "x")
-	commitAll(t, repo)
-	mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
-	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
-		t.Fatal(err)
-	}
-	if user, _ := startSession(t, repo); strings.Contains(user, "Renamed") || strings.Contains(user, "cut off") {
+	user, _ := startSession(t, repo)
+	wantLines(t, user, "Pulled origin/main", "moved to the new folders of renamed projects: 1.")
+	if strings.Contains(user, "may have landed") {
 		t.Errorf("it says %q", user)
 	}
 	silent(t, repo)
-
-	repo, _ = applyWorkspace(t, workspace.StrategyDirectToMain)
-	t.Setenv("CLAUDE_PROJECT_DIR", repo)
-	mustGit(t, ctx, repo, "remote", "set-url", "origin", unreachable)
-	if got := runNames(t, repo); got.Run != nil || len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
-		t.Errorf("offline: remembered %+v", got)
-	}
 }
 
-// C5, C10: renamed by hand after a lost push, then offline. Nothing is left to
-// rename, so no start says that it couldn't.
-func TestSessionStartOfflineWithNothingLeft(t *testing.T) {
-	ctx := context.Background()
-	repo, _, _, _ := lostPush(t)
+// C9, C10: without such a pull it is said once, also when nothing is left to
+// rename and origin can't be reached.
+func TestSessionStartSaysThatItMayHaveLanded(t *testing.T) {
+	repo, _, _ := lostPush(t)
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	mustGit(t, ctx, repo, "remote", "set-url", "origin", unreachable)
-	for range 2 {
-		if user, _ := startSession(t, repo); strings.Contains(user, "couldn't rename") {
-			t.Errorf("it says %q", user)
+	mustGit(t, context.Background(), repo, "remote", "set-url", "origin", unreachable)
+	for _, want := range []bool{true, false} {
+		user, _ := startSession(t, repo)
+		if strings.Contains(user, "It may have landed") != want || strings.Contains(user, "couldn't rename") {
+			t.Errorf("want %v, it says %q", want, user)
 		}
-	}
-	if rename.ReadAuto(ctx, repo).Run == nil {
-		t.Error("the run is forgotten before origin could be asked")
 	}
 }
 
-// The commit of an earlier run can be gone, after a rewrite and git gc: it is
-// said once, and the rename goes on.
-func TestSessionStartWhenTheCommitIsGone(t *testing.T) {
-	repo, _ := applyWorkspace(t, "")
-	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: strings.Repeat("1", 40)}}).Write(context.Background(), repo); err != nil {
-		t.Fatal(err)
+// A run that couldn't even read origin has landed nothing.
+func TestSessionRenameOffline(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	mustGit(t, ctx, repo, "remote", "set-url", "origin", unreachable)
+	if got := runNames(t, repo); len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
+		t.Errorf("remembered %+v", got)
 	}
-	user, _ := startSession(t, repo)
-	wantLines(t, user, "What an earlier run did isn't known any more", renamedLine)
-	silent(t, repo)
 }
 
 // A run that only found another one at work leaves the result to that one.
@@ -683,27 +640,6 @@ func TestSessionRenameWhileAnotherRuns(t *testing.T) {
 	if got := rename.ReadAuto(ctx, repo); len(got.Done) != 1 {
 		t.Errorf("remembered %+v", got)
 	}
-}
-
-// The result of a run that was cut off is kept before the next one goes on, and
-// it isn't lost when that one fails.
-func TestSessionRenameKeepsWhatACutOffRunDid(t *testing.T) {
-	ctx := context.Background()
-	repo, _ := applyWorkspace(t, "")
-	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
-		t.Fatal(err)
-	}
-	landed := gitOut(t, repo, "rev-parse", "HEAD")
-	writeFile(t, repo, "projects/Another One/README.md", "x")
-	writeFile(t, repo, "ideas/k.md", "[x](../projects/Another%20One/README.md)")
-	commitAll(t, repo)
-	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: landed}}).Write(ctx, repo); err != nil {
-		t.Fatal(err)
-	}
-	mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")
-	mustGit(t, ctx, repo, "config", "gpg.program", filepath.Join(t.TempDir(), "none"))
-	user, _ := startSession(t, repo)
-	wantLines(t, user, renamedLine, "That run was cut off.", "couldn't rename")
 }
 
 // C7: a git command that is slow to end doesn't hold up the start.

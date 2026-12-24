@@ -90,9 +90,8 @@ func noteUnstarted(ctx context.Context, root string, err error) error {
 	return changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) { noteDone(a, &d) })
 }
 
-// renameInBackground keeps what became of the run in one step with its end. When
-// that step is missing, the run was cut off, and the next one finds out what it
-// did. began is false when nothing was kept.
+// renameInBackground renames and keeps what became of it. A run that is killed
+// before that says nothing afterwards. began is false when nothing was kept.
 func renameInBackground(ctx context.Context, root string, cfg *workspace.Config) (began bool, err error) {
 	checkouts, listErr := session.CheckoutsWithin(ctx, root, worktreeListTimeout)
 	o, release, err := beginNames(ctx, io.Discard, root, cfg, checkouts, listErr)
@@ -108,60 +107,9 @@ func renameInBackground(ctx context.Context, root string, cfg *workspace.Config)
 	if err != nil {
 		return false, err
 	}
-	// This run has the lock, so one that is still noted was cut off or lost origin.
-	// Files that it didn't move stay: an old folder can be a new project by now.
-	if cut := readAuto(ctx, root).Run; cut != nil {
-		if tip, err = l.Tip(ctx); err != nil { // it can have pushed without knowing
-			return false, err
-		}
-		d, err := lookUp(ctx, root, cut.Commit, tip)
-		if err != nil {
-			return false, err
-		}
-		if err := changeAuto(ctx, root, func(a *rename.Auto) {
-			a.Run = nil
-			noteDone(a, &d)
-		}); err != nil {
-			return false, err
-		}
-	}
-	l.before = func(ctx context.Context, commit string) error {
-		return changeAuto(ctx, root, func(a *rename.Auto) { a.Run = &rename.AutoRun{Commit: commit} })
-	}
 	d := applyInBackground(ctx, o, l, tip)
 	// Also after the limit: the result has to be kept.
-	return true, changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) {
-		// The commit can have landed all the same after a timeout, after origin was
-		// lost, or when the branch was found moved and nothing was left to do. The
-		// next run looks for it.
-		if k := rename.KindOf(d.Failure); d != (rename.AutoDone{}) && k != rename.FailedTimeout && k != rename.FailedRemote {
-			a.Run = nil
-		}
-		noteDone(a, &d)
-	})
-}
-
-// lookUp finds out whether the commit of an earlier run is on the landing branch,
-// which is at tip, and what it renamed.
-func lookUp(ctx context.Context, root, commit, tip string) (d rename.AutoDone, err error) {
-	if !gitx.IsAncestor(ctx, root, commit, tip) {
-		// Not landed, unless the commit is gone, as after a rewrite of the history.
-		d.Unknown, err = gitx.ObjectMissing(ctx, root, commit)
-		return d, err
-	}
-	parent, err := gitx.RevParse(ctx, root, commit+"^")
-	if err != nil {
-		return d, err
-	}
-	renamed, err := rename.NewRenames(ctx, root, parent, commit)
-	if err != nil {
-		return d, err
-	}
-	d = autoDone(renamed)
-	d.References, d.CutOff = len(renamed) == 0, true
-	head := rename.Head(ctx, root)
-	d.Pending = head != "" && !gitx.IsAncestor(ctx, root, commit, head)
-	return d, ctx.Err()
+	return true, changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) { noteDone(a, &d) })
 }
 
 // applyInBackground renames, unless something changed since the session start:
@@ -175,6 +123,9 @@ func applyInBackground(ctx context.Context, o *rename.ApplyOptions, l *nameLande
 		return rename.AutoDone{}
 	}
 	rep, err := rename.Apply(ctx, o)
+	if err != nil && l.unsure {
+		return rename.AutoDone{Failure: string(rename.FailedUnsure)}
+	}
 	if err != nil {
 		return failed(ctx, err)
 	}
@@ -251,7 +202,7 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 	if err != nil || cfg == nil || !underGit(root) || gitx.ClearRepoLocation(late) != nil || gitx.ClearPathspecs() != nil {
 		return nil, nil
 	}
-	n := &namesStart{root: root, was: readAuto(ctx, root)}
+	n := &namesStart{root: root}
 	user = n.tidy(ctx, late, pulled)
 	claude = slices.Clone(user)
 	l, err := namesLander(ctx, io.Discard, root, cfg)
@@ -277,7 +228,7 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 		}
 	case open.Renames > 0 && unpushed(ctx, l, tip):
 		why = saidAhead
-	case open.Renames > 0 || n.was.Run != nil:
+	case open.Renames > 0:
 		n.run(ctx)
 	}
 	lines := n.report(ctx, open, why)
@@ -294,7 +245,8 @@ const saidAhead = "ahead"
 type namesStart struct {
 	root string
 	l    *nameLander
-	was  *rename.Auto // when the hook started
+	// brought is set when this start's pull brought new names.
+	brought bool
 }
 
 // tidy moves the files that git left in old folders when the pull brought new
@@ -305,6 +257,7 @@ func (n *namesStart) tidy(ctx, late context.Context, pulled *session.PullResult)
 	if err != nil {
 		return []string{"cg: it isn't known whether the pull brought new names of projects. " + lookInOldFolders}
 	}
+	n.brought = len(renames) > 0
 	d := rename.TidyMain(ctx, late, n.root, pulled.To, renames)
 	return texts(doneText(&d))
 }
@@ -381,6 +334,8 @@ func (n *namesStart) report(ctx context.Context, open rename.Open, why string) [
 			case d.Failure == "":
 				out = append(out, texts(doneText(d))...)
 				a.Said = ""
+			case rename.KindOf(d.Failure) == rename.FailedUnsure && n.brought:
+				// It has landed, and the files were looked at right after the pull.
 			case open.Renames == 0 && rename.KindOf(d.Failure) != rename.FailedUnsure:
 				// Nothing is left to rename, so nothing failed.
 			case d.Failure != a.Said:
@@ -431,7 +386,7 @@ func doneText(d *rename.AutoDone) string {
 			d.Stays, session.RenamesFile))
 	}
 	if d.Unfinished {
-		parts = append(parts, "There was no time to move all files. "+lookInOldFolders)
+		parts = append(parts, "cg couldn't finish moving files. "+lookInOldFolders)
 	}
 	if d.Pending {
 		parts = append(parts, "The main checkout doesn't have the rename yet. Once it does, look for files git doesn't track in the old folders, unless a session start has moved them. "+
@@ -439,12 +394,6 @@ func doneText(d *rename.AutoDone) string {
 	}
 	if d.Indexes > 0 {
 		parts = append(parts, fmt.Sprintf("Paths under indexes in .cg.json that still have an old name, to correct so that cg finds the index: %d.", d.Indexes))
-	}
-	if d.Unknown {
-		parts = append(parts, "What an earlier run did isn't known any more, because its commit is gone. "+lookInOldFolders)
-	}
-	if d.CutOff {
-		parts = append(parts, "That run was cut off. "+lookInOldFolders+" Check the paths under indexes in .cg.json too.")
 	}
 	if len(parts) == 0 {
 		return ""
@@ -456,7 +405,8 @@ func failureText(kind rename.FailureKind) string {
 	why := "cg couldn't rename old project and area names"
 	switch kind {
 	case rename.FailedUnsure:
-		return "cg: old project and area names were renamed and pushed, but the push couldn't be confirmed. Check with cg migrate names."
+		return "cg: a run that renames old project and area names ended before it was known whether the rename landed. It may have landed: " +
+			"cg migrate names lists the names that are still old. " + lookInOldFolders
 	case rename.FailedTimeout:
 		why += ": the run didn't end within 10 minutes. A window that asks for a password or a signature can be the reason"
 	case rename.FailedBusy:

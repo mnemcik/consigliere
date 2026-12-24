@@ -244,12 +244,12 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 	rep.Pending = rep.Landed.PRURL != ""
 	if rep.Landed.SHA != "" {
 		var dir string
-		if dir, rep.Pending, err = mainCheckout(ctx, o.Root, commit); err != nil {
+		if dir, rep.Pending, err = mainCheckout(ctx, o.Root, commit); ctx.Err() != nil {
+			rep.Pending, rep.Stays = false, []Stays{{Path: noPrefix.Path, Why: noTime}}
+		} else if err != nil {
 			rep.Stays = []Stays{noPrefix}
 		} else if dir != "" {
 			rep.Moved, rep.Stays, rep.Unignored = Tidy(ctx, dir, rep.Renamed)
-		} else if ctx.Err() != nil {
-			rep.Stays = []Stays{{Path: noPrefix.Path, Why: noTime}}
 		}
 	}
 	return rep, nil

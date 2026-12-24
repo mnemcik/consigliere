@@ -30,8 +30,9 @@ the next session start. Files are only counted, not named: when it says that git
 `.gitignore` before your next commit (`git status` shows them).
 
 Files that git doesn't track are moved only by the run that renames and right after the pull that brought a rename, never
-at a later start: by then, the old folder can be a new project. When some stay, because their place is taken, the time ran
-out or the run was cut off, it says so once. Move them by hand; `.cg/renames.json` has the old and the new names.
+at a later start: by then, the old folder can be a new project. When some stay, because their place is taken or the time
+ran out, it says so once. A run that is killed, for example by a restart, can't say it. Move what stays by hand;
+`.cg/renames.json` has the old and the new names.
 
 When the rename fails, the reason is said once and each
 later start tries again. `cg migrate names --apply` shows the full reason. The run ends after 10 minutes, for example when nobody answers a
