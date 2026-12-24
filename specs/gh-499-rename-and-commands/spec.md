@@ -22,15 +22,16 @@ at `7a50b05`.
   says nothing: cg can't rename there. WHEN the lock can't be taken for a reason other than C3 (a git folder that can't
   be written, a repository git refuses to use), THEN the command warns on stderr that it isn't protected against a rename
   at the same time, and runs as today.
-- **C5** `cg init --wizard` takes the lock after the questions are answered, and then reads `.cg.json` again. The check
-  for an existing workspace applies to that second read too. A wizard that is left open blocks nobody.
+- **C5** `cg init` first checks for an existing workspace without the lock, so where it only says that there is one, it
+  waits for nothing. Otherwise it takes the lock, with `--wizard` after the questions are answered, and then reads
+  `.cg.json` and checks again. A wizard that is left open blocks nobody.
 - **C6** The pull at session start tries the lock once, without waiting, before it looks at the checkout, and keeps it
   until the pull is done. WHEN another process has it, THEN nothing is fetched or moved, and the session start says that
-  the pull was skipped because another cg command is working in the workspace, and that the next session start pulls. WHEN
+  the pull was skipped because another cg command is working in the workspace, and that the next session start tries again. WHEN
   the lock can't be taken for another reason, THEN it pulls as today.
-- **C7** A process that cg starts while it holds the lock, a git hook for example, carries a mark in its environment. A
-  command of C1, a rename or a pull with the mark of the same lock doesn't take the lock again. The mark is gone when the
-  lock is released, so the rename that a session start starts afterwards doesn't have it.
+- **C7** While cg holds this lock or the lock of a landing (`cg-land.lock`), the processes it starts, git hooks for
+  example, carry a mark in their environment. A command of C1 with the mark tries the lock once: it takes it when it is
+  free, and goes on without it, instead of waiting, when it is not. The mark changes nothing for a rename or for the pull.
 - **C8** A rename at session start that can't get the lock in time says nothing and is tried at the next session start,
   as already for two renames.
 - **C9** The docs say it: exit code 4 in `docs/cg-subcommands.md`; the extension commands in `docs/extensions.md`; in
@@ -58,6 +59,7 @@ A1 and A2 fail without the fix.
 - **A6 — another `GIT_DIR`.** With `GIT_DIR` set to another repository, the lock is taken in the workspace's own.
 - **A7 — the pull.** While the lock is held, a session start leaves the main checkout where it is and gives the notice
   at once; the next one pulls.
-- **A8 — a git hook.** A `post-merge` hook that runs a command of C1 finishes without waiting, both under a rename and
-  under the pull at session start.
+- **A8 — a git hook.** A `post-merge` hook that runs a command of C1 finishes without waiting: under a rename, under the
+  pull at session start, and under a local landing while a rename waits for that landing. A command with the mark still
+  takes the lock when it is free.
 - **A9** The existing tests pass on Linux, macOS and Windows. None is removed or weakened.

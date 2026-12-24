@@ -50,8 +50,9 @@ When the lock is taken, it skips the pull and says so; the next session start pu
 Code ends the hook after 30 seconds and the fetch alone can take 25.
 
 **A git hook** can run one of these commands while cg moves the checkout: git runs `post-merge` hooks then, and
-extensions can ship them. That command would wait for the cg that is waiting for it. So cg marks the processes it starts
-while it holds the lock, and a command with that mark doesn't take the lock again.
+extensions can ship them. That command would wait for the cg that is waiting for it. A landing has the same
+problem when a rename waits for it. So cg marks the processes it starts while it holds one of the two locks. A command
+with the mark tries the lock once, and goes on without it when it is taken.
 
 **What it costs:**
 
@@ -59,8 +60,10 @@ while it holds the lock, and a command with that mark doesn't take the lock agai
   can't get the lock is tried again at the next session start, as now when another rename runs.
 - **A rename right after a command** finds the command's changes uncommitted in the main checkout, and git refuses to
   overwrite them. A workspace that lands locally isn't renamed yet, and a session start says why. One that lands by
-  pushing is renamed on `origin`, and the main checkout gets it with a later pull. That is what happens today with any
-  uncommitted change to those files, and nothing is lost.
+  pushing is renamed on `origin`, and the main checkout stays behind until the changes are landed or taken out of the
+  way. If they are committed there on the landing branch instead, it has diverged from `origin`: the pull says so, and
+  the commit has to be rebased, which can conflict in `.cg.json`. All of that is so today for any uncommitted change to
+  those files. Nothing is lost.
 
 ## Alternatives
 
