@@ -616,6 +616,10 @@ func TestSessionRenameAfterOriginWasLost(t *testing.T) {
 func TestSessionRenameClaimsOnlyItsOwn(t *testing.T) {
 	ctx := context.Background()
 	repo, _, _, _ := lostPush(t)
+	// Made in the same second on the same parent, both commits would be one.
+	writeFile(t, repo, "ideas/other.md", "x")
+	commitAll(t, repo)
+	mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
