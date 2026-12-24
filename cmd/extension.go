@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -138,7 +139,7 @@ func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 	}
 
 	var trees newTrees
-	defer func() { retErr = trees.drop(retErr) }()
+	defer func() { retErr = trees.drop(retErr, nil) }()
 	m, dest, commit, err := installFrom(cmd.Context(), repo, extInstallRef, path, &trees)
 	if err != nil {
 		return err
@@ -173,7 +174,6 @@ func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
-	trees.keep()
 	res, err := reapply(root, filepath.Join(dest, path), m, cfg.Extensions, prev, prevCertain, extInstallForce, run)
 	if err != nil {
 		return err
@@ -181,7 +181,7 @@ func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 	// Before anything else can fail: the new ledger no longer records these
 	// paths, so no later run would report them.
 	newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptFiles)
-	cfg.UpsertExtension(&workspace.ExtensionRef{
+	ref := workspace.ExtensionRef{
 		Name:      m.Name,
 		Version:   m.Version,
 		Source:    source,
@@ -190,10 +190,12 @@ func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 		Path:      filepath.ToSlash(path), // .cg.json is shared across OSes
 		Commit:    commit,
 		Installed: time.Now().UTC().Format(time.RFC3339),
-	})
+	}
+	cfg.UpsertExtension(&ref)
 	if err := cfg.Save(root); err != nil {
 		return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
 	}
+	trees.markApplied(&ref)
 
 	printInstallSummary(cmd, m, dest, source, qualified, repo, path)
 	printFileOutcomes(cmd.OutOrStdout(), m.Name, &res)
@@ -626,10 +628,17 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 }
 
 // newTrees are the store trees an install or update created. cg init takes an
-// extension whose tree is in the store for restored, so a run that stops
-// before it applies anything removes them again (drop). Trees that were there,
-// or that another cg run created, are never among them.
-type newTrees struct{ dirs []string }
+// extension whose tree is in the store for restored, so when the run fails,
+// drop removes the ones it doesn't need. Trees that were there, or that another
+// cg run created, are never among them.
+//
+// Another cg run can find such a tree and still be reading it when this run
+// removes it. That run then fails, or records a commit whose source is missing
+// until `cg init --force`. cg init has the same gap.
+type newTrees struct {
+	dirs    []string
+	applied map[string]bool // an extension of the run was applied from it
+}
 
 // export is extension.EnsureTree that notes a tree it created. A nil t notes
 // nothing.
@@ -641,18 +650,29 @@ func (t *newTrees) export(ctx context.Context, repo gitx.Repo, mirror, commit st
 	return dir, err
 }
 
-// keep leaves the trees in the store: the run starts to apply them.
-func (t *newTrees) keep() { t.dirs = nil }
+// markApplied notes that ref, as .cg.json records it now, was applied.
+func (t *newTrees) markApplied(ref *workspace.ExtensionRef) {
+	if t.applied == nil {
+		t.applied = map[string]bool{}
+	}
+	t.applied[extension.SourceRoot(ref)] = true
+}
 
 // drop removes the trees of a run that ends with err, and returns err with
-// whatever couldn't be removed. Without an error it does nothing.
-func (t *newTrees) drop(err error) error {
+// whatever couldn't be removed. Without an error it does nothing. A tree an
+// extension was applied from stays, so that extension keeps working, unless one
+// of the entries the run didn't get to (rest) records it too: that one would
+// look restored, and cg init --force restores both.
+func (t *newTrees) drop(err error, rest []workspace.ExtensionRef) error {
 	if err == nil {
 		return nil
 	}
 	for _, dir := range t.dirs {
+		if t.applied[dir] && !slices.ContainsFunc(rest, func(e workspace.ExtensionRef) bool { return extension.SourceRoot(&e) == dir }) {
+			continue
+		}
 		if rerr := os.RemoveAll(dir); rerr != nil {
-			err = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init", err, session.Neutralise(dir), rerr)
+			err = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init --force", err, session.Neutralise(dir), rerr)
 		}
 	}
 	return err
@@ -1120,7 +1140,8 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	// whole new set before
 	// applying any, so a conflict leaves every installed version in place.
 	var trees newTrees
-	defer func() { retErr = trees.drop(retErr) }()
+	rest := slices.Clone(targets) // not applied yet, as recorded before the run
+	defer func() { retErr = trees.drop(retErr, rest) }()
 	updates := make([]pendingUpdate, len(targets))
 	incoming := map[string][]extension.CommandContribution{}
 	for i := range targets {
@@ -1172,7 +1193,6 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
-	trees.keep()
 
 	out := cmd.OutOrStdout()
 	keptFiles := newKeptFilesReport(out, root, ms)
@@ -1192,6 +1212,8 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 		if err := cfg.Save(root); err != nil {
 			return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
 		}
+		trees.markApplied(&ref)
+		rest = rest[1:]
 		if old == ref.Version {
 			_, _ = fmt.Fprintf(out, "%s: already at v%s\n", session.Neutralise(ref.Name), session.Neutralise(ref.Version))
 		} else {

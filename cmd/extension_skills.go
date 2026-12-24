@@ -184,17 +184,17 @@ func checkSkills(c *skillCheck) ([]string, error) {
 			if (framework || prefixed) && forClaude(c.root, targets) {
 				ref, installed := findRefByName(c.installed, name)
 				ships := installed && shipsForClaude(c.root, ref, skill)
+				// Without the installed version cg can't tell that it already
+				// ships the skill.
+				hint := ""
+				if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) {
+					hint = "; if the installed version already has this skill, run `cg init --force` first: this machine doesn't have its source"
+				}
 				switch {
 				case framework && !c.restore && !ships:
-					lines = append(lines, fmt.Sprintf("skill %q of extension %q has the name of the framework's skill or command %q, for target claude", skill, name, skill))
+					lines = append(lines, fmt.Sprintf("skill %q of extension %q has the name of the framework's skill or command %q, for target claude", skill, name, skill)+hint)
 				case prefixed && !c.restore && (!ships || !extension.SameSource(ref.Repo, c.repos[name])):
-					line := fmt.Sprintf("skill %q of extension %q, for target claude: %s", skill, name, reservedRule)
-					// Without the installed version cg can't tell that it
-					// already ships the skill.
-					if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) {
-						line += "; if the installed version already has this skill, run `cg init` first: this machine doesn't have its source"
-					}
-					lines = append(lines, line)
+					lines = append(lines, fmt.Sprintf("skill %q of extension %q, for target claude: %s", skill, name, reservedRule)+hint)
 				case framework:
 					warnings = append(warnings, fmt.Sprintf("skill %q of extension %q hides the framework's skill or command %q in Claude Code", skill, name, skill))
 				default:

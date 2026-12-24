@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -272,6 +273,95 @@ func TestRefusedRunLeavesNoSource(t *testing.T) {
 	wantRestored(t, newHome, ws, "good")
 }
 
+// A run that fails while applying: the source stays only for an extension that
+// was applied from it, and only when no other one would look restored by it.
+func TestFailedApplyLeavesNoSource(t *testing.T) {
+	requireGit(t)
+	const url = "https://git.example.net/x/mono"
+	manifests := func(version string) map[string]string {
+		return map[string]string{"aa": commandsManifest("aa", version, "aa"), "bb": commandsManifest("bb", version, "bb")}
+	}
+	mono := makeMonorepo(t, manifests("1.0.0"))
+	serveAs(t, map[string]string{url: mono})
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	index := filepath.Join(ws, "notes", "INDEX.md")
+	if err := os.MkdirAll(filepath.Dir(index), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(index, []byte("# Notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"aa", "bb"} {
+		mustRunExt(t, cfgHome, ws, "install", url, "--path", name)
+	}
+	// fails runs args while name's block in the notes index is broken.
+	fails := func(home, name string, args ...string) {
+		t.Helper()
+		good := readFile(t, index)
+		end := "<!-- ext:" + name + ":index:end -->\n"
+		if !strings.Contains(good, end) {
+			t.Fatalf("no block of %s in:\n%s", name, good)
+		}
+		if err := os.WriteFile(index, []byte(strings.Replace(good, end, "", 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runExtCfg(t, home, ws, args...)
+		wantConflict(t, err, out, `"`+name+`"`, "markers are broken")
+		if err := os.WriteFile(index, []byte(good), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restores := func(home string, names ...string) {
+		t.Helper()
+		done := restoredBy(t, home, ws)
+		for _, name := range []string{"aa", "bb"} {
+			want := slices.Contains(names, name)
+			if got := strings.Contains(done, `extension "`+name+`" v`); got != want {
+				t.Errorf("restored %s: %v, want %v", name, got, want)
+			}
+		}
+	}
+
+	newHome := t.TempDir()
+	fails(newHome, "aa", "install", url, "--path", "aa")
+	restores(newHome, "aa", "bb")
+	// The second of two updates fails, and both record the commit it is at.
+	newHome = t.TempDir()
+	fails(newHome, "bb", "update")
+	restores(newHome, "aa", "bb")
+	// At a newer commit the first one moved there, and keeps working.
+	for name, m := range manifests("1.1.0") {
+		if err := os.WriteFile(filepath.Join(mono, name, "cg-extension.json"), []byte(m), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := gitx.Run(context.Background(), mono, "commit", "--quiet", "-am", "release"); err != nil {
+		t.Fatal(err)
+	}
+	fails(cfgHome, "bb", "update")
+	if out := mustRunExt(t, cfgHome, ws, "list"); !strings.Contains(out, "1.1.0") || !strings.Contains(out, "1.0.0") || strings.Contains(out, "won't run") {
+		t.Errorf("after the first update:\n%s", out)
+	}
+	restores(cfgHome)
+}
+
+// S20, on a machine without the source: the refusal says what to do.
+func TestFrameworkSkillHintsAtInit(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), newWorkspace(t)
+	setTargets(t, ws, "agents")
+	repo := installRepo(t, cfgHome, ws, skillsManifest("demo", "1.0.0", "wrap"))
+	releaseExtRepo(t, repo, skillsManifest("demo", "1.1.0", "wrap"))
+	setTargets(t, ws, "claude")
+	out, err := runExtCfg(t, t.TempDir(), ws, "update")
+	wantConflict(t, err, out, `"wrap"`, "run `cg init --force` first")
+	out, err = runExtCfg(t, cfgHome, ws, "update")
+	wantConflict(t, err, out, `"wrap"`)
+	if strings.Contains(err.Error(), "cg init") {
+		t.Errorf("hints at cg init with the source here: %v", err)
+	}
+}
+
 // The refusal names `cg extension remove` only when the installed one breaks the rule.
 func TestReservedNameHintSparesAGoodOne(t *testing.T) {
 	requireGit(t)
@@ -318,7 +408,7 @@ func TestReservedSkillPrefix(t *testing.T) {
 	releaseExtRepo(t, repo, with("1.1.1", "cg-help"))
 	before = snapshotDir(t, ws)
 	out, err = runExtCfg(t, newHome, ws, "update", "demo")
-	wantRefused(t, ws, before, err, out, rule, "run `cg init` first")
+	wantRefused(t, ws, before, err, out, rule, "run `cg init --force` first")
 	if out, err := runInitForce(t, newHome, ws); err != nil || !strings.Contains(out, rule) {
 		t.Errorf("restore: %v\n%s", err, out)
 	}
