@@ -394,3 +394,24 @@ func TestEmptyHooksPathIsSet(t *testing.T) {
 		t.Error("installed a dispatcher")
 	}
 }
+
+// A link at the kept name that leads back to the hook holds no hook of the user's:
+// put back, it would lead to itself.
+func TestKeptLinkToTheHookItselfGoes(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	if err := os.Remove(own); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(own), own+preSuffix); err != nil {
+		t.Skipf("no symbolic links: %v", err)
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if exists(own) || exists(own+preSuffix) {
+		t.Errorf("left behind: hook %v, kept hook %v", exists(own), exists(own+preSuffix))
+	}
+}
