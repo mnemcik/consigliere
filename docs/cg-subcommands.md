@@ -798,6 +798,8 @@ names. Without this, the branch would conflict with the rename or bring the old 
   another fork of the same repository isn't seen), when it has a merge of its own, or when its copy on `origin` can't be replaced. cg replaces that copy only when it has old names too, all
   its commits were in this branch (by its reflog), and it doesn't change before the push. A commit you dropped from the
   branch is then dropped there too; the output gives the last commit that was replaced.
+  cg asks `gh` only about hosts it is known to be used for: github.com, the host in `GH_HOST`, and the host of the
+  repository `gh` picks itself. For a push address on another host, `gh` can't tell.
 - **Files git doesn't track** in the old folder are moved to the new one afterwards, as with `--apply`, and each is
   named. An old folder with a `README.md` is a new project: it stays, and the output says so.
 - **Time.** It grows with the number of commits: about 0.1 seconds each in a workspace with 5000 files on a Mac.
