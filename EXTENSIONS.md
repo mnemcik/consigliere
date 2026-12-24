@@ -78,6 +78,13 @@ directory and the `ext:<name>:section` marker namespace. It needn't match your
 commands or binaries. It must be lowercase `[a-z0-9-]+` and unique in the registry. Pick it once;
 changing it later is a breaking change for installed users.
 
+The name `cg`, and names that start with `cg-`, are for cg's own extensions: cg
+refuses them from any repository but its own, and from a fork of it too, so a
+fork has to rename its copies. A skill whose name starts with `cg-` is refused
+in the same way. A folder on your own machine is allowed, so a local test
+doesn't show the refusal. Your commands and binaries may start with `cg-`
+([details](docs/extensions.md#reserved-names)).
+
 ### Every contribution key is optional
 
 Declare only what your extension actually provides. A pure-rules extension might
@@ -357,5 +364,7 @@ install extensions you trust.
 
 Point `cg extension install` at a local clone (a `file://` URL or a path) and
 verify each contribution applied, then `cg extension remove foo` and confirm the
-workspace is clean. The framework ships an end-to-end fixture extension you can
+workspace is clean. To test over a copy installed from its published address, add
+`--switch-source`: cg doesn't replace an extension with one from another source
+unasked. The framework ships an end-to-end fixture extension you can
 use as a reference for the expected layout.

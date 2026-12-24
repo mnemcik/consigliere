@@ -58,23 +58,35 @@ func reservedSkillNames() []string {
 
 // shipsForClaude reports whether installed extension e already ships skill
 // name for the claude target: its manifest at the recorded commit declares the
-// skill and its ledger records claude among the skill's targets. An extension
+// skill and its ledger records claude (see forClaude) among the skill's targets. An extension
 // whose tree can't be read ships nothing.
 func shipsForClaude(root string, e *workspace.ExtensionRef, name string) bool {
 	_, m, err := verifiedManifest(e)
-	if err != nil || !slices.ContainsFunc(m.Contributes.Skills, func(s extension.SkillContribution) bool { return extension.SkillName(s) == name }) {
-		return false
-	}
+	return err == nil && recordedForClaude(root, e, name) &&
+		slices.ContainsFunc(m.Contributes.Skills, func(s extension.SkillContribution) bool { return extension.SkillName(s) == name })
+}
+
+// recordedForClaude reports whether the ledger of e records skill name for the
+// claude target, which it says without e's source.
+func recordedForClaude(root string, e *workspace.ExtensionRef, name string) bool {
 	led, err := extension.LoadLedger(root, e.Name)
 	if err != nil || led == nil {
 		return false
 	}
 	for _, s := range led.Skills {
-		if s.Name == name && slices.Contains(s.Targets, "claude") {
+		if s.Name == name && forClaude(root, s.Targets) {
 			return true
 		}
 	}
 	return false
+}
+
+// forClaude reports whether skills installed for targets land where Claude Code
+// reads them: for the claude target, or for one whose directory is the same on
+// disk.
+func forClaude(root string, targets []string) bool {
+	_, ok := sameTargetIn(root, "claude", targets)
+	return ok
 }
 
 // extSkills is what one extension contributes to the skill-name check after
@@ -114,13 +126,14 @@ type skillCheck struct {
 	root      string
 	installed []workspace.ExtensionRef
 	incoming  map[string]*extension.Manifest // keyed by extension name
+	repos     map[string]gitx.Repo           // where each incoming one comes from
 	targets   []string
 	update    bool // an update run: moves are detected, hints added
 	restore   bool // cg init: reserved names only warn (S20c)
 }
 
 // checkSkills refuses, before anything is applied, skills that conflict by
-// name for a shared target (S19, S21, S22), reserved names (S20), notes or
+// name for a shared target (S19, S21, S22), reserved names (S20, #440 A5), notes or
 // templates inside a skill's directory (S24) and skills moving between
 // extensions in one update (S37, S38). It returns the warnings to print
 // (S20b, S20c).
@@ -159,19 +172,37 @@ func checkSkills(c *skillCheck) ([]string, error) {
 
 	var lines, warnings []string
 	reserved := reservedSkillNames()
+	mayUseReserved := extension.MayUseReserved
+	if c.restore {
+		mayUseReserved = extension.MayKeepReserved
+	}
 	names := slices.Sorted(maps.Keys(c.incoming))
 	others := slices.Sorted(maps.Keys(final))
 	for _, name := range names {
 		in := final[name]
 		for _, skill := range slices.Sorted(maps.Keys(in.skills)) {
 			targets := in.skills[skill]
-			if slices.Contains(reserved, skill) && slices.Contains(targets, "claude") {
+			framework := slices.Contains(reserved, skill)
+			// #440 A5: names starting with cg- are for cg's own skills.
+			prefixed := strings.HasPrefix(skill, extension.ReservedPrefix) && !mayUseReserved(c.repos[name])
+			if (framework || prefixed) && forClaude(c.root, targets) {
 				ref, installed := findRefByName(c.installed, name)
+				ships := installed && shipsForClaude(c.root, ref, skill)
+				// Without its source, an installed version that has the skill
+				// doesn't count as shipping it.
+				hint := ""
+				if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) && recordedForClaude(c.root, ref, skill) {
+					hint = "; the installed version has this skill already, but its source isn't on this machine: run `cg init --force` first"
+				}
 				switch {
-				case c.restore || (installed && shipsForClaude(c.root, ref, skill)):
+				case framework && !c.restore && !ships:
+					lines = append(lines, fmt.Sprintf("skill %q of extension %q has the name of the framework's skill or command %q, for target claude", skill, name, skill)+hint)
+				case prefixed && !c.restore && (!ships || !extension.SameSource(ref.Repo, c.repos[name])):
+					lines = append(lines, fmt.Sprintf("skill %q of extension %q, for target claude: %s", skill, name, reservedRule)+hint)
+				case framework:
 					warnings = append(warnings, fmt.Sprintf("skill %q of extension %q hides the framework's skill or command %q in Claude Code", skill, name, skill))
 				default:
-					lines = append(lines, fmt.Sprintf("skill %q of extension %q has the name of the framework's skill or command %q, for target claude", skill, name, skill))
+					warnings = append(warnings, fmt.Sprintf("skill %q of extension %q: %s", skill, name, reservedRule))
 				}
 			}
 			for _, other := range others {

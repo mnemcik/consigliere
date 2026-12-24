@@ -412,6 +412,7 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 |---------|-----------|
 | `cg extension install <registry>/<name>` | Resolve `<name>` in the **named** registry `<registry>` (from `.cg.json` `registries`; the built-in `cg` alias is the public catalogue) → fetch `repo` into the store and export the tree for the resolved commit → read manifest → apply all contributions → write ledger + `.cg.json` entry, including the commit. **Names are always fully qualified** — a bare name is rejected, so the source is unambiguous (no first-match search, no [dependency confusion](#multiple-registries-fully-qualified-names)). |
 | `cg extension install … --force` | Overwrite existing files the extension ships that no ledger records as its own. Without it, install refuses, before changing anything, when such a file differs from the extension's version. See [Files you change](#files-you-change). |
+| `cg extension install … --switch-source` | Replace an installed extension with the one of the same name from this source. Without it, install refuses a name that is installed from another source. See [One source for each name](#one-source-for-each-name). |
 | `cg extension install <repo-url>` | Skip the registry: fetch the URL directly, read its manifest, take `name` from the manifest. Source recorded as `direct`. |
 | `cg extension install … --ref <tag\|branch\|commit>` | Install at that ref. Default: the default branch. |
 | `cg extension install <repo-url> --path <subdir>` | Install a co-located extension whose manifest lives in `<subdir>` of a monorepo. Direct installs only; registry entries carry their own `path`. See [Co-located extensions](#co-located-extensions-monorepo). |
@@ -423,6 +424,70 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 | `cg extension resolve <name> <file> --merge\|--keep\|--take` | Settle a pending file: merge the extension's change into yours (refused unless the merge is clean), keep yours, or take the extension's. Each makes the extension's version the new baseline. |
 
 **Every workspace file is written atomically.** Install, update, remove and rollback write each file (copied notes, templates, hook wrappers, git-hook scripts, `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger, `.cg.json`) to a temp file in the same directory and rename it into place. A hook or shim run by a parallel session therefore sees the old file or the new one, never a half-written one. A failed write leaves the previous file intact. Copied files get a fixed mode (`0644`, or `0755` for hook and git-hook scripts); `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger and `.cg.json` keep the mode they have, and a new one gets `0644` regardless of the umask. A file without its owner write bit is refused rather than replaced. This checks the mode bits, not access rights, so it also refuses root, and it doesn't catch a writable-looking file owned by someone else. A symlink is followed, so its target is replaced and the link survives. For an extension's files that holds only [inside the workspace](#install-destinations), and hook wrappers and git-hook scripts may not be links at all. Hard links to a replaced file keep the old content.
+
+### Names and sources
+
+An extension has two names. The **installed name** is the `name` in its manifest:
+the one in `.cg.json`, the ledger, the hook files and the markers, and the one
+`cg extension update`, `remove`, `diff` and `resolve` take. The **catalogue
+name** is the part after the alias in `cg extension install cg/tmux`, and only
+finds the entry in the registry. The two can differ.
+
+Install, update and `cg init` (re-installing a missing extension) check the
+names of the whole run as soon as they have read the manifests, before applying
+anything. Neither `--force` nor `--switch-source` skips the check of reserved
+names.
+
+#### Reserved names
+
+`cg`, and every name that starts with `cg-`, is for cg's own extensions. cg
+refuses an extension with such an installed name unless it comes from
+
+- cg's own repository, `https://github.com/mnemcik/cg-extensions`. It is
+  recognised at that address, at
+  `ssh://git@github.com/mnemcik/cg-extensions` and at
+  `git@github.com:mnemcik/cg-extensions`, each with or without `.git` and a
+  final `/`, in any letter case, with or without the default port in the URL
+  forms, and with a user name or token in the https form. No other address
+  counts: not `http://`, not an ssh host alias from your own configuration, not
+  a fork; or
+- a folder on this machine, which is how extensions are developed: an absolute
+  path (`install` makes a relative one absolute), or a `file://` address without
+  a host or with `localhost`, without `..` in it. A path that starts with two slashes or
+  backslashes is a network share, and doesn't count. Neither does a file, such
+  as a git bundle.
+
+Replacing cg's catalogue with `CONSIGLIERE_EXTENSIONS_REGISTRY` changes none of
+this. The rule says which repository an extension comes from; extensions still
+aren't signed.
+
+An extension that was installed before cg had this rule, and breaks it, keeps
+working: its commands, launcher and hooks run, its pending files can be
+resolved, and it can be removed. Updating it is refused, and so are
+`cg extension update` for all extensions (name the others one by one) and
+`cg init` on a machine that doesn't have its source. `cg extension remove
+<name>` settles it.
+
+New **skills** whose name starts with `cg-` are reserved in the same way: see
+[Extension skills](#extension-skills). Commands, notes and templates are not:
+the first extension that has one keeps it. That goes for a note or template
+whose destination is in a skills or commands directory too.
+
+#### One source for each name
+
+`cg extension install` refuses an extension whose name is already installed from
+another source, and names both. With `--switch-source` the new source replaces
+the old one, and files are treated as in an install from the same source, so
+notes and templates you changed are kept. The option does nothing when there is
+no other source to switch from.
+
+Two sources are the same when they are one repository on one host (https or
+ssh, any user name, the default port or none, with or without `.git` and a final
+`/`; the letter case of the path counts, except for cg's own repository, and an
+ssh path that starts with `~`, or with `/` after `host:`, counts as written), or one
+folder on this machine, or two addresses of cg's repository. Anything else has
+to be the same text. The folder inside the repository doesn't count, so an
+extension can move within its repository.
 
 ### Install destinations
 
@@ -908,7 +973,10 @@ another installed extension ships for a target both install it for; a skill
 named after a framework skill or slash command (`wrap`, `cg-sync`, `cg-init`,
 `match-project`) for the `claude` target, unless the extension already ships it
 there (then a warning, as for a command a later cg made a built-in, and
-`cg init` only warns); a note or template inside a skill's directory; an
+`cg init` only warns); a skill whose name starts with `cg-`, for the `claude`
+target, from a source that may not use [reserved names](#reserved-names), unless
+the version installed from the same source already ships it there (then a
+warning, as when `cg init` restores it); a note or template inside a skill's directory; an
 existing file cg has no record of that differs from the extension's (install
 `--force` overwrites it); and a path that resolves, through a symbolic link,
 outside the workspace. A skill moving from one extension to another in one
@@ -1151,6 +1219,3 @@ Explicitly **out** for v1 (documented here so they aren't silently assumed):
 - How to prune store trees and mirrors no workspace uses any more. Trees are
   shared and `remove` keeps them, so the store only grows (each tree is small:
   a few hundred KB for the `cg-extensions` monorepo).
-- Conflict handling if two extensions declare the same `ext:<name>:section` id
-  — names are registry-unique so the namespace can't actually collide; revisit
-  only if direct-install bypasses uniqueness.
