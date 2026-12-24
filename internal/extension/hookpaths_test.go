@@ -277,3 +277,21 @@ func TestGitHookTrustKeysOlderPathInAnotherCase(t *testing.T) {
 		}
 	}
 }
+
+// #414 A8: also when both paths are older ones, each its own extension's: only
+// the very same path is shared (#415).
+func TestGitHookTrustKeysTwoOlderPathsInAnotherCase(t *testing.T) {
+	const dir = ".cg/git-hooks/pre-commit.d/"
+	srcs := []gitHookSource{
+		{"a", []GitHookContribution{{Hook: "pre-commit", Script: "b-Z.sh "}}, []string{"a1"}},
+		{"a-b", []GitHookContribution{{Hook: "pre-commit", Script: "z.sh "}}, []string{"ab1"}},
+	}
+	readable := InstallPaths{name: "a-b", paths: []string{dir + "a-b-z.sh "}}
+	for _, other := range []InstallPaths{readable, {name: "a-b", Unreadable: true}} {
+		recorded := map[string]InstallPaths{"a": {name: "a", paths: []string{dir + "a-b-Z.sh "}}, "a-b": other}
+		want := map[string]string{dir + "a-b-Z.sh": "a1", dir + "a-b-z.sh": "ab1"}
+		if got := gitHookTrustKeys(t.TempDir(), srcs, recorded); !reflect.DeepEqual(got, want) {
+			t.Errorf("a-b %+v: %v, want %v", other, got, want)
+		}
+	}
+}

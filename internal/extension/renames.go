@@ -23,8 +23,12 @@ import (
 // planned: it gives the old ledger the new names, so no later step sees a rename.
 
 // diskRename is a file whose directory entry gets the name the extension now
-// has for it. Both are paths in one folder of the workspace.
-type diskRename struct{ from, to string }
+// has for it. Both are paths in one folder of the workspace. entry is what from
+// was when that was decided.
+type diskRename struct {
+	from, to string
+	entry    fs.FileInfo
+}
 
 // SettleRenames replaces opts.Old, and opts.LegacyBases, with copies in which
 // every hook wrapper, git-hook script, note and template that m, read from
@@ -40,7 +44,7 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 	hooks, gitHooks := hookDests(m)
 	for _, dest := range slices.Concat(hooks, gitHooks, copyDests(m)) {
 		for name, h := range opts.Others {
-			if name != m.Name && (at.has(h.paths, dest) || at.has(h.copies, dest)) {
+			if name != m.Name && (hasEntry(root, h.paths, dest) || hasEntry(root, h.copies, dest)) {
 				opts.addDiskRename(root, dest)
 				break
 			}
@@ -104,9 +108,39 @@ func (o *ApplyOptions) addDiskRename(root, dest string) {
 	if name == "" {
 		return
 	}
-	if r := (diskRename{from: path.Join(path.Dir(to), name), to: to}); !slices.Contains(o.diskRenames, r) {
-		o.diskRenames = append(o.diskRenames, r)
+	from := path.Join(path.Dir(to), name)
+	if slices.ContainsFunc(o.diskRenames, func(r diskRename) bool { return r.from == from && r.to == to }) {
+		return
 	}
+	info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(from)))
+	if err != nil {
+		return
+	}
+	os.SameFile(info, info) // Windows reads a file's identity at its first comparison
+	o.diskRenames = append(o.diskRenames, diskRename{from: from, to: to, entry: info})
+}
+
+// hasEntry reports whether dest is the directory entry of one of rels. A link to
+// one of them, or another hard link, is an entry of its own, maybe the user's.
+func hasEntry(root string, rels []string, dest string) bool {
+	entry := func(rel string) (file, dir fs.FileInfo, err error) {
+		abs := filepath.Join(root, filepath.FromSlash(CleanDest(rel)))
+		if file, err = os.Lstat(abs); err == nil {
+			dir, err = os.Stat(filepath.Dir(abs))
+		}
+		return file, dir, err
+	}
+	file, dir, err := entry(dest)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(rels, func(rel string) bool {
+		if destKey(path.Base(CleanDest(rel))) != destKey(path.Base(CleanDest(dest))) {
+			return false
+		}
+		f, d, err := entry(rel)
+		return err == nil && os.SameFile(file, f) && os.SameFile(dir, d)
+	})
 }
 
 type settler struct {
@@ -230,15 +264,29 @@ func entryName(root, rel string) string {
 	return ""
 }
 
-// renameOnDisk gives the files in rs their new names. snap undoes it.
+// renameOnDisk gives the files in rs their new names. snap undoes it. It stops
+// when another program changed one since the rename was decided: the new name
+// could be a different file by now, which the rename would replace.
 func renameOnDisk(root string, rs []diskRename, snap *snapshot) error {
 	for _, r := range rs {
+		now, err := os.Lstat(filepath.Join(root, filepath.FromSlash(r.from)))
+		if err != nil || !os.SameFile(now, r.entry) || entryName(root, r.to) != path.Base(r.from) {
+			return fmt.Errorf("%s changed while cg was running; run the command again", session.Neutralise(r.from))
+		}
 		if err := renameFile(root, r.from, r.to); err != nil {
 			return fmt.Errorf("renaming %s to %s: %w", session.Neutralise(r.from), session.Neutralise(r.to), err)
 		}
 		snap.renames = append(snap.renames, r)
 	}
 	return nil
+}
+
+// undo gives the file its old name back, only while both names are still one
+// file: another program's file isn't replaced.
+func (r diskRename) undo(root string) {
+	if entryName(root, r.from) == path.Base(r.to) {
+		_ = renameFile(root, r.to, r.from)
+	}
 }
 
 // reportRenames says for which files in rs git still has the old name, and how
@@ -276,7 +324,7 @@ func reportRenames(ctx context.Context, root string, rs []diskRename, report *Sk
 			}
 			to := path.Join(path.Dir(t), base)
 			if session.Printable(t) && session.Printable(to) {
-				report.notice("renamed %s to %s; git still tracks the old name, so run `git mv --force %s %s` from the workspace root before you commit",
+				report.notice("renamed %s to %s; git still tracks the old name, so run `git mv --force -- %s %s` from the workspace root before you commit",
 					t, to, gitMvWord(t), gitMvWord(to))
 			} else {
 				report.notice("renamed %s to %s; git still tracks the old name, so rename it with git mv --force from the workspace root before you commit "+

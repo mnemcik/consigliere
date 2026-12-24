@@ -401,15 +401,15 @@ func destKey(p string) string {
 
 // foldName maps names that strings.EqualFold calls equal to one string, in
 // composed form (NFC), without the invisible formatting characters HFS+ ignores.
-// Folding can undo the composed form, so it is made again.
+// It folds the decomposed form, since a letter and its mark can fold on their own.
 func foldName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
-	}, norm.NFC.String(s))
-	return norm.NFC.String(strings.ToLower(strings.ToUpper(s)))
+	}, s)
+	return norm.NFC.String(strings.ToLower(strings.ToUpper(norm.NFD.String(s))))
 }
 
 // keyWithin reports whether key p is key dir or below it.

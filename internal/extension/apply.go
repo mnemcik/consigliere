@@ -828,7 +828,7 @@ func (s *snapshot) restore() {
 		}
 	}
 	for i := len(s.renames) - 1; i >= 0; i-- {
-		_ = renameFile(s.root, s.renames[i].to, s.renames[i].from)
+		s.renames[i].undo(s.root)
 	}
 	// Created directories, deepest first; one still holding a file restored
 	// above (or anything else) stays.

@@ -501,8 +501,10 @@ in which git kept the old name. Folder names stay as they are. Where git still
 tracks the old name, cg prints the `git mv` command to run. If the update fails, the
 old name comes back.
 
-On Linux the two names are two files: the new one is installed, and the old one is
-handled like any [file the extension no longer ships](#files-you-change).
+On Linux the two names are two files as long as the old one is there: the new one is
+installed, and the old one is handled like any
+[file the extension no longer ships](#files-you-change). If you deleted the old one,
+the file is renamed on Linux too: it stays deleted.
 
 ### Credentials in repo and registry URLs
 

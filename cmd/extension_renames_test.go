@@ -85,7 +85,7 @@ func TestUpdateRenamesByCase(t *testing.T) {
 			t.Errorf("in %s: %v", path.Dir(f), got)
 		}
 		old := path.Join(path.Dir(f), strings.Replace(path.Base(f), "guard", "Guard", 1))
-		if hint := fmt.Sprintf("`git mv --force %q %q`", old, f); strings.Contains(out, hint) != oneFile {
+		if hint := fmt.Sprintf("`git mv --force -- %q %q`", old, f); strings.Contains(out, hint) != oneFile {
 			t.Errorf("hint %s: want %v in\n%s", hint, oneFile, out)
 		}
 	}
@@ -154,8 +154,7 @@ func TestFailedUpdateKeepsTheOldNames(t *testing.T) {
 }
 
 // #414 A2: a hook path that differs by case from one of another extension is
-// refused on every system, also with --force; two that are already installed keep
-// working, and one can be removed.
+// refused on every system, also with --force.
 func TestInstallRefusesASharedHookPathInAnotherCase(t *testing.T) {
 	requireGit(t)
 	cfgHome, ws := t.TempDir(), hooksWorkspace(t)
@@ -200,6 +199,57 @@ func TestUpdateMovesAHookPathInAnotherCase(t *testing.T) {
 				t.Errorf("registrations:\n%s", settings)
 			}
 		})
+	}
+}
+
+// #414 B5: two extensions from an older cg whose hook paths differ only by case
+// keep working, and one can be removed without the other's files.
+func TestInstalledSharedHookPathInAnotherCase(t *testing.T) {
+	requireGit(t)
+	cfgHome, ws := t.TempDir(), hooksWorkspace(t)
+	mustRunExt(t, cfgHome, ws, "install", hooksRepo(t, "a-b", "SessionStart", "x.sh"))
+	repo := hooksRepo(t, "a", "Stop", "own.sh")
+	mustRunExt(t, cfgHome, ws, "install", repo)
+	// What an older cg would have installed: a's files under the other case.
+	const wrapper, script = ".claude/hooks/a-b-X.sh", ".cg/git-hooks/post-commit.d/a-b-X.sh"
+	oneFile := ignoresCase(t, ws)
+	l := ledgerOf(t, ws, "a")
+	l.Hooks, l.GitHooks = []extension.LedgerHook{{Event: "Stop", Wrapper: wrapper}}, []string{script}
+	if err := l.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	for old, now := range map[string]string{".claude/hooks/a-own.sh": wrapper, ".cg/git-hooks/post-commit.d/a-own.sh": script} {
+		from := filepath.Join(ws, filepath.FromSlash(old))
+		var err error
+		if oneFile {
+			err = os.Remove(from)
+		} else {
+			err = os.Rename(from, filepath.Join(ws, filepath.FromSlash(now)))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := filepath.Join(ws, ".claude", "settings.json")
+	settings := strings.ReplaceAll(readWS(t, ws, ".claude/settings.json"), "a-own.sh", "a-b-X.sh")
+	if err := os.WriteFile(p, []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trusted := extension.TrustedGitHookScripts(context.Background(), ws, cfg.Extensions); trusted[sharedScript] == "" {
+		t.Errorf("a-b's git hook isn't approved: %v", trusted)
+	}
+	mustRunExt(t, cfgHome, ws, "remove", "a")
+	for _, f := range []string{sharedWrapper, sharedScript} {
+		if got := namesIn(t, ws, path.Dir(f)); !slices.Equal(got, []string{path.Base(f)}) {
+			t.Errorf("in %s: %v", path.Dir(f), got)
+		}
+	}
+	if settings := readWS(t, ws, ".claude/settings.json"); strings.Count(settings, sharedWrapper) != 1 || strings.Contains(settings, "a-b-X.sh") {
+		t.Errorf("registrations:\n%s", settings)
 	}
 }
 

@@ -56,8 +56,8 @@ type gitHookSource struct {
 // cleaned name, unless it is another script's install path now, in any
 // extension, which always wins (#415), or an earlier script's older path. A
 // path that may be one file with one another extension's ledger records (recorded)
-// isn't approved either, since its source may be missing here or not the one installed, unless its
-// source here shows that it is that extension's own older path. When two
+// isn't approved either, since its source may be missing here or not the one installed, unless it is
+// the same path and its source here shows that it is that extension's own older one. When two
 // extensions have one install path, the later one counts; install refuses that
 // (CheckHooks), so only a workspace from an older cg has it.
 func gitHookTrustKeys(root string, srcs []gitHookSource, recorded map[string]InstallPaths) map[string]string {
@@ -87,7 +87,7 @@ func gitHookTrustKeys(root string, srcs []gitHookSource, recorded map[string]Ins
 				return true
 			}
 			for _, q := range h.paths {
-				if !older[owned{other, q}] && at.mayHave([]string{q}, p) {
+				if (q != p || !older[owned{other, q}]) && at.mayHave([]string{q}, p) {
 					return true
 				}
 			}

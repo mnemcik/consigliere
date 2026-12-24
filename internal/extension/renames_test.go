@@ -462,7 +462,7 @@ func TestRenameHintLeavesOtherFilesOut(t *testing.T) {
 	m = noteManifest("demo", "notes/guide")
 	report := &SkillReport{}
 	updateFrom(t, root, copiesClone(t, m, "v1"), m, &ApplyOptions{Old: l, SkillReport: report})
-	if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], `"notes/Guide" "notes/guide"`) {
+	if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], `git mv --force -- "notes/Guide" "notes/guide"`) {
 		t.Errorf("notices: %q", report.Notices)
 	}
 }
@@ -501,5 +501,107 @@ func TestDroppedSkillFileATemplateLinksTo(t *testing.T) {
 	updateFrom(t, root, clone, next, &ApplyOptions{Old: l})
 	if got := readText(t, filepath.Join(root, "docs", "x.md")); got != "v1" {
 		t.Errorf("docs/x.md = %q", got)
+	}
+}
+
+// #414 A4: the git mv command also works for a path that starts with "-".
+func TestRenameHintForAPathWithADash(t *testing.T) {
+	root := gitWorkspace(t)
+	if !ignoresCase(t, root) {
+		t.Skip("case-sensitive file system: the two names are different files")
+	}
+	m := noteManifest("demo", "-A.md")
+	l, err := Apply(root, copiesClone(t, m, "v1"), m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, root)
+	m = noteManifest("demo", "-a.md")
+	report := &SkillReport{}
+	updateFrom(t, root, copiesClone(t, m, "v1"), m, &ApplyOptions{Old: l, SkillReport: report})
+	if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], `git mv --force -- "-A.md" "-a.md"`) {
+		t.Errorf("notices: %q", report.Notices)
+	}
+}
+
+// #414 A4: a link of the user's own that leads to another extension's file isn't
+// renamed; that file itself is.
+func TestSettleRenamesLeavesALinkAlone(t *testing.T) {
+	root := t.TempDir()
+	if !ignoresCase(t, root) {
+		t.Skip("case-sensitive file system: another name is another file")
+	}
+	putFile(t, root, "notes/theirs.md", "v1")
+	putFile(t, root, "notes/Moved.md", "v1")
+	putLink(t, "theirs.md", root, "notes/Mine.md")
+	m := noteManifest("demo", "notes/mine.md", "notes/moved.md")
+	opts := &ApplyOptions{Others: map[string]InstallPaths{"b": {name: "b", copies: []string{"notes/theirs.md", "notes/Moved.md"}}}}
+	SettleRenames(root, copiesClone(t, m, "v1"), m, opts)
+	if len(opts.diskRenames) != 1 || opts.diskRenames[0].to != "notes/moved.md" {
+		t.Errorf("renames: %+v", opts.diskRenames)
+	}
+}
+
+// #414 A4: a file another program replaced after the rename was decided is left
+// alone, and an undo doesn't replace one either.
+func TestRenameOnDiskChecksTheFileAgain(t *testing.T) {
+	root := t.TempDir()
+	if !ignoresCase(t, root) {
+		t.Skip("case-sensitive file system: nothing is renamed")
+	}
+	p := putFile(t, root, "notes/A.md", "v1")
+	opts := &ApplyOptions{}
+	opts.addDiskRename(root, "notes/a.md")
+	if len(opts.diskRenames) != 1 {
+		t.Fatalf("renames: %+v", opts.diskRenames)
+	}
+	other := putFile(t, root, "notes/other", "theirs")
+	if err := os.Rename(other, p); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, renameOnDisk(root, opts.diskRenames, newSnapshot(root)), "notes/A.md changed while cg was running")
+
+	opts.diskRenames = nil
+	opts.addDiskRename(root, "notes/a.md")
+	snap := newSnapshot(root)
+	if err := renameOnDisk(root, opts.diskRenames, snap); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(t, root, "notes"); !reflect.DeepEqual(got, []string{"a.md"}) {
+		t.Errorf("renamed: %v", got)
+	}
+	snap.restore()
+	if got := names(t, root, "notes"); !reflect.DeepEqual(got, []string{"A.md"}) {
+		t.Errorf("undone: %v", got)
+	}
+}
+
+// Undoing a rename leaves a file alone that got the old name in the meantime.
+func TestRestoreLeavesAnotherFileAlone(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, "notes/new.md", "cg's")
+	putFile(t, root, "notes/old.md", "theirs")
+	snap := newSnapshot(root)
+	snap.renames = []diskRename{{from: "notes/old.md", to: "notes/new.md"}}
+	snap.restore()
+	if got := readText(t, filepath.Join(root, "notes", "old.md")); got != "theirs" {
+		t.Errorf("old.md = %q", got)
+	}
+}
+
+func TestFoldNameOfLettersWithMarks(t *testing.T) {
+	for _, tt := range [][2]string{
+		{"\u1fb3", "\u1fbc"},       // alpha with iota subscript, small and capital
+		{"\u1fb3", "\u03b1\u0345"}, // composed and decomposed
+		{"\u1fbc", "\u0391\u0345"},
+		{"\u0130", "i\u0307"}, // capital I with dot above
+		{"caf\u00c9", "cafe\u0301"},
+	} {
+		if a, b := foldName(tt[0]), foldName(tt[1]); a != b {
+			t.Errorf("%+q folds to %+q, %+q to %+q", tt[0], a, tt[1], b)
+		}
+	}
+	if foldName("\u03b1") == foldName("\u1fb3") {
+		t.Error("a letter and the same with a mark are one")
 	}
 }
