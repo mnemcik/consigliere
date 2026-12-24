@@ -315,3 +315,50 @@ func TestLoadLedgerUnknownTargetNestedSkillLocal(t *testing.T) {
 		t.Errorf("nested SKILL.local.md refused: %v", err)
 	}
 }
+
+// #414 C4: for an unknown target every folder named after the skill may be the
+// skill's, so SKILL.local.md directly in any of them is the workspace's.
+func TestLoadLedgerUnknownTargetSkillLocalInAnyNamedFolder(t *testing.T) {
+	for f, ok := range map[string]bool{
+		".future/demo/skills/demo/SKILL.local.md":     false,
+		".future/demo/demo/SKILL.local.md":            false,
+		".future/skills/demo/x/demo/skill.LOCAL.md":   false,
+		".future/skills/demo/x/Demo/SKILL.local.md":   false,
+		".future/skills/demo/SKILL\u200b.local.md":    false, // some systems ignore the character
+		".future/demo/skills/demo/SKILL.md":           true,
+		".future/demo/skills/demo/sub/SKILL.local.md": true,
+		"demo/SKILL.md": false, // no target's folder above it, as before
+	} {
+		root := t.TempDir()
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":["future-tool"],"files":["`+f+`"]}]}`)
+		if _, err := LoadLedger(root, "p"); (err == nil) != ok {
+			t.Errorf("%s: err = %v, want loaded %v", f, err, ok)
+		}
+	}
+	// Also when the skill has a known target too; with known ones only, an
+	// extension may ship such a file.
+	for targets, ok := range map[string]bool{`"claude","future-tool"`: false, `"claude"`: true} {
+		root := t.TempDir()
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":[`+targets+`],"files":[".claude/skills/demo/demo/SKILL.local.md"]}]}`)
+		_, err := LoadLedger(root, "p")
+		if (err == nil) != ok {
+			t.Errorf("targets %s: err = %v, want loaded %v", targets, err, ok)
+		}
+		if err != nil && !strings.Contains(err.Error(), "the workspace's own SKILL.local.md") {
+			t.Errorf("targets %s: err = %v, want the reason", targets, err)
+		}
+	}
+}
+
+// #414 C3: no earlier source isn't the current folder.
+func TestLegacyBasesWithoutASource(t *testing.T) {
+	dir := makeClone(t, noteManifest("demo", "notes/a.md"))
+	putFile(t, dir, "cg-extension.json", `{"manifest":1,"name":"demo","version":"1.0.0","description":"d","contributes":{"notes":[{"src":"n.md","dest":"notes/a.md"}]}}`)
+	t.Chdir(dir)
+	if got := LegacyBases(""); got != nil {
+		t.Errorf("read the current folder: %v", got)
+	}
+	if got := LegacyBases(dir); len(got) != 1 {
+		t.Errorf("bases of a real source: %v", got)
+	}
+}
