@@ -14,8 +14,8 @@ stays open for steps 3 and 4.
 | 7 | cg-extensions, pull request D: its README. The author ends on purpose after its first push, and another goes on (AC11) | third and fourth author session | merged |
 | 8 | The result on #456: one line per criterion with its evidence. From here every new author uses the Apps | fourth author session | posted |
 
-- **Why two pull requests in claude-marketplace.** A is the part that handles keys and gets the security review by itself.
-  B changes what the roles do.
+- **Why two pull requests in claude-marketplace.** A is the part that handles keys and gets the security review by
+  itself. B changes what the roles do.
 - **While steps 6 and 7 run,** the orchestrator starts no other author, so that a problem touches one item only.
 - **Sessions running at step 5** finish on the old identity (C7).
 - **If step 6 or 7 fails,** the owner empties the six settings, and the next author starts as today. A branch in a fork
