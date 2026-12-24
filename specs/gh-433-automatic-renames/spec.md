@@ -206,6 +206,16 @@ Scenarios:
 also the same when one is a folder with a `resume.md` that exists only in worktrees other than the main checkout, and
 the other is its proposed name.
 
+A pair in a record doesn't count:
+
+- when the old name is a project of its own again: in the main checkout, its folder has a `README.md` and the folder with
+  the new name is there too;
+- when several old names in the records have the same new name, and more than one of them has a folder in any checkout;
+- when the main checkout's record doesn't have the pair, and the new name is already in use: a checkout has a folder with
+  it and that checkout's own record doesn't have the pair, or a paused project in another folder has it.
+
+A proposed name counts only when no other folder in any checkout has it or would get it.
+
 - **B12** WHEN a project is paused and its old name was renamed on the landing branch, THEN `cg session set-context`
   with the new name finds its worktree and `resume.md`, prints the same notice as today, and releases the pausing
   session's claim on the old name. The same WHEN the project exists only in that worktree.
@@ -244,12 +254,17 @@ This is part of `cg session pull-latest`, after its pull, for every landing stra
   their IDs, and to run the listing, suggest a name, ask the user and run the command with `--name`. That is repeated at
   each session start while it is open, as for extension files. WHEN an item is a link or a submodule (A21), THEN one
   line says that it has to be renamed by hand, once as in C5.
-- **C9** WHEN the pull brought a rename that another machine made, THEN A26 and A27 are done here too, right after the
-  pull. Later starts try only the files that were left then, by their exact paths, so a new folder with an old name is
-  never touched.
+- **C9** WHEN the pull at session start brings a rename, made by another machine or by an earlier run here, THEN A26 and
+  A27 are done here too, right after the pull. This is only for an item that was there under its old name before the
+  pull. An old folder with a `README.md` that git doesn't track is a new project and is left alone. No later start moves
+  files. WHEN files stay, or may have stayed because the time ran out, THEN cg says so once, and that they have to be
+  moved by hand. WHEN a run ends without knowing whether its commit has landed (the time limit, or `origin` lost during
+  the push), THEN the next session start says once that the rename may have landed and that files can still be in the
+  old folders, whatever its own pull brought. A run that is killed before it has noted its result
+  says nothing afterwards.
 - **C10** WHEN there is nothing to do, THEN session start adds no text.
 - **C11** No text for Claude or in the user's line holds a folder name or anything else from the workspace's files.
-- **C12** What cg remembers between starts (a result not yet reported, the last failure, the files left by a move) is in
+- **C12** What cg remembers between starts (a result not yet reported, the last failure) is in
   one file in the repository's git folder, never committed. WHEN it is missing or can't be read, THEN it counts as
   empty.
 - **C13** There is no setting to turn this off. In a workspace without the session-start hook nothing starts by itself;

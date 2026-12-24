@@ -339,3 +339,21 @@ func TestCommitLanderDoesNotStash(t *testing.T) {
 		t.Errorf("the user's change is gone: %q, %v", b, err)
 	}
 }
+
+// When the push fails and origin can't be read after it, it isn't known what
+// origin took, whatever git said.
+func TestCommitLanderLosesOrigin(t *testing.T) {
+	ctx := context.Background()
+	l, commit := landCommitFixture(t)
+	l.Strategy = workspace.StrategyDirectToMain
+	tip, err := l.Tip(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, l.Dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "none"))
+	_, err = l.Land(ctx, commit(tip, "x"), tip, "t", "b")
+	var coded *cgerr.CodedError
+	if !errors.As(err, &coded) || coded.Code != cgerr.ExitRemote {
+		t.Errorf("err %v", err)
+	}
+}

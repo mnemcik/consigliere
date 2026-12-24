@@ -43,6 +43,9 @@ func TestOpenPRKnownHosts(t *testing.T) {
 		asked bool   // about the last push URL
 	}{
 		"github.com":                  {push: []string{"https://GitHub.com/o/r.git"}, asked: true},
+		"no owner":                    {push: []string{"https://github.com/r"}, own: "https://github.com/o/r"},
+		"an empty owner":              {push: []string{"https://github.com//r//x"}, own: "https://github.com/o/r"},
+		"more than owner and name":    {push: []string{"https://github.com/o/r/x"}, own: "https://github.com/o/r"},
 		"another host":                {push: []string{other}, own: "https://github.com/o/r"},
 		"another host, by ssh":        {push: []string{"git@git.example.com:o/r.git"}, own: "https://github.com/o/r"},
 		"another host, second":        {push: []string{"https://github.com/o/r", other}, own: "https://github.com/o/r"},
@@ -80,6 +83,10 @@ func TestOpenPRKnownHosts(t *testing.T) {
 			repo := ghRepo(ctx, c.push[len(c.push)-1])
 			if asked := strings.Contains(string(log), repo); asked != c.asked || (why == "") != c.asked {
 				t.Errorf("asked about %s: %v, want %v; %q\n%s", repo, asked, c.asked, why, log)
+			}
+			// gh's own choice doesn't matter where the host is known without it.
+			if c.asked && c.own == "" && strings.Contains(string(log), "--json=url") {
+				t.Errorf("gh was asked which repository it chooses:\n%s", log)
 			}
 		})
 	}

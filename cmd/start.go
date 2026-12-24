@@ -260,7 +260,7 @@ func findLauncher(root string, cfg *workspace.Config) (*launcher, error) {
 			warn("%v", errRefusedName)
 			continue
 		}
-		led, err := extension.LoadLedger(root, e.Name)
+		led, err := extension.EntryLedger(root, e)
 		if err != nil || led == nil || len(led.Launcher) == 0 {
 			continue
 		}

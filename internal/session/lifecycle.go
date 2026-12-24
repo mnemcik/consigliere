@@ -23,14 +23,16 @@ func ResumeFile(wsRoot, project string) string {
 // resumeLookupTimeout bounds the git call that lists worktrees. Paused state
 // is read from the SessionEnd hook, whose budget is short (1.5 s, shared with
 // the badge lock wait); a slow or broken git falls back to the caller's own
-// checkout.
-const resumeLookupTimeout = 400 * time.Millisecond
+// checkout. A var so that tests can widen it on a busy machine; production
+// code never changes it.
+var resumeLookupTimeout = 400 * time.Millisecond
 
 // Checkout is the workspace as checked out in one worktree of its repository.
 type Checkout struct {
 	Dir    string // the workspace root in that worktree
 	Branch string // the branch checked out there; "" when detached or unknown
 	Own    bool   // the caller's own checkout
+	Main   bool   // the repository's main checkout; not set when git couldn't tell
 	Top    string // the worktree's top folder, which Dir is in or equal to; "" for the caller's own
 
 	// As in gitx.Worktree. With Misread, Top can be another folder than the
@@ -51,7 +53,7 @@ type Checkout struct {
 // workspace nested below the git top level is mapped to the same subdirectory
 // of each worktree. Outside git, or when git fails, only wsRoot is returned.
 func Checkouts(wsRoot string) []Checkout {
-	cs, _ := CheckoutsWithin(wsRoot, resumeLookupTimeout)
+	cs, _ := CheckoutsWithin(context.Background(), wsRoot, resumeLookupTimeout)
 	var out []Checkout
 	seen := map[string]bool{}
 	for _, c := range cs {
@@ -72,12 +74,12 @@ func Checkouts(wsRoot string) []Checkout {
 // git lists, and always the caller's own. Worktrees whose own
 // paths lead to one folder count as one, the first that git lists, except one
 // that is Misread: it is another worktree than its path says.
-func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
+func CheckoutsWithin(ctx context.Context, wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	if wsRoot == "" {
 		return nil, nil
 	}
 	own := Checkout{Dir: wsRoot, Own: true}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	top := gitx.ShowToplevel(ctx, wsRoot)
 	if top == "" {
@@ -104,6 +106,7 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 		if !w.Misread {
 			if c == ownTop {
 				out[0].Branch = w.Branch
+				out[0].Main = i == 0 && !w.Bare
 			}
 			if seen[c] {
 				continue
@@ -111,7 +114,8 @@ func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
 			seen[c] = true
 		}
 		out = append(out, Checkout{Dir: dir, Branch: w.Branch, Top: w.Path,
-			Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread, NoWorkspace: lost})
+			Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread, NoWorkspace: lost,
+			Main: i == 0 && !w.Bare && !w.Misread && !lost})
 	}
 	return out, nil
 }
@@ -156,7 +160,9 @@ func canonical(p string) string {
 
 // Resume is one pause cursor: a project's resume.md in one checkout.
 type Resume struct {
-	Project  string
+	Project  string // the new name, for a renamed project
+	Folder   string // the project's folder in the checkout, which can have the old name
+	Recorded bool   // the record of renames has Folder, so landing the branch usually renames it
 	File     string
 	Checkout Checkout
 }
@@ -167,36 +173,7 @@ func FindResume(wsRoot, project string) ([]Resume, error) {
 	if wsRoot == "" || project == "" {
 		return nil, nil
 	}
-	return findResume(Checkouts(wsRoot), project)
-}
-
-// findResume looks project's resume.md up in each checkout. A missing file is
-// skipped. Any other error is returned when it comes from the caller's own
-// checkout; from another worktree (a sibling directory the caller cannot read,
-// an odd mount) it is skipped, so one bad worktree cannot break every lookup.
-//
-// A project that isn't PathSafe (a badge value such as "../x") builds no path:
-// it has no resume, so it is never paused.
-func findResume(cs []Checkout, project string) ([]Resume, error) {
-	if !PathSafe(project) {
-		return nil, nil
-	}
-	var found []Resume
-	for _, c := range cs {
-		f := ResumeFile(c.Dir, project)
-		fi, err := os.Stat(f)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) || !c.Own {
-				continue
-			}
-			return found, err
-		}
-		if fi.IsDir() { // as in pausedProjectsIn: a directory is not a cursor
-			continue
-		}
-		found = append(found, Resume{Project: project, File: f, Checkout: c})
-	}
-	return found, nil
+	return newLookup(Checkouts(wsRoot)).find(project)
 }
 
 // IsPaused reports whether a project is paused: its resume.md exists in any
@@ -207,32 +184,27 @@ func IsPaused(wsRoot, project string) (bool, error) {
 	if wsRoot == "" || project == "" {
 		return false, nil
 	}
-	return pausedIn(Checkouts(wsRoot), project)
-}
-
-func pausedIn(cs []Checkout, project string) (bool, error) {
-	found, err := findResume(cs, project)
-	return len(found) > 0, err
+	return newLookup(Checkouts(wsRoot)).isPaused(project)
 }
 
 // PausedProjects lists every paused project across Checkouts(wsRoot), one
 // entry per project (the caller's own checkout wins, then worktree order),
 // sorted by project.
 func PausedProjects(wsRoot string) []Resume {
-	return pausedProjectsIn(Checkouts(wsRoot))
+	return newLookup(Checkouts(wsRoot)).paused()
 }
 
-func pausedProjectsIn(cs []Checkout) []Resume {
+func (l *lookup) paused() []Resume {
 	var out []Resume
 	seen := map[string]bool{}
-	for _, c := range cs {
+	for _, c := range l.cs {
 		m, err := filepath.Glob(filepath.Join(c.Dir, "projects", "*", "resume.md"))
 		if err != nil {
 			continue
 		}
 		for _, f := range m {
-			project := filepath.Base(filepath.Dir(f))
-			if seen[project] {
+			r := l.resume(c, filepath.Base(filepath.Dir(f)), f)
+			if seen[r.Project] {
 				continue
 			}
 			// Glob also returns a dangling symlink; skipping it before marking
@@ -240,8 +212,8 @@ func pausedProjectsIn(cs []Checkout) []Resume {
 			if fi, serr := os.Stat(f); serr != nil || fi.IsDir() {
 				continue
 			}
-			seen[project] = true
-			out = append(out, Resume{Project: project, File: f, Checkout: c})
+			seen[r.Project] = true
+			out = append(out, r)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Project < out[j].Project })
@@ -286,13 +258,18 @@ func Release(root, sessionID string) error {
 }
 
 // HandOver retires the pausing session's claim on project when the caller
-// resumes it: every other badge for the project that carries the pause marker.
+// resumes it: every other badge for the project, under any of its names, that
+// carries the pause marker.
 // Other badges for the project, such as a session that already resumed it or a
 // parallel session that never paused, are kept. It returns the retired session IDs,
 // sorted. It does nothing when the project is not paused, so two sessions that
 // claim the same fresh project both stay listed.
 func HandOver(root, wsRoot, callerID, project string) ([]string, error) {
-	paused, err := IsPaused(wsRoot, project)
+	if wsRoot == "" || project == "" {
+		return nil, nil
+	}
+	l := newLookup(Checkouts(wsRoot))
+	paused, err := l.isPaused(project)
 	if err != nil || !paused {
 		return nil, err
 	}
@@ -311,7 +288,7 @@ func HandOver(root, wsRoot, callerID, project string) ([]string, error) {
 		released := false
 		err := withBadgeLock(root, sid, func() error {
 			c, rerr := ReadContext(root, sid)
-			if rerr != nil || c == nil || c.Project != project || !c.Paused {
+			if rerr != nil || c == nil || !c.Paused || l.names.project(c.Project) != l.names.project(project) {
 				return nil
 			}
 			released = true

@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.11.0](https://github.com/mnemcik/consigliere/compare/v2.10.0...v2.11.0) (2026-12-24)
+
+
+### Features
+
+* find a paused project under its old and its new name ([#484](https://github.com/mnemcik/consigliere/issues/484)) ([f20f735](https://github.com/mnemcik/consigliere/commit/f20f735c5bdf731d14d47a0afa4d39c8e90b5921))
+* refuse unsafe file names in extensions ([#487](https://github.com/mnemcik/consigliere/issues/487)) ([cb96335](https://github.com/mnemcik/consigliere/commit/cb96335d3a6f0a973c853a7def4be34dac308f18))
+
+
+### Bug Fixes
+
+* keep a worktree with edits that git was told not to report ([#482](https://github.com/mnemcik/consigliere/issues/482)) ([0ebdbca](https://github.com/mnemcik/consigliere/commit/0ebdbca447d02bf561d6ba7896e406c528c78219))
+* read extension ledgers and earlier sources with the usual checks ([#478](https://github.com/mnemcik/consigliere/issues/478)) ([0530a1d](https://github.com/mnemcik/consigliere/commit/0530a1d2d4a445054caa82bd2226b62ec69909b7))
+
 ## [2.10.0](https://github.com/mnemcik/consigliere/compare/v2.9.0...v2.10.0) (2026-12-24)
 
 

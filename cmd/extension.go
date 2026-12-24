@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ var extInstallPath string
 var extListJSON bool
 var extRemovePurge bool
 var extInstallForce bool
+var extInstallSwitchSource bool
 
 func init() {
 	rootCmd.AddCommand(extensionCmd)
@@ -37,6 +39,8 @@ func init() {
 		"subdir within the repo holding cg-extension.json (for monorepos; direct repo-url installs only)")
 	extInstallCmd.Flags().BoolVar(&extInstallForce, "force", false,
 		"overwrite existing files the extension ships that aren't recorded as its own")
+	extInstallCmd.Flags().BoolVar(&extInstallSwitchSource, "switch-source", false,
+		"replace the installed extension of the same name with the one from this source")
 	extListCmd.Flags().BoolVar(&extListJSON, "json", false, "output as JSON")
 	extRemoveCmd.Flags().BoolVar(&extRemovePurge, "purge", false,
 		"also delete a legacy name-keyed clone under ~/.config/consigliere/extensions/ (store trees are shared and kept)")
@@ -59,7 +63,9 @@ var extInstallCmd = &cobra.Command{
 		"against that one named registry from .cg.json (the built-in `cg` alias is the " +
 		"public catalogue). A git URL or local path is cloned directly. Bare names are " +
 		"rejected — the source must be unambiguous. The cg-extension.json manifest is " +
-		"validated before the extension is recorded.",
+		"validated before the extension is recorded.\n\n" +
+		"An extension that is already installed from another source is refused, unless " +
+		"--switch-source is given. Names starting with cg- are for cg's own extensions.",
 	Args: cobra.ExactArgs(1),
 	RunE: runExtInstall,
 }
@@ -86,7 +92,7 @@ var extUpdateCmd = &cobra.Command{
 	RunE:  runExtUpdate,
 }
 
-func runExtInstall(cmd *cobra.Command, args []string) error {
+func runExtInstall(cmd *cobra.Command, args []string) (retErr error) {
 	cmd.SilenceUsage = true
 	arg := args[0]
 	if !gitx.Available() {
@@ -103,7 +109,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 	// named registry — there is no bare-name or first-match resolution. The
 	// subdir holding the manifest comes from --path for direct installs and from
 	// the catalogue entry for registry installs.
-	repo, source, path, regAlias := gitx.NewRepo(arg), workspace.ExtSourceDirect, extInstallPath, ""
+	repo, source, path, regAlias, qualified := gitx.NewRepo(arg), workspace.ExtSourceDirect, extInstallPath, "", ""
 	if !looksLikeRepoSource(arg) {
 		if extInstallPath != "" {
 			return cgerr.New(cgerr.ExitUsage,
@@ -120,6 +126,7 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 			return rerr
 		}
 		repo, source, path, regAlias = entry.Repo, workspace.ExtSourceRegistry, entry.Path, alias
+		qualified = arg
 	}
 	path, err = extension.CleanSubdir(path)
 	if err != nil {
@@ -131,44 +138,46 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 		repo = absLocalRepo(repo)
 	}
 
-	m, dest, commit, err := installFrom(cmd.Context(), repo, extInstallRef, path)
+	var trees newTrees
+	defer func() { retErr = trees.drop(retErr, nil) }()
+	m, dest, commit, err := installFrom(cmd.Context(), repo, extInstallRef, path, &trees)
+	if err != nil {
+		return err
+	}
+	installed, err := settleNames(cmd.ErrOrStderr(), root, cfg.Extensions, []namedManifest{{m: m, repo: repo, path: path}}, extInstallSwitchSource)
 	if err != nil {
 		return err
 	}
 	if err := checkRequirements([]*extension.Manifest{m}); err != nil {
 		return err
 	}
-	warnings, err := checkCommands(root, cfg.Extensions, map[string][]extension.CommandContribution{m.Name: m.Contributes.Commands}, false)
+	warnings, err := checkCommands(root, installed, map[string][]extension.CommandContribution{m.Name: m.Contributes.Commands}, false)
 	if err != nil {
 		return err
 	}
-	prev, prevCertain := "", false
-	if old, ok := findExtension(cfg, m.Name); ok {
-		prev, prevCertain = previousSource(old), extension.ValidCommit(old.Commit)
+	prev, prevCertain, was := "", false, ""
+	at := entryIndex(installed, m.Name)
+	if at >= 0 {
+		old := &installed[at]
+		prev, prevCertain, was = previousSource(old), extension.ValidCommit(old.Commit), old.Was
 	}
 	targets := cfg.SkillTargets()
-	skillWarnings, err := checkSkills(&skillCheck{root: root, installed: cfg.Extensions,
-		incoming: map[string]*extension.Manifest{m.Name: m}, targets: targets})
+	skillWarnings, err := checkSkills(&skillCheck{root: root, installed: installed,
+		incoming: map[string]*extension.Manifest{m.Name: m},
+		repos:    map[string]gitx.Repo{m.Name: repo}, targets: targets})
 	if err != nil {
 		return err
 	}
 	run := skillRun{ctx: cmd.Context(), repo: repo, targets: targets}
 	items := []preflightItem{{m: m, manifestDir: filepath.Join(dest, path), prev: prev, prevCertain: prevCertain, force: extInstallForce, run: run}}
-	if err := checkDestinations(root, cfg.Extensions, items, targets, false); err != nil {
+	if err := checkDestinations(root, installed, items, targets, false); err != nil {
 		return err
 	}
-	if err := preflightSkills(root, cfg.Extensions, items); err != nil {
+	if err := preflightSkills(root, installed, items); err != nil {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
-	res, err := reapply(root, filepath.Join(dest, path), m, cfg.Extensions, prev, prevCertain, extInstallForce, run)
-	if err != nil {
-		return err
-	}
-	// Before anything else can fail: the new ledger no longer records these
-	// paths, so no later run would report them.
-	newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptFiles)
-	cfg.UpsertExtension(&workspace.ExtensionRef{
+	ref := workspace.ExtensionRef{
 		Name:      m.Name,
 		Version:   m.Version,
 		Source:    source,
@@ -177,12 +186,19 @@ func runExtInstall(cmd *cobra.Command, args []string) error {
 		Path:      filepath.ToSlash(path), // .cg.json is shared across OSes
 		Commit:    commit,
 		Installed: time.Now().UTC().Format(time.RFC3339),
-	})
-	if err := cfg.Save(root); err != nil {
-		return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
+		Was:       was,
 	}
+	res, err := reapply(root, filepath.Join(dest, path), m, installed, prev, prevCertain, extInstallForce, run, recordEntry(root, cfg, at, &ref))
+	if err != nil {
+		return err
+	}
+	trees.markApplied(&ref)
+	newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(m.Name, res.KeptFiles)
+	renamed := renameReport{w: cmd.OutOrStdout()}
+	defer renamed.finish()
+	renamed.add(&ref)
 
-	printInstallSummary(cmd, m, dest, source, regAlias, repo, path)
+	printInstallSummary(cmd, m, dest, source, qualified, repo, path)
 	printFileOutcomes(cmd.OutOrStdout(), m.Name, &res)
 	printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &res.Skills)
 	printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))
@@ -204,11 +220,15 @@ type reapplyResult struct {
 }
 
 // applyOptionsFor builds the options reapply applies m, read from manifestDir,
-// with. others are the files the workspace's extensions record. report may be nil.
-func applyOptionsFor(root, manifestDir string, m *extension.Manifest, others map[string]extension.InstallPaths, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
-	old, err := extension.LoadLedger(root, m.Name)
+// with. e is its settled entry (settledEntry), and others are the files the
+// workspace's extensions record. report may be nil.
+func applyOptionsFor(root, manifestDir string, m *extension.Manifest, e *workspace.ExtensionRef, others map[string]extension.InstallPaths, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
+	old, err := extension.EntryLedger(root, e)
 	if err != nil {
-		return extension.ApplyOptions{}, fmt.Errorf("reading ledger for %q: %w", m.Name, err)
+		return extension.ApplyOptions{}, fmt.Errorf("reading ledger for %q: %w", e.InstalledAs(), err)
+	}
+	if old == nil && e.Was != "" { // settleNames saw it
+		return extension.ApplyOptions{}, cgerr.New(cgerr.ExitUsage, "the ledger of %q is gone since this run started; restore .cg/ext/%s.json from git", e.Was, e.Was)
 	}
 	opts := extension.ApplyOptions{
 		Old: old, Others: others, Force: force, NotesIndex: notesIndexRel(root),
@@ -223,19 +243,27 @@ func applyOptionsFor(root, manifestDir string, m *extension.Manifest, others map
 	return opts, nil
 }
 
-// reapply applies m's contributions into the workspace and persists the ledger,
-// then reverses any contributions a prior install of the same extension shipped
-// that the new manifest drops. It applies the NEW manifest first: Apply
-// self-rolls-back on failure, so a failed reinstall/update leaves the prior
-// install intact rather than half-removed. Copied files the user changed are
-// kept (see extension.ApplyWith). prevSource is the manifest dir of the version
-// being replaced, used as the base for a ledger that predates recorded file
-// blobs, and prevCertain says it is exactly the commit that was installed;
-// force overwrites unrecorded files in the way. installed are the workspace's
+// reapply applies m's contributions into the workspace, reverses those that a
+// prior install of the same extension shipped and the new manifest drops, writes
+// the ledger, and calls record, which writes .cg.json (recordEntry). Install,
+// update and cg init all go this way.
+//
+// It is done only once record is: when any step fails, every file is put back,
+// so the prior install stays as it was (#440 C6). The order matters for a run
+// that is cut off instead: until .cg.json has the new entry, the old ledger is
+// there for it, so the same command run again finishes the work (C7). The old
+// ledger of a renamed extension goes last.
+//
+// Copied files the user changed are kept (see extension.ApplyWith). prevSource
+// is the manifest dir of the version being replaced, used as the base for a
+// ledger that predates recorded file blobs, and prevCertain says it is exactly
+// the commit that was installed;
+// force overwrites unrecorded files in the way. installed are the settled
 // entries: a dropped file another of them has is kept.
-func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun) (reapplyResult, error) {
+func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun, record func() error) (reapplyResult, error) {
 	var res reapplyResult
-	opts, err := applyOptionsFor(root, manifestDir, m, extension.RecordedPaths(root, installed), prevSource, prevCertain, force, run, &res.Skills)
+	entry := settledEntry(installed, m.Name)
+	opts, err := applyOptionsFor(root, manifestDir, m, entry, extension.RecordedPaths(root, installed), prevSource, prevCertain, force, run, &res.Skills)
 	if err != nil {
 		return res, err
 	}
@@ -245,6 +273,8 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 	if err := extension.CheckIndexRows(root, old); err != nil {
 		return res, cgerr.New(cgerr.ExitUsage, "notes index for %q: %v", m.Name, err)
 	}
+	var undo extension.Undo
+	opts.Undo = &undo
 	ledger, err := extension.ApplyWith(root, manifestDir, m, opts)
 	if err != nil {
 		return res, cgerr.New(cgerr.ExitUsage, "applying contributions for %q: %v", m.Name, err)
@@ -261,12 +291,20 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 		res.KeptFiles = append(res.KeptFiles, keptFiles...)
 		kept, rerr := extension.Reverse(root, orphan)
 		if rerr != nil {
-			return res, fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr)
+			return res, undo.Restore(fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr))
 		}
 		res.Kept = kept
 	}
 	if err := ledger.Save(root); err != nil {
-		return res, fmt.Errorf("writing ledger for %q: %w", m.Name, err)
+		return res, undo.Restore(fmt.Errorf("writing ledger for %q: %w", m.Name, err))
+	}
+	if err := record(); err != nil {
+		return res, undo.Restore(err)
+	}
+	if entry.Was != "" {
+		// The rename counts as done. A ledger that can't be deleted now is
+		// deleted by the next run (RemoveLeftoverLedgers).
+		_ = extension.RemoveLedger(root, entry.Was)
 	}
 	res.Pending = ledger.Pending
 	return res, nil
@@ -358,6 +396,9 @@ func ensureGitHooks(ctx context.Context, dir string) []string {
 			msgs = append(msgs, fmt.Sprintf("git-hook scripts that will not run, because they do not match an extension installed on this machine: %s; cg extension install or update for the extension that ships them approves them", session.Neutralise(strings.Join(res.Unapproved, ", "))))
 		}
 	}
+	if len(res.BadNames) > 0 {
+		msgs = append(msgs, fmt.Sprintf("git-hook scripts that are not approved and will not run, because their name has a control character: %s; the extension's author has to rename them", session.Neutralise(strings.Join(res.BadNames, ", "))))
+	}
 	return msgs
 }
 
@@ -414,6 +455,10 @@ func printGitHookWarnings(w io.Writer, msgs []string) {
 	}
 }
 
+// removeSource deletes a fetched source tree. A variable, so tests can make it
+// fail.
+var removeSource = os.RemoveAll
+
 // reinstallMissingExtensions restores, for every extension recorded in
 // .cg.json, the source this machine is missing (the re-cloned-workspace case)
 // and re-applies its contributions. An entry with a recorded commit is
@@ -422,15 +467,16 @@ func printGitHookWarnings(w io.Writer, msgs []string) {
 // is installed from the default branch and its commit is recorded. Present
 // sources are left as they are. Every source is fetched, and the commands,
 // skills and hook paths of the whole set checked, before the first is applied, so a conflict applies
-// none. It returns the entries, with any newly recorded commits, and short
-// descriptions for the init summary.
-func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspace.ExtensionRef) (_ []workspace.ExtensionRef, _ []string, retErr error) {
-	out := append([]workspace.ExtensionRef(nil), exts...)
+// none. Each one is saved in cfg, the workspace's configuration, as soon as it
+// is applied. It returns short descriptions for the init summary, also of those
+// restored before an error.
+func reinstallMissingExtensions(cmd *cobra.Command, root string, cfg *workspace.Config) (_ []string, retErr error) {
+	out := slices.Clone(cfg.Extensions)
 	// An entry whose name isn't valid has no source cg will read: stop
 	// before anything is fetched or applied.
 	for i := range out {
 		if !extension.ValidName(out[i].Name) {
-			return out, nil, refusedEntryError(out[i].Name)
+			return nil, refusedEntryError(out[i].Name)
 		}
 	}
 	// The trees this run fetches for pinned entries were missing, which is
@@ -462,57 +508,53 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 			if applied[t] == users[t] {
 				continue
 			}
-			if rerr := os.RemoveAll(t); rerr != nil {
+			if rerr := removeSource(t); rerr != nil {
 				// Left in place, the tree would look restored to the next
 				// cg init.
-				retErr = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init", retErr, session.Neutralise(t), rerr)
+				retErr = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init --force", retErr, session.Neutralise(t), rerr)
 			}
 		}
 	}()
 	type restore struct {
-		e           *workspace.ExtensionRef
+		at          int // index of its entry
 		m           *extension.Manifest
 		manifestDir string
 		prev        string // base for a ledger that predates content ids
 		commit      string
 		tree        string // the store tree the entry is restored from
 	}
-	var (
-		todo    []restore
-		present []workspace.ExtensionRef
-	)
+	var todo []restore
 	// S36b: the skill checks that need no fetched tree run before the first
 	// fetch, so after fixing what they report a plain cg init runs again.
 	targets, terr := skillTargetsFor(root)
 	if terr != nil {
-		return out, nil, cgerr.New(cgerr.ExitUsage, "%v", terr)
+		return nil, cgerr.New(cgerr.ExitUsage, "%v", terr)
 	}
 	for i := range out {
 		e := &out[i]
 		if !missing[extension.SourceRoot(e)] {
 			continue
 		}
-		led, lerr := extension.LoadLedger(root, e.Name)
+		led, lerr := extension.EntryLedger(root, e)
 		if lerr != nil {
-			return out, nil, unreadableLedgerError(root, e.Name, lerr)
+			return nil, unreadableLedgerError(root, e, lerr)
 		}
 		if err := extension.CheckSkillPaths(root, targets, led); err != nil {
-			return out, nil, cgerr.New(cgerr.ExitUsage, "extension %q: %v", e.Name, err)
+			return nil, cgerr.New(cgerr.ExitUsage, "extension %q: %v", e.Name, err)
 		}
 	}
 	incoming := map[string][]extension.CommandContribution{}
 	for i := range out {
 		e := &out[i]
 		if !missing[extension.SourceRoot(e)] {
-			present = append(present, *e)
 			continue // source present; nothing to restore
 		}
 		if !gitx.Available() {
-			return out, nil, cgerr.New(cgerr.ExitUsage, "git is required to re-install extension %q", e.Name)
+			return nil, cgerr.New(cgerr.ExitUsage, "git is required to re-install extension %q", e.Name)
 		}
 		path, perr := extension.CleanSubdir(e.Path)
 		if perr != nil {
-			return out, nil, cgerr.New(cgerr.ExitUsage, "extension %q: %v", e.Name, perr)
+			return nil, cgerr.New(cgerr.ExitUsage, "extension %q: %v", e.Name, perr)
 		}
 		var (
 			m      *extension.Manifest
@@ -523,18 +565,18 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 		if extension.ValidCommit(commit) {
 			tree, err = extension.FetchTree(cmd.Context(), e.Repo, commit)
 			if err != nil {
-				return out, nil, cgerr.New(cgerr.ExitUsage, "restoring %q at %s: %v", e.Name, commit[:12], err)
+				return nil, cgerr.New(cgerr.ExitUsage, "restoring %q at %s: %v", e.Name, commit[:12], err)
 			}
 			if t := extension.SourceRoot(e); !fetchedSet[t] {
 				fetchedSet[t] = true
 				fetched = append(fetched, t)
 			}
-			m, err = loadValidManifest(filepath.Join(tree, path), e.Name)
+			m, err = loadValidManifest(filepath.Join(tree, path))
 		} else {
-			m, tree, commit, err = installFrom(cmd.Context(), e.Repo, "", path)
+			m, tree, commit, err = installFrom(cmd.Context(), e.Repo, "", path, nil)
 		}
 		if err != nil {
-			return out, nil, err
+			return nil, err
 		}
 		// A pinned commit is exactly what was installed, so its tree is the
 		// base for a ledger that predates content ids. A legacy entry's base
@@ -543,62 +585,136 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 		if extension.ValidCommit(e.Commit) {
 			prev = filepath.Join(tree, path)
 		}
-		todo = append(todo, restore{e: e, m: m, manifestDir: filepath.Join(tree, path), prev: prev, commit: commit, tree: tree})
+		todo = append(todo, restore{at: i, m: m, manifestDir: filepath.Join(tree, path), prev: prev, commit: commit, tree: tree})
 		users[tree]++
 		incoming[m.Name] = m.Contributes.Commands
 	}
-	// #212 S9: an extension this cg is too old for restores none, before
-	// anything is applied; the deferred clean-up removes the fetched trees.
+	// Before anything is applied; on an error, here and below, the deferred
+	// clean-up removes the fetched trees.
+	named := make([]namedManifest, len(todo))
+	for i, r := range todo {
+		e := &out[r.at]
+		named[i] = namedManifest{m: r.m, dir: r.manifestDir, repo: e.Repo, path: e.Path, entry: e, restored: extension.ValidCommit(e.Commit)}
+	}
+	settled, err := settleNames(commandErr(cmd), root, out, named, false)
+	if err != nil {
+		return nil, err
+	}
+	// #212 S9: an extension this cg is too old for restores none.
 	ms := make([]*extension.Manifest, len(todo))
 	for i := range todo {
 		ms[i] = todo[i].m
 	}
 	if err := checkRequirements(ms); err != nil {
-		return out, nil, err
+		return nil, err
 	}
 	// S9: every command cg init restores counts as owned, so a built-in
 	// namespace only warns.
-	warnings, err := checkCommands(root, present, incoming, true)
+	warnings, err := checkCommands(root, settled, incoming, true)
 	if err != nil {
-		return out, nil, err
+		return nil, err
 	}
 	// S23: skill names over the whole set, then each extension's own skill
 	// checks, before the first is applied. Reserved names only warn (S20c).
-	manifests := map[string]*extension.Manifest{}
+	manifests, repos := map[string]*extension.Manifest{}, map[string]gitx.Repo{}
 	var items []preflightItem
 	for _, r := range todo {
-		manifests[r.m.Name] = r.m
+		repo := settled[r.at].Repo
+		manifests[r.m.Name], repos[r.m.Name] = r.m, repo
 		items = append(items, preflightItem{m: r.m, manifestDir: r.manifestDir, prev: r.prev, prevCertain: r.prev != "",
-			run: skillRun{ctx: commandContext(cmd), repo: r.e.Repo, mode: extension.SkillsRestore, targets: targets}})
+			run: skillRun{ctx: commandContext(cmd), repo: repo, mode: extension.SkillsRestore, targets: targets}})
 	}
-	skillWarnings, err := checkSkills(&skillCheck{root: root, installed: present, incoming: manifests, targets: targets, restore: true})
+	skillWarnings, err := checkSkills(&skillCheck{root: root, installed: settled, incoming: manifests, repos: repos, targets: targets, restore: true})
 	if err != nil {
-		return out, nil, err
+		return nil, err
 	}
 	// With the recorded files of those it restores too: two of them may share
 	// one, from an older cg.
-	if err := checkDestinations(root, out, items, targets, false); err != nil {
-		return out, nil, err
+	if err := checkDestinations(root, settled, items, targets, false); err != nil {
+		return nil, err
 	}
-	if err := preflightSkills(root, out, items); err != nil {
-		return out, nil, err
+	if err := preflightSkills(root, settled, items); err != nil {
+		return nil, err
 	}
 	printCommandWarnings(commandErr(cmd), append(warnings, skillWarnings...))
 	keptFiles := newKeptFilesReport(commandOut(cmd), root, ms)
 	defer func() { keptFiles.finish(retErr) }()
+	renamed := renameReport{w: commandOut(cmd)}
+	defer renamed.finish()
 	var done []string
 	for i, r := range todo {
-		res, err := reapply(root, r.manifestDir, r.m, out, r.prev, r.prev != "", false, items[i].run)
+		ref := settled[r.at]
+		ref.Commit, ref.Version = r.commit, r.m.Version
+		res, err := reapply(root, r.manifestDir, r.m, settled, r.prev, r.prev != "", false, items[i].run, recordEntry(root, cfg, r.at, &ref))
 		if err != nil {
-			return out, done, err
+			return done, err
 		}
 		keptFiles.add(r.m.Name, res.KeptFiles)
 		printSkillReport(commandOut(cmd), commandErr(cmd), &res.Skills)
 		applied[r.tree]++
-		r.e.Commit = r.commit
+		renamed.add(&ref)
+		settled[r.at] = cfg.Extensions[r.at]
 		done = append(done, fmt.Sprintf("extension %q v%s (re-installed at %s)", r.m.Name, session.Neutralise(r.m.Version), r.commit[:12]))
 	}
-	return out, done, nil
+	return done, nil
+}
+
+// newTrees are the store trees an install or update created. cg init takes an
+// extension whose tree is in the store for restored, so when the run fails,
+// drop removes the ones it doesn't need. Trees that were there, or that another
+// cg run created, are never among them.
+//
+// Another cg run can find such a tree and still be reading it when this run
+// removes it. That run then fails, or records a commit whose source is missing
+// until `cg init --force`. cg init has the same gap.
+type newTrees struct {
+	dirs    []string
+	applied map[string][]string // the extensions of the run applied from each
+}
+
+// export is extension.EnsureTree that notes a tree it created. A nil t notes
+// nothing.
+func (t *newTrees) export(ctx context.Context, repo gitx.Repo, mirror, commit string) (string, error) {
+	dir, created, err := extension.ExportTree(ctx, repo, mirror, commit)
+	if created && t != nil {
+		t.dirs = append(t.dirs, dir)
+	}
+	return dir, err
+}
+
+// markApplied notes that ref, as .cg.json records it now, was applied.
+func (t *newTrees) markApplied(ref *workspace.ExtensionRef) {
+	if t.applied == nil {
+		t.applied = map[string][]string{}
+	}
+	dir := extension.SourceRoot(ref)
+	t.applied[dir] = append(t.applied[dir], ref.Name)
+}
+
+// drop removes the trees of a run that ends with err, and returns err with
+// whatever couldn't be removed. Without an error it does nothing. A tree an
+// extension was applied from stays, so that extension keeps working, unless one
+// of the entries the run didn't get to (rest) records it too: that one would
+// look restored. The error then says which extensions have no source until
+// cg init --force restores them.
+func (t *newTrees) drop(err error, rest []workspace.ExtensionRef) error {
+	if err == nil {
+		return nil
+	}
+	for _, dir := range t.dirs {
+		applied := t.applied[dir]
+		if len(applied) > 0 && !slices.ContainsFunc(rest, func(e workspace.ExtensionRef) bool { return extension.SourceRoot(&e) == dir }) {
+			continue
+		}
+		if rerr := removeSource(dir); rerr != nil {
+			err = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init --force", err, session.Neutralise(dir), rerr)
+			continue
+		}
+		for _, name := range applied {
+			err = fmt.Errorf("%w\nextension %q was applied, but its source was removed again, because an extension that wasn't applied records the same one; whatever it runs from there (commands, launcher, git hooks) won't run until you fix the error above and run `cg init --force`", err, name)
+		}
+	}
+	return err
 }
 
 // installFrom fetches repo into the machine-shared store, resolves ref (empty
@@ -606,7 +722,8 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 // and validates the manifest at <tree>/<path> (path empty = repo root). It
 // returns the manifest, the tree root and the commit. It does not touch the
 // workspace: callers apply the contributions and record the .cg.json entry.
-func installFrom(ctx context.Context, repo gitx.Repo, ref, path string) (m *extension.Manifest, tree, commit string, err error) {
+// trees, unless nil, gets the tree when this call created it.
+func installFrom(ctx context.Context, repo gitx.Repo, ref, path string, trees *newTrees) (m *extension.Manifest, tree, commit string, err error) {
 	mirror, err := extension.EnsureMirror(ctx, repo, true)
 	if err != nil {
 		return nil, "", "", cgerr.New(cgerr.ExitUsage, "fetching %s: %v", session.Neutralise(repo.String()), err)
@@ -615,30 +732,26 @@ func installFrom(ctx context.Context, repo gitx.Repo, ref, path string) (m *exte
 	if err != nil {
 		return nil, "", "", cgerr.New(cgerr.ExitUsage, "resolving %s: %v", session.Neutralise(repo.String()), repo.RedactErr(err))
 	}
-	tree, err = extension.EnsureTree(ctx, repo, mirror, commit)
+	tree, err = trees.export(ctx, repo, mirror, commit)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("exporting %s at %s: %w", session.Neutralise(repo.String()), commit[:12], repo.RedactErr(err))
 	}
-	m, err = loadValidManifest(filepath.Join(tree, path), "")
+	m, err = loadValidManifest(filepath.Join(tree, path))
 	if err != nil {
 		return nil, "", "", err
 	}
 	return m, tree, commit, nil
 }
 
-// loadValidManifest reads and validates the manifest in dir. A non-empty want
-// must match the manifest's name, so a recorded entry can't pick up another
-// extension's manifest.
-func loadValidManifest(dir, want string) (*extension.Manifest, error) {
+// loadValidManifest reads and validates the manifest in dir. Its name is checked
+// for the whole run at once, by settleNames.
+func loadValidManifest(dir string) (*extension.Manifest, error) {
 	m, err := extension.LoadManifest(dir)
 	if err != nil {
 		return nil, cgerr.New(cgerr.ExitUsage, "reading %s: %v", extension.ManifestFile, err)
 	}
 	if err := m.Validate(); err != nil {
 		return nil, cgerr.New(cgerr.ExitUsage, "invalid %s: %v", extension.ManifestFile, err)
-	}
-	if want != "" && m.Name != want {
-		return nil, cgerr.New(cgerr.ExitUsage, "%s in %s names %q, but .cg.json records %q", extension.ManifestFile, session.Neutralise(dir), m.Name, want)
 	}
 	return m, nil
 }
@@ -675,6 +788,12 @@ func resolveQualified(ctx context.Context, cfg *workspace.Config, alias, name st
 	}
 	entry, ok := idx.Find(name)
 	if !ok {
+		// cg's own extensions keep their plain names in cg's catalogue.
+		if plain, cut := strings.CutPrefix(name, extension.ReservedPrefix); cut && alias == extension.BuiltinRegistryAlias {
+			if _, listed := idx.Find(plain); listed {
+				return nil, cgerr.New(cgerr.ExitUsage, "extension %q not found in registry %q; use %s/%s", name, alias, alias, plain)
+			}
+		}
 		return nil, cgerr.New(cgerr.ExitUsage,
 			"extension %q not found in registry %q; pass a repo URL to install directly", name, alias)
 	}
@@ -748,7 +867,7 @@ func runExtList(cmd *cobra.Command, _ []string) error {
 			listed[i].LedgerError = errRefusedName.Error()
 			continue
 		}
-		led, lerr := extension.LoadLedger(root, exts[i].Name)
+		led, lerr := extension.EntryLedger(root, &exts[i])
 		if lerr != nil {
 			listed[i].LedgerError = lerr.Error()
 			continue
@@ -904,11 +1023,11 @@ func requireWorkspace(cmd *cobra.Command) (string, *workspace.Config, error) {
 	return root, cfg, nil
 }
 
-func printInstallSummary(cmd *cobra.Command, m *extension.Manifest, dest, source, regAlias string, repo gitx.Repo, path string) {
+func printInstallSummary(cmd *cobra.Command, m *extension.Manifest, dest, source, qualified string, repo gitx.Repo, path string) {
 	out := cmd.OutOrStdout()
 	_, _ = fmt.Fprintf(out, "Installed %s v%s — %s\n", m.Name, session.Neutralise(m.Version), session.Neutralise(m.Description))
-	if regAlias != "" {
-		_, _ = fmt.Fprintf(out, "  source:   %s %s/%s (%s)\n", source, regAlias, m.Name, session.Neutralise(repo.String()))
+	if qualified != "" { // the name the user typed; the installed one can differ
+		_, _ = fmt.Fprintf(out, "  source:   %s %s (%s)\n", source, qualified, session.Neutralise(repo.String()))
 	} else {
 		_, _ = fmt.Fprintf(out, "  source:   %s (%s)\n", source, session.Neutralise(repo.String()))
 	}
@@ -948,8 +1067,12 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := findExtension(cfg, name); !ok {
-		return cgerr.New(cgerr.ExitUsage, "extension %q is not installed in this workspace", name)
+	ref, ok := findExtension(cfg, name)
+	if !ok {
+		return notInstalledError(cfg, name)
+	}
+	if err := removeLeftoverLedgers(cmd.ErrOrStderr(), root, cfg.Extensions); err != nil {
+		return err
 	}
 	if !extension.ValidName(name) {
 		// No path is built from such a name: only the entry goes.
@@ -964,15 +1087,13 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 
 	// Reverse what the install applied to this workspace, recorded in the ledger,
 	// then drop the ledger file.
-	ledger, err := extension.LoadLedger(root, name)
+	ledger, err := extension.EntryLedger(root, ref)
 	if err != nil {
 		return fmt.Errorf("reading ledger for %q: %w", name, err)
 	}
 	if ledger != nil {
 		if !ledger.HasContentIDs() {
-			if ref, ok := findExtension(cfg, name); ok {
-				ledger.Files = extension.LegacyBases(previousSource(ref))
-			}
+			ledger.Files = extension.LegacyBases(previousSource(ref))
 		}
 		if err := extension.CheckRecorded(root, ledger); err != nil {
 			return cgerr.New(cgerr.ExitUsage, "removing %q: %v; nothing was removed", name, err)
@@ -999,6 +1120,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	repo := ref.Repo // ref points into cfg
 	cfg.RemoveExtension(name)
 	if err := cfg.Save(root); err != nil {
 		return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
@@ -1009,19 +1131,43 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 	_, _ = fmt.Fprintf(out, "Removed %s from this workspace\n", session.Neutralise(name))
 	// The store's trees are shared by every workspace on the machine and keyed
 	// by commit, so they stay; --purge deletes only a legacy name-keyed clone.
-	clone := extension.CloneDir(name)
-	if _, err := os.Stat(clone); err != nil {
-		return nil
-	}
-	if extRemovePurge {
-		if err := os.RemoveAll(clone); err != nil {
-			return fmt.Errorf("purging clone %s: %w", session.Neutralise(clone), err)
+	for _, clone := range legacyClones(cmd.Context(), cfg, name, repo) {
+		if _, err := os.Stat(clone); err != nil {
+			continue
 		}
-		_, _ = fmt.Fprintf(out, "  purged legacy clone: %s\n", session.Neutralise(clone))
-	} else {
-		_, _ = fmt.Fprintf(out, "  legacy clone left in place: %s (use --purge to delete)\n", session.Neutralise(clone))
+		if extRemovePurge {
+			if err := os.RemoveAll(clone); err != nil {
+				return fmt.Errorf("purging clone %s: %w", session.Neutralise(clone), err)
+			}
+			_, _ = fmt.Fprintf(out, "  purged legacy clone: %s\n", session.Neutralise(clone))
+		} else {
+			_, _ = fmt.Fprintf(out, "  legacy clone left in place: %s (use --purge to delete)\n", session.Neutralise(clone))
+		}
 	}
 	return nil
+}
+
+// legacyClones returns where the clones of the removed extension name, installed
+// from repo, may be: under its name, and for one of cg's own also under the name
+// it had before the rename, when the clone there is of the same source and cfg
+// has no extension of that name.
+func legacyClones(ctx context.Context, cfg *workspace.Config, name string, repo gitx.Repo) []string {
+	clones := []string{extension.CloneDir(name)}
+	plain, ok := strings.CutPrefix(name, extension.ReservedPrefix)
+	if !ok || !extension.ValidName(plain) || !extension.MayKeepReserved(repo) {
+		return clones
+	}
+	if _, used := findExtension(cfg, plain); used {
+		return clones
+	}
+	old := extension.CloneDir(plain)
+	// The clone's own file: git would otherwise also look in the user's settings,
+	// or in a repository further up.
+	config := filepath.Join(old, ".git", "config")
+	if from, err := gitx.RunClean(ctx, "", "config", "--file", config, "--get", "remote.origin.url"); err == nil && extension.SameSource(gitx.NewRepo(from), repo) {
+		clones = append(clones, old)
+	}
+	return clones
 }
 
 func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
@@ -1034,15 +1180,12 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 
-	var targets []workspace.ExtensionRef
+	first, targets := 0, slices.Clone(cfg.Extensions) // targets[i] is entry first+i
 	if len(args) == 1 {
-		ref, ok := findExtension(cfg, args[0])
-		if !ok {
-			return cgerr.New(cgerr.ExitUsage, "extension %q is not installed in this workspace", args[0])
+		if first = entryIndex(targets, args[0]); first < 0 {
+			return notInstalledError(cfg, args[0])
 		}
-		targets = []workspace.ExtensionRef{*ref}
-	} else {
-		targets = cfg.Extensions
+		targets = targets[first : first+1]
 	}
 	if len(targets) == 0 {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "no extensions installed")
@@ -1059,15 +1202,38 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	// Resolve every target and check the commands, skills and hook paths of the
 	// whole new set before
 	// applying any, so a conflict leaves every installed version in place.
+	var trees newTrees
+	recorded := false // whether the run got to record an extension
+	defer func() {
+		// Also when a later extension fails: the git hooks of one that was
+		// recorded wouldn't run otherwise. After the sources are settled.
+		if recorded {
+			printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))
+		}
+	}()
+	rest := slices.Clone(targets) // not applied yet, as recorded before the run
+	defer func() { retErr = trees.drop(retErr, rest) }()
 	updates := make([]pendingUpdate, len(targets))
 	incoming := map[string][]extension.CommandContribution{}
 	for i := range targets {
-		u, err := resolveUpdate(cmd.Context(), &targets[i])
+		u, err := resolveUpdate(cmd.Context(), &targets[i], &trees)
 		if err != nil {
 			return err
 		}
 		updates[i] = u
-		incoming[u.ref.Name] = u.m.Contributes.Commands
+		incoming[u.m.Name] = u.m.Contributes.Commands
+	}
+	named := make([]namedManifest, len(updates))
+	for i := range updates {
+		u := &updates[i]
+		named[i] = namedManifest{m: u.m, dir: u.manifestDir, repo: u.ref.Repo, path: u.ref.Path, entry: &targets[i]}
+	}
+	installed, err := settleNames(cmd.ErrOrStderr(), root, cfg.Extensions, named, false)
+	if err != nil {
+		return err
+	}
+	for i := range updates {
+		updates[i].ref = installed[first+i]
 	}
 	ms := make([]*extension.Manifest, len(updates))
 	for i := range updates {
@@ -1076,29 +1242,29 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	if err := checkRequirements(ms); err != nil {
 		return err
 	}
-	warnings, err := checkCommands(root, cfg.Extensions, incoming, false)
+	warnings, err := checkCommands(root, installed, incoming, false)
 	if err != nil {
 		return err
 	}
-	manifests := map[string]*extension.Manifest{}
+	manifests, repos := map[string]*extension.Manifest{}, map[string]gitx.Repo{}
 	skillTargets := cfg.SkillTargets()
 	var items []preflightItem
 	for i := range updates {
 		u := &updates[i]
-		manifests[u.ref.Name] = u.m
+		manifests[u.ref.Name], repos[u.ref.Name] = u.m, u.ref.Repo
 		u.run = skillRun{ctx: cmd.Context(), repo: u.ref.Repo, targets: skillTargets}
 		items = append(items, preflightItem{m: u.m, manifestDir: u.manifestDir, prev: previousSource(&u.ref),
 			prevCertain: extension.ValidCommit(u.ref.Commit), run: u.run})
 	}
-	skillWarnings, err := checkSkills(&skillCheck{root: root, installed: cfg.Extensions, incoming: manifests,
+	skillWarnings, err := checkSkills(&skillCheck{root: root, installed: installed, incoming: manifests, repos: repos,
 		targets: skillTargets, update: true})
 	if err != nil {
 		return err
 	}
-	if err := checkDestinations(root, cfg.Extensions, items, skillTargets, true); err != nil {
+	if err := checkDestinations(root, installed, items, skillTargets, true); err != nil {
 		return err
 	}
-	if err := preflightSkills(root, cfg.Extensions, items); err != nil {
+	if err := preflightSkills(root, installed, items); err != nil {
 		return err
 	}
 	printCommandWarnings(cmd.ErrOrStderr(), append(warnings, skillWarnings...))
@@ -1106,35 +1272,37 @@ func runExtUpdate(cmd *cobra.Command, args []string) (retErr error) {
 	out := cmd.OutOrStdout()
 	keptFiles := newKeptFilesReport(out, root, ms)
 	defer func() { keptFiles.finish(retErr) }()
+	renamed := renameReport{w: out}
+	defer renamed.finish()
 	for i := range updates {
 		u := &updates[i]
 		old := u.ref.Version
-		if err := applyUpdate(cmd, root, u, cfg.Extensions, keptFiles); err != nil {
-			return err
-		}
 		ref := u.ref
 		ref.Version = u.m.Version
 		ref.Commit = u.commit
-		cfg.UpsertExtension(&ref)
-		// Persist after each target so a later target's failure can't leave an
-		// already-applied update unrecorded in .cg.json.
-		if err := cfg.Save(root); err != nil {
-			return fmt.Errorf("updating %s: %w", workspace.ConfigFile, err)
+		// Recorded one by one, so a later one's failure can't leave an
+		// already-applied update out of .cg.json.
+		if err := applyUpdate(cmd, root, u, installed, keptFiles, recordEntry(root, cfg, first+i, &ref)); err != nil {
+			return err
 		}
+		installed[first+i] = cfg.Extensions[first+i]
+		recorded = true
+		trees.markApplied(&ref)
+		rest = rest[1:]
+		renamed.add(&ref)
 		if old == ref.Version {
 			_, _ = fmt.Fprintf(out, "%s: already at v%s\n", session.Neutralise(ref.Name), session.Neutralise(ref.Version))
 		} else {
 			_, _ = fmt.Fprintf(out, "%s: v%s → v%s\n", session.Neutralise(ref.Name), session.Neutralise(old), session.Neutralise(ref.Version))
 		}
 	}
-	printGitHookWarnings(cmd.ErrOrStderr(), ensureGitHooks(cmd.Context(), root))
 	return nil
 }
 
 // pendingUpdate is an extension's next version, fetched and validated but not
 // yet applied.
 type pendingUpdate struct {
-	ref         workspace.ExtensionRef // the entry as recorded before the update
+	ref         workspace.ExtensionRef // the settled entry, with the old version
 	m           *extension.Manifest
 	manifestDir string
 	commit      string
@@ -1150,8 +1318,8 @@ type pendingUpdate struct {
 // branch when untagged. A subdir extension (path != "") shares one repo with
 // siblings, so whole-repo tags don't map to a single extension's version:
 // take the default branch and let the manifest's version field be the source
-// of truth.
-func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpdate, error) {
+// of truth. trees gets the tree when this call created it.
+func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef, trees *newTrees) (pendingUpdate, error) {
 	path, err := extension.CleanSubdir(ref.Path)
 	if err != nil {
 		return pendingUpdate{}, cgerr.New(cgerr.ExitUsage, "extension %q: %v", ref.Name, err)
@@ -1168,12 +1336,12 @@ func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpd
 	if err != nil {
 		return pendingUpdate{}, cgerr.New(cgerr.ExitUsage, "resolving %q: %v", ref.Name, err)
 	}
-	tree, err := extension.EnsureTree(ctx, ref.Repo, mirror, commit)
+	tree, err := trees.export(ctx, ref.Repo, mirror, commit)
 	if err != nil {
 		return pendingUpdate{}, fmt.Errorf("exporting %q at %s: %w", ref.Name, commit[:12], err)
 	}
 	manifestDir := filepath.Join(tree, path)
-	m, err := loadValidManifest(manifestDir, ref.Name)
+	m, err := loadValidManifest(manifestDir)
 	if err != nil {
 		return pendingUpdate{}, err
 	}
@@ -1181,10 +1349,10 @@ func resolveUpdate(ctx context.Context, ref *workspace.ExtensionRef) (pendingUpd
 }
 
 // applyUpdate re-applies the new version's contributions (new manifest first,
-// then reverse what it dropped). installed are the workspace's entries, and
-// keptFiles the run's report of the hook files it kept.
-func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate, installed []workspace.ExtensionRef, keptFiles *keptFilesReport) error {
-	res, err := reapply(root, u.manifestDir, u.m, installed, previousSource(&u.ref), extension.ValidCommit(u.ref.Commit), false, u.run)
+// then reverse what it dropped) and records it with record. installed are the
+// settled entries, and keptFiles the run's report of the hook files it kept.
+func applyUpdate(cmd *cobra.Command, root string, u *pendingUpdate, installed []workspace.ExtensionRef, keptFiles *keptFilesReport, record func() error) error {
+	res, err := reapply(root, u.manifestDir, u.m, installed, previousSource(&u.ref), extension.ValidCommit(u.ref.Commit), false, u.run, record)
 	if err != nil {
 		return err
 	}

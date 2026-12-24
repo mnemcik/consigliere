@@ -18,6 +18,18 @@ import (
 // file that a link leads outside is refused, whatever the caller checked
 // before.
 
+// AfterWrite, when set (tests only), runs after each change to a file, with its
+// workspace-relative path. Its error is the change's.
+var AfterWrite func(rel string) error
+
+// changed is what a function that has changed rel returns.
+func changed(rel string) error {
+	if AfterWrite == nil {
+		return nil
+	}
+	return AfterWrite(rel)
+}
+
 // placeInside returns the workspace's own folder with its links resolved, and
 // where rel leads, relative to it and slash-separated. It refuses a rel that
 // leads outside. own says a link at rel itself isn't followed: only the folder
@@ -127,8 +139,9 @@ func writePlace(root, rel string, data []byte, mode os.FileMode, force, own bool
 	}
 	if err != nil {
 		_ = folder.Remove(tmp)
+		return err
 	}
-	return err
+	return changed(rel)
 }
 
 // removeFile removes the file at rel in the workspace at root, if there is one.
@@ -158,7 +171,24 @@ func removeOwnFile(root, rel string) error {
 	if info, err := folder.Lstat(base); err != nil || info.IsDir() {
 		return err
 	}
-	return folder.Remove(base)
+	if err := folder.Remove(base); err != nil {
+		return err
+	}
+	return changed(rel)
+}
+
+// replaceWithLink puts a symbolic link to target at rel in the workspace at
+// root, in place of a file there.
+func replaceWithLink(root, rel, target string) error {
+	if err := removeOwnFile(root, rel); err != nil {
+		return err
+	}
+	folder, base, err := openPlace(root, rel, true, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = folder.Close() }()
+	return folder.Symlink(target, base)
 }
 
 // removeEmptyDir removes the directory at rel in the workspace at root when it
@@ -189,7 +219,10 @@ func chmodFile(root, rel string, mode os.FileMode) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s isn't a regular file", session.Neutralise(rel))
 	}
-	return folder.Chmod(base, mode)
+	if err := folder.Chmod(base, mode); err != nil {
+		return err
+	}
+	return changed(rel)
 }
 
 // renameFile renames from to to, both in the workspace at root and in folders
@@ -208,7 +241,10 @@ func renameFile(root, from, to string) error {
 		return err
 	}
 	defer func() { _ = ws.Close() }()
-	return ws.Rename(src, dst)
+	if err := ws.Rename(src, dst); err != nil {
+		return err
+	}
+	return changed(to)
 }
 
 // isThere reports whether something is at rel in the workspace at root, a link

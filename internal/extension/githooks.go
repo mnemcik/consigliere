@@ -28,7 +28,7 @@ func TrustedGitHookScripts(ctx context.Context, root string, refs []workspace.Ex
 		}
 		manifestDir := filepath.Join(src, path)
 		m, err := LoadManifest(manifestDir)
-		if err != nil || m.Validate() != nil || m.Name != ref.Name {
+		if err != nil || m.Validate() != nil || m.Name != ref.InstalledAs() {
 			continue
 		}
 		oids := make([]string, len(m.Contributes.GitHooks))

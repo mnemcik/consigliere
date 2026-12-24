@@ -18,6 +18,9 @@ const pullFetchTimeout = 25 * time.Second
 // already-up-to-date path).
 type PullResult struct {
 	SystemMessage string
+	// From and To are the main checkout's commits before and after a pull that
+	// brought something, else "".
+	From, To string
 }
 
 // PullLatest keeps the main worktree's landing branch fresh from origin so any
@@ -61,12 +64,12 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	switch {
 	case gitx.IsAncestor(ctx, root, local, remote):
 		// Clean fast-forward available.
-		if err := gitx.MergeFFOnly(ctx, root, remoteRef); err != nil {
+		if err := gitx.MergeFFOnly(ctx, root, remote); err != nil {
 			return PullResult{SystemMessage: fmt.Sprintf(
 				"Auto-pull: fast-forward of %s in %s failed (%v). Resolve manually.", shownBranch, shownRoot, err)}
 		}
-		newSHA, _ := gitx.RevParse(ctx, root, "HEAD")
-		return PullResult{SystemMessage: fmt.Sprintf("Pulled %s into %s → %s", shownRef, shownRoot, Neutralise(short(newSHA)))}
+		return PullResult{From: local, To: remote,
+			SystemMessage: fmt.Sprintf("Pulled %s into %s → %s", shownRef, shownRoot, Neutralise(short(remote)))}
 	case gitx.IsAncestor(ctx, root, remote, local):
 		return PullResult{} // local is ahead — nothing to pull
 	default:

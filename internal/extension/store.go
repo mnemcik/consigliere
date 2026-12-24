@@ -95,7 +95,7 @@ func SourceRoot(ref *workspace.ExtensionRef) string {
 	if ValidCommit(ref.Commit) {
 		return TreeDir(ref.Repo, ref.Commit)
 	}
-	return CloneDir(ref.Name)
+	return CloneDir(ref.InstalledAs())
 }
 
 // EnsureMirror makes sure repo's mirror exists, creating it, and fetches into
@@ -213,20 +213,27 @@ func HasCommit(ctx context.Context, mirror, commit string) bool {
 // through a private index, then renamed into place, so a reader never sees a
 // partial tree and the mirror is left untouched.
 func EnsureTree(ctx context.Context, repo gitx.Repo, mirror, commit string) (string, error) {
+	dir, _, err := ExportTree(ctx, repo, mirror, commit)
+	return dir, err
+}
+
+// ExportTree is EnsureTree that also reports whether this call created the
+// tree: false when it was there, or another cg run put it there meanwhile.
+func ExportTree(ctx context.Context, repo gitx.Repo, mirror, commit string) (dir string, created bool, err error) {
 	if !ValidCommit(commit) {
-		return "", fmt.Errorf("invalid commit %q", commit)
+		return "", false, fmt.Errorf("invalid commit %q", commit)
 	}
-	dir := TreeDir(repo, commit)
+	dir = TreeDir(repo, commit)
 	if _, err := os.Stat(dir); err == nil {
-		return dir, nil
+		return dir, false, nil
 	}
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // user config dir
-		return "", err
+		return "", false, err
 	}
 	staging, err := os.MkdirTemp(parent, ".staging-")
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer func() { _ = os.RemoveAll(staging) }() // no-op once renamed
 	// A private index beside the staging dir, so the tree can hold any file
@@ -235,7 +242,7 @@ func EnsureTree(ctx context.Context, repo gitx.Repo, mirror, commit string) (str
 	defer func() { _ = os.Remove(index) }()
 	env := []string{"GIT_INDEX_FILE=" + index}
 	if _, err := gitx.RunEnv(ctx, mirror, env, "read-tree", commit); err != nil {
-		return "", err
+		return "", false, err
 	}
 	// The tree holds the repo's own bytes on every machine: the user's
 	// core.autocrlf (on by default with Git for Windows) would otherwise write
@@ -243,15 +250,15 @@ func EnsureTree(ctx context.Context, repo gitx.Repo, mirror, commit string) (str
 	// The extension's own .gitattributes still apply.
 	if _, err := gitx.RunEnv(ctx, mirror, env, "-c", "core.autocrlf=false", "-c", "core.eol=lf",
 		"--work-tree="+staging, "checkout-index", "--all"); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := os.Rename(staging, dir); err != nil {
 		if _, serr := os.Stat(dir); serr == nil {
-			return dir, nil // a concurrent install exported it first
+			return dir, false, nil // a concurrent install exported it first
 		}
-		return "", err
+		return "", false, err
 	}
-	return dir, nil
+	return dir, true, nil
 }
 
 // FetchTree returns the tree of repo at commit, creating the mirror and

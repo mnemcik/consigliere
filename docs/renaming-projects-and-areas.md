@@ -2,14 +2,46 @@
 
 cg is getting a rule for project and area names. The version you have still accepts any name and warns about the ones
 that break the rule. **The next major version refuses them:** a session can't claim such a project or area, or resume
-it when it is paused, until it is renamed. cg never installs a major version by itself, so you choose when to do this.
+it when it is paused, until it is renamed. **In most workspaces cg renames them by itself** when a Claude Code session
+starts. You can also do it yourself:
 
 ```bash
 cg migrate names          # lists the names to change; changes nothing
 cg migrate names --apply  # renames them
 ```
 
-This page describes what `--apply` does and what it leaves to you, then how to rename by hand.
+This page describes what happens by itself, what a rename changes and what it leaves to you, then how to rename by hand.
+
+## What happens at session start
+
+When a session starts in a workspace that has the session-start hook, cg looks at the landing branch, after its pull:
+
+| What it finds | What it does |
+|---|---|
+| Names with a proposed new one; the workspace lands locally or by pushing | Renames them, as [`cg migrate names --apply`](#rename-with-cg-migrate-names---apply) does, and says so in one line |
+| The same, but the landing branch here has commits that `origin` doesn't have | Changes nothing and says so. Push them, and a later start renames |
+| The same, but the workspace lands through pull requests | Changes nothing. Claude offers you to run the command, which opens the pull request. It isn't offered while the branch of an earlier run exists |
+| A name without a proposed one | Claude suggests a name and asks you |
+| A link, a submodule, or a project with a submodule in it | Says that you have to rename it by hand |
+| A pull that brought a rename from another machine | Moves the files git doesn't track to the new folders. An old folder with a `README.md` is a new project and stays |
+
+The rename is a process of its own. The session waits for it for at most 5 seconds; what happens after that is said at
+the next session start. Files are only counted, not named: when it says that git no longer ignores some, correct
+`.gitignore` before your next commit (`git status` shows them).
+
+Files that git doesn't track are moved only by the run that renames and right after the pull that brought a rename, never
+at a later start: by then, the old folder can be a new project. When some stay, because their place is taken or the time
+ran out, it says so once. A run that is killed, for example by a restart, can't say it. Move what stays by hand;
+`.cg/renames.json` has the old and the new names.
+
+When the rename fails, the reason is said once and each
+later start tries again. `cg migrate names --apply` shows the full reason. The run ends after 10 minutes, for example when nobody answers a
+window that asks for a password.
+
+There is no setting to turn this off. A workspace without the hook is left alone: use the command there. What a rename
+does to [branches](#rename-with-cg-migrate-names---apply) and [paused projects](#paused-projects) is described below. To
+take a rename back, `git log -- .cg/renames.json` shows its commit for `git revert`; the next session start renames
+again.
 
 ## The rule
 
@@ -67,11 +99,11 @@ doesn't track where a new folder goes: move it away, or choose another name.
 - one that is a link or a submodule, or a project with a submodule in it: rename it by hand;
 - links on disk that led to a renamed project or area: make them again;
 - rules in `.gitignore` that spell the old name. Correct them before your next commit: the output names the files they no
-  longer cover;
+  longer cover, and a session start says how many;
 - files git doesn't track, when they can't be moved to the new folder, also because a folder has an access list. When the main checkout doesn't have the rename
   yet, as with a pull request, the output only says so: once it has it, look in the old folders and move them yourself.
 
-**Take it back** with `git revert` and the commit from the output. The next run renames again.
+**Take it back** with `git revert` and the commit from the output. The next run or session start renames again.
 
 **Branches made before the rename** get the new names when you land them with `cg worktree land`: cg rebases the
 branch, with the new names in each of its commits. You don't have to do anything first. When you and someone else
@@ -219,7 +251,23 @@ mv projects/ops-tmp projects/ops
 ## Paused projects
 
 A project paused with `/wrap pause` has its `resume.md` in its own worktree, on a branch that hasn't landed.
-`cg migrate names` marks that worktree with "paused there". Rename the project there as well, before you resume it:
+`cg migrate names` marks that worktree with "paused there". There the folder keeps its old name while the project is
+paused.
+
+**With `cg migrate names --apply` there is nothing more to do.** Resume the project under its new name, as usual.
+`cg session set-context` finds the paused worktree, releases the claim of the session that paused it, and says that the
+folder there still has the old name. Work in that folder, and don't create one with the new name: `cg worktree land`
+usually renames it, with the references in the branch's commits. If the branch lands with the old name,
+`cg migrate names` lists it again. You can pause and resume the project again before that.
+
+**When the paused worktree is the only place that has the folder,** `--apply` can't rename it yet. You can resume it
+under the name `cg migrate names` proposes, if nothing else has that name. The branch lands with the old name, and
+`--apply` renames it after that.
+
+### Rename a paused project by hand
+
+A rename by hand isn't in the record, so cg doesn't know that the two names are one project. Rename the project in the
+paused worktree as well, before you resume it:
 
 **The project's folder is in the main checkout too** (the list names it as well):
 
@@ -263,8 +311,8 @@ git commit -a -m 'Rename project My Project to my-project'
 In both cases, don't land the paused branch itself: it still holds paused work. Then resume the project under its new
 name, as usual.
 
-The session that paused the project keeps its claim on the old name, because resuming under the new name doesn't release
-it. `cg active` can go on listing it for a while. To remove it, take the session's ID from `cg active --json` and run
+The session that paused the project keeps its claim on the old name, because resuming after a rename by hand doesn't
+release it. `cg active` can go on listing it for a while. To remove it, take the session's ID from `cg active --json` and run
 `cg session release --session-id '<id>'`.
 
 ## Data kept by extensions

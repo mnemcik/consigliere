@@ -29,6 +29,7 @@ func init() {
 	sessionCmd.AddCommand(sessionPauseCmd)
 	sessionCmd.AddCommand(sessionPullLatestCmd)
 	sessionCmd.AddCommand(sessionReleaseCmd)
+	sessionCmd.AddCommand(sessionRenameCmd)
 	sessionCmd.AddCommand(sessionRepoGateCmd)
 	sessionCmd.AddCommand(sessionSetContextCmd)
 	sessionCmd.AddCommand(sessionStartGateCmd)
@@ -212,6 +213,7 @@ var sessionPullLatestCmd = &cobra.Command{
 }
 
 func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
+	started := time.Now()
 	clearSessionGitEnv(cmd)
 	cmd.SilenceUsage = true
 
@@ -228,8 +230,8 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	}
 	// Claude Code reads one JSON object from a hook, so every part of the
 	// report is collected and emitted once, at the end.
-	var notices []string
-	var claudeContext string
+	var notices, claudeContext []string
+	var pulled session.PullResult
 	defer func() {
 		// A fresh clone has the contributed git-hook scripts (versioned) but
 		// not the dispatcher in .git/hooks (unversioned); this runs at every
@@ -241,9 +243,12 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		}
 		if user, claude := pendingFilesNotice(cmd.Context(), cwd); user != "" {
 			notices = append(notices, user)
-			claudeContext = claude
+			claudeContext = append(claudeContext, claude)
 		}
-		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), claudeContext)
+		// Last, because it can wait for a run.
+		user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled)
+		notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
+		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
 	}()
 	landingBranch := workspace.DefaultLandingBranch
 	if root, cerr := gitx.CommonRoot(cmd.Context(), cwd); cerr == nil {
@@ -265,9 +270,9 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	res := session.PullLatest(cmd.Context(), cwd, landingBranch)
-	if res.SystemMessage != "" {
-		notices = append(notices, res.SystemMessage)
+	pulled = session.PullLatest(cmd.Context(), cwd, landingBranch)
+	if pulled.SystemMessage != "" {
+		notices = append(notices, pulled.SystemMessage)
 	}
 	return nil
 }
@@ -568,7 +573,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	if err := session.WriteContext(root, id, session.Claim{Area: setContextArea, Project: setContextProject}); err != nil {
 		return err
 	}
-	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}) {
+	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}, wsRoot) {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), w)
 	}
 	// Right after the claim, before the hand-over steps that may fail.
@@ -648,6 +653,9 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 			}
 		}
 		_, _ = fmt.Fprintf(out, "  - read its pickup context: %s\n", shellQuote(n(r.File)))
+		if r.Folder != r.Project {
+			_, _ = fmt.Fprintf(out, "  - %s\n", session.OldFolderNote(&r))
+		}
 	}
 	_, _ = fmt.Fprintln(out, "  - once the user confirms work has resumed, delete each pickup file listed above in the\n"+
 		"    checkout that holds it and commit only that deletion; cg worktree land refuses to land it:")
@@ -657,8 +665,9 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 		// pathspec leaves anything else staged in that checkout (in the main
 		// checkout, possibly another session's files) out of the commit.
 		// A path that neutralising changed can't be printed as a command: the
-		// "?" in it is a pathspec wildcard to git, and even a literal pathspec
-		// could name another real file spelled with "?". Say so instead.
+		// "?" in it could name another real file spelled with "?". Say so
+		// instead. Pathspecs are literal: with a wildcard in an old name, the
+		// command would delete other cursors when it is run a second time.
 		if n(r.Checkout.Dir) != r.Checkout.Dir || n(r.File) != r.File {
 			_, _ = fmt.Fprintf(out, "      %s: its path holds characters cg doesn't print (shown as ?), so no command is given;\n"+
 				"      delete that file and commit the deletion by hand\n", shellQuote(n(r.File)))
@@ -666,7 +675,7 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 		}
 		dir, file := shellQuote(r.Checkout.Dir), shellQuote(r.File)
 		msg := shellQuote("Resume " + n(project) + ": drop pause cursor")
-		_, _ = fmt.Fprintf(out, "      git -C %s rm -f -- %s && git -C %s commit -m %s -- %s\n",
+		_, _ = fmt.Fprintf(out, "      git --literal-pathspecs -C %s rm -f -- %s && git --literal-pathspecs -C %s commit -m %s -- %s\n",
 			dir, file, dir, msg, file)
 	}
 }

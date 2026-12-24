@@ -353,7 +353,8 @@ when .cg.json sets no strategy and the repository has no origin remote.
 Refuses (exit 2) while HEAD carries a /wrap pause cursor (a
 projects/*/resume.md that is not on the landing branch): landing it would mark
 the project paused from every checkout. The session that resumed the project
-deletes it and commits the deletion (git rm -f) before landing.
+deletes it and commits the deletion before landing, with the command that
+cg session set-context prints for it.
 
 When projects or areas were renamed on the landing branch (cg migrate names
 --apply) and this branch is from before that, its commits get the new names as
@@ -366,8 +367,8 @@ slug (unlike 'worktree create <slug>' / 'remove <slug>'). When given, it asserts
 that commit is reachable from HEAD before landing. As a convenience, passing
 this worktree's own slug (or 'session/<slug>') is tolerated and lands HEAD.
 
-Exit codes: 1 usage, 2 pause cursor on HEAD or files in the way of new names, 3 rebase conflict, 4 push (or local move) failed after
-retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
+Exit codes: 1 usage, 2 uncommitted changes, pause cursor on HEAD or files in the
+way of new names, 3 rebase conflict, 4 push (or local move) failed after retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
 unreachable or credentials refused.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runWorktreeLand,

@@ -37,7 +37,7 @@ func runExtCfg(t *testing.T, configHome, workdir string, args ...string) (string
 	extInstallRef = ""
 	extInstallPath = ""
 	extRemovePurge = false
-	extInstallForce = false
+	extInstallForce, extInstallSwitchSource = false, false
 	extPendingJSON = false
 	extResolveKeep, extResolveTake, extResolveMerge = false, false, false
 	// cobra keeps a flag's Changed state across Execute calls, which the
@@ -158,6 +158,9 @@ func writeReferencedStubs(t *testing.T, dir, manifest string) {
 	}
 	for _, s := range m.Contributes.ClaudeMDSections {
 		write(s.Path, "rules for "+s.ID)
+	}
+	for _, g := range m.Contributes.Gitignore {
+		write(g.Path, g.ID+"/\n")
 	}
 	for _, n := range m.Contributes.Notes {
 		write(n.Src, "note "+n.Src)

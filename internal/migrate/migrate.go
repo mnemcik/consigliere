@@ -197,11 +197,10 @@ func managedNotes(root string) (func(rel string) bool, error) {
 	shipped := map[string]bool{} // by extension.DestKey
 	if cfg != nil {
 		for i := range cfg.Extensions {
-			name := cfg.Extensions[i].Name
-			if !extension.ValidName(name) {
+			if !extension.ValidName(cfg.Extensions[i].Name) {
 				continue // no install wrote a ledger for it
 			}
-			l, err := extension.LoadInstalledLedger(root, name)
+			l, err := extension.LoadInstalledLedger(root, &cfg.Extensions[i])
 			if err != nil {
 				return nil, fmt.Errorf("nothing was changed: %w", err)
 			}

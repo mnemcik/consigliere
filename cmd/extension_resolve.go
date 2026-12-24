@@ -162,12 +162,12 @@ func loadPending(cmd *cobra.Command, name, file string) (*pendingTarget, error) 
 	}
 	ref, ok := findExtension(cfg, name)
 	if !ok {
-		return nil, cgerr.New(cgerr.ExitUsage, "extension %q is not installed in this workspace", name)
+		return nil, notInstalledError(cfg, name)
 	}
 	if !extension.ValidName(name) {
 		return nil, refusedEntryError(name)
 	}
-	ledger, err := extension.LoadLedger(root, name)
+	ledger, err := extension.EntryLedger(root, ref)
 	if err != nil {
 		return nil, fmt.Errorf("reading ledger for %q: %w", name, err)
 	}

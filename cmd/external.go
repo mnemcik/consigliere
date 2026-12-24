@@ -781,9 +781,9 @@ func namespaceEntries(root, ns string) ([]commandEntry, error) {
 	var out []commandEntry
 	for i := range cfg.Extensions {
 		e := &cfg.Extensions[i]
-		led, lerr := extension.LoadLedger(root, e.Name)
+		led, lerr := extension.EntryLedger(root, e)
 		if lerr != nil {
-			return nil, unreadableLedgerError(root, e.Name, lerr)
+			return nil, unreadableLedgerError(root, e, lerr)
 		}
 		if led == nil {
 			continue
@@ -831,11 +831,12 @@ func namespaceEntries(root, ns string) ([]commandEntry, error) {
 	return out, nil
 }
 
-// unreadableLedgerError says that extension name's ledger in the workspace at
+// unreadableLedgerError says that extension e's ledger in the workspace at
 // root can't be read. `cg extension update` and `remove` read the same ledger,
 // so they can't fix it: restoring a damaged file can, or deleting it and
 // reinstalling the extension.
-func unreadableLedgerError(root, name string, err error) error {
+func unreadableLedgerError(root string, e *workspace.ExtensionRef, err error) error {
+	name := e.InstalledAs()
 	if !extension.ValidName(name) {
 		return refusedEntryError(name)
 	}
@@ -1102,7 +1103,7 @@ func declaredNamespaces(root string) []string {
 	}
 	var out []string
 	for i := range cfg.Extensions {
-		led, lerr := extension.LoadLedger(root, cfg.Extensions[i].Name)
+		led, lerr := extension.EntryLedger(root, &cfg.Extensions[i])
 		if lerr != nil || led == nil {
 			continue
 		}

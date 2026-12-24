@@ -63,10 +63,10 @@ func TestNameProblemsMatchValidName(t *testing.T) {
 }
 
 func TestClaimWarnings(t *testing.T) {
-	if got := ClaimWarnings(Claim{Project: "api", Area: "platform, billing"}); len(got) != 0 {
+	if got := ClaimWarnings(Claim{Project: "api", Area: "platform, billing"}, ""); len(got) != 0 {
 		t.Errorf("names warned about: %q", got)
 	}
-	got := ClaimWarnings(Claim{Project: "My\x1b Project", Area: "Ops, ok,Ops,,"})
+	got := ClaimWarnings(Claim{Project: "My\x1b Project", Area: "Ops, ok,Ops,,"}, "")
 	if len(got) != 3 {
 		t.Fatalf("warnings = %q", got)
 	}
@@ -121,10 +121,10 @@ func TestCheckoutsWithinTimeout(t *testing.T) {
 	if _, err := gitx.Run(context.Background(), ws, "init", "--quiet"); err != nil {
 		t.Skipf("git: %v", err)
 	}
-	if got, err := CheckoutsWithin(ws, time.Minute); err != nil || len(got) != 1 {
+	if got, err := CheckoutsWithin(context.Background(), ws, time.Minute); err != nil || len(got) != 1 {
 		t.Fatalf("with time enough: checkouts %+v, err %v", got, err)
 	}
-	got, err := CheckoutsWithin(ws, time.Nanosecond)
+	got, err := CheckoutsWithin(context.Background(), ws, time.Nanosecond)
 	if err == nil || len(got) != 1 || got[0].Dir != ws || !got[0].Own {
 		t.Errorf("checkouts %+v, err %v", got, err)
 	}

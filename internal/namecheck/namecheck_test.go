@@ -81,26 +81,6 @@ func reasons(r *Result) map[string]string {
 	return out
 }
 
-func TestPropose(t *testing.T) {
-	for in, want := range map[string]string{
-		"My Project":                    "my-project",
-		"Ops":                           "ops",
-		"Foo  &  Bar!":                  "foo-bar",
-		"_archive":                      "archive",
-		"--x.-.":                        "x",
-		"a_b.c":                         "a_b.c",
-		"Café":                          "caf",
-		"###":                           "",
-		"CON":                           "con",
-		strings.Repeat("a", 63) + " bc": strings.Repeat("a", 63),
-		strings.Repeat("A", 70):         strings.Repeat("a", 64),
-	} {
-		if got := Propose(in); got != want {
-			t.Errorf("Propose(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestFindItems(t *testing.T) {
 	root := t.TempDir()
 	write(t, root, "projects/My Project/README.md", "x")

@@ -87,27 +87,35 @@ func (l *CommitLander) branchFree(ctx context.Context) error {
 	if _, err := exec.LookPath("gh"); err != nil {
 		return cgerr.New(cgerr.ExitUsage, "pr landing strategy requires the GitHub CLI (gh) on PATH: %v", err)
 	}
-	where := ""
-	local, err := gitx.RefCommit(ctx, l.Dir, "refs/heads/"+l.Branch)
+	where, err := l.EarlierBranch(ctx)
 	if err != nil {
 		return err
-	}
-	if local != "" {
-		where = "here"
-	} else {
-		out, err := gitx.Run(ctx, l.Dir, "ls-remote", "--end-of-options", "origin", "refs/heads/"+l.Branch)
-		if err != nil {
-			return remoteFailure(err)
-		}
-		if out != "" {
-			where = "on origin"
-		}
 	}
 	if where != "" {
 		return cgerr.New(cgerr.ExitUsage, "the branch %s of an earlier run exists %s — merge its pull request, or close it, "+
 			"and delete the branch, then re-run '%s'", l.Branch, where, l.Command)
 	}
 	return nil
+}
+
+// EarlierBranch says where the branch of an earlier run's pull request is, "here"
+// or "on origin", or "" when there is none.
+func (l *CommitLander) EarlierBranch(ctx context.Context) (string, error) {
+	local, err := gitx.RefCommit(ctx, l.Dir, "refs/heads/"+l.Branch)
+	if err != nil {
+		return "", err
+	}
+	if local != "" {
+		return "here", nil
+	}
+	out, err := gitx.Run(ctx, l.Dir, "ls-remote", "--end-of-options", "origin", "refs/heads/"+l.Branch)
+	if err != nil {
+		return "", remoteFailure(err)
+	}
+	if out != "" {
+		return "on origin", nil
+	}
+	return "", nil
 }
 
 // Land lands commit, whose only parent is parent, the landing branch's last
@@ -180,7 +188,8 @@ func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, lo
 		}
 		// Rejected: because the branch moved, or for a reason of its own.
 		if ferr := gitx.Fetch(ctx, l.Dir, "origin", l.LandingBranch); ferr != nil {
-			return LandResult{}, remoteFailure(ferr)
+			// Neither worked, so it isn't known what origin took before it was lost.
+			return LandResult{}, cgerr.Wrap(cgerr.ExitRemote, ferr)
 		}
 		if tip, terr := l.LocalTip(ctx); terr == nil && tip != parent {
 			return LandResult{}, ErrMoved

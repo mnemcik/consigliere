@@ -103,8 +103,8 @@ func RecordedPaths(root string, installed []workspace.ExtensionRef) map[string]I
 		if !ValidName(name) {
 			continue
 		}
-		h := InstallPaths{name: name}
-		l, err := LoadInstalledLedger(root, name)
+		h := InstallPaths{name: installed[i].InstalledAs()}
+		l, err := LoadInstalledLedger(root, &installed[i])
 		switch {
 		case err != nil:
 			h.Unreadable = true
@@ -123,11 +123,12 @@ func RecordedPaths(root string, installed []workspace.ExtensionRef) map[string]I
 	return out
 }
 
-// LoadInstalledLedger is LoadLedger for an extension .cg.json lists: a ledger
+// LoadInstalledLedger is EntryLedger with a clear error: a ledger
 // hidden by a dangling symlink, its own or a folder's, or by a file in a folder's
 // place is one that can't be read, not a missing one. Every error names the ledger file and says what to do.
-func LoadInstalledLedger(root, name string) (*Ledger, error) {
-	l, err := LoadLedger(root, name)
+func LoadInstalledLedger(root string, e *workspace.ExtensionRef) (*Ledger, error) {
+	name := e.InstalledAs()
+	l, err := EntryLedger(root, e)
 	if err == nil && l == nil && ledgerLeadsNowhere(root, name) {
 		err = &fs.PathError{Op: "open", Path: LedgerPath(root, name), Err: errors.New("a link in its path leads to nothing, or a file is in a folder's place")}
 	}
