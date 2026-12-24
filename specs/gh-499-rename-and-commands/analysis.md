@@ -46,7 +46,7 @@ every command above goes through that helper. What a rename does doesn't change.
 - Two of these commands at the same time also stop overwriting each other's `.cg.json`. The spec of #440 left that out.
 
 **The pull at session start** tries the lock once, before it looks at the checkout, and keeps it until the pull is done.
-When the lock is taken, it skips the pull and says so; the next session start pulls. It doesn't wait, because Claude
+When the lock is taken, it skips the pull and says so; the next session start tries again. It doesn't wait, because Claude
 Code ends the hook after 30 seconds and the fetch alone can take 25.
 
 **A git hook** can run one of these commands while cg moves the checkout: git runs `post-merge` hooks then, and
