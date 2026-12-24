@@ -523,6 +523,10 @@ func OwnCommonDir(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Git's answer can be relative to where dir really is.
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return "", err
+	}
 	return commonDirIn(ctx, dir, env)
 }
 

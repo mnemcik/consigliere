@@ -47,6 +47,9 @@ func snapshotDir(t *testing.T, dir string) map[string]string {
 		if d != nil && d.Name() == "maintenance.lock" {
 			return nil // git commit starts maintenance in the background, which removes its lock at any time
 		}
+		if d != nil && d.Name() == "cg-rename.lock" {
+			return nil // Windows doesn't let anyone read it while it is locked
+		}
 		if err != nil || d.IsDir() {
 			return err
 		}

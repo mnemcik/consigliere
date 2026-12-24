@@ -197,22 +197,12 @@ func pollLock(ctx context.Context, path string, waiting func()) (func(), error) 
 
 // tryLock takes the lock at path, or fails with ErrBusy.
 func tryLock(path string) (func(), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644) //nolint:gosec // fixed name in the git dir
+	release, busy, err := session.TryLockFile(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("locking %s: %w", session.Neutralise(path), err)
 	}
-	got, err := tryLockFile(f)
-	switch {
-	case err != nil:
-		err = fmt.Errorf("locking %s: %w", session.Neutralise(path), err)
-	case !got:
-		err = ErrBusy
-	default:
-		return func() {
-			_ = unlockFile(f)
-			_ = f.Close()
-		}, nil
+	if busy {
+		return nil, ErrBusy
 	}
-	_ = f.Close()
-	return nil, err
+	return release, nil
 }

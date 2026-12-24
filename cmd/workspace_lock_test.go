@@ -99,11 +99,12 @@ func (p *cgProcess) end() (string, error) {
 // holdLock takes the lock of the workspace at ws, as another process would.
 func holdLock(t *testing.T, ws string) (release func()) {
 	t.Helper()
+	t.Setenv("CG_LOCK_HELD", "") // puts back what was there before
 	release, err := worktree.TryLockWorkspace(context.Background(), ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CG_LOCK_HELD", "")
+	_ = os.Setenv("CG_LOCK_HELD", "") //nolint:usetesting // the cleanup above covers it
 	return release
 }
 
@@ -258,7 +259,8 @@ func TestInstallDuringRename(t *testing.T) {
 	}
 }
 
-// A4: every command that changes the workspace waits for the lock. When it stays
+// A4: every command that changes the workspace waits for the lock, before it reads
+// what it writes back. When it stays
 // busy, the command ends with exit code 4 and has changed nothing.
 func TestCommandsTakeTheLock(t *testing.T) {
 	requireGit(t)
@@ -306,9 +308,16 @@ func TestCommandsTakeTheLock(t *testing.T) {
 				t.Fatalf("it didn't wait:\n%s", p.out.String())
 			}
 			wantSameFiles(t, before, files(t, ws))
+			// What changes in the meantime stays: it reads the files after the wait.
+			cfg := filepath.Join(ws, ".cg.json")
+			mustWrite(t, cfg, strings.Replace(readFile(t, cfg), "{", `{"share": {"owner": "Meanwhile"},`, 1))
+			commitAll(t, ws)
 			release()
 			if out, err := p.end(); err != nil || strings.Contains(out, saysUnprotected) {
 				t.Errorf("%v\n%s", err, out)
+			}
+			if got := readFile(t, cfg); !strings.Contains(got, "Meanwhile") {
+				t.Errorf("a change made while it waited is gone:\n%s", got)
 			}
 
 			ws = copyWorkspace(t, base)
@@ -381,6 +390,21 @@ func TestCommandsWithoutALock(t *testing.T) {
 	})
 }
 
+// A link in the lock's place isn't followed.
+func TestLockIsNoLink(t *testing.T) {
+	requireGit(t)
+	ws, target := hooksWorkspace(t), filepath.Join(t.TempDir(), "target")
+	if err := os.Symlink(target, filepath.Join(ws, ".git", "cg-rename.lock")); err != nil {
+		t.Skip("no links here:", err)
+	}
+	if out := mustRunExt(t, t.TempDir(), ws, "install", makeExtRepo(t, lockExt("alpha", "1.0.0"))); !strings.Contains(out, saysUnprotected) {
+		t.Error(out)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Errorf("the link was followed: %v", err)
+	}
+}
+
 // A6: the lock is that of the workspace's repository, whatever GIT_DIR says.
 func TestLockIgnoresGitDir(t *testing.T) {
 	ws, other := linkedWorkspace(t), hooksWorkspace(t)
@@ -388,6 +412,29 @@ func TestLockIgnoresGitDir(t *testing.T) {
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 	t.Setenv(envTestLockWait, "50ms")
 	if out, err := startCg(t, ws, "extension", "remove", "alpha").end(); err == nil || !strings.Contains(out, saysWaiting) {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(other, ".git", "cg-rename.lock")); !os.IsNotExist(err) {
+		t.Errorf("a lock in the other repository: %v", err)
+	}
+}
+
+// C2: a workspace in a subfolder of its repository, entered through a link that
+// stands in another repository.
+func TestLockThroughALink(t *testing.T) {
+	requireGit(t)
+	repo, other := newGitRepo(t, filepath.Join(t.TempDir(), "r"), "ws", `{"type":"consigliere"}`), hooksWorkspace(t)
+	link := filepath.Join(other, "a", "link")
+	if err := os.Mkdir(filepath.Dir(link), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(repo, "ws"), link); err != nil {
+		t.Skip("no links here:", err)
+	}
+	defer holdLock(t, filepath.Join(repo, "ws"))()
+	t.Setenv(envTestLockWait, "50ms")
+	t.Setenv("PWD", link) // else the process sees where the link leads
+	if out, err := startCg(t, link, "extension", "remove", "alpha").end(); err == nil || !strings.Contains(out, saysWaiting) {
 		t.Errorf("%v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(other, ".git", "cg-rename.lock")); !os.IsNotExist(err) {

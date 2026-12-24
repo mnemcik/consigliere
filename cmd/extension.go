@@ -1034,7 +1034,11 @@ func requireLockedWorkspace(cmd *cobra.Command) (root string, cfg *workspace.Con
 	if release, err = lockWorkspace(cmd, root); err != nil {
 		return "", nil, nil, err
 	}
-	if root, cfg, err = requireWorkspace(cmd); err != nil {
+	locked := root
+	if root, cfg, err = requireWorkspace(cmd); err == nil && root != locked {
+		err = fmt.Errorf("the workspace is no longer at %s; run this again", session.Neutralise(locked))
+	}
+	if err != nil {
 		release()
 		return "", nil, nil, err
 	}
@@ -1046,6 +1050,9 @@ func requireLockedWorkspace(cmd *cobra.Command) (root string, cfg *workspace.Con
 // before it reads a file that it writes back later. Without git there is no
 // lock, and no rename either.
 func lockWorkspace(cmd *cobra.Command, root string) (release func(), err error) {
+	if at, err := filepath.EvalSymlinks(root); err == nil {
+		root = at // underGit looks at the folders above it
+	}
 	if !gitx.Available() || !underGit(root) {
 		return func() {}, nil
 	}
