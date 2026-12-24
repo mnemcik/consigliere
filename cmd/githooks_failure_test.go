@@ -43,7 +43,7 @@ func asGit(git string) int {
 		return 66
 	}
 	_ = os.Unsetenv(envTestAsGit)
-	cmd := exec.Command(git, os.Args[1:]...) //nolint:gosec // the real git
+	cmd := exec.CommandContext(context.Background(), git, os.Args[1:]...) //nolint:gosec // the real git
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err = cmd.Run()
 	var exit *exec.ExitError

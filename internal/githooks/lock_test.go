@@ -187,7 +187,7 @@ func TestEnsureWaitsForItsTurn(t *testing.T) {
 	release := holdLock(t, root)
 	before := hookFiles(t, root)
 	var asked, gone atomic.Bool
-	trust := func(context.Context, string) (map[string]string, error) {
+	var trust Trust = func(context.Context, string) (map[string]string, error) {
 		asked.Store(true)
 		if gone.Load() {
 			return nil, nil
