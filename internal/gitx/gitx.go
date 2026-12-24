@@ -474,22 +474,66 @@ func refAbsent(ctx context.Context, dir, ref string) bool {
 
 var objectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// RemoteBranchCommit asks remote for the commit its branch is at. It is an
-// error when remote has no branch of exactly that name.
+// ErrNoRemoteBranch is RemoteBranchCommit's error for a branch that isn't there.
+var ErrNoRemoteBranch = errors.New("no such branch")
+
+// RemoteBranchCommit asks remote for the commit its branch is at. It is
+// ErrNoRemoteBranch when remote has no branch of exactly that name.
 func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
+	commit, _, err := remoteBranch(ctx, dir, remote, branch)
+	return commit, err
+}
+
+// RemoteOwnBranchCommit is RemoteBranchCommit for a branch that is to be
+// deleted. It is also an error when the branch is a symbolic ref: the remote
+// would delete the branch it points to. git tells only with protocol version 2,
+// which is asked for here; an older server doesn't show the link.
+func RemoteOwnBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
+	commit, target, err := remoteBranch(ctx, dir, remote, branch, "-c", "protocol.version=2")
+	if err == nil && target != "" {
+		return "", fmt.Errorf("%s on %s is a link to %s", branch, remote, target)
+	}
+	return commit, err
+}
+
+// remoteBranch asks remote for the commit its branch is at and, when it is a
+// symbolic ref, for the ref it points to. config goes to git as it is.
+func remoteBranch(ctx context.Context, dir, remote, branch string, config ...string) (commit, target string, err error) {
 	ref := "refs/heads/" + branch
-	out, err := Run(ctx, dir, "ls-remote", "--end-of-options", remote, ref)
+	out, err := Run(ctx, dir, append(config, "ls-remote", "--symref", "--end-of-options", remote, ref)...)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	// ls-remote also lists refs that only end in ref, such as a tag.
 	for _, line := range strings.Split(out, "\n") {
 		id, name, _ := strings.Cut(strings.TrimSuffix(line, "\r"), "\t")
-		if name == ref && objectID.MatchString(id) {
-			return id, nil
+		if name != ref {
+			continue
+		}
+		if to, ok := strings.CutPrefix(id, "ref: "); ok {
+			target = to
+		} else if objectID.MatchString(id) {
+			commit = id
 		}
 	}
-	return "", fmt.Errorf("%s has no branch %s", remote, branch)
+	if commit != "" {
+		return commit, target, nil
+	}
+	return "", target, fmt.Errorf("%s has no branch %s: %w", remote, branch, ErrNoRemoteBranch)
+}
+
+// DeleteRemoteBranch deletes branch on remote only while it is at commit.
+func DeleteRemoteBranch(ctx context.Context, dir, remote, branch, commit string) error {
+	_, err := Run(ctx, dir, DeleteRemoteBranchArgs(remote, branch, commit)...)
+	return err
+}
+
+// DeleteRemoteBranchArgs is the git command line DeleteRemoteBranch runs. It
+// pushes nothing else, whatever the user's push settings are.
+func DeleteRemoteBranchArgs(remote, branch, commit string) []string {
+	ref := "refs/heads/" + branch
+	return []string{"push", "--quiet", "--no-follow-tags", "--recurse-submodules=no",
+		"--force-with-lease=" + ref + ":" + commit, remote, ":" + ref}
 }
 
 // Clone clones url into dest (which must not already exist). When ref is
@@ -760,6 +804,17 @@ func IsDetached(ctx context.Context, dir string) bool {
 // RemoteURL returns the configured URL of the named remote in dir.
 func RemoteURL(ctx context.Context, dir, remote string) (string, error) {
 	return Run(ctx, dir, "remote", "get-url", remote)
+}
+
+// PushesWhereItFetches reports whether a push to remote goes to the URL git
+// fetches from, and nowhere else.
+func PushesWhereItFetches(ctx context.Context, dir, remote string) (bool, error) {
+	fetch, err := RemoteURL(ctx, dir, remote)
+	if err != nil {
+		return false, err
+	}
+	push, err := Run(ctx, dir, "remote", "get-url", "--push", "--all", remote)
+	return err == nil && push == fetch, err
 }
 
 // HasRemote reports whether dir's repository has a remote with the given name.
