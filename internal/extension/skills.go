@@ -519,7 +519,7 @@ type skillPlan struct {
 	shipped map[string]bool
 	// kept are dropped files that stay and are already reported: another extension
 	// has them, or they are one file with one the extension still has.
-	kept map[string]bool
+	kept []string
 }
 
 type skillDir struct {
@@ -620,7 +620,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 	}
 	at := newPlaces(root)
-	plan := &skillPlan{now: map[string]string{}, shipped: shipped, kept: map[string]bool{}}
+	plan := &skillPlan{now: map[string]string{}, shipped: shipped}
 	type want struct {
 		data []byte
 		mode os.FileMode
@@ -676,15 +676,28 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			}
 		}
 	}
+	// keep adds dest to the kept files when another extension has it too.
+	keep := func(dest string) bool {
+		with := othersWith(at, opts.Others, opts.ExtensionName, dest)
+		if len(with) == 0 {
+			return false
+		}
+		if report != nil {
+			report.KeptFiles = append(report.KeptFiles, with...)
+		}
+		plan.kept = append(plan.kept, dest)
+		return true
+	}
 	// leave says that dest, no longer recorded, stays because it is one file with
 	// f. Where dest is only another way to the directory entry of a file the new
-	// version has, nothing is left.
+	// version has, nothing is left; to one already reported, nothing is new.
 	next := slices.Concat(copies, order)
 	leave := func(dest, f string) {
-		if onDisk(root, dest) && !hasEntry(root, next, dest) {
-			plan.kept[dest] = true
-			report.notice("left %s: it was one file with %s, which the extension still has, so cg didn't delete it and no longer manages it", dest, f)
+		if !onDisk(root, dest) || hasEntry(root, next, dest) || hasEntry(root, plan.kept, dest) || keep(dest) {
+			return
 		}
+		plan.kept = append(plan.kept, dest)
+		report.notice("left %s: it was one file with %s, which the extension still has, so cg didn't delete it and no longer manages it", dest, f)
 	}
 	var dropped []string
 	for _, dest := range slices.Sorted(maps.Keys(oldFiles)) {
@@ -698,23 +711,17 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		if w := sameFileAs(root, dest, wantedInfo); w != "" {
 			// The same file on disk: through a case-only rename, or because
 			// one target directory links to another. Not dropped; its base
-			// carries over.
-			renamed[w] = dest
+			// carries over. A separate link's base counts only while w has
+			// neither a base of its own nor one from such a path.
+			if _, recorded := oldFiles[w]; hasEntry(root, []string{w}, dest) || (!recorded && renamed[w] == "") {
+				renamed[w] = dest
+			}
 			leave(dest, w)
 			continue
 		}
 		dropped = append(dropped, dest)
 	}
-	dropped = slices.DeleteFunc(dropped, func(dest string) bool {
-		kept := othersWith(at, opts.Others, opts.ExtensionName, dest)
-		if report != nil {
-			report.KeptFiles = append(report.KeptFiles, kept...)
-		}
-		if len(kept) > 0 {
-			plan.kept[dest] = true
-		}
-		return len(kept) > 0
-	})
+	dropped = slices.DeleteFunc(dropped, keep)
 	if old != nil {
 		for _, s := range old.Skills {
 			for _, t := range s.Targets {
@@ -1327,7 +1334,7 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 		}
 		at, copies := newPlaces(root), slices.Collect(maps.Keys(plan.shipped))
 		for _, f := range left {
-			if at.has(copies, d.dir+"/"+f) || plan.kept[d.dir+"/"+f] {
+			if at.has(copies, d.dir+"/"+f) || hasEntry(root, plan.kept, d.dir+"/"+f) {
 				continue
 			}
 			where := ""

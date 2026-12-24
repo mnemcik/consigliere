@@ -691,3 +691,112 @@ func TestDroppedSkillFileLinkedToAKeptFile(t *testing.T) {
 		})
 	}
 }
+
+// #472: a file that is left is named once also when it has two paths, or another
+// name on disk, and not as unmanaged when another extension has it too.
+func TestLeftSkillFileNamedOnce(t *testing.T) {
+	const tmpl = "docs/t.md"
+	for _, tt := range []struct {
+		name      string
+		linked    bool   // .claude/skills links to .agents/skills
+		onDisk    string // the file's name on disk
+		dropSkill bool
+		other     bool // another extension records the file
+	}{
+		{"linked targets", true, "x.md", false, false},
+		{"linked targets, whole skill dropped", true, "x.md", true, false},
+		{"another case on disk", false, "X.md", true, false},
+		{"another extension's too", false, "x.md", false, true},
+		{"another extension's too, whole skill dropped", false, "x.md", true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, targets, dir := t.TempDir(), []string{"claude"}, ".claude/skills/s"
+			if tt.onDisk != "x.md" && !ignoresCase(t, root) {
+				t.Skip("case-sensitive file system: another name is another file")
+			}
+			if tt.linked {
+				putFile(t, root, ".agents/skills/keep", "")
+				putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+				targets, dir = []string{"agents", "claude"}, ".agents/skills/s"
+			}
+			clone := skillClone(t, "s", map[string]string{"x.md": "v1"})
+			writeTree(t, clone, map[string]string{"t.md": "v1"})
+			m := oneSkill("s")
+			m.Contributes.Templates = []CopyContribution{{Src: "t.md", Dest: tmpl}}
+			l, err := ApplyWith(root, clone, m, ApplyOptions{SkillTargets: targets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			folder := filepath.Join(root, filepath.FromSlash(dir))
+			if err := os.Remove(filepath.Join(folder, "x.md")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(filepath.Join(root, "docs", "t.md"), filepath.Join(folder, tt.onDisk)); err != nil {
+				t.Skipf("no hard links here: %v", err)
+			}
+			if err := os.Remove(filepath.Join(clone, "skills", "s", "x.md")); err != nil {
+				t.Fatal(err)
+			}
+			writeTree(t, clone, map[string]string{"t.md": "v2"})
+			if tt.dropSkill {
+				m.Contributes.Skills = nil
+			}
+			report := &SkillReport{}
+			opts := &ApplyOptions{Old: l, SkillTargets: targets, SkillReport: report}
+			notices, kept := 1, 0
+			if tt.other {
+				opts.Others = map[string]InstallPaths{"b": {name: "b", copies: []string{dir + "/x.md"}}}
+				notices, kept = 0, 1
+			}
+			updateFrom(t, root, clone, m, opts)
+			if !exists(filepath.Join(folder, "x.md")) {
+				t.Error("the file was deleted")
+			}
+			if len(report.Notices) != notices || len(report.KeptFiles) != kept {
+				t.Errorf("notices %q, kept %+v", report.Notices, report.KeptFiles)
+			}
+		})
+	}
+}
+
+// #472: a dropped skill file that is a hard link to a skill file whose content
+// changes doesn't make that one look edited.
+func TestDroppedLinkToAChangedSkillFile(t *testing.T) {
+	for _, tt := range []struct{ name, old, next string }{
+		{"same name", "m.md", "m.md"},
+		{"renamed by case", "M.md", "m.md"},
+	} {
+		for _, link := range []string{"a.md", "z.md"} { // before and after it in order
+			t.Run(tt.name+", "+link, func(t *testing.T) {
+				root := t.TempDir()
+				if tt.old != tt.next && !ignoresCase(t, root) {
+					t.Skip("case-sensitive file system: the two names are different files")
+				}
+				clone := skillClone(t, "s", map[string]string{tt.old: "v1", link: "other"})
+				l, err := Apply(root, clone, oneSkill("s"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir := filepath.Join(root, ".claude", "skills", "s")
+				if err := os.Remove(filepath.Join(dir, link)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Link(filepath.Join(dir, tt.old), filepath.Join(dir, link)); err != nil {
+					t.Skipf("no hard links here: %v", err)
+				}
+				next := skillClone(t, "s", map[string]string{tt.next: "v2"})
+				report := &SkillReport{}
+				updateFrom(t, root, next, oneSkill("s"), &ApplyOptions{Old: l, SkillReport: report})
+				if got := readText(t, filepath.Join(dir, tt.next)); got != "v2" {
+					t.Errorf("%s holds %q", tt.next, got)
+				}
+				if got := readText(t, filepath.Join(dir, link)); got != "v1" {
+					t.Errorf("%s holds %q", link, got)
+				}
+				if n := strings.Count(joined(report), "left "); n != 1 {
+					t.Errorf("notices: %q", report.Notices)
+				}
+			})
+		}
+	}
+}
