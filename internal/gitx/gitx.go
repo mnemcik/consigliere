@@ -996,6 +996,21 @@ func CommitishExists(ctx context.Context, dir, rev string) bool {
 	return ok(ctx, dir, "cat-file", "-e", rev+"^{commit}")
 }
 
+// Ask runs a git command that answers "no" with the exit code 1. Once ctx has
+// ended, no exit code is an answer: on Windows, a command that was ended has the
+// code 1 too.
+func Ask(ctx context.Context, dir string, args ...string) (yes bool, err error) {
+	_, err = Run(ctx, dir, args...)
+	var no *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case errors.As(err, &no) && no.ExitCode() == 1:
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // Push runs `git push <remote> <refspec> --quiet` in dir.
 func Push(ctx context.Context, dir, remote, refspec string) error {
 	_, err := Run(ctx, dir, "push", remote, refspec, "--quiet")

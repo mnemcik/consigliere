@@ -47,6 +47,12 @@ func AcquireRenameLock(ctx context.Context, dir string, logw io.Writer) (func(),
 	return acquireLock(ctx, dir, renameLockName, "rename", neutralLogf(logw))
 }
 
+// AcquireRenameStateLock is held only while what the renames at session start
+// remember is read and written.
+func AcquireRenameStateLock(ctx context.Context, dir string) (func(), error) {
+	return acquireLock(ctx, dir, "cg-rename-state.lock", "session start", func(string, ...any) {})
+}
+
 // acquireLock takes the lock called name. what is what holds it, for messages.
 func acquireLock(ctx context.Context, dir, name, what string, logf func(string, ...any)) (func(), error) {
 	common, err := gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")

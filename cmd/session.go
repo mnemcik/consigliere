@@ -29,6 +29,7 @@ func init() {
 	sessionCmd.AddCommand(sessionPauseCmd)
 	sessionCmd.AddCommand(sessionPullLatestCmd)
 	sessionCmd.AddCommand(sessionReleaseCmd)
+	sessionCmd.AddCommand(sessionRenameCmd)
 	sessionCmd.AddCommand(sessionRepoGateCmd)
 	sessionCmd.AddCommand(sessionSetContextCmd)
 	sessionCmd.AddCommand(sessionStartGateCmd)
@@ -212,6 +213,7 @@ var sessionPullLatestCmd = &cobra.Command{
 }
 
 func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
+	started := time.Now()
 	clearSessionGitEnv(cmd)
 	cmd.SilenceUsage = true
 
@@ -228,8 +230,8 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	}
 	// Claude Code reads one JSON object from a hook, so every part of the
 	// report is collected and emitted once, at the end.
-	var notices []string
-	var claudeContext string
+	var notices, claudeContext []string
+	var pulled session.PullResult
 	defer func() {
 		// A fresh clone has the contributed git-hook scripts (versioned) but
 		// not the dispatcher in .git/hooks (unversioned); this runs at every
@@ -241,9 +243,12 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		}
 		if user, claude := pendingFilesNotice(cmd.Context(), cwd); user != "" {
 			notices = append(notices, user)
-			claudeContext = claude
+			claudeContext = append(claudeContext, claude)
 		}
-		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), claudeContext)
+		// Last, because it can wait for a run.
+		user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled)
+		notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
+		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
 	}()
 	landingBranch := workspace.DefaultLandingBranch
 	if root, cerr := gitx.CommonRoot(cmd.Context(), cwd); cerr == nil {
@@ -265,9 +270,9 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	res := session.PullLatest(cmd.Context(), cwd, landingBranch)
-	if res.SystemMessage != "" {
-		notices = append(notices, res.SystemMessage)
+	pulled = session.PullLatest(cmd.Context(), cwd, landingBranch)
+	if pulled.SystemMessage != "" {
+		notices = append(notices, pulled.SystemMessage)
 	}
 	return nil
 }

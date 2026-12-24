@@ -123,7 +123,7 @@ func runMigrateNames(cmd *cobra.Command, _ []string) error {
 	if len(migrateNamesNames) > 0 && !migrateNamesApply {
 		return errors.New("--name works only together with --apply")
 	}
-	checkouts, listErr := session.CheckoutsWithin(root, worktreeListTimeout)
+	checkouts, listErr := session.CheckoutsWithin(cmd.Context(), root, worktreeListTimeout)
 	if migrateNamesApply {
 		return applyNames(cmd, root, cfg, checkouts, listErr)
 	}
@@ -164,7 +164,11 @@ func landingTip(ctx context.Context, root string, cfg *workspace.Config) *namech
 }
 
 // nameLander lands the commit of a rename, as rename.Lander.
-type nameLander struct{ worktree.CommitLander }
+type nameLander struct {
+	worktree.CommitLander
+	// unsure is set when landing ended without knowing whether the commit landed.
+	unsure bool
+}
 
 func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (*nameLander, error) {
 	own, err := ownSettings(ctx, root)
@@ -185,7 +189,7 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 	} else if t, err = worktreeRootConfig(ctx, logw, root); err != nil {
 		return nil, err
 	}
-	return &nameLander{worktree.CommitLander{
+	return &nameLander{CommitLander: worktree.CommitLander{
 		Dir: root, Strategy: t.w.LandingStrategy, LandingBranch: t.w.LandingBranch,
 		Branch: t.w.BranchPrefix + migrateNamesBranch, Command: migrateNamesCommand, Log: logw,
 	}}, nil
@@ -214,6 +218,9 @@ func ownSettings(ctx context.Context, root string) (bool, error) {
 
 func (l *nameLander) Land(ctx context.Context, commit, parent, title, body string) (rename.Landed, error) {
 	res, err := l.CommitLander.Land(ctx, commit, parent, title, body)
+	var coded *cgerr.CodedError
+	lost := errors.As(err, &coded) && coded.Code == cgerr.ExitRemote && !errors.Is(err, gitx.ErrRemoteAuth)
+	l.unsure = err != nil && (lost || ctx.Err() != nil)
 	if errors.Is(err, worktree.ErrMoved) {
 		err = rename.ErrMoved
 	}
@@ -222,19 +229,6 @@ func (l *nameLander) Land(ctx context.Context, commit, parent, title, body strin
 
 func applyNames(cmd *cobra.Command, root string, cfg *workspace.Config, checkouts []session.Checkout, listErr error) error {
 	ctx := cmd.Context()
-	switch {
-	case !underGit(root):
-		return fmt.Errorf("this workspace isn't in git, so there would be no way back, and nothing was changed. "+
-			"The steps to rename by hand: %s", session.RenameDocs)
-	case !gitx.CommitishExists(ctx, root, "HEAD"):
-		return fmt.Errorf("this workspace has no commit yet, so there would be no way back, and nothing was changed. "+
-			"Commit it first, or rename by hand: %s", session.RenameDocs)
-	case listErr != nil:
-		return fmt.Errorf("the workspace's worktrees couldn't be listed (%s), so nothing was changed", session.Quote(listErr.Error()))
-	}
-	if err := rename.CheckMainCheckout(ctx, root); err != nil {
-		return ownCode(err)
-	}
 	names := make([]rename.Named, 0, len(migrateNamesNames))
 	for _, v := range migrateNamesNames {
 		id, name, ok := strings.Cut(v, "=")
@@ -243,22 +237,49 @@ func applyNames(cmd *cobra.Command, root string, cfg *workspace.Config, checkout
 		}
 		names = append(names, rename.Named{ID: id, New: name})
 	}
-	l, err := namesLander(ctx, cmd.ErrOrStderr(), root, cfg)
+	o, release, err := beginNames(ctx, cmd.ErrOrStderr(), root, cfg, checkouts, listErr)
 	if err != nil {
-		return ownCode(err)
-	}
-	release, err := worktree.AcquireRenameLock(ctx, root, cmd.ErrOrStderr())
-	if err != nil {
-		return ownCode(err)
+		return err
 	}
 	defer release()
-	rep, err := rename.Apply(ctx, &rename.ApplyOptions{Root: root, Checkouts: checkouts, Indexes: cfg.Indexes,
-		ParseIndex: parseNameRows, Names: names, Lander: l, LandingBranch: l.LandingBranch})
+	o.Names = names
+	rep, err := rename.Apply(ctx, o)
 	if err != nil {
 		return ownCode(err)
 	}
 	printRenamed(cmd.OutOrStdout(), rep)
 	return nil
+}
+
+// beginNames checks that a run can rename here, and takes its lock.
+func beginNames(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config, checkouts []session.Checkout, listErr error) (*rename.ApplyOptions, func(), error) {
+	switch {
+	case !underGit(root):
+		return nil, nil, fmt.Errorf("this workspace isn't in git, so there would be no way back, and nothing was changed. "+
+			"The steps to rename by hand: %s", session.RenameDocs)
+	case !gitx.CommitishExists(ctx, root, "HEAD"):
+		return nil, nil, fmt.Errorf("this workspace has no commit yet, so there would be no way back, and nothing was changed. "+
+			"Commit it first, or rename by hand: %s", session.RenameDocs)
+	case listErr != nil:
+		return nil, nil, fmt.Errorf("the workspace's worktrees couldn't be listed (%s), so nothing was changed", session.Quote(listErr.Error()))
+	}
+	if err := rename.CheckMainCheckout(ctx, root); err != nil {
+		return nil, nil, ownCode(err)
+	}
+	l, err := namesLander(ctx, logw, root, cfg)
+	if err != nil {
+		return nil, nil, ownCode(err)
+	}
+	release, err := worktree.AcquireRenameLock(ctx, root, logw)
+	if err != nil {
+		return nil, nil, ownCode(err)
+	}
+	return namesOptions(root, cfg, checkouts, l), release, nil
+}
+
+func namesOptions(root string, cfg *workspace.Config, checkouts []session.Checkout, l *nameLander) *rename.ApplyOptions {
+	return &rename.ApplyOptions{Root: root, Checkouts: checkouts, Indexes: cfg.Indexes,
+		ParseIndex: parseNameRows, Lander: l, LandingBranch: l.LandingBranch}
 }
 
 // ownCode gives an error without a code of cg's the code 1. One of a failed git

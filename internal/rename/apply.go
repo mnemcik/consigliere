@@ -113,13 +113,21 @@ func Count(renamed []session.Rename) string {
 	for _, r := range renamed {
 		n[r.Kind]++
 	}
+	return CountOf(n[session.RenameProject], n[session.RenameArea])
+}
+
+// CountOf is Count for numbers.
+func CountOf(projects, areas int) string {
 	var parts []string
-	for _, k := range []string{session.RenameProject, session.RenameArea} {
+	for _, k := range []struct {
+		kind string
+		n    int
+	}{{session.RenameProject, projects}, {session.RenameArea, areas}} {
 		switch {
-		case n[k] == 1:
-			parts = append(parts, "1 "+k)
-		case n[k] > 1:
-			parts = append(parts, fmt.Sprintf("%d %ss", n[k], k))
+		case k.n == 1:
+			parts = append(parts, "1 "+k.kind)
+		case k.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %ss", k.n, k.kind))
 		}
 	}
 	return strings.Join(parts, " and ")
@@ -236,7 +244,9 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 	rep.Pending = rep.Landed.PRURL != ""
 	if rep.Landed.SHA != "" {
 		var dir string
-		if dir, rep.Pending, err = mainCheckout(ctx, o.Root, commit); err != nil {
+		if dir, rep.Pending, err = mainCheckout(ctx, o.Root, commit); ctx.Err() != nil {
+			rep.Pending, rep.Stays = false, []Stays{{Path: noPrefix.Path, Why: noTime}}
+		} else if err != nil {
 			rep.Stays = []Stays{noPrefix}
 		} else if dir != "" {
 			rep.Moved, rep.Stays, rep.Unignored = Tidy(ctx, dir, rep.Renamed)
@@ -374,13 +384,18 @@ func (t *Tree) Record(ctx context.Context) (session.Renames, error) {
 	}
 	data, ok, err := t.file(ctx, session.RenamesFile, session.MaxRenamesBytes)
 	if err != nil {
-		return session.Renames{}, err
+		return session.Renames{}, gitError{err}
 	}
 	if !ok {
 		return session.Renames{}, errors.New("it is larger than 1 MiB")
 	}
 	return session.ParseRenames(data)
 }
+
+// gitError is an error of git, not of the file it should read.
+type gitError struct{ error }
+
+func (e gitError) Unwrap() error { return e.error }
 
 // Items are the projects and areas of a tree.
 type Items struct {

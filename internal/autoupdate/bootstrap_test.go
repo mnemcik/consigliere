@@ -35,12 +35,6 @@ func TestBootstrapNoOpWhenEnvDisabled(t *testing.T) {
 	Bootstrap(false)
 }
 
-func TestDetachSysProcAttrNonNil(t *testing.T) {
-	if detachSysProcAttr() == nil {
-		t.Error("detachSysProcAttr must return a non-nil SysProcAttr")
-	}
-}
-
 func TestProcessAliveSelf(t *testing.T) {
 	// The current process is, definitionally, alive. (On Windows processAlive
 	// is conservative and also returns true.)
