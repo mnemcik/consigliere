@@ -34,6 +34,10 @@ func TestProposeName(t *testing.T) {
 // record, the main checkout says that it was renamed to new.
 func renamedPause(t *testing.T, old, renamed string) (mainWS, linkedWS string) {
 	t.Helper()
+	// On a busy machine git can miss the deadline, and nothing would be found.
+	prev := resumeLookupTimeout
+	resumeLookupTimeout = 30 * time.Second
+	t.Cleanup(func() { resumeLookupTimeout = prev })
 	mainWS, linkedWS = pausedWorktreeRepo(t, "")
 	if err := os.WriteFile(filepath.Join(mainWS, ".cg.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
