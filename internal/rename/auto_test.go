@@ -49,8 +49,27 @@ func TestMoveAgain(t *testing.T) {
 	// Gone, or in use again: no longer tried.
 	write("projects/Old One/a", "tracked")
 	r.git("add", "projects/Old One/a")
+	if err := os.Remove(filepath.Join(r.dir, "projects", "new", "a")); err != nil {
+		t.Fatal(err)
+	}
 	if moved, _, again := MoveAgain(r.ctx, r.dir, left); moved != 0 || len(again) != 0 || r.read("projects/Old One/a") != "tracked" {
 		t.Errorf("moved %d, left %+v", moved, again)
+	}
+}
+
+// Without git's answer nothing moves, and what wasn't tried comes first next time.
+func TestMoveAgainWithoutTime(t *testing.T) {
+	t.Parallel()
+	r, write := tidyFixture(t)
+	write("projects/Old One/a", "x")
+	moves := []Move{{"projects/Old One/a", "projects/new/a"}}
+	ended, cancel := context.WithCancel(r.ctx)
+	cancel()
+	if moved, _, left := MoveAgain(ended, r.dir, moves); moved != 0 || !slices.Equal(left, moves) || r.read("projects/Old One/a") != "x" {
+		t.Errorf("moved %d, left %+v", moved, left)
+	}
+	if moved, stays, _ := Tidy(ended, r.dir, oldToNew); moved != 0 || len(stays) == 0 {
+		t.Errorf("Tidy moved %d, stays %+v", moved, stays)
 	}
 }
 

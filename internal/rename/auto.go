@@ -84,6 +84,9 @@ type Auto struct {
 	// the items reported last that have to be renamed by hand.
 	Said  string `json:"said,omitempty"`
 	Fixed string `json:"fixed,omitempty"`
+	// Since is the main checkout's commit before a pull whose renames a session
+	// start had no time to finish there, "" when there is none.
+	Since string `json:"since,omitempty"`
 	// Left are the files that couldn't be moved to a new folder.
 	Left []Move `json:"left,omitempty"`
 }
@@ -105,6 +108,7 @@ type AutoDone struct {
 	Indexes    int  `json:"indexes,omitempty"` // paths in .cg.json that aren't right any more
 	Pending    bool `json:"pending,omitempty"` // the main checkout doesn't have the rename yet
 	Unverified bool `json:"unverified,omitempty"`
+	CutOff     bool `json:"cutOff,omitempty"` // found out later, so not all it left to correct is known
 	// Failure is why it did nothing: a FailureKind and, after a colon, a hash
 	// that tells two failures of a kind apart.
 	Failure string `json:"failure,omitempty"`
@@ -308,8 +312,9 @@ func Again(stays []Stays) []Move {
 
 // MoveAgain tries the moves that failed before in the main checkout, each for
 // its exact path. It returns how many it made, how many of those files git
-// ignored before and doesn't any more, and what is still left. A move is dropped when its file is gone, or when git tracks it: then the old name is
-// in use again.
+// ignored before and doesn't any more, and what is still left. A move
+// is dropped when its file is gone, or when git tracks it: then the old name is
+// in use again. When ctx ends, those it didn't get to come first in left.
 func MoveAgain(ctx context.Context, root string, moves []Move) (moved, unignored int, left []Move) {
 	top := confirmedMainDir(ctx, root)
 	prefix, err := topPrefix(ctx, root)
@@ -322,26 +327,32 @@ func MoveAgain(ctx context.Context, root string, moves []Move) (moved, unignored
 		return 0, 0, moves
 	}
 	defer func() { _ = ws.Close() }()
-	for _, m := range moves {
+	for i, m := range moves {
+		if ctx.Err() != nil {
+			return moved, unignored, append(slices.Clone(moves[i:]), left...)
+		}
 		from, to := strings.SplitN(m.From, "/", 3), strings.SplitN(m.To, "/", 3)
 		if !fs.ValidPath(m.From) || !fs.ValidPath(m.To) || !filepath.IsLocal(m.From) || !filepath.IsLocal(m.To) || len(from) < 2 || len(from) != len(to) ||
 			from[0] != to[0] || from[0] != path.Dir(namecheck.Project.Path("x")) && from[0] != path.Dir(namecheck.Area.Path("x")) || strings.ContainsRune(from[1], filepath.Separator) {
 			continue // not what a run writes
 		}
-		tracked, err := gitx.RunRaw(ctx, dir, "ls-files", "-z", "--", ":(top,literal)"+prefix+m.From)
-		if err != nil {
-			left = append(left, m)
-			continue
-		}
-		if len(tracked) > 0 && len(from) == 3 {
-			continue
-		}
-		ignored := len(untracked(ctx, dir, prefix+m.From, "--ignored")) > 0
-		switch done, keep := moveAgain(ws, from, to); {
+		var ignored []string
+		// Asked only for a file that can be moved: git takes a while for each.
+		done, keep := moveAgain(ws, from, to, func() (free, keep bool) {
+			tracked, err := gitx.RunRaw(ctx, dir, "ls-files", "-z", "--", ":(top,literal)"+prefix+m.From)
+			if err != nil || len(tracked) > 0 {
+				return false, err != nil
+			}
+			ignored, err = untracked(ctx, dir, prefix+m.From, "--ignored")
+			return err == nil, err != nil
+		})
+		switch {
 		case done:
 			moved++
-			if ignored && len(untracked(ctx, dir, prefix+m.To)) > 0 {
-				unignored++
+			if len(ignored) > 0 {
+				if shown, err := untracked(ctx, dir, prefix+m.To); err != nil || len(shown) > 0 {
+					unignored++
+				}
 			}
 		case keep:
 			left = append(left, m)
@@ -350,7 +361,9 @@ func MoveAgain(ctx context.Context, root string, moves []Move) (moved, unignored
 	return moved, unignored, left
 }
 
-func moveAgain(ws *os.Root, from, to []string) (done, keep bool) {
+// moveAgain moves one file when nothing is in the way and check, which is asked
+// last, says that it is free. keep is set when it can be tried later.
+func moveAgain(ws *os.Root, from, to []string, check func() (free, keep bool)) (done, keep bool) {
 	folder, _, err := keptfiles.OpenFolder(ws, from[0])
 	if err != nil {
 		return false, true
@@ -370,10 +383,16 @@ func moveAgain(ws *os.Root, from, to []string) (done, keep bool) {
 	}
 	switch _, err := src.Lstat(from[2]); {
 	case errors.Is(err, os.ErrNotExist):
-	case err != nil || occupied(dst, to[2]) != "" || keptfiles.Move(src, dst, from[2]) != nil:
+	case err != nil || occupied(dst, to[2]) != "":
 		keep = true
 	default:
-		done = true
+		if done, keep = check(); !done {
+			break
+		}
+		if keptfiles.Move(src, dst, from[2]) != nil {
+			done, keep = false, true
+			break
+		}
 		for p := path.Dir(from[2]); p != "." && keptfiles.RemoveDir(src, p) == nil; p = path.Dir(p) {
 		}
 	}

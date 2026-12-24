@@ -83,7 +83,11 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 	for _, r := range renames {
 		k := kindOf(r)
 		from, to := k.Path(r.Old), k.Path(r.New)
-		ignored := untracked(ctx, root, prefix+from+"/", "--ignored")
+		ignored, err := untracked(ctx, root, prefix+from+"/", "--ignored")
+		if err != nil {
+			t.Stays = append(t.Stays, Stays{Path: from, Why: "git can't tell which files in it are ignored"})
+			continue
+		}
 		files, s := tidyOne(ctx, ws, root, prefix, k, from, to, keepProjects)
 		for _, p := range files {
 			t.Moved = append(t.Moved, Moved{From: from + "/" + p, To: to + "/" + p})
@@ -96,7 +100,13 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 		for _, p := range ignored {
 			was[strings.TrimPrefix(p, from)] = true
 		}
-		for _, p := range untracked(ctx, root, prefix+to+"/") {
+		shown, err := untracked(ctx, root, prefix+to+"/")
+		if err != nil { // not known, so each that was ignored is named
+			for _, p := range files {
+				shown = append(shown, to+"/"+p)
+			}
+		}
+		for _, p := range shown {
 			if was[strings.TrimPrefix(p, to)] {
 				t.Unignored = append(t.Unignored, p)
 			}
@@ -184,13 +194,13 @@ func respell(folder *os.Root, old, renamed string) error {
 // untracked lists the files at p that git doesn't track: the ones it doesn't
 // ignore, or with "--ignored" only the others. p is from the top of the checkout,
 // a file or, with "/" at its end, a folder.
-func untracked(ctx context.Context, root, p string, more ...string) []string {
+func untracked(ctx context.Context, root, p string, more ...string) ([]string, error) {
 	args := append([]string{"ls-files", "-z", "--others", "--exclude-standard"}, more...)
 	out, err := gitx.RunRaw(ctx, root, append(args, "--", ":(top,literal)"+p)...)
 	if err != nil || len(out) == 0 {
-		return nil
+		return nil, err
 	}
-	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
 }
 
 // topPrefix is the path of dir from the top of its checkout, "" or ending in "/".

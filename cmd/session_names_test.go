@@ -24,7 +24,7 @@ func startSession(t *testing.T, repo string) (user, claude string) {
 	t.Helper()
 	was := namesLimits
 	defer func() { namesLimits = was }()
-	namesLimits.hook, namesLimits.wait, namesLimits.origin = 3*time.Minute, 2*time.Minute, time.Minute
+	namesLimits.hook, namesLimits.wait, namesLimits.origin, namesLimits.again = 4*time.Minute, 2*time.Minute, time.Minute, time.Minute
 	return startSessionWithLimits(t, repo)
 }
 
@@ -460,6 +460,37 @@ func TestSessionStartSaysWhatAPulledRenameUnignored(t *testing.T) {
 	}
 }
 
+// A pull that leaves no time for the files: the next start moves them.
+func TestSessionStartWithoutTimeAfterThePull(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, ".gitignore", "/projects/My Project/*.env\n")
+	commitAll(t, repo)
+	from := gitOut(t, repo, "rev-parse", "HEAD")
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	to := gitOut(t, repo, "rev-parse", "HEAD")
+	writeFile(t, repo, "projects/My Project/a.env", "x") // as the pull would have left it
+	user, claude := namesAtStart(ctx, repo, time.Now().Add(-namesLimits.hook-time.Second/2), &session.PullResult{From: from, To: to})
+	if len(user)+len(claude) != 0 || rename.ReadAuto(ctx, repo).Since != from {
+		t.Errorf("without time: %q, %q, remembered %+v", user, claude, rename.ReadAuto(ctx, repo))
+	}
+	if user, _ := startSession(t, repo); !strings.Contains(user, unignoredText) {
+		t.Errorf("the next start: %q", user)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "projects", "my-project", "a.env")); err != nil {
+		t.Error(err)
+	}
+	silent(t, repo)
+}
+
+func TestDoneTextWithNothingToSay(t *testing.T) {
+	if got := doneText(&rename.AutoDone{Moved: -1}); got != "" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestSessionStartWithTheMainCheckoutElsewhere(t *testing.T) {
 	repo, _ := applyWorkspace(t, "")
 	mustGit(t, context.Background(), repo, "checkout", "--quiet", "-b", "elsewhere")
@@ -504,6 +535,29 @@ func TestSessionRenameRunLandsNothing(t *testing.T) {
 	run("only a reference to an earlier rename")
 }
 
+// A run that was cut off right after its push: git here doesn't know of it yet.
+func TestSessionRenameFindsAnUnnoticedPush(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, repo, "reset", "--quiet", "--hard", head)
+	mustGit(t, ctx, repo, "update-ref", "refs/remotes/origin/main", head)
+	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSession(t, repo, "", "rename-names", repo); err != nil {
+		t.Fatal(err)
+	}
+	got := rename.ReadAuto(ctx, repo)
+	if got.Run != nil || len(got.Done) != 1 || got.Done[0] != (rename.AutoDone{Projects: 1, Areas: 1, CutOff: true, Pending: true}) {
+		t.Errorf("remembered %+v", got)
+	}
+}
+
 // The result of a run that was cut off is kept before the next one goes on, and
 // it isn't lost when that one fails.
 func TestSessionRenameKeepsWhatACutOffRunDid(t *testing.T) {
@@ -522,7 +576,7 @@ func TestSessionRenameKeepsWhatACutOffRunDid(t *testing.T) {
 	mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")
 	mustGit(t, ctx, repo, "config", "gpg.program", filepath.Join(t.TempDir(), "none"))
 	user, _ := startSession(t, repo)
-	wantLines(t, user, renamedLine, "couldn't rename")
+	wantLines(t, user, renamedLine, "That run was cut off, so check two things", "couldn't rename")
 }
 
 // C7: a git command that is slow to end doesn't hold up the start.

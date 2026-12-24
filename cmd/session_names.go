@@ -25,10 +25,11 @@ import (
 // seconds, the pull included. A git command that is ended can take 5 seconds more
 // (gitx), so the hook is done 27 seconds after its start. A variable for tests on
 // slow machines.
-var namesLimits = struct{ hook, wait, origin time.Duration }{
+var namesLimits = struct{ hook, wait, origin, again time.Duration }{
 	hook:   22 * time.Second, // after the hook's own start
 	wait:   5 * time.Second,  // for the run
 	origin: 3 * time.Second,
+	again:  3 * time.Second, // to try the files that were left
 }
 
 // namesRunLimit ends a run that hangs, such as on a window that asks for a
@@ -102,7 +103,13 @@ func renameInBackground(ctx context.Context, root string, cfg *workspace.Config)
 	var d rename.AutoDone
 	var stays []rename.Stays
 	if cut := readAuto(ctx, root).Run; cut != nil {
+		// It can have pushed without knowing.
+		if tip, err = l.Tip(ctx); err != nil {
+			return false, err
+		}
 		d = autoDone(rename.NewRenames(ctx, root, cut.Tip, tip))
+		d.CutOff = d != (rename.AutoDone{})
+		d.Pending = d.CutOff && head != "" && !gitx.IsAncestor(ctx, root, tip, head)
 		d.Moved, d.Unignored, stays = rename.TidyMain(ctx, root, cut.Main, head)
 		d.Stays = len(stays)
 	}
@@ -197,7 +204,10 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 	ctx, cancel := context.WithDeadline(ctx, started.Add(namesLimits.hook))
 	defer cancel()
 	cfg, err := workspace.Detect(root)
-	if err != nil || cfg == nil || !underGit(root) || gitx.ClearRepoLocation(ctx) != nil || gitx.ClearPathspecs() != nil {
+	// What the pull left to do is kept for the next start also when no time is left.
+	late, cancelLate := context.WithDeadline(context.WithoutCancel(ctx), started.Add(namesLimits.hook+2*time.Second))
+	defer cancelLate()
+	if err != nil || cfg == nil || !underGit(root) || gitx.ClearRepoLocation(late) != nil || gitx.ClearPathspecs() != nil {
 		return nil, nil
 	}
 	n := &namesStart{root: root, was: readAuto(ctx, root)}
@@ -247,24 +257,54 @@ type namesStart struct {
 }
 
 // tidy moves the files that git left in old folders when the pull brought new
-// names, and tries again those that were left before.
+// names, and tries again those that were left before. What it has no time for is
+// kept for the next start.
 func (n *namesStart) tidy(ctx context.Context, pulled *session.PullResult) []string {
-	moved, unignored, stays := rename.TidyMain(ctx, n.root, pulled.From, pulled.To)
-	if moved == 0 && len(stays) == 0 && len(n.was.Left) == 0 {
-		return nil
+	from, to := pulled.From, pulled.To
+	if n.was.Since != "" {
+		from, to = n.was.Since, rename.Head(ctx, n.root)
 	}
-	// What was moved is said also when the rest can't be kept.
-	d := rename.AutoDone{Moved: moved, Unignored: unignored, Stays: len(stays)}
-	_ = changeAuto(ctx, n.root, func(a *rename.Auto) {
-		var again, shown int
-		again, shown, a.Left = rename.MoveAgain(ctx, n.root, a.Left)
-		d.Moved, d.Unignored = d.Moved+again, d.Unignored+shown
-		a.Left = append(a.Left, rename.Again(stays)...)
+	moved, unignored, stays := rename.TidyMain(ctx, n.root, from, to)
+	d := rename.AutoDone{Moved: moved, Unignored: unignored}
+	switch {
+	case ctx.Err() != nil:
+		if from != "" && from != to {
+			keepPulled(ctx, n.root, from)
+		}
+	case d != (rename.AutoDone{}) || len(stays) > 0 || len(n.was.Left) > 0 || n.was.Since != "":
+		d.Stays = len(stays)
+		// What was moved is said also when the rest can't be kept.
+		_ = changeAuto(ctx, n.root, func(a *rename.Auto) {
+			again, cancel := context.WithTimeout(ctx, namesLimits.again)
+			defer cancel()
+			var more, shown int
+			more, shown, a.Left = rename.MoveAgain(again, n.root, a.Left)
+			d.Moved, d.Unignored = d.Moved+more, d.Unignored+shown
+			a.Left = append(a.Left, rename.Again(stays)...)
+			a.Since = ""
+		})
+	}
+	return texts(doneText(&d))
+}
+
+// keepPulled remembers the main checkout's commit before a pull. It goes on for
+// a moment after ctx has ended.
+func keepPulled(ctx context.Context, root, from string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	_ = changeAuto(ctx, root, func(a *rename.Auto) {
+		if a.Since == "" {
+			a.Since = from
+		}
 	})
-	if d == (rename.AutoDone{}) {
+}
+
+// texts leaves out a text that is empty.
+func texts(text string) []string {
+	if text == "" {
 		return nil
 	}
-	return []string{doneText(&d)}
+	return []string{text}
 }
 
 // unpushed reports whether the landing branch here has commits that origin's,
@@ -324,7 +364,7 @@ func (n *namesStart) report(ctx context.Context, open rename.Open, why string) [
 			d := &a.Done[i]
 			switch {
 			case d.Failure == "":
-				out = append(out, doneText(d))
+				out = append(out, texts(doneText(d))...)
 				a.Said = ""
 			case d.Failure != a.Said:
 				out = append(out, failureText(rename.KindOf(d.Failure)))
@@ -351,6 +391,7 @@ func (n *namesStart) report(ctx context.Context, open rename.Open, why string) [
 	return out
 }
 
+// doneText is "" when d has nothing to say.
 func doneText(d *rename.AutoDone) string {
 	var parts []string
 	if d.Projects+d.Areas > 0 {
@@ -372,11 +413,18 @@ func doneText(d *rename.AutoDone) string {
 		parts = append(parts, fmt.Sprintf("Left in the old folders of renamed projects, to move or delete by hand: %d.", d.Stays))
 	}
 	if d.Pending {
-		parts = append(parts, "The main checkout doesn't have the rename yet. Once it does, look for files git doesn't track in the old folders. "+
+		parts = append(parts, "The main checkout doesn't have the rename yet. Once it does, look for files git doesn't track in the old folders, unless a session start has moved them. "+
 			"Before that, correct rules in .gitignore that spell an old name, or git no longer ignores the files.")
 	}
 	if d.Indexes > 0 {
 		parts = append(parts, fmt.Sprintf("Paths under indexes in .cg.json that still have an old name, to correct so that cg finds the index: %d.", d.Indexes))
+	}
+	if d.CutOff {
+		parts = append(parts, "That run was cut off, so check two things before the next commit: git status, for files that git no longer ignores "+
+			"(correct .gitignore then), and the paths under indexes in .cg.json.")
+	}
+	if len(parts) == 0 {
+		return ""
 	}
 	return "cg: " + strings.Join(parts, " ")
 }
