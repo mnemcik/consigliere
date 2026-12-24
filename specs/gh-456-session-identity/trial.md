@@ -126,6 +126,23 @@ where a row names one. "Protected" means listed in `sandbox.credentials` and, fo
 No socket had to be allowed. A last run built consigliere and ran all its unit tests with exactly these settings,
 plus the folder for the test session's own log; only `TestMoveKeepsSetgid` failed.
 
+## After the trial
+
+- **The keys.** The owner made a new key for each of the three Apps that stay and deleted the old ones, and deleted
+  `cg-trial-gate`. The old keys are refused: "A JSON web token could not be decoded" for the three, "Integration not
+  found" for the gate App. The deploy key is deleted and refused too.
+- **One difference from the plan.** At the owner's request, a session put the three new key files into the owner's
+  password manager; it wasn't the trial's session, and it showed no key. A session can read them there once the owner
+  approves the password manager's prompt. For the author and push Apps that changes nothing, because author sessions
+  work with these two keys anyway. The maintainer App's key is meant to be out of an author session's reach, so the
+  proposal is a new one at the start of step 4, stored by the owner.
+- **The test repository and its fork** are archived, so the links above keep working. The owner did the CodeRabbit step;
+  whether the repository was listed there one by one isn't known.
+- **The four real repositories.** 64 reads of their settings, protection, collaborators, secrets' names, keys and
+  labels, before and after, are the same.
+- **The Apps** had the permissions the spec gives them, and each was installed only on its one repository.
+- **On this machine** the keys, tokens, made-up secrets (the keychain entry too) and test settings are deleted.
+
 ## Mistakes in the tests, corrected and repeated
 
 - T6, `gh pr create`: the first try used a branch that already had a pull request, so it said nothing.
