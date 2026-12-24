@@ -266,15 +266,24 @@ func ClearPathspecs() error {
 // runLocated is RunRaw for the repository at dir, whichever one the environment
 // names, with the settings of the environment.
 func runLocated(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	env := os.Environ()
-	if hasGitVar(env) {
-		vars, err := locationVars(ctx)
-		if err != nil {
-			return nil, err
-		}
-		env = withoutVars(env, vars)
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return nil, err
 	}
 	return runRaw(newCommand(ctx, dir, env, readsRemote(args), args), args)
+}
+
+// locatedEnv is the environment without the variables that name a repository.
+func locatedEnv(ctx context.Context) ([]string, error) {
+	env := os.Environ()
+	if !hasGitVar(env) {
+		return env, nil
+	}
+	vars, err := locationVars(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return withoutVars(env, vars), nil
 }
 
 // localEnvVarsCache holds git's list once it has been read successfully: it
