@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -21,34 +24,35 @@ import (
 //
 // git compares the files itself, through an index of their own that has the same
 // entries without the marks. The worktree, its index and its marks stay as they are.
+// As in any git status, git may run the clean filters the attributes name.
 func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 	index, err := runLocated(ctx, dir, "-c", "core.fsmonitor=false", "ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}
-	var marked bytes.Buffer // as update-index --index-info reads them
+	var entries bytes.Buffer // as update-index --index-info reads them
+	marked := map[string]bool{}
 	for _, rec := range bytes.Split(index, []byte{0}) {
 		// "<tag> <mode> <id> <stage>\t<path>"; the tag is S for skip-worktree and
 		// in lower case for assume-unchanged.
-		if len(rec) < 2 || rec[0] != 'S' && (rec[0] < 'a' || rec[0] > 'z') {
+		meta, name, found := strings.Cut(string(rec), "\t")
+		if !found || len(meta) < 2 {
 			continue
 		}
-		entry := rec[2:]
-		_, name, found := bytes.Cut(entry, []byte{'\t'})
-		if !found || bytes.HasPrefix(entry, []byte("160000 ")) {
-			continue
+		if tag := meta[0]; (tag == 'S' || tag >= 'a' && tag <= 'z') && !strings.HasPrefix(meta[2:], "160000 ") {
+			there, err := onDisk(filepath.Join(dir, filepath.FromSlash(name)))
+			if err != nil {
+				return nil, err // git would skip a file it can't look at
+			}
+			marked[name] = there
 		}
-		_, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(string(name))))
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			continue
+		// git reads the attributes of a folder from the index when their file isn't
+		// on disk, and they decide how it compares the files there.
+		if marked[name] || path.Base(name) == ".gitattributes" {
+			entries.WriteString(meta[2:] + "\t" + name + "\x00")
 		}
-		if err != nil {
-			return nil, err // git would skip a file it can't look at
-		}
-		marked.Write(entry)
-		marked.WriteByte(0)
 	}
-	if marked.Len() == 0 {
+	if !slices.Contains(slices.Collect(maps.Values(marked)), true) {
 		return nil, nil
 	}
 
@@ -57,32 +61,59 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	if tmp, err = filepath.Abs(tmp); err != nil { // git runs in dir
+		return nil, err
+	}
 	env, err := locatedEnv(ctx)
 	if err != nil {
 		return nil, err
 	}
 	env = append(env, "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
 	git := func(args ...string) ([]byte, error) {
-		// Settings that would mark the entries again, write outside tmp, start a
-		// program or a hook, or leave out an entry without an error (the protect
-		// ones and ignoreCase; see TreeIndex).
+		// Settings that would mark the entries again, write outside tmp, start the
+		// file monitor or a hook from the hooks folder, or leave out an entry
+		// without an error (the protect ones; see TreeIndex).
 		all := append([]string{"--no-optional-locks",
 			"-c", "core.ignoreStat=false", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
-			"-c", "core.untrackedCache=false", "-c", "core.sparseCheckout=false", "-c", "index.sparse=false",
-			"-c", "core.ignoreCase=false", "-c", "core.protectNTFS=false", "-c", "core.protectHFS=false",
+			"-c", "core.untrackedCache=false", "-c", "index.sparse=false",
+			"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false",
 			"-c", "core.hooksPath=" + filepath.Join(tmp, "no-hooks"),
 			// Without this, git diff names files that differ only in their timestamps.
 			"-c", "diff.autoRefreshIndex=true"}, args...)
 		cmd := newCommand(ctx, dir, env, false, all)
-		cmd.Stdin = &marked
+		cmd.Stdin = &entries
 		return runRaw(cmd, all)
 	}
-	if _, err := git("update-index", "-z", "--index-info"); err != nil {
+	if _, err := git("-c", "core.ignoreCase=false", "update-index", "-z", "--index-info"); err != nil {
 		return nil, err
 	}
-	out, err := git("diff", "--name-only", "--no-renames", "--no-relative", "--no-ext-diff", "-z")
-	if err != nil || len(out) == 0 {
+	out, err := git("diff", "--name-only", "--no-renames", "--no-relative", "--no-ext-diff",
+		"-O/dev/null", "-z") // no diff.orderFile, which can name a missing file
+	if err != nil {
 		return nil, err
 	}
-	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+	return slices.DeleteFunc(strings.Split(string(out), "\x00"), func(name string) bool { return !marked[name] }), nil
 }
+
+// onDisk reports whether something is at p. A name the disk can't have is not there.
+func onDisk(p string) (bool, error) {
+	_, err := os.Lstat(p)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.ELOOP):
+		return false, nil
+	case errors.Is(err, syscall.ENAMETOOLONG) && len(p) < shortestPathMax:
+		return false, nil // so one name in it is too long
+	case filepathFoldsOnWindows() && errors.Is(err, errInvalidName):
+		return false, nil
+	}
+	return false, err
+}
+
+const (
+	// shortestPathMax is the lowest limit for a whole path here, that of macOS.
+	shortestPathMax = 1024
+	// errInvalidName is Windows' ERROR_INVALID_NAME, for example for a "?".
+	errInvalidName = syscall.Errno(123)
+)

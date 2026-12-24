@@ -21,8 +21,8 @@ What isn't affected:
 - **Files a sparse checkout leaves out.** They carry the same mark but aren't on disk. When such a file is on disk after
   all, git drops the mark in a sparse checkout and reports its edits.
 - **cg's other checks for a clean checkout** (`cg worktree land`, the pull at session start). They run before a
-  fast-forward, and git itself refuses a fast-forward that would overwrite an edit in a marked file. Probed with both
-  marks: git refused and the edit stayed.
+  fast-forward or a rebase, and git itself refuses either when it would overwrite an edit in a marked file. Probed with
+  both marks: git refused and the edit stayed.
 
 ## Recommendation
 

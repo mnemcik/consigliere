@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -141,6 +142,37 @@ func TestHiddenEditsSparse(t *testing.T) {
 	wantHidden(t, ctx, dir, "out/b")
 }
 
+// A2: attributes count as git has them, also when their file isn't on disk, and with
+// the pattern matching of the repository.
+func TestHiddenEditsAttributes(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "s/a.txt", "s/b.txt")
+	writeFile(t, dir, ".gitattributes", "*.TXT text eol=crlf\n")
+	hiddenGit(t, ctx, dir, "config", "core.ignoreCase", "true")
+	hiddenGit(t, ctx, dir, "add", ".gitattributes")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", ".gitattributes")
+	hiddenGit(t, ctx, dir, "update-index", "--assume-unchanged", "s/a.txt", "s/b.txt")
+	writeFile(t, dir, "s/a.txt", "1\r\n")
+	writeFile(t, dir, "s/b.txt", "2\r\n")
+	wantHidden(t, ctx, dir, "s/b.txt")
+	if err := os.Remove(filepath.Join(dir, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	wantHidden(t, ctx, dir, "s/b.txt")
+	writeFile(t, dir, ".gitattributes", "*.TXT text eol=crlf\n# mine\n")
+	wantHidden(t, ctx, dir, ".gitattributes", "s/b.txt")
+}
+
+// A3: a marked file with a name this disk can't have isn't there.
+func TestHiddenEditsImpossibleName(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "a")
+	id := hiddenGit(t, ctx, dir, "rev-parse", "HEAD:a")
+	for _, name := range []string{strings.Repeat("n", 300), "what?.md"} {
+		hiddenGit(t, ctx, dir, "-c", "core.protectNTFS=false", "update-index", "--add", "--cacheinfo", "100644,"+id+","+name)
+		hiddenGit(t, ctx, dir, "-c", "core.protectNTFS=false", "update-index", "--skip-worktree", name)
+	}
+	wantHidden(t, ctx, dir)
+}
+
 // A4: another kind of file, or another mode, is an edit.
 func TestHiddenEditsKindAndMode(t *testing.T) {
 	ctx, dir := hiddenRepo(t, "folder", "link", "mode")
@@ -197,10 +229,15 @@ func TestHiddenEditsSettings(t *testing.T) {
 		hiddenGit(t, ctx, dir, "config", "core.fsmonitor", filepath.Join(hooks, "monitor"))
 		hiddenGit(t, ctx, dir, "config", "diff.external", filepath.Join(hooks, "monitor"))
 	}
-	for _, kv := range [][2]string{{"core.ignoreStat", "true"}, {"core.splitIndex", "true"}, {"diff.autoRefreshIndex", "false"}, {"diff.relative", "true"}} {
+	for _, kv := range [][2]string{{"core.ignoreStat", "true"}, {"core.splitIndex", "true"}, {"diff.autoRefreshIndex", "false"}, {"diff.relative", "true"}, {"diff.orderFile", "not-there"}} {
 		hiddenGit(t, ctx, dir, "config", kv[0], kv[1])
 	}
 	_ = os.Remove(ran)
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", "tmp") // git runs in another folder
 	before := len(gitFiles(t, dir))
 	wantHidden(t, ctx, dir, "a")
 	if after := len(gitFiles(t, dir)); after != before {
