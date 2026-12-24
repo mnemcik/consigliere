@@ -84,13 +84,13 @@ func TestTidyMainLeavesANewProject(t *testing.T) {
 	head := r.git("rev-parse", "HEAD")
 	write("projects/Old One/notes", "x")
 	write("projects/Old One/README.md", "new")
-	if d := TidyMain(r.ctx, r.dir, head, oldToNew); d != (AutoDone{Stays: 1}) || r.read("projects/Old One/notes") != "x" {
+	if d := TidyMain(r.ctx, r.ctx, r.dir, head, oldToNew); d != (AutoDone{Stays: 1}) || r.read("projects/Old One/notes") != "x" {
 		t.Errorf("%+v", d)
 	}
 	if err := os.Remove(filepath.Join(r.dir, "projects", "Old One", "README.md")); err != nil {
 		t.Fatal(err)
 	}
-	if d := TidyMain(r.ctx, r.dir, head, oldToNew); d != (AutoDone{Moved: 1}) || r.read("projects/new/notes") != "x" {
+	if d := TidyMain(r.ctx, r.ctx, r.dir, head, oldToNew); d != (AutoDone{Moved: 1}) || r.read("projects/new/notes") != "x" {
 		t.Errorf("without it: %+v", d)
 	}
 }
@@ -112,6 +112,12 @@ func TestAutoFile(t *testing.T) {
 		if got := ReadAuto(r.ctx, r.dir); got.Said != "" || got.Done != nil {
 			t.Errorf("%.20q: %+v", text, got)
 		}
+	}
+	if err := os.WriteFile(file, []byte(`{"run":{"commit":"--output=x"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadAuto(r.ctx, r.dir); got.Run != nil {
+		t.Errorf("not an ID: %+v", got.Run)
 	}
 	if left, _ := filepath.Glob(file + ".*"); len(left) != 0 {
 		t.Errorf("left: %q", left)
@@ -189,5 +195,25 @@ func TestNewRenames(t *testing.T) {
 	cancel()
 	if _, err := NewRenames(ended, r.dir, first, second); err == nil {
 		t.Error("without time, no error")
+	}
+}
+
+// A record that isn't valid has no entries. One that git couldn't read isn't
+// known, so that is no "nothing to do".
+func TestUnreadRecord(t *testing.T) {
+	t.Parallel()
+	if err := unread(errors.New("not JSON")); err != nil {
+		t.Error(err)
+	}
+	r := newRepo(t)
+	id := r.commit(map[string]any{session.RenamesFile: "{}"})
+	tree, err := ReadTree(r.ctx, r.dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(r.ctx)
+	cancel()
+	if _, err := tree.Record(ended); unread(err) == nil {
+		t.Errorf("%v counts as read", err)
 	}
 }

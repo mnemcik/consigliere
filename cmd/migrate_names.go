@@ -164,7 +164,12 @@ func landingTip(ctx context.Context, root string, cfg *workspace.Config) *namech
 }
 
 // nameLander lands the commit of a rename, as rename.Lander.
-type nameLander struct{ worktree.CommitLander }
+type nameLander struct {
+	worktree.CommitLander
+	// before is called with the commit before it is landed, when it is set. Its
+	// error keeps the commit from landing.
+	before func(ctx context.Context, commit string) error
+}
 
 func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (*nameLander, error) {
 	own, err := ownSettings(ctx, root)
@@ -185,7 +190,7 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 	} else if t, err = worktreeRootConfig(ctx, logw, root); err != nil {
 		return nil, err
 	}
-	return &nameLander{worktree.CommitLander{
+	return &nameLander{CommitLander: worktree.CommitLander{
 		Dir: root, Strategy: t.w.LandingStrategy, LandingBranch: t.w.LandingBranch,
 		Branch: t.w.BranchPrefix + migrateNamesBranch, Command: migrateNamesCommand, Log: logw,
 	}}, nil
@@ -213,6 +218,11 @@ func ownSettings(ctx context.Context, root string) (bool, error) {
 }
 
 func (l *nameLander) Land(ctx context.Context, commit, parent, title, body string) (rename.Landed, error) {
+	if l.before != nil {
+		if err := l.before(ctx, commit); err != nil {
+			return rename.Landed{}, err
+		}
+	}
 	res, err := l.CommitLander.Land(ctx, commit, parent, title, body)
 	if errors.Is(err, worktree.ErrMoved) {
 		err = rename.ErrMoved

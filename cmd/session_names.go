@@ -108,43 +108,60 @@ func renameInBackground(ctx context.Context, root string, cfg *workspace.Config)
 	if err != nil {
 		return false, err
 	}
-	// This run has the lock, so one that is still noted was cut off. What it
-	// landed is kept in one step with the start of this run. Files that it didn't
-	// move stay: an old folder can be a new project by now.
-	head := rename.Head(ctx, root)
-	var d rename.AutoDone
+	// This run has the lock, so one that is still noted was cut off or lost origin.
+	// Files that it didn't move stay: an old folder can be a new project by now.
 	if cut := readAuto(ctx, root).Run; cut != nil {
-		// It can have pushed without knowing.
-		if tip, err = l.Tip(ctx); err != nil {
+		if tip, err = l.Tip(ctx); err != nil { // it can have pushed without knowing
 			return false, err
 		}
-		landed, err := rename.NewRenames(ctx, root, cut.Tip, tip)
+		d, err := lookUp(ctx, root, cut.Commit, tip)
 		if err != nil {
 			return false, err
 		}
-		here, err := rename.NewRenames(ctx, root, cut.Main, head)
-		if err != nil {
+		if err := changeAuto(ctx, root, func(a *rename.Auto) {
+			a.Run = nil
+			noteDone(a, &d)
+		}); err != nil {
 			return false, err
 		}
-		d = autoDone(landed)
-		d.CutOff = len(landed) > 0
-		d.Pending = d.CutOff && head != "" && len(here) == 0
 	}
-	if err := changeAuto(ctx, root, func(a *rename.Auto) {
-		a.Run = &rename.AutoRun{Tip: tip, Main: head}
-		noteDone(a, &d)
-	}); err != nil {
-		return false, err
+	l.before = func(ctx context.Context, commit string) error {
+		return changeAuto(ctx, root, func(a *rename.Auto) { a.Run = &rename.AutoRun{Commit: commit} })
 	}
-	d = applyInBackground(ctx, o, l, tip)
+	d := applyInBackground(ctx, o, l, tip)
 	// Also after the limit: the result has to be kept.
 	return true, changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) {
-		// After these two, origin can have the push all the same: the next run finds out.
-		if k := rename.KindOf(d.Failure); k != rename.FailedTimeout && k != rename.FailedRemote {
+		// The commit can have landed all the same after a timeout, after origin was
+		// lost, or when the branch was found moved and nothing was left to do. The
+		// next run looks for it.
+		if k := rename.KindOf(d.Failure); d != (rename.AutoDone{}) && k != rename.FailedTimeout && k != rename.FailedRemote {
 			a.Run = nil
 		}
 		noteDone(a, &d)
 	})
+}
+
+// lookUp finds out whether the commit of an earlier run is on the landing branch,
+// which is at tip, and what it renamed.
+func lookUp(ctx context.Context, root, commit, tip string) (d rename.AutoDone, err error) {
+	if !gitx.IsAncestor(ctx, root, commit, tip) {
+		// Not landed, unless the commit is gone, as after a rewrite of the history.
+		d.Unknown, err = gitx.ObjectMissing(ctx, root, commit)
+		return d, err
+	}
+	parent, err := gitx.RevParse(ctx, root, commit+"^")
+	if err != nil {
+		return d, err
+	}
+	renamed, err := rename.NewRenames(ctx, root, parent, commit)
+	if err != nil {
+		return d, err
+	}
+	d = autoDone(renamed)
+	d.References, d.CutOff = len(renamed) == 0, true
+	head := rename.Head(ctx, root)
+	d.Pending = head != "" && !gitx.IsAncestor(ctx, root, commit, head)
+	return d, ctx.Err()
 }
 
 // applyInBackground renames, unless something changed since the session start:
@@ -288,7 +305,7 @@ func (n *namesStart) tidy(ctx, late context.Context, pulled *session.PullResult)
 	if err != nil {
 		return []string{"cg: it isn't known whether the pull brought new names of projects. " + lookInOldFolders}
 	}
-	d := rename.TidyMain(ctx, n.root, pulled.To, renames)
+	d := rename.TidyMain(ctx, late, n.root, pulled.To, renames)
 	return texts(doneText(&d))
 }
 
@@ -364,6 +381,8 @@ func (n *namesStart) report(ctx context.Context, open rename.Open, why string) [
 			case d.Failure == "":
 				out = append(out, texts(doneText(d))...)
 				a.Said = ""
+			case open.Renames == 0 && rename.KindOf(d.Failure) != rename.FailedUnsure:
+				// Nothing is left to rename, so nothing failed.
 			case d.Failure != a.Said:
 				out = append(out, failureText(rename.KindOf(d.Failure)))
 				a.Said = d.Failure
@@ -420,6 +439,9 @@ func doneText(d *rename.AutoDone) string {
 	}
 	if d.Indexes > 0 {
 		parts = append(parts, fmt.Sprintf("Paths under indexes in .cg.json that still have an old name, to correct so that cg finds the index: %d.", d.Indexes))
+	}
+	if d.Unknown {
+		parts = append(parts, "What an earlier run did isn't known any more, because its commit is gone. "+lookInOldFolders)
 	}
 	if d.CutOff {
 		parts = append(parts, "That run was cut off. "+lookInOldFolders+" Check the paths under indexes in .cg.json too.")

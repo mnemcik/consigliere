@@ -343,8 +343,7 @@ func TestSessionStartAsksForNames(t *testing.T) {
 	silent(t, repo)
 }
 
-// C9: a rename that a pull brings is finished here. What is left is tried again
-// by its exact path only.
+// C9: a rename that a pull brings is finished here, and only then.
 func TestSessionStartFinishesAPulledRename(t *testing.T) {
 	ctx := context.Background()
 	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
@@ -390,15 +389,15 @@ func TestSessionStartFinishesAPulledRename(t *testing.T) {
 func TestSessionStartAfterACutOffRun(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := applyWorkspace(t, "")
-	head := gitOut(t, repo, "rev-parse", "HEAD")
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
+	landed := gitOut(t, repo, "rev-parse", "HEAD")
 	writeFile(t, repo, ".git/cg-rename.json", "{")
 	silent(t, repo)
 	writeFile(t, repo, "projects/My Project/left.txt", "x")
 	writeFile(t, repo, ".git/info/exclude", "left.txt\n")
-	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
+	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: landed}}).Write(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
 	user, _ := startSession(t, repo)
@@ -482,6 +481,14 @@ func TestSessionStartWithoutTimeAfterThePull(t *testing.T) {
 			t.Errorf("%+v: user %q, Claude %q", c, user, claude)
 		}
 	}
+	// Nothing in the old folder, so nothing to say.
+	if err := os.RemoveAll(filepath.Join(repo, "projects", "My Project")); err != nil {
+		t.Fatal(err)
+	}
+	if user, _ := namesAtStart(ctx, repo, started, &session.PullResult{From: from, To: to}); len(user) != 0 {
+		t.Errorf("without an old folder: %q", user)
+	}
+	writeFile(t, repo, "projects/My Project/a.env", "x")
 	// Not even time to find out what the pull brought.
 	n := &namesStart{root: repo}
 	ended, cancel := context.WithCancel(ctx)
@@ -539,10 +546,6 @@ func TestSessionRenameRunLandsNothing(t *testing.T) {
 	writeFile(t, repo, "ideas/older.md", "See [P](../projects/My%20Project/README.md).") // as an older branch brings it
 	commitAll(t, repo)
 	mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
-	head := gitOut(t, repo, "rev-parse", "HEAD")
-	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
-		t.Fatal(err)
-	}
 	run("only a reference to an earlier rename")
 }
 
@@ -555,9 +558,10 @@ func TestSessionRenameFindsAnUnnoticedPush(t *testing.T) {
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
+	landed := gitOut(t, repo, "rev-parse", "HEAD")
 	mustGit(t, ctx, repo, "reset", "--quiet", "--hard", head)
 	mustGit(t, ctx, repo, "update-ref", "refs/remotes/origin/main", head)
-	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
+	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: landed}}).Write(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := runSession(t, repo, "", "rename-names", repo); err != nil {
@@ -569,31 +573,94 @@ func TestSessionRenameFindsAnUnnoticedPush(t *testing.T) {
 	}
 }
 
-// A run that loses origin can have pushed all the same: the next one finds out.
-func TestSessionRenameAfterOriginWasLost(t *testing.T) {
+// lostPush is a workspace whose run could read origin and not push to it, so that
+// it isn't known whether the push arrived. commit is what it wanted to land.
+func lostPush(t *testing.T) (repo, origin, head, commit string) {
+	t.Helper()
 	ctx := context.Background()
-	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+	repo, origin = applyWorkspace(t, workspace.StrategyDirectToMain)
 	t.Setenv("CLAUDE_PROJECT_DIR", repo)
-	head := gitOut(t, repo, "rev-parse", "HEAD")
-	run := func() *rename.Auto {
-		t.Helper()
-		_, _ = runSession(t, repo, "", "rename-names", repo) // the first ends with an error
-		return rename.ReadAuto(ctx, repo)
-	}
-	mustGit(t, ctx, repo, "remote", "set-url", "origin", "https://127.0.0.1:1/x.git")
-	if got := run(); got.Run == nil || got.Run.Tip != head || len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
+	head = gitOut(t, repo, "rev-parse", "HEAD")
+	mustGit(t, ctx, repo, "config", "remote.origin.pushurl", unreachable)
+	got := runNames(t, repo)
+	if got.Run == nil || len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
 		t.Fatalf("remembered %+v", got)
 	}
-	// As if that push had reached origin.
-	mustGit(t, ctx, repo, "remote", "set-url", "origin", origin)
+	mustGit(t, ctx, repo, "config", "--unset", "remote.origin.pushurl")
+	return repo, origin, head, got.Run.Commit
+}
+
+const unreachable = "https://127.0.0.1:1/x.git"
+
+// runNames runs what a session start starts, and returns what is remembered.
+func runNames(t *testing.T, repo string) *rename.Auto {
+	t.Helper()
+	_, _ = runSession(t, repo, "", "rename-names", repo) // it can end with an error
+	return rename.ReadAuto(context.Background(), repo)
+}
+
+// A run that loses origin can have pushed all the same: the next one finds out.
+func TestSessionRenameAfterOriginWasLost(t *testing.T) {
+	repo, origin, head, commit := lostPush(t)
+	mustGit(t, context.Background(), repo, "push", "--quiet", origin, commit+":refs/heads/main")
+	if gitOut(t, repo, "rev-parse", "HEAD") != head {
+		t.Fatal("the checkout moved")
+	}
+	if got := runNames(t, repo); got.Run != nil || len(got.Done) != 2 || got.Done[1] != (rename.AutoDone{Projects: 1, Areas: 1, CutOff: true, Pending: true}) {
+		t.Errorf("remembered %+v", got)
+	}
+}
+
+// A push that didn't arrive, and then the same rename by someone else: cg claims
+// nothing. Neither does it after a run that couldn't even read origin.
+func TestSessionRenameClaimsOnlyItsOwn(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _, _ := lostPush(t)
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	mustGit(t, ctx, repo, "reset", "--quiet", "--hard", head)
-	mustGit(t, ctx, repo, "update-ref", "refs/remotes/origin/main", head)
-	if got := run(); got.Run != nil || len(got.Done) != 2 || got.Done[1].Projects != 1 {
-		t.Errorf("remembered %+v", got)
+	if user, _ := startSession(t, repo); strings.Contains(user, "Renamed") || strings.Contains(user, "cut off") {
+		t.Errorf("it says %q", user)
 	}
+	silent(t, repo)
+
+	repo, _ = applyWorkspace(t, workspace.StrategyDirectToMain)
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	mustGit(t, ctx, repo, "remote", "set-url", "origin", unreachable)
+	if got := runNames(t, repo); got.Run != nil || len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
+		t.Errorf("offline: remembered %+v", got)
+	}
+}
+
+// C5, C10: renamed by hand after a lost push, then offline. Nothing is left to
+// rename, so no start says that it couldn't.
+func TestSessionStartOfflineWithNothingLeft(t *testing.T) {
+	ctx := context.Background()
+	repo, _, _, _ := lostPush(t)
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, repo, "remote", "set-url", "origin", unreachable)
+	for range 2 {
+		if user, _ := startSession(t, repo); strings.Contains(user, "couldn't rename") {
+			t.Errorf("it says %q", user)
+		}
+	}
+	if rename.ReadAuto(ctx, repo).Run == nil {
+		t.Error("the run is forgotten before origin could be asked")
+	}
+}
+
+// The commit of an earlier run can be gone, after a rewrite and git gc: it is
+// said once, and the rename goes on.
+func TestSessionStartWhenTheCommitIsGone(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: strings.Repeat("1", 40)}}).Write(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := startSession(t, repo)
+	wantLines(t, user, "What an earlier run did isn't known any more", renamedLine)
+	silent(t, repo)
 }
 
 // A run that only found another one at work leaves the result to that one.
@@ -619,14 +686,14 @@ func TestSessionRenameWhileAnotherRuns(t *testing.T) {
 func TestSessionRenameKeepsWhatACutOffRunDid(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := applyWorkspace(t, "")
-	head := gitOut(t, repo, "rev-parse", "HEAD")
 	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
+	landed := gitOut(t, repo, "rev-parse", "HEAD")
 	writeFile(t, repo, "projects/Another One/README.md", "x")
 	writeFile(t, repo, "ideas/k.md", "[x](../projects/Another%20One/README.md)")
 	commitAll(t, repo)
-	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
+	if err := (&rename.Auto{Run: &rename.AutoRun{Commit: landed}}).Write(ctx, repo); err != nil {
 		t.Fatal(err)
 	}
 	mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")

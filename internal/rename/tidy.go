@@ -99,7 +99,14 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 	for _, r := range renames {
 		k := kindOf(r)
 		from, to := k.Path(r.Old), k.Path(r.New)
-		if _, err := ws.Lstat(from); err != nil {
+		a, aerr := ws.Lstat(from)
+		b, berr := ws.Lstat(to)
+		if aerr != nil || berr != nil {
+			continue
+		}
+		if k != namecheck.Project || os.SameFile(a, b) { // at most the spelling, without asking git
+			_, s := tidyOne(ctx, ws, root, prefix, k, from, to, keepProjects)
+			t.Stays = append(t.Stays, s...)
 			continue
 		}
 		ignored, err := untracked(ctx, root, prefix+from+"/", "--ignored")

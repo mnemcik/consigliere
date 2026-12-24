@@ -384,13 +384,18 @@ func (t *Tree) Record(ctx context.Context) (session.Renames, error) {
 	}
 	data, ok, err := t.file(ctx, session.RenamesFile, session.MaxRenamesBytes)
 	if err != nil {
-		return session.Renames{}, err
+		return session.Renames{}, gitError{err}
 	}
 	if !ok {
 		return session.Renames{}, errors.New("it is larger than 1 MiB")
 	}
 	return session.ParseRenames(data)
 }
+
+// gitError is an error of git, not of the file it should read.
+type gitError struct{ error }
+
+func (e gitError) Unwrap() error { return e.error }
 
 // Items are the projects and areas of a tree.
 type Items struct {

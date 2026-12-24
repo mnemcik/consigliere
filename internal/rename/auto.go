@@ -71,8 +71,8 @@ func Look(ctx context.Context, o *ApplyOptions, tip string, checkouts func() ([]
 
 // Auto is what the renames at session start remember between two starts.
 type Auto struct {
-	// Run is set while a run goes on. One that is still there when no run holds
-	// the lock was cut off.
+	// Run is set from just before a run lands its commit until its end. One that
+	// is still there when no run holds the lock was cut off or lost origin.
 	Run *AutoRun `json:"run,omitempty"`
 	// Done are results that no session start has reported.
 	Done []AutoDone `json:"done,omitempty"`
@@ -82,10 +82,9 @@ type Auto struct {
 	Fixed string `json:"fixed,omitempty"`
 }
 
-// AutoRun is where a run began.
+// AutoRun is a run that can have landed its commit without knowing.
 type AutoRun struct {
-	Tip  string `json:"tip"`  // the landing branch
-	Main string `json:"main"` // the main checkout, "" without one
+	Commit string `json:"commit"`
 }
 
 // AutoDone is what a run did.
@@ -100,7 +99,8 @@ type AutoDone struct {
 	Indexes    int  `json:"indexes,omitempty"`    // paths in .cg.json that aren't right any more
 	Pending    bool `json:"pending,omitempty"`    // the main checkout doesn't have the rename yet
 	Unverified bool `json:"unverified,omitempty"`
-	CutOff     bool `json:"cutOff,omitempty"` // found out later, so not all it left to correct is known
+	CutOff     bool `json:"cutOff,omitempty"`  // found out later, so not all it left to correct is known
+	Unknown    bool `json:"unknown,omitempty"` // whether it landed can't be found out any more
 	// Failure is why it did nothing: a FailureKind and, after a colon, a hash
 	// that tells two failures of a kind apart.
 	Failure string `json:"failure,omitempty"`
@@ -126,7 +126,7 @@ func ReadAuto(ctx context.Context, root string) *Auto {
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxAutoBytes+1))
-	if err != nil || len(data) > maxAutoBytes || json.Unmarshal(data, a) != nil {
+	if err != nil || len(data) > maxAutoBytes || json.Unmarshal(data, a) != nil || a.Run != nil && !fullID.MatchString(a.Run.Commit) {
 		return &Auto{}
 	}
 	return a
@@ -173,6 +173,9 @@ const (
 	FailedRemote  FailureKind = "remote"  // origin can't be reached, or refused
 	FailedOther   FailureKind = "other"
 )
+
+// fullID keeps a damaged file from giving git something else than an ID.
+var fullID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 var objectID = regexp.MustCompile(`[0-9a-f]{7,}`)
 
@@ -230,6 +233,16 @@ func confirmedMainDir(ctx context.Context, root string) string {
 	return list[0].Path
 }
 
+// unread returns err when git couldn't read the record. One that isn't valid is
+// no error here: it has no entries, so none is known to be new.
+func unread(err error) error {
+	var git gitError
+	if errors.As(err, &git) {
+		return git
+	}
+	return nil
+}
+
 // NewRenames returns the renames that the record has at the commit to and not at
 // from. The old name was an item at from, and the new one is an item at to while
 // the old one isn't: a record can come from someone else, and must not lead to
@@ -244,7 +257,7 @@ func NewRenames(ctx context.Context, root, from, to string) ([]session.Rename, e
 	}
 	now, err := t.Record(ctx)
 	if err != nil || len(now.Entries) == 0 {
-		return nil, ctx.Err() // a record that can't be read has no entries
+		return nil, unread(err)
 	}
 	before, err := ReadTree(ctx, root, from)
 	if err != nil {
@@ -252,7 +265,7 @@ func NewRenames(ctx context.Context, root, from, to string) ([]session.Rename, e
 	}
 	had, err := before.Record(ctx)
 	if err != nil {
-		return nil, ctx.Err() // none is known to be new
+		return nil, unread(err)
 	}
 	var out []session.Rename
 	for _, r := range now.Entries {
@@ -265,15 +278,16 @@ func NewRenames(ctx context.Context, root, from, to string) ([]session.Rename, e
 
 // TidyMain does what Tidy does in the main checkout, right after a pull to the
 // commit to that brought renames. An old folder with a README.md that git doesn't
-// track is a new project and stays.
-func TidyMain(ctx context.Context, root, to string, renames []session.Rename) (d AutoDone) {
+// track is a new project and stays. Until late, it finds out whether there is
+// anything to do; files move only until ctx ends.
+func TidyMain(ctx, late context.Context, root, to string, renames []session.Rename) (d AutoDone) {
 	if len(renames) == 0 {
 		return d
 	}
-	dir, behind, err := mainCheckout(ctx, root, to)
+	dir, behind, err := mainCheckout(late, root, to)
 	switch {
-	case ctx.Err() != nil:
-		d.Unfinished = true
+	case late.Err() != nil:
+		d.Unfinished = slices.ContainsFunc(renames, func(r session.Rename) bool { return kindOf(r) == namecheck.Project })
 	case err != nil:
 		d.Stays = 1
 	case dir != "" && !behind:
