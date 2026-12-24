@@ -31,80 +31,160 @@ func ProposeName(s string) string {
 // ones. A paused project keeps its old folder until its branch lands, while the
 // landing branch, and so the session that resumes it, has the new name already.
 type aliases struct {
-	recorded Renames
+	recorded map[renamedItem]string // the new names in the records
+	projects map[string]string      // those of projects, without the ones that are ruled out
 	// proposed are the paused projects that are only in worktrees other than the
 	// main checkout. They are in no record: cg renames what has landed.
 	proposed map[string]string
+}
+
+type renamedItem struct{ kind, old string }
+
+// folders are the project folders of a checkout.
+type folders struct {
+	Checkout
+	has map[string]bool
 }
 
 // aliasesOf reads the aliases from the workspace's checkouts. Where two records
 // give an old name different new ones, the main checkout's counts, then the one
 // of the first checkout.
 func aliasesOf(cs []Checkout) *aliases {
-	a := &aliases{}
+	a := &aliases{recorded: map[renamedItem]string{}, projects: map[string]string{}, proposed: map[string]string{}}
+	in := make([]folders, 0, len(cs))
+	for _, c := range cs {
+		if !c.inRealFolders() {
+			continue
+		}
+		f := folders{c, map[string]bool{}}
+		for _, name := range projectFolders(c.Dir) {
+			f.has[name] = true
+		}
+		if c.Main {
+			in = slices.Insert(in, 0, f)
+		} else {
+			in = append(in, f)
+		}
+	}
 	read := map[string]bool{} // most checkouts have the same record
-	add := func(c *Checkout) {
-		data := readRenames(c.Dir)
+	for i := range in {
+		data := readRenames(in[i].Dir)
 		if len(data) == 0 || read[string(data)] {
-			return
+			continue
 		}
 		read[string(data)] = true
-		if r, err := ParseRenames(data); err == nil {
-			for _, e := range r.Entries {
-				a.recorded.Add(e)
+		r, err := ParseRenames(data)
+		if err != nil {
+			continue
+		}
+		for _, e := range r.Entries {
+			if k := (renamedItem{e.Kind, e.Old}); a.recorded[k] == "" {
+				a.recorded[k] = e.New
 			}
 		}
 	}
-	mainAt := slices.IndexFunc(cs, func(c Checkout) bool { return c.Main })
-	if mainAt >= 0 {
-		add(&cs[mainAt])
-	}
-	for i := range cs {
-		add(&cs[i])
-	}
-	if mainAt >= 0 {
-		a.propose(cs, mainAt)
+	a.useRecorded(in)
+	// Without a main checkout, as in a bare repository, nothing tells which
+	// folders haven't landed.
+	if len(in) > 0 && in[0].Main {
+		a.propose(in)
 	}
 	return a
 }
 
-// propose fills a.proposed. As in cg migrate names, a name that something else
-// in the same checkout has or would get isn't proposed.
-func (a *aliases) propose(cs []Checkout, mainAt int) {
-	folders := make([][]string, len(cs))
-	for i := range cs {
-		folders[i] = projectFolders(cs[i].Dir)
+// useRecorded fills a.projects. A recorded old name that is a project of its own
+// again, next to the new one, doesn't count, and neither do several that are
+// paused and have one new name: as one project, they would hide each other.
+func (a *aliases) useRecorded(in []folders) {
+	paused := map[string][]string{} // by new name
+	for k, renamed := range a.recorded {
+		if k.kind != RenameProject {
+			continue
+		}
+		again, isPaused := false, false
+		for i := range in {
+			if !in[i].has[k.old] {
+				continue
+			}
+			again = again || in[i].has[renamed] && fileExists(filepath.Join(in[i].Dir, "projects", k.old, "README.md"))
+			isPaused = isPaused || HoldsPaused(in[i].Checkout, k.old)
+		}
+		if again {
+			continue
+		}
+		a.projects[k.old] = renamed
+		if isPaused {
+			paused[renamed] = append(paused[renamed], k.old)
+		}
 	}
-	taken := map[string]bool{}
-	for i := range cs {
-		for _, name := range folders[i] {
-			if ValidName(name) || i == mainAt || a.recorded.Lookup(RenameProject, name) != "" ||
-				slices.Contains(folders[mainAt], name) {
-				continue
+	for _, olds := range paused {
+		if len(olds) > 1 {
+			for _, old := range olds {
+				delete(a.projects, old)
 			}
-			p := ProposeName(name)
-			if !ValidName(p) || slices.ContainsFunc(folders[i], func(o string) bool {
-				return o != name && (strings.EqualFold(o, p) || !ValidName(o) && ProposeName(o) == p)
-			}) {
-				taken[name] = true
-				continue
+		}
+	}
+}
+
+// propose fills a.proposed; in[0] is the main checkout. A name that is in use, or
+// that another folder would get too, isn't proposed, whichever checkout has it:
+// the two can be different projects, or one that was renamed by hand.
+func (a *aliases) propose(in []folders) {
+	users := map[string]map[string]bool{} // by proposed name: the folders that have it, in any case, or would get it
+	use := func(p, name string) {
+		if users[p] == nil {
+			users[p] = map[string]bool{}
+		}
+		users[p][name] = true
+	}
+	for i := range in {
+		for name := range in[i].has {
+			p := strings.ToLower(name)
+			if !ValidName(p) {
+				p = ProposeName(name)
 			}
-			if HoldsPaused(cs[i], name) {
-				if a.proposed == nil {
-					a.proposed = map[string]string{}
-				}
+			use(p, name)
+		}
+	}
+	for k, renamed := range a.recorded {
+		if k.kind == RenameProject {
+			use(renamed, renamed)
+		}
+	}
+	for p, names := range users {
+		for name := range names {
+			if len(names) == 1 && name != p && ValidName(p) && !in[0].has[name] && a.recorded[renamedItem{RenameProject, name}] == "" &&
+				slices.ContainsFunc(in, func(f folders) bool { return f.has[name] && HoldsPaused(f.Checkout, name) }) {
 				a.proposed[name] = p
 			}
 		}
 	}
-	for name := range taken {
-		delete(a.proposed, name)
+}
+
+// inRealFolders reports whether the workspace in c is reached from the top of its
+// worktree through real folders. A workspace nested in its repository is a folder
+// of the branch checked out there, so it can be a link to anywhere, and so can
+// the path of a worktree that git misread or that is gone.
+func (c Checkout) inRealFolders() bool {
+	if c.Top == "" {
+		return true // the caller's own
 	}
+	rel, err := filepath.Rel(c.Top, c.Dir)
+	if err != nil || c.Misread || c.Prunable || !filepath.IsLocal(rel) {
+		return false
+	}
+	dir := c.Top
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if dir = filepath.Join(dir, part); part != "." && !nofollow.IsDir(dir) {
+			return false
+		}
+	}
+	return true
 }
 
 // project returns the name a project goes by: its new one when it has one.
 func (a *aliases) project(name string) string {
-	if n := a.recorded.Lookup(RenameProject, name); n != "" {
+	if n := a.projects[name]; n != "" {
 		return n
 	}
 	if n := a.proposed[name]; n != "" {
@@ -113,20 +193,26 @@ func (a *aliases) project(name string) string {
 	return name
 }
 
+// renamed returns the new name of an old one in the record, or "".
+func (a *aliases) renamed(kind, old string) string {
+	if kind == RenameProject {
+		return a.projects[old]
+	}
+	return a.recorded[renamedItem{kind, old}]
+}
+
 // others returns the other names of the project called name.
 func (a *aliases) others(name string) []string {
 	is := a.project(name)
 	var out []string
 	add := func(n string) {
-		if n != name && a.project(n) == is && !slices.Contains(out, n) {
+		if n != name && a.project(n) == is {
 			out = append(out, n)
 		}
 	}
 	add(is)
-	for _, e := range a.recorded.Entries {
-		if e.Kind == RenameProject {
-			add(e.Old)
-		}
+	for old := range a.projects {
+		add(old)
 	}
 	for old := range a.proposed {
 		add(old)
@@ -151,9 +237,13 @@ func readRenames(dir string) []byte {
 }
 
 // projectFolders returns the names in a checkout's projects folder, as they are
-// on disk.
+// on disk. No link is followed.
 func projectFolders(dir string) []string {
-	entries, err := os.ReadDir(filepath.Join(dir, "projects"))
+	dir = filepath.Join(dir, "projects")
+	if !nofollow.IsDir(dir) {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -234,7 +324,7 @@ func (l *lookup) spelled(c Checkout, project string, others []string) []string {
 func (l *lookup) resume(c Checkout, folder, file string) Resume {
 	return Resume{
 		Project: l.names.project(folder), Folder: folder, File: file, Checkout: c,
-		Recorded: l.names.recorded.Lookup(RenameProject, folder) != "",
+		Recorded: l.names.projects[folder] != "",
 	}
 }
 
@@ -246,7 +336,7 @@ func (l *lookup) isPaused(project string) (bool, error) {
 // OldFolderNote says that a paused project's folder still has its old name, and
 // what to do about it.
 func OldFolderNote(r *Resume) string {
-	when := "it is renamed when that branch lands"
+	when := "it is renamed when that branch lands (cg worktree land says so when it can't be)"
 	if !r.Recorded {
 		when = "once that branch has landed, cg migrate names --apply renames it"
 	}

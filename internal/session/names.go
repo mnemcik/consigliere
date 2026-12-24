@@ -73,7 +73,7 @@ func ClaimWarnings(c Claim, wsRoot string) []string {
 	var out []string
 	names := sync.OnceValue(func() *aliases { return aliasesOf(Checkouts(wsRoot)) })
 	warn := func(flag, kind, v string) {
-		if is := names().recorded.Lookup(kind, v); is != "" {
+		if is := names().renamed(kind, v); is != "" {
 			out = append(out, fmt.Sprintf("warning: %s %s isn't a valid name: this %s was renamed to %s, so use that name; "+
 				"the next major version of cg refuses the old one", flag, Quote(v), kind, is))
 			return

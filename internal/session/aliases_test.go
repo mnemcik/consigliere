@@ -194,17 +194,95 @@ func TestClaimWarningsGiveTheNewName(t *testing.T) {
 	}
 }
 
-// One checkout where the proposed name is taken rules it out for all of them.
-func TestProposedNameTakenInOneCheckout(t *testing.T) {
-	cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}, {Dir: t.TempDir()}}
-	for _, c := range cs[1:] {
-		writeResume(t, c.Dir, "Old One", time.Now())
+// A name in use in any checkout isn't proposed: both projects stay listed, and
+// resuming one doesn't take the other's claim.
+func TestProposedNameTakenAnywhere(t *testing.T) {
+	for name, other := range map[string]string{"by its name": "my-project", "in another case": "MY-project", "by a second proposal": "My  Project"} {
+		for at := range 3 {
+			cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}, {Dir: t.TempDir()}}
+			writeResume(t, cs[1].Dir, "My Project", time.Now())
+			if got := aliasesOf(cs).project("My Project"); got != "my-project" {
+				t.Fatalf("not taken: %q", got)
+			}
+			writeResume(t, cs[at].Dir, other, time.Now())
+			l := newLookup(cs)
+			if got := l.names.project("My Project"); got != "My Project" {
+				t.Errorf("taken %s in checkout %d: %q", name, at, got)
+			}
+			if got := l.paused(); len(got) != 2 {
+				t.Errorf("taken %s in checkout %d: %d listed", name, at, len(got))
+			}
+		}
 	}
-	if got := aliasesOf(cs).project("Old One"); got != "old-one" {
-		t.Errorf("not taken: %q", got)
+}
+
+// A record can't make one project of several: those stay listed, each with its
+// own claim.
+func TestRecordDoesNotJoinProjects(t *testing.T) {
+	setup := func(t *testing.T) []Checkout {
+		cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}}
+		writeResume(t, cs[1].Dir, "Old One", time.Now())
+		record(t, cs[1].Dir, Rename{RenameProject, "Old One", "new"}, Rename{RenameProject, "Old Two", "new"})
+		if got := aliasesOf(cs).project("Old One"); got != "new" {
+			t.Fatalf("Old One is %q", got)
+		}
+		return cs
 	}
-	mkProject(t, cs[1].Dir, "old-one")
-	if got := aliasesOf(cs).project("Old One"); got != "Old One" {
-		t.Errorf("taken: %q", got)
+	t.Run("two paused with one new name", func(t *testing.T) {
+		cs := setup(t)
+		writeResume(t, cs[0].Dir, "Old Two", time.Now())
+		if got := newLookup(cs).paused(); len(got) != 2 {
+			t.Errorf("%+v", got)
+		}
+	})
+	t.Run("the old name is a project again", func(t *testing.T) {
+		cs := setup(t)
+		mkProject(t, cs[0].Dir, "new")
+		mkProject(t, cs[0].Dir, "Old One")
+		if got := aliasesOf(cs).project("Old One"); got != "new" {
+			t.Errorf("a folder left behind: %q", got)
+		}
+		if err := os.WriteFile(filepath.Join(cs[0].Dir, "projects", "Old One", "README.md"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := aliasesOf(cs).project("Old One"); got != "Old One" {
+			t.Errorf("%q", got)
+		}
+	})
+}
+
+// Names come only from checkouts that are where git says, through no link.
+func TestAliasesFollowNoLink(t *testing.T) {
+	outside, top := t.TempDir(), t.TempDir()
+	record(t, outside, Rename{RenameProject, "Old One", "new"})
+	own := Checkout{Dir: t.TempDir(), Main: true, Own: true}
+	at := func(c Checkout) string { return aliasesOf([]Checkout{own, c}).project("Old One") }
+	if got := at(Checkout{Dir: outside, Top: outside}); got != "new" {
+		t.Errorf("a real folder: %q", got)
+	}
+	if got := at(Checkout{Dir: outside, Top: outside, Misread: true}); got != "Old One" {
+		t.Errorf("a misread worktree: %q", got)
+	}
+	if err := os.Symlink(outside, filepath.Join(top, "ws")); err != nil {
+		t.Skip(err)
+	}
+	if got := at(Checkout{Dir: filepath.Join(top, "ws"), Top: top}); got != "Old One" {
+		t.Errorf("behind a link: %q", got)
+	}
+	// Nor is a projects folder that is a link listed.
+	if err := os.Symlink(outside, filepath.Join(top, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	if got := projectFolders(top); len(got) != 0 {
+		t.Errorf("listed %q", got)
+	}
+}
+
+func TestAliasesOwnRecordBeforeOthers(t *testing.T) {
+	cs := []Checkout{{Dir: t.TempDir(), Own: true}, {Dir: t.TempDir(), Main: true}, {Dir: t.TempDir()}}
+	record(t, cs[0].Dir, Rename{RenameProject, "Old One", "own"})
+	record(t, cs[2].Dir, Rename{RenameProject, "Old One", "other"})
+	if got := aliasesOf(cs).project("Old One"); got != "own" {
+		t.Errorf("%q", got)
 	}
 }

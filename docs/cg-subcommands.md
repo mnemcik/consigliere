@@ -978,9 +978,12 @@ A renamed project is one project under both names, for `cg session set-context`,
 one. Two names belong together when `.cg/renames.json` in any checkout says so
 (where two records differ, the main checkout's counts). They also do when one is
 a paused folder that the main checkout doesn't have, and the other is the name
-`cg migrate names` would propose for it, unless that name is taken in the same
-checkout. Nothing is renamed by this: the folder keeps its old name until its
-branch lands.
+`cg migrate names` would propose for it, unless another folder in any checkout
+has that name or would get it too. Nothing is renamed by this: the folder keeps
+its old name until its branch lands. An old name in the record doesn't count
+where its folder is a project of its own again (it has a `README.md`, next to
+the folder with the new name), or where several paused projects have the same
+new name.
 
 `cg active` never lists the caller's own session (except with `--all`, below).
 It lists the pausing session's badge as `paused` while its project has a

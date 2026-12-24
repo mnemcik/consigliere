@@ -28,7 +28,7 @@ func TestPrintResumeNotice(t *testing.T) {
 	for _, want := range []string{
 		"cg worktree create p-fix",
 		"/ws--p-fix/projects/p/resume.md",
-		`git -C '/ws--p-fix' rm -f -- '/ws--p-fix/projects/p/resume.md'`,
+		`git --literal-pathspecs -C '/ws--p-fix' rm -f -- '/ws--p-fix/projects/p/resume.md'`,
 		`drop pause cursor' -- '/ws--p-fix/projects/p/resume.md'`,
 		`move into '/ws--p-fix'`,
 	} {
@@ -52,7 +52,7 @@ func TestPrintResumeNotice(t *testing.T) {
 		t.Errorf("notice lacks the other checkout:\n%s", got)
 	}
 	// Every cursor gets its own deletion, in its own checkout.
-	for _, want := range []string{`git -C '/ws' rm -f -- '/ws/projects/p/resume.md'`, `git -C '/other' rm -f -- '/other/projects/p/resume.md'`} {
+	for _, want := range []string{`git --literal-pathspecs -C '/ws' rm -f -- '/ws/projects/p/resume.md'`, `git --literal-pathspecs -C '/other' rm -f -- '/other/projects/p/resume.md'`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("notice lacks %q:\n%s", want, got)
 		}
