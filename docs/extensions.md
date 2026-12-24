@@ -344,7 +344,9 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      arrives by pull or checkout therefore does not run until `cg extension
      install` or `update` approves it, unless the tree for that exact commit is
      already on this machine (below), and on a new machine scripts start running
-     once `cg init` or `cg extension install` has fetched it.
+     once `cg init` or `cg extension install` has fetched it. The list has one
+     script per line, so a script with a control character in its name is never
+     approved.
      Approval follows `.cg.json`, and trees are shared by every workspace on the
      machine. So a `.cg.json` entry, including one that arrives by pull,
      approves the scripts of a commit already in the store for another
@@ -462,6 +464,16 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   extension installed by an older cg that breaks this keeps working and can be
   removed. Until its author renames the file, updating it is refused, and so is
   `cg init` on a machine that doesn't have the extension's source yet.
+- **a file or folder name with a control character**, for any file an extension
+  installs, and, for a note, template or skill file, **a name that Windows keeps
+  for a device**, such as `nul`, `con.md` or `COM1.txt`. Hook files start with the
+  extension's name, so theirs can't be one. The answer is the same on every
+  system. An extension that an older cg installed with such a name keeps working,
+  as above; only its git-hook scripts with a control character in the name never
+  run, since cg doesn't approve them.
+- **a skill file that leads to the workspace's own `SKILL.local.md`** of that
+  skill, for example by its Windows short name or through a link. A
+  `SKILL.local.md` that is itself a link to a skill file is fine.
 - **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
   index** when that file leads into one of these reserved places, or into the
   `.git/` of a subfolder.
@@ -482,7 +494,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 `cg extension update` and `cg extension remove` refuse in the same way, before
 changing anything, when a file they would edit or delete leads outside the
 workspace, or when `.claude/settings.json`, the ledger or a skill file they would
-change leads into `.git/`. A hook file that an older cg put in `.git/` can still
+change leads into `.git/`, or when a skill file they would delete leads to that
+skill's `SKILL.local.md`. A hook file that an older cg put in `.git/` can still
 be removed.
 `cg extension resolve --merge` and `--take` make the checks for
 reserved places and for links too; `--keep` leaves the file as it is.

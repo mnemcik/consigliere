@@ -28,6 +28,9 @@ func isControl(r rune) bool {
 	return r < 0x20 || (r >= 0x7F && r <= 0x9F)
 }
 
+// HasControl reports whether s has a control character (isControl).
+func HasControl(s string) bool { return strings.ContainsFunc(s, isControl) }
+
 func neutralised(r rune) bool {
 	if isControl(r) {
 		return true
@@ -123,6 +126,9 @@ func isDeviceName(v string) bool {
 	stem = strings.TrimRight(stem, " ")
 	return deviceNames[strings.ToLower(stem)]
 }
+
+// IsDeviceName is isDeviceName for other packages that check a file or folder name.
+func IsDeviceName(v string) bool { return isDeviceName(v) }
 
 // PathSafe reports whether a badge value can be used as one path component
 // on the running platform (pathSafe).
