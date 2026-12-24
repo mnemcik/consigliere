@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -449,5 +450,39 @@ func TestEnsureLeavesUnchangedAllowFile(t *testing.T) {
 	ensure(t, ctx, root)
 	if !strings.Contains(read(t, allow), ".cg/git-hooks/post-commit.d/b") {
 		t.Errorf("allow file not updated for a new script:\n%s", read(t, allow))
+	}
+}
+
+// #414 B4: the approved-scripts list has one script per line, so a script whose
+// name has a control character never gets on it, also when it is trusted.
+func TestScriptNamesWithControlCharacters(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't have files with these names")
+	}
+	ctx, root := repo(t)
+	log := filepath.Join(t.TempDir(), "log")
+	bad := []string{"demo-a\nb", "demo-c\x01d"}
+	for _, name := range append([]string{"demo-good"}, bad...) {
+		script(t, root, "post-commit", name, log)
+	}
+	res := ensure(t, ctx, root)
+	if len(res.Unapproved) != 0 || len(res.BadNames) != len(bad) {
+		t.Errorf("unapproved %q, bad names %q", res.Unapproved, res.BadNames)
+	}
+	common, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := read(t, filepath.Join(common, AllowFile))
+	if n := strings.Count(allow, "\n"); n != 2 || !strings.HasSuffix(allow, "/demo-good\n") {
+		t.Errorf("approved list:\n%q", allow)
+	}
+	// Only such scripts: no dispatcher.
+	if err := os.Remove(filepath.Join(root, DirRel, "post-commit.d", "demo-good")); err != nil {
+		t.Fatal(err)
+	}
+	ensure(t, ctx, root)
+	if exists(hookPath(t, ctx, root, "post-commit")) {
+		t.Error("dispatcher installed for scripts that never run")
 	}
 }

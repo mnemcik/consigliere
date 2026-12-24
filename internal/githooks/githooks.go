@@ -123,6 +123,10 @@ type Result struct {
 	// Unapproved lists the workspace-relative scripts that will not run because
 	// they do not match an installed extension's clone.
 	Unapproved []string
+	// BadNames lists the scripts that will not run because their name has a
+	// control character. The approved-scripts list has one script per line, so
+	// cg never writes such a name to it.
+	BadNames []string
 }
 
 // BlobID returns git's object id for the content of file, as the dispatcher
@@ -178,6 +182,10 @@ func Ensure(ctx context.Context, dir string, trusted map[string]string) (Result,
 			return res, err
 		}
 		for _, rel := range rels {
+			if session.HasControl(rel) {
+				res.BadNames = append(res.BadNames, rel)
+				continue
+			}
 			oid, herr := BlobID(ctx, root, filepath.Join(root, filepath.FromSlash(rel)))
 			if herr == nil && oid != "" && trusted[rel] == oid {
 				approved[rel] = oid
