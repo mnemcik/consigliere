@@ -155,11 +155,7 @@ func (t *pendingTarget) styled(data []byte) []byte {
 	return bytes.ReplaceAll(toLF(data), []byte("\n"), []byte("\r\n"))
 }
 
-func loadPending(cmd *cobra.Command, name, file string) (*pendingTarget, error) {
-	root, cfg, err := requireWorkspace(cmd)
-	if err != nil {
-		return nil, err
-	}
+func loadPending(cmd *cobra.Command, root string, cfg *workspace.Config, name, file string) (*pendingTarget, error) {
 	ref, ok := findExtension(cfg, name)
 	if !ok {
 		return nil, notInstalledError(cfg, name)
@@ -241,7 +237,11 @@ func workspaceRel(root, file string) (string, error) {
 
 func runExtDiff(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
-	t, err := loadPending(cmd, args[0], args[1])
+	root, cfg, err := requireWorkspace(cmd)
+	if err != nil {
+		return err
+	}
+	t, err := loadPending(cmd, root, cfg, args[0], args[1])
 	if err != nil {
 		return err
 	}
@@ -288,12 +288,12 @@ func runExtDiff(cmd *cobra.Command, args []string) error {
 
 func runExtResolve(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
-	_, _, release, err := requireLockedWorkspace(cmd)
+	root, cfg, release, err := requireLockedWorkspace(cmd)
 	if err != nil {
 		return err
 	}
 	defer release()
-	t, err := loadPending(cmd, args[0], args[1])
+	t, err := loadPending(cmd, root, cfg, args[0], args[1])
 	if err != nil {
 		return err
 	}

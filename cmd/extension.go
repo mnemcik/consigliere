@@ -1063,6 +1063,9 @@ func realPath(p string) string {
 // before it reads a file that it writes back later. Without git there is no
 // lock, and no rename either.
 func lockWorkspace(cmd *cobra.Command, root string) (release func(), err error) {
+	if cmd != nil {
+		cmd.SilenceUsage = true // a lock that stays busy is no wrong call
+	}
 	at := realPath(root) // underGit looks at the folders above it
 	if !gitx.Available() || !underGit(at) {
 		return func() {}, nil

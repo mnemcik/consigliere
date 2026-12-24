@@ -324,7 +324,9 @@ Under `local`:
   exit 6 instead of reporting success over a stale checkout. Lands are
   serialised by an OS file lock on `cg-land.lock` in the shared git dir, which
   the OS releases when the holding process exits, however it exits; a land
-  gives up after waiting 60 seconds.
+  gives up after waiting 60 seconds. When that file is a link, a special file or
+  has a second hard link, the land stops with the reason: delete it while no
+  land runs, and the next one makes a new file.
 - `cg session pull-latest` pulls nothing: the land already moved the main
   worktree. It still renames old names (below).
 - `pr` is unavailable (it needs a remote).

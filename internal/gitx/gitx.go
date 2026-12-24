@@ -532,8 +532,13 @@ func OwnCommonDir(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	common, err := runEnv(ctx, dir, env, nil, false, []string{revParse, "--path-format=absolute", "--git-common-dir"})
-	return OSPath(common), err
+	args := []string{revParse, "--path-format=absolute", "--git-common-dir"}
+	out, err := runRaw(newCommand(ctx, dir, env, false, args), args)
+	if err != nil {
+		return "", err
+	}
+	// Only git's line ending: a folder's name can end in a space.
+	return OSPath(strings.TrimSuffix(string(out), "\n")), nil
 }
 
 const revParse = "rev-parse"

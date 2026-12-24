@@ -342,6 +342,9 @@ func TestCommandsTakeTheLock(t *testing.T) {
 			if !errors.As(err, &exit) || exit.ExitCode() != cgerr.ExitPushFail {
 				t.Errorf("%v\n%s", err, out)
 			}
+			if strings.Contains(out, "Usage:") {
+				t.Errorf("it prints its usage:\n%s", out)
+			}
 			for _, text := range []string{"nothing was changed", "there is no file to delete"} {
 				if !strings.Contains(out, text) {
 					t.Errorf("it doesn't say %q:\n%s", text, out)
