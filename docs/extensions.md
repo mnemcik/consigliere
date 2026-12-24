@@ -489,6 +489,63 @@ folder on this machine, or two addresses of cg's repository. Anything else has
 to be the same text. The folder inside the repository doesn't count, so an
 extension can move within its repository.
 
+#### cg's own extensions get a cg- name
+
+An extension of cg's own that you installed as `x` becomes `cg-x` when its new
+version has that name. Nothing changes until you update: `x` keeps working.
+`cg extension update`, an install of the new version, and `cg init` for an entry
+without a commit then rename it, when the new version comes from the same source
+and folder as `x`, and that source may use the name ([Reserved
+names](#reserved-names)). Catalogue names stay: `cg extension install cg/x`
+still installs it, and `cg extension update`, `remove`, `diff` and `resolve` take
+`cg-x`. Given `x`, they name `cg-x`.
+
+After the rename only the new name is in `.cg.json`, the ledger, the hook and
+git-hook files, `.claude/settings.json` and the markers. The text between the
+markers stays where it stands in `CLAUDE.md`, `.gitignore` and the notes index.
+Notes, templates and skills keep their paths, and your changes to them are
+treated as in any update. The extension's commands, its own settings and its
+state don't change.
+
+What to do about it:
+
+- **Restart open agent sessions** in the workspace. They still look for the old
+  hook files. cg says so at the end of the run.
+- **Update cg first on every machine that shares the workspace.** An older cg
+  doesn't know the rename: its `cg extension update` stops, for all extensions,
+  until cg is updated.
+- **Commit the rename by itself**, before anyone else changes the extensions of
+  the same workspace on another branch. Otherwise `.cg.json` conflicts.
+- **Change your own files that name an old hook file** by hand, such as a
+  permission rule for `.claude/hooks/x-gate.sh`.
+
+cg doesn't rename any other extension. It refuses, and changes nothing, when
+
+- a new version has another name in any other way, or comes from a source that may
+  not use the name. Remove the extension and install it again to switch;
+- `cg-x` is installed as well: remove `x`;
+- you install an old version named `x` while `cg-x` from the same source and
+  folder is installed;
+- one block of text stands under both names in a file: delete one of the two;
+- `.cg.json` lists `x` twice: delete one of the entries.
+
+#### An update that fails or is cut off
+
+When an install, an update or a restore by `cg init` fails, cg puts every file of
+that extension back, so the version you had keeps working. Extensions that the
+same run already finished stay, and are recorded. One thing can be missing then:
+if the failed extension's entry records a source this run fetched, cg removes that
+source again. An extension of the run that was applied from the same source stays
+recorded, but its commands don't run until you have fixed the failure and run
+`cg init --force`.
+
+A run that is cut off (the machine stops, the process is killed) can't put
+anything back. **Run the same command again before you do anything else with that
+extension.** It finishes the work, a rename included, unless its source has a
+newer version by then. Until then, a hook or a text can be in the workspace that no ledger
+records, and removing the extension or installing it from another source would
+leave it there.
+
 ### Install destinations
 
 `cg extension install`, `cg extension update` and `cg init` (re-installing a
@@ -577,7 +634,7 @@ deleted, and a hook is registered once, under its new name. cg also gives the fi
 as it does when the name on disk isn't the recorded one, for example after a clone
 in which git kept the old name. Folder names stay as they are. Where git still
 tracks the old name, cg prints the `git mv` command to run. If the update fails, the
-old name comes back.
+old name [comes back](#an-update-that-fails-or-is-cut-off).
 
 On Linux the two names are two files as long as the old one is there: the new one is
 installed, and the old one is handled like any

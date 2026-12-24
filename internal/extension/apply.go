@@ -1,6 +1,7 @@
 package extension
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // claudeMDName is the workspace CLAUDE.md an extension's sections are inserted into.
@@ -78,6 +80,9 @@ type ApplyOptions struct {
 	// SkillReport, when set, receives what the run tells the user about
 	// skills.
 	SkillReport *SkillReport
+	// Undo, when set, receives the way back from everything ApplyWith and the
+	// steps after it change, for a caller that isn't done yet.
+	Undo *Undo
 
 	// renamedHooks are hook wrappers' old names, whose registrations go, and
 	// diskRenames the files that get their new name on disk (SettleRenames).
@@ -174,6 +179,9 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 	if err := captureSkills(root, skills, snap); err != nil {
 		return nil, err
 	}
+	if err := snap.captureInstall(m.Name, opts.Old); err != nil {
+		return nil, err
+	}
 	capture := func(rel string) error {
 		return snap.capture(filepath.Join(root, filepath.FromSlash(rel)))
 	}
@@ -220,6 +228,10 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 		snap.restore()
 		return nil, err
 	}
+	if err := renameMarkers(root, opts.Old); err != nil {
+		snap.restore()
+		return nil, err
+	}
 	if err := applyAll(root, cloneDir, m, l, plans, &opts); err != nil {
 		snap.restore() // workspace returns to its pre-apply state
 		return nil, err
@@ -234,6 +246,9 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 		}
 	}
 	reportRenames(opts.Context, root, opts.diskRenames, opts.SkillReport)
+	if opts.Undo != nil {
+		opts.Undo.snap = snap
+	}
 	return l, nil
 }
 
@@ -663,7 +678,7 @@ func copyExecutable(src, root, rel string) error {
 type snapshot struct {
 	root  string
 	files []fileSnapshot
-	seen  map[string]bool
+	seen  map[string]int // the index in files of each path given
 	// touched are the paths the run changed, for ifTouched entries.
 	touched map[string]bool
 	// dirs are directories the run created, removed again on restore.
@@ -685,67 +700,113 @@ type fileSnapshot struct {
 	ifTouched bool
 	// own says it is a hook file: a link at its path isn't followed.
 	own bool
+	// link is where a link at linkPath, the path as given, leads.
+	link, linkPath string
+}
+
+// Undo puts back every file an install, update or rename of one extension
+// changed. It stays usable until .cg.json records the result (#440 C6).
+type Undo struct{ snap *snapshot }
+
+// Restore puts the files back. Before ApplyWith succeeded there are none: it
+// undoes its own failure.
+func (u *Undo) Restore() {
+	if u.snap != nil {
+		u.snap.restore()
+	}
+}
+
+// captureInstall captures what the steps after ApplyWith may change: the files
+// old records (nil for a first install), except skill files, which only
+// ApplyWith changes; its ledger and the one of name; and .cg.json.
+func (s *snapshot) captureInstall(name string, old *Ledger) error {
+	files := []string{workspace.ConfigFile, ledgerFile(name)}
+	var own []string
+	if old != nil {
+		if old.was != "" {
+			files = append(files, ledgerFile(old.was))
+		}
+		files = slices.Concat(files, old.Notes, old.Templates)
+		for _, r := range old.IndexRows {
+			if rel, err := CleanSubdir(r.File); err == nil && rel != "" {
+				files = append(files, rel)
+			}
+		}
+		own = slices.Clone(old.GitHooks)
+		for _, h := range old.Hooks {
+			own = append(own, h.Wrapper)
+		}
+	}
+	for _, rel := range files {
+		if err := s.capture(filepath.Join(s.root, filepath.FromSlash(rel))); err != nil {
+			return err
+		}
+	}
+	for _, rel := range own {
+		if err := s.captureOwn(rel); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // newSnapshot returns an empty snapshot of files in the workspace at root.
 func newSnapshot(root string) *snapshot {
-	return &snapshot{root: root, seen: map[string]bool{}, touched: map[string]bool{}}
+	return &snapshot{root: root, seen: map[string]int{}, touched: map[string]bool{}}
 }
 
 // capture records the current state of path (each path once).
-func (s *snapshot) capture(path string) error {
-	if s.seen[path] {
-		return nil
-	}
-	s.seen[path] = true
-	data, err := os.ReadFile(path)
-	if err != nil {
-		info, serr := os.Stat(path)
-		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) || (serr == nil && info.IsDir()) {
-			// No file there (a directory a skill file replaces counts as
-			// none: its files are captured on their own).
-			if li, lerr := os.Lstat(path); lerr == nil && li.Mode()&fs.ModeSymlink != 0 {
-				// A link to nothing: the run creates its target, so that is
-				// what restore removes.
-				if at, rerr := resolvePath(path); rerr == nil {
-					path = at
-				}
-			}
-			s.files = append(s.files, fileSnapshot{path: path, existed: false, wasDir: serr == nil && info.IsDir()})
-			return nil
-		}
-		return err
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	s.files = append(s.files, fileSnapshot{path: path, existed: true, data: data, mode: info.Mode().Perm()})
-	return nil
-}
+func (s *snapshot) capture(path string) error { return s.add(path, &fileSnapshot{}) }
 
 // captureOwn is capture for the hook file at rel.
 func (s *snapshot) captureOwn(rel string) error {
-	n := len(s.files)
-	if err := s.capture(filepath.Join(s.root, filepath.FromSlash(rel))); err != nil {
-		return err
-	}
-	for i := n; i < len(s.files); i++ {
-		s.files[i].own = true
-	}
-	return nil
+	return s.add(filepath.Join(s.root, filepath.FromSlash(rel)), &fileSnapshot{own: true})
 }
 
 // captureIfTouched is capture for a path restored only if the run changes it
 // (see touch).
 func (s *snapshot) captureIfTouched(path string) error {
-	n := len(s.files)
-	if err := s.capture(path); err != nil {
-		return err
+	return s.add(path, &fileSnapshot{ifTouched: true})
+}
+
+// add captures path into f. A path captured both ways is restored in any case.
+func (s *snapshot) add(path string, f *fileSnapshot) error {
+	if i, ok := s.seen[path]; ok {
+		s.files[i].ifTouched = s.files[i].ifTouched && f.ifTouched
+		return nil
 	}
-	for i := n; i < len(s.files); i++ {
-		s.files[i].ifTouched = true
+	f.path = path
+	if li, err := os.Lstat(path); err == nil && li.Mode()&fs.ModeSymlink != 0 {
+		if f.link, err = os.Readlink(path); err != nil {
+			return err
+		}
+		f.linkPath = path
 	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		info, serr := os.Stat(path)
+		if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) && (serr != nil || !info.IsDir()) {
+			return err
+		}
+		// No file there (a directory a skill file replaces counts as
+		// none: its files are captured on their own).
+		f.wasDir = serr == nil && info.IsDir()
+		if f.link != "" && !f.own {
+			// A link to nothing: the run creates its target, so that is
+			// what restore removes.
+			if at, rerr := resolvePath(path); rerr == nil {
+				f.path = at
+			}
+		}
+	} else {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		f.existed, f.data, f.mode = true, data, info.Mode().Perm()
+	}
+	s.seen[path] = len(s.files)
+	s.files = append(s.files, *f)
 	return nil
 }
 
@@ -783,6 +844,20 @@ func (s *snapshot) rel(p string) string {
 	return relTo(s.root, p)
 }
 
+// unchanged reports whether the file at f's path is as it was captured. Writing
+// it again would only risk what another program did to it meanwhile.
+func (f *fileSnapshot) unchanged() bool {
+	if !f.existed {
+		return false
+	}
+	info, err := os.Stat(f.path)
+	if err != nil || info.Mode().Perm() != f.mode {
+		return false
+	}
+	data, err := os.ReadFile(f.path)
+	return err == nil && bytes.Equal(data, f.data)
+}
+
 // restore returns every captured file to its recorded state. It is best-effort:
 // it is only ever called on an already-failing path, so a restore error can't
 // improve the outcome and would only mask the original failure.
@@ -790,8 +865,20 @@ func (s *snapshot) restore() {
 	// Last captured first: a file written where a captured directory held
 	// files goes before those files are written back.
 	for i := len(s.files) - 1; i >= 0; i-- {
-		f := s.files[i]
+		f := &s.files[i]
 		if f.ifTouched && !s.touched[f.path] {
+			continue
+		}
+		if f.link != "" {
+			if now, err := os.Readlink(f.linkPath); err != nil || now != f.link {
+				if replaceWithLink(s.root, relTo(s.root, f.linkPath), f.link) == nil && f.own {
+					continue
+				}
+			} else if f.own {
+				continue
+			}
+		}
+		if f.unchanged() {
 			continue
 		}
 		rel := s.rel(f.path)

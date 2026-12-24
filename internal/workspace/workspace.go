@@ -116,6 +116,19 @@ type ExtensionRef struct {
 	// recorded before the store existed, which reads the legacy clone.
 	Commit    string `json:"commit,omitempty"`
 	Installed string `json:"installed"` // RFC3339 timestamp
+
+	// Was is the name the workspace still has the extension under while a run
+	// renames it (#440), and "" otherwise. It is never written to .cg.json.
+	Was string `json:"-"`
+}
+
+// InstalledAs is the name the workspace has the extension under now: in
+// .cg.json, its ledger and the files it installed.
+func (r *ExtensionRef) InstalledAs() string {
+	if r.Was != "" {
+		return r.Was
+	}
+	return r.Name
 }
 
 // Extension sources.
@@ -137,6 +150,13 @@ func (c *Config) UpsertExtension(ref *ExtensionRef) {
 		}
 	}
 	c.Extensions = append(c.Extensions, *ref)
+}
+
+// ReplaceExtension puts ref in the place of the i-th entry, also under another
+// name. The run that renames the extension is then done with it, so Was goes.
+func (c *Config) ReplaceExtension(i int, ref *ExtensionRef) {
+	c.Extensions[i] = *ref
+	c.Extensions[i].Was = ""
 }
 
 // RemoveExtension drops the entry with the given name, reporting whether one was

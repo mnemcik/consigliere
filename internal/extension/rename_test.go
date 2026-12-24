@@ -1,0 +1,146 @@
+package extension
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
+)
+
+// #440 C6: an undone run also gives back a file that is a link, inside the
+// workspace or leading outside, and to nothing.
+func TestRestoreGivesLinksBack(t *testing.T) {
+	outside := putFile(t, t.TempDir(), "x", "theirs\n")
+	for name, target := range map[string]string{"inside": "real", "outside": outside, "nothing": "none"} {
+		for _, own := range []bool{true, false} {
+			if name == "outside" && !own {
+				continue // only a hook file may lead outside
+			}
+			root := t.TempDir()
+			putFile(t, root, "d/real", "real\n")
+			putLink(t, target, root, "d/link")
+			before := tree(t, root)
+			snap := newSnapshot(root)
+			remove, write := removeFile, writeFileMode
+			var err error
+			if own {
+				remove, write = removeOwnFile, writeOwnFile
+				err = snap.captureOwn("d/link")
+			} else {
+				err = snap.capture(filepath.Join(root, "d", "link"))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for step, change := range map[string]func() error{
+				"written": func() error { return write(root, "d/link", []byte("new\n"), 0o600) },
+				"removed": func() error { return remove(root, "d/link") },
+				"both": func() error {
+					if err := remove(root, "d/link"); err != nil {
+						return err
+					}
+					return write(root, "d/link", []byte("new\n"), 0o600)
+				},
+				"nothing": func() error { return nil },
+			} {
+				if err := change(); err != nil {
+					t.Fatalf("%s, own %v, %s: %v", name, own, step, err)
+				}
+				snap.restore()
+				if got, err := os.Readlink(filepath.Join(root, "d", "link")); err != nil || got != target {
+					t.Errorf("%s, own %v, %s: link to %q (%v), want %q", name, own, step, got, err, target)
+				}
+				if got := tree(t, root); !sameTree(got, before) {
+					t.Errorf("%s, own %v, %s: %v, want %v", name, own, step, got, before)
+				}
+			}
+			if got, err := os.ReadFile(outside); err != nil || string(got) != "theirs\n" { //nolint:gosec // a test's own file
+				t.Errorf("the file outside: %q, %v", got, err)
+			}
+		}
+	}
+}
+
+func sameTree(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for p, body := range a {
+		if got, ok := b[p]; !ok || got != body {
+			return false
+		}
+	}
+	return true
+}
+
+// Another program's change to a file the run captured but didn't change stays.
+func TestRestoreLeavesUnchangedFilesAlone(t *testing.T) {
+	root := t.TempDir()
+	p := putFile(t, root, "a", "same\n")
+	snap := newSnapshot(root)
+	if err := snap.capture(p); err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	AfterWrite = func(string) error { writes++; return nil }
+	t.Cleanup(func() { AfterWrite = nil })
+	snap.restore()
+	if writes != 0 {
+		t.Errorf("%d writes", writes)
+	}
+}
+
+// Only a complete block gets new markers, and a marker of an extension whose
+// name contains the old one stays.
+func TestRenameMarkersOnlyTheirOwn(t *testing.T) {
+	root := t.TempDir()
+	const others = "<!-- ext:tool-kit:section:start=rules -->\nx\n<!-- ext:tool-kit:section:end=rules -->\n" +
+		"<!-- ext:my-tool:section:start=rules -->\nx\n<!-- ext:my-tool:section:end=rules -->\n" +
+		"<!-- ext:tool:section:start=rules-2 -->\nmine\n"
+	block := func(name string) string {
+		return "<!-- ext:" + name + ":section:start=rules -->\nx\n<!-- ext:" + name + ":section:end=rules -->\n"
+	}
+	p := putFile(t, root, claudeMDName, others+block("tool")+"between\n"+block("tool"))
+	l := &Ledger{Name: "cg-tool", was: "tool", ClaudeMDSections: []string{"rules", "rules-2"},
+		IndexRows: []LedgerIndexRow{{File: "notes/INDEX.md", Marker: "ext:tool:index"}, {File: "notes/INDEX.md", Marker: "ext:someone:index"}}}
+	for range 2 {
+		if err := renameMarkers(root, l); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := readText(t, p), others+block("cg-tool")+"between\n"+block("cg-tool"); got != want {
+			t.Errorf("got\n%s\nwant\n%s", got, want)
+		}
+	}
+	if l.IndexRows[0].Marker != "ext:cg-tool:index" || l.IndexRows[1].Marker != "ext:someone:index" {
+		t.Errorf("index rows %v", l.IndexRows)
+	}
+}
+
+// C7: which ledgers count as left over.
+func TestRemoveLeftoverLedgers(t *testing.T) {
+	folder := gitx.NewRepo(t.TempDir())
+	cg, other := gitx.NewRepo(CgRepository()), gitx.NewRepo("https://git.example.com/x/y")
+	for _, tc := range []struct {
+		name      string
+		installed []workspace.ExtensionRef
+		gone      bool
+	}{
+		{"cg's own", []workspace.ExtensionRef{{Name: "cg-tool", Repo: cg}}, true},
+		{"from a folder", []workspace.ExtensionRef{{Name: "cg-tool", Repo: folder}}, true},
+		{"from elsewhere", []workspace.ExtensionRef{{Name: "cg-tool", Repo: other}}, false},
+		{"tool is installed", []workspace.ExtensionRef{{Name: "cg-tool", Repo: cg}, {Name: "tool", Repo: other}}, false},
+		{"another extension", []workspace.ExtensionRef{{Name: "cg-tools", Repo: cg}}, false},
+		{"none", nil, false},
+	} {
+		root := t.TempDir()
+		p := putFile(t, root, ".cg/ext/tool.json", "{}")
+		if err := RemoveLeftoverLedgers(root, tc.installed); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(p); os.IsNotExist(err) != tc.gone {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}

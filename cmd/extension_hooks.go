@@ -30,7 +30,7 @@ func checkDestinations(root string, installed []workspace.ExtensionRef, items []
 			return cgerr.New(cgerr.ExitUsage, "extension %q: %v", m.Name, err)
 		}
 		skillFiles[m.Name] = append(skillFiles[m.Name], files...)
-		old, err := extension.LoadLedger(root, m.Name)
+		old, err := extension.EntryLedger(root, settledEntry(installed, m.Name))
 		if err != nil {
 			old = nil // reported when the extension is applied
 		}

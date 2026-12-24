@@ -166,7 +166,7 @@ func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([
 	}
 	dirs := []string{MirrorDir(ref.Repo)}
 	if ValidName(ref.Name) {
-		dirs = append(dirs, CloneDir(ref.Name))
+		dirs = append(dirs, CloneDir(ref.InstalledAs()))
 	}
 	for _, dir := range dirs {
 		if !dirExists(dir) {
@@ -191,7 +191,7 @@ func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([
 func PendingAll(root string, refs []workspace.ExtensionRef) map[string][]PendingFile {
 	out := map[string][]PendingFile{}
 	for i := range refs {
-		l, err := LoadLedger(root, refs[i].Name)
+		l, err := EntryLedger(root, &refs[i])
 		if err != nil || l == nil || len(l.Pending) == 0 {
 			continue
 		}
