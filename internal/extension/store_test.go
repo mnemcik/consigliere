@@ -727,7 +727,9 @@ func TestStoreKeepsGitsOwnerCheck(t *testing.T) {
 	mirror := MirrorDir(repo)
 	ref := &workspace.ExtensionRef{Name: "demo", Repo: repo, Commit: commit}
 
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none")) // no safe.directory
+	// No safe.directory: CI machines may turn the check off for every folder.
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
 	if HasCommit(ctx, mirror, commit) {
 		t.Error("used another user's mirror")
