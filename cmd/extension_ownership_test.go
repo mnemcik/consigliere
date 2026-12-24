@@ -408,6 +408,34 @@ func TestLegacyCloneBaseIsUncertain(t *testing.T) {
 	}
 }
 
+// #414 C3: without an earlier source, a cg-extension.json in the current folder
+// says nothing about what cg installed, so an edited note isn't deleted by it.
+func TestRemoveIgnoresAManifestInTheCurrentFolder(t *testing.T) {
+	cfgHome := t.TempDir()
+	ws, repo := installed(t, cfgHome)
+	legacyEntry(t, cfgHome, ws, repo, false)
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Extensions[0].Path = "../elsewhere" // invalid, so there is no source
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	writeNote(t, ws, "local edits")
+	manifest := `{"manifest":1,"name":"demo","version":"1.0.0","description":"d","contributes":{"notes":[{"src":"` + noteRel + `","dest":"` + noteRel + `"}]}}`
+	if err := os.WriteFile(filepath.Join(ws, "cg-extension.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runExtCfg(t, cfgHome, ws, "remove", "demo")
+	if err != nil {
+		t.Fatalf("remove: %v\n%s", err, out)
+	}
+	if got := readFile(t, filepath.Join(ws, noteRel)); got != "local edits" || !strings.Contains(out, "kept "+noteRel) {
+		t.Errorf("note = %q\n%s", got, out)
+	}
+}
+
 // Review finding 3: a legacy entry whose clone is gone has no base at all.
 // update must not refuse (or advise --force, which would destroy the edit);
 // the file is raised, and only keep or take apply.

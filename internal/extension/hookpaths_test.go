@@ -125,6 +125,14 @@ func TestRecordedPathsDanglingLedger(t *testing.T) {
 			t.Errorf("%s dangling: recorded = %+v, want unreadable", link, h)
 		}
 	}
+	// Windows reports a path below a file as one that doesn't exist.
+	for _, file := range []string{".cg/ext", ".cg"} {
+		root := t.TempDir()
+		putFile(t, root, file, "nowhere")
+		if !ledgerLeadsNowhere(root, "p") {
+			t.Errorf("%s is a file: taken for no ledger", file)
+		}
+	}
 	for _, dir := range []string{".", ".cg", ".cg/ext"} {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {

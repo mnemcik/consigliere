@@ -955,6 +955,13 @@ ledger, clone or tree is read for it, `cg start` skips it with a warning, the
 commands that stop on an unreadable ledger stop on it, and
 `cg extension remove <name>` drops just the entry.
 
+`cg migrate` leaves the notes an installed extension's ledger records alone, also
+when a recorded name differs only in ways that don't count
+([Install destinations](#install-destinations)). It stops before changing anything
+when such a ledger can't be read or is refused, and names the file. It ignores a
+file in `.cg/ext/` that belongs to no extension in `.cg.json`, and an entry whose
+name isn't valid.
+
 ```jsonc
 {
   "name": "1password",

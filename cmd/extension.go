@@ -215,7 +215,7 @@ func applyOptionsFor(root, manifestDir string, m *extension.Manifest, others map
 		SkillTargets: run.targets, SkillMode: run.mode, Context: run.ctx,
 		ExtensionName: m.Name, Repo: run.repo, SkillReport: report,
 	}
-	if old != nil && !old.HasContentIDs() && prevSource != "" {
+	if old != nil && !old.HasContentIDs() {
 		opts.LegacyBases = extension.LegacyBases(prevSource)
 		opts.LegacyCertain = prevCertain
 	}

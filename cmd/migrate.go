@@ -40,6 +40,7 @@ and the differing ## Meta value is listed as a conflict.
 Framework and extension notes are skipped: their ## Meta stays in the body so
 cg sync and cg extension update keep delivering them. Templates the workspace
 edited are reported, not touched. Running it again changes nothing.
+It stops before changing anything when an installed extension's ledger can't be used.
 
 It acts on the worktree you run it in, not the main checkout.
 
