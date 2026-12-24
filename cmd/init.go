@@ -146,10 +146,6 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// Create .cg.json. On re-init (--force) the workspace's own settings are
 	// carried over (see initConfig); re-cloned workspaces re-install the
 	// recorded extensions below.
-	var priorExtensions []workspace.ExtensionRef
-	if cfg != nil {
-		priorExtensions = cfg.Extensions
-	}
 	homeDir, _ := os.UserHomeDir()
 	cgJSON := initConfig(cfg, homeDir)
 	// Written before reinstallMissingExtensions below: re-installed extensions
@@ -355,19 +351,16 @@ func runInit(cmd *cobra.Command, args []string) error {
 
 	// Re-install any extensions recorded in .cg.json whose machine-shared clone
 	// is missing (the re-cloned-workspace scenario). Present clones are left as-is.
-	restored, reinstalled, rerr := reinstallMissingExtensions(cmd, dir, priorExtensions)
+	reinstalled, rerr := reinstallMissingExtensions(cmd, dir, &cgJSON)
+	if rerr == nil || len(reinstalled) > 0 {
+		// Also when a later extension fails: the git hooks of one that was
+		// restored wouldn't run otherwise.
+		printGitHookWarnings(commandErr(cmd), ensureGitHooks(commandContext(cmd), dir))
+	}
 	if rerr != nil {
 		return rerr
 	}
 	created = append(created, reinstalled...)
-	if len(reinstalled) > 0 {
-		// Record the commits of legacy entries that were installed fresh.
-		cgJSON.Extensions = restored
-		if err := cgJSON.Save(dir); err != nil {
-			return fmt.Errorf("writing %s: %w", workspace.ConfigFile, err)
-		}
-	}
-	printGitHookWarnings(commandErr(cmd), ensureGitHooks(commandContext(cmd), dir))
 	printGitBashWarning(commandErr(cmd), dir)
 
 	// Summary

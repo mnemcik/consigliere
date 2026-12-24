@@ -736,6 +736,9 @@ func (c *destChecker) checkRecorded(l *Ledger) error {
 	}
 	root := c.root
 	kept := []string{ledgerFile(l.Name)}
+	if l.was != "" {
+		kept = append(kept, ledgerFile(l.was))
+	}
 	if len(l.Hooks) > 0 {
 		kept = append(kept, settingsRel)
 	}

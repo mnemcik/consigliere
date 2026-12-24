@@ -490,6 +490,16 @@ func assertKeptReported(t *testing.T, out string, err error) {
 	}
 }
 
+// assertNothingKept checks a run that couldn't save .cg.json: it is undone, so
+// there is no kept file to report (#440 C6).
+func assertNothingKept(t *testing.T, ws string, before map[string]string, out string, err error) {
+	t.Helper()
+	wantRefused(t, ws, before, err, out, workspace.ConfigFile)
+	if strings.Contains(out, "kept ") {
+		t.Errorf("reports a kept file:\n%s", out)
+	}
+}
+
 // #415 K2: a run that keeps a file for an extension it was to apply next, and
 // then fails before that, reports the file after all, wherever it fails.
 func TestStoppedRunReportsAKeptHook(t *testing.T) {
@@ -507,16 +517,18 @@ func TestStoppedRunReportsAKeptHook(t *testing.T) {
 		ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
 		updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
 		failConfigSave(t, ws)
+		before := snapshotDir(t, ws)
 		out, err := runExtCfg(t, cfgHome, ws, "update")
-		assertKeptReported(t, out, err)
+		assertNothingKept(t, ws, before, out, err)
 	})
 	t.Run("install, saving .cg.json fails", func(t *testing.T) {
 		cfgHome := t.TempDir()
 		ws, repos := collidingWorkspace(t, cfgHome, "a", "a-b")
 		updateHooksRepo(t, repos["a"], "a", "Stop", "own.sh")
 		failConfigSave(t, ws)
+		before := snapshotDir(t, ws)
 		out, err := runExtCfg(t, cfgHome, ws, "install", repos["a"])
-		assertKeptReported(t, out, err)
+		assertNothingKept(t, ws, before, out, err)
 	})
 	t.Run("init", func(t *testing.T) {
 		cfgHome := t.TempDir()

@@ -85,6 +85,11 @@ in the same way. A folder on your own machine is allowed, so a local test
 doesn't show the refusal. Your commands and binaries may start with `cg-`
 ([details](docs/extensions.md#reserved-names)).
 
+cg renames an installed extension only when it is one of cg's own that gets its
+`cg-` name ([details](docs/extensions.md#cgs-own-extensions-get-a-cg--name)).
+When yours changes its name, `cg extension update` stops for your users until they
+remove the old one and install the new one.
+
 ### Every contribution key is optional
 
 Declare only what your extension actually provides. A pure-rules extension might
@@ -282,7 +287,8 @@ must match). Also:
 Use semver for `version`. For a single-repo extension, `cg extension update`
 pulls the latest tag (or the default branch if you publish no tags) and re-applies
 contributions. Treat a `name` change, a removed contribution, or a renamed
-section `id` as a major bump.
+section `id` as a major bump. cg's own extensions getting their `cg-` names is not
+one: `cg extension update` carries that over.
 
 (Co-located extensions version differently — see below.)
 

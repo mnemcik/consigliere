@@ -1519,8 +1519,7 @@ func RemoveSkills(root string, l *Ledger, opts *ApplyOptions, report *SkillRepor
 	}
 	scratch := &Ledger{Files: map[string]string{}}
 	if err := applySkills(root, plan, scratch, snap, report); err != nil {
-		snap.restore()
-		return err
+		return snap.undo(err)
 	}
 	return nil
 }

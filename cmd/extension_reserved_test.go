@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,8 +40,8 @@ func serveAs(t *testing.T, repos map[string]string) {
 }
 
 // recordedFrom makes ws's entry for name one that an older cg installed from
-// url (served from the entry's own repo), with its source on this machine.
-func recordedFrom(t *testing.T, ws, name, url string) {
+// otherRepoURL (served from the entry's own repo), with its source on this machine.
+func recordedFrom(t *testing.T, ws, name string) {
 	t.Helper()
 	cfg, err := workspace.Detect(ws)
 	if err != nil {
@@ -50,7 +51,7 @@ func recordedFrom(t *testing.T, ws, name, url string) {
 	if ref == nil {
 		t.Fatalf("%s isn't installed", name)
 	}
-	ref.Repo = gitx.NewRepo(url)
+	ref.Repo = gitx.NewRepo(otherRepoURL)
 	if _, err := extension.FetchTree(context.Background(), ref.Repo, ref.Commit); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +126,7 @@ func TestInstalledReservedNameKeepsWorking(t *testing.T) {
 	mustRunExt(t, cfgHome, ws, "update", "cg-demo")
 	plain := installRepo(t, cfgHome, ws, commandsManifest("plain", "1.0.0", "plain"))
 	serveAs(t, map[string]string{otherRepoURL: repo})
-	recordedFrom(t, ws, "cg-demo", otherRepoURL)
+	recordedFrom(t, ws, "cg-demo")
 	updateExtRepo(t, repo, strings.Replace(manifest, "1.0.0", "1.1.0", 1), "")
 	updateExtRepo(t, plain, commandsManifest("plain", "1.1.0", "plain"), "")
 
@@ -244,7 +245,7 @@ func TestRefusedRunLeavesNoSource(t *testing.T) {
 	mono := makeMonorepo(t, map[string]string{"bad": commandsManifest("cg-bad", "1.0.0", "bad"), "good": commandsManifest("good", "1.0.0", "good")})
 	const monoURL = "https://git.example.net/x/mono"
 	serveAs(t, map[string]string{otherRepoURL: repo, monoURL: mono})
-	recordedFrom(t, ws, "cg-demo", otherRepoURL)
+	recordedFrom(t, ws, "cg-demo")
 
 	newHome := t.TempDir()
 	for _, run := range []func() (string, error){
@@ -355,26 +356,46 @@ func TestFailedApplyLeavesNoSource(t *testing.T) {
 	// aa worked here, and bb already records the commit aa moves to, as in a
 	// pulled .cg.json. aa loses its source again, and the error says so.
 	mustRunExt(t, t.TempDir(), ws, "update", "bb")
-	recordedAt(t, ws, "aa", oldCommit, "1.0.0")
+	recordedAt(t, ws, "aa", oldCommit)
 	oldHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", oldHome)
 	if _, err := extension.FetchTree(context.Background(), gitx.NewRepo(url), oldCommit); err != nil {
 		t.Fatal(err)
 	}
 	msg := fails(oldHome, "bb", "update")
-	for _, want := range []string{`extension "aa" was updated`, "its source was removed again", "run `cg init --force`"} {
+	for _, want := range []string{`extension "aa" was applied`, "commands, launcher, git hooks", "its source was removed again", "run `cg init --force`"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("no %q in: %s", want, msg)
 		}
 	}
 	restores(oldHome, "aa", "bb")
+
+	// A source that can't be removed: the error says that, and not that it was.
+	removeSource = func(string) error { return errors.New("in use") }
+	t.Cleanup(func() { removeSource = os.RemoveAll })
+	lastHome := t.TempDir()
+	recordedAt(t, ws, "aa", oldCommit)
+	t.Setenv("XDG_CONFIG_HOME", lastHome)
+	if _, err := extension.FetchTree(context.Background(), gitx.NewRepo(url), oldCommit); err != nil {
+		t.Fatal(err)
+	}
+	const kept = "(in use): remove it before the next cg init --force"
+	if msg := fails(lastHome, "bb", "update"); !strings.Contains(msg, kept) || strings.Contains(msg, "was removed again") {
+		t.Errorf("a source that stays: %s", msg)
+	}
+	good := readFile(t, index)
+	mustWrite(t, index, strings.Replace(good, "<!-- ext:bb:index:end -->\n", "", 1))
+	out, err := runInitForce(t, t.TempDir(), ws)
+	wantConflict(t, err, out, kept)
+	mustWrite(t, index, good)
+	removeSource = os.RemoveAll
 	if out := mustRunExt(t, oldHome, ws, "list"); strings.Contains(out, "won't run") || strings.Contains(out, "1.0.0") {
 		t.Errorf("after cg init --force:\n%s", out)
 	}
 }
 
-// recordedAt makes ws's entry for name one at an older commit.
-func recordedAt(t *testing.T, ws, name, commit, version string) {
+// recordedAt makes ws's entry for name one of version 1.0.0 at commit.
+func recordedAt(t *testing.T, ws, name, commit string) {
 	t.Helper()
 	cfg, err := workspace.Detect(ws)
 	if err != nil {
@@ -384,7 +405,7 @@ func recordedAt(t *testing.T, ws, name, commit, version string) {
 	if ref == nil {
 		t.Fatalf("%s isn't installed", name)
 	}
-	ref.Commit, ref.Version = commit, version
+	ref.Commit, ref.Version = commit, "1.0.0"
 	if err := cfg.Save(ws); err != nil {
 		t.Fatal(err)
 	}
@@ -465,9 +486,19 @@ func TestReservedSkillPrefix(t *testing.T) {
 	setTargets(t, agents, "agents")
 	mustRunExt(t, t.TempDir(), agents, "install", otherRepoURL)
 
+	// Installed for that target, and Claude Code is a new one: cg init installs
+	// it there with a warning, so the refusal without its source says so.
+	setTargets(t, agents, "claude")
+	releaseExtRepo(t, repo, with("1.0.1", "cg-help"))
+	agentsHome := t.TempDir()
+	out, err = runExtCfg(t, agentsHome, agents, "update")
+	wantConflict(t, err, out, rule, "run `cg init --force` first")
+	wantRestored(t, agentsHome, agents, "demo")
+	mustRunExt(t, agentsHome, agents, "update")
+
 	// Already shipped from the same source: a warning.
 	mustRunExt(t, cfgHome, ws, "install", repo)
-	recordedFrom(t, ws, "demo", otherRepoURL)
+	recordedFrom(t, ws, "demo")
 	releaseExtRepo(t, repo, with("1.1.0", "cg-help"))
 	if out := mustRunExt(t, cfgHome, ws, "update", "demo"); !strings.Contains(out, "warning: ") || !strings.Contains(out, rule) {
 		t.Errorf("no warning:\n%s", out)

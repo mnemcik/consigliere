@@ -41,9 +41,9 @@ func verifiedManifest(e *workspace.ExtensionRef) (dir string, m *extension.Manif
 	if err != nil {
 		return "", nil, fmt.Errorf("can't read its manifest (%w)", err)
 	}
-	if m.Name != e.Name {
+	if m.Name != e.InstalledAs() {
 		// The manifest read for the entry must be that entry's own.
-		return "", nil, fmt.Errorf("its manifest names extension %q, not %q", m.Name, e.Name)
+		return "", nil, fmt.Errorf("its manifest names extension %q, not %q", m.Name, e.InstalledAs())
 	}
 	return dir, m, nil
 }
@@ -86,12 +86,12 @@ func installedCommands(root string, exts []workspace.ExtensionRef, anyIncoming b
 	out := map[string][]extension.CommandContribution{}
 	for i := range exts {
 		e := &exts[i]
-		led, err := extension.LoadLedger(root, e.Name)
+		led, err := extension.EntryLedger(root, e)
 		if err != nil {
 			if !anyIncoming {
 				continue
 			}
-			return nil, unreadableLedgerError(root, e.Name, err)
+			return nil, unreadableLedgerError(root, e, err)
 		}
 		if led == nil || len(led.Commands) == 0 {
 			continue
@@ -142,8 +142,9 @@ func builtinFor(command string) string {
 func checkCommands(root string, installed []workspace.ExtensionRef, incoming map[string][]extension.CommandContribution, ownAll bool) ([]string, error) {
 	anyIncoming := false
 	for _, name := range slices.Sorted(maps.Keys(incoming)) {
-		if _, err := extension.LoadLedger(root, name); err != nil {
-			return nil, unreadableLedgerError(root, name, err)
+		e := settledEntry(installed, name)
+		if _, err := extension.EntryLedger(root, e); err != nil {
+			return nil, unreadableLedgerError(root, e, err)
 		}
 		anyIncoming = anyIncoming || len(incoming[name]) > 0
 	}

@@ -95,7 +95,7 @@ func SourceRoot(ref *workspace.ExtensionRef) string {
 	if ValidCommit(ref.Commit) {
 		return TreeDir(ref.Repo, ref.Commit)
 	}
-	return CloneDir(ref.Name)
+	return CloneDir(ref.InstalledAs())
 }
 
 // EnsureMirror makes sure repo's mirror exists, creating it, and fetches into
