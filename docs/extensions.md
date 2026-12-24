@@ -494,8 +494,8 @@ All three refuse when the ledger, which they update, leads outside or into
 When a new version renames a hook wrapper, git-hook script, note or template only
 in one of the ways that don't count above, such as `Guide.md` to `guide.md`, both
 names are one file on macOS and Windows. `cg extension update` then treats it as
-the same file: your edits are kept, a file you deleted stays deleted, and a hook is
-registered once, under its new name. cg also gives the file its new name on disk,
+the same file: your edits to a note or template are kept, one you deleted stays
+deleted, and a hook is registered once, under its new name. cg also gives the file its new name on disk,
 as it does when the name on disk isn't the recorded one, for example after a clone
 in which git kept the old name. Folder names stay as they are. Where git still
 tracks the old name, cg prints the `git mv` command to run. If the update fails, the
@@ -503,8 +503,8 @@ old name comes back.
 
 On Linux the two names are two files as long as the old one is there: the new one is
 installed, and the old one is handled like any
-[file the extension no longer ships](#files-you-change). If you deleted the old one,
-the file is renamed on Linux too: it stays deleted.
+[file the extension no longer ships](#files-you-change). A note or template whose old
+file you deleted counts as renamed on Linux too, so it stays deleted.
 
 ### Credentials in repo and registry URLs
 
