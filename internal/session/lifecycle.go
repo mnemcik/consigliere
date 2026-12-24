@@ -23,8 +23,9 @@ func ResumeFile(wsRoot, project string) string {
 // resumeLookupTimeout bounds the git call that lists worktrees. Paused state
 // is read from the SessionEnd hook, whose budget is short (1.5 s, shared with
 // the badge lock wait); a slow or broken git falls back to the caller's own
-// checkout.
-const resumeLookupTimeout = 400 * time.Millisecond
+// checkout. A var so that tests can widen it on a busy machine; production
+// code never changes it.
+var resumeLookupTimeout = 400 * time.Millisecond
 
 // Checkout is the workspace as checked out in one worktree of its repository.
 type Checkout struct {

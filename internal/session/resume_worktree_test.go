@@ -52,6 +52,13 @@ func pausedWorktreeRepo(t *testing.T, sub string) (mainWS, linkedWS string) {
 }
 
 func TestResumeFoundInAnotherWorktree(t *testing.T) {
+	// The branch name comes from git under resumeLookupTimeout (400 ms in
+	// production). A busy machine can miss that deadline and drop the branch,
+	// which is not what this test checks, so widen the deadline here.
+	prev := resumeLookupTimeout
+	resumeLookupTimeout = 30 * time.Second
+	t.Cleanup(func() { resumeLookupTimeout = prev })
+
 	for name, sub := range map[string]string{"top level": "", "nested workspace": "vault"} {
 		t.Run(name, func(t *testing.T) {
 			mainWS, linkedWS := pausedWorktreeRepo(t, sub)
