@@ -30,7 +30,7 @@ App `cg-trial-gate`.
 
 | Check | Result | Evidence | What follows |
 |---|---|---|---|
-| **T6** Every `gh` form | **works**, with 7 exceptions: 4 expected, 3 new | The table below | Step 4's spec replaces the exceptions |
+| **T6** Every `gh` form | **works**, with 7 exceptions: 4 expected, 3 new | The table below | Step 2's spec replaces the forms authors use, step 4's the others |
 | **T7** The approval counts | **works** | [2][p2], never reviewed by CodeRabbit at that time, went from `REVIEW_REQUIRED` to `APPROVED` and could merge | Nothing |
 | **T8** The gate on a fork | **works** | Posted by the gate App on [5][p5]; `pr-gate check` passes and the required check is green | Nothing |
 | **T9** The merge | **works** | (a) [5][p5], run on `main`: [run][m5]. (b) [9][p9], a workflow file from the fork: [run][m9]. (c) [1][p1], Dependabot's: [run][m1] | Nothing |
