@@ -507,19 +507,6 @@ func cutOff(a, b string) bool {
 	return err == nil && y.Mode().IsRegular() && os.SameFile(x, y)
 }
 
-// leadsTo reports whether link is a symbolic link that ends at the file path.
-func leadsTo(link, path string) bool {
-	if !isSymlink(link) {
-		return false
-	}
-	end, err := os.Stat(link)
-	if err != nil {
-		return false
-	}
-	info, err := os.Lstat(path)
-	return err == nil && os.SameFile(end, info)
-}
-
 // makeReplaceable lets a rename replace the regular file at path, if there is one:
 // on Windows it can't while the file is read-only.
 func makeReplaceable(path string) error {
@@ -610,7 +597,7 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		}
 		err = os.Remove(pre)
 	case ownHook:
-		if was == ownHook || leadsTo(pre, path) { // no hook of the user's to restore
+		if was == ownHook { // no hook of the user's to restore
 			if err = os.Remove(pre); err == nil {
 				err = os.Remove(path)
 			}
