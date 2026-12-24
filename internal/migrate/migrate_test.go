@@ -196,6 +196,9 @@ func TestBuildReadsInstalledLedgers(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want one naming %s", err, tt.wantErr)
 				}
+				if tt.wantErr != ".cg.json" && !strings.Contains(err.Error(), "from git, ") {
+					t.Errorf("err = %v, want the fix in it", err)
+				}
 				return
 			}
 			if err != nil {
