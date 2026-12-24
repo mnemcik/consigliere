@@ -281,7 +281,7 @@ func TestAsk(t *testing.T) {
 	if yes, err := Ask(ctx, dir, missing...); yes || err != nil {
 		t.Errorf("no: %v, %v", yes, err)
 	}
-	if _, err := Ask(ctx, dir, "no-such-command"); err == nil {
+	if _, err := Ask(ctx, dir, "merge-base", "--is-ancestor", "none", "HEAD"); err == nil {
 		t.Error("a failure is an answer")
 	}
 	if _, err := Ask(overdue{ctx}, dir, missing...); !errors.Is(err, context.DeadlineExceeded) {
