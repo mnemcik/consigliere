@@ -482,9 +482,9 @@ func TestCheckFilesOwnRenameOfADeletedNote(t *testing.T) {
 	}
 }
 
-// #414 A5: a dropped skill file that is a hard link to the new template goes as
-// any dropped file does, and the template stays.
-func TestDroppedSkillFileHardLinkedToATemplate(t *testing.T) {
+// #414 A5: a dropped skill file that is one file with a template, here because the
+// user linked the template to it, isn't deleted: the template would be lost.
+func TestDroppedSkillFileATemplateLinksTo(t *testing.T) {
 	root := t.TempDir()
 	clone := skillClone(t, "s", map[string]string{"x.md": "v1"})
 	writeTree(t, clone, map[string]string{"t.md": "v1"})
@@ -495,13 +495,11 @@ func TestDroppedSkillFileHardLinkedToATemplate(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(filepath.Join(root, ".claude", "skills", "s", "x.md"), filepath.Join(root, "docs", "x.md")); err != nil {
-		t.Skipf("no hard links here: %v", err)
-	}
+	putLink(t, filepath.Join("..", ".claude", "skills", "s", "x.md"), root, "docs/x.md")
 	next := &Manifest{Manifest: 2, Name: l.Name, Version: "2", Description: "d",
 		Contributes: Contributions{Templates: []CopyContribution{{Src: "t.md", Dest: "docs/x.md"}}}}
-	updateFrom(t, root, clone, next, &ApplyOptions{Old: l, Force: true})
-	if exists(filepath.Join(root, ".claude", "skills", "s", "x.md")) || !exists(filepath.Join(root, "docs", "x.md")) {
-		t.Errorf("left: skill file %v, template %v", exists(filepath.Join(root, ".claude", "skills", "s", "x.md")), exists(filepath.Join(root, "docs", "x.md")))
+	updateFrom(t, root, clone, next, &ApplyOptions{Old: l})
+	if got := readText(t, filepath.Join(root, "docs", "x.md")); got != "v1" {
+		t.Errorf("docs/x.md = %q", got)
 	}
 }

@@ -674,7 +674,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	}
 	var dropped []string
 	for dest := range oldFiles {
-		if _, ok := wanted[dest]; ok || at.hasEntry(copies, dest) {
+		if _, ok := wanted[dest]; ok || at.has(copies, dest) {
 			continue // a note or template now, maybe through a linked target directory
 		}
 		if w := sameFileAs(root, dest, wantedInfo); w != "" {
@@ -1306,7 +1306,7 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 		}
 		at, copies := newPlaces(root), slices.Collect(maps.Keys(plan.shipped))
 		for _, f := range left {
-			if at.hasEntry(copies, d.dir+"/"+f) || plan.kept[d.dir+"/"+f] {
+			if at.has(copies, d.dir+"/"+f) || plan.kept[d.dir+"/"+f] {
 				continue
 			}
 			where := ""
