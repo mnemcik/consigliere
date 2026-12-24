@@ -296,6 +296,9 @@ func TestSessionStartThroughPullRequests(t *testing.T) {
 	if out, err := runSession(t, repo, "", "rename-names", repo); err != nil || out != "" {
 		t.Errorf("a run: %v, %q", err, out)
 	}
+	if got := rename.ReadAuto(ctx, repo); got.Run != nil || len(got.Done) != 0 {
+		t.Errorf("the run tried to rename: %+v", got)
+	}
 	if gitOut(t, repo, "rev-parse", "HEAD") != head || gitOut(t, repo, "for-each-ref", "refs/heads", "--format=%(refname)") != "refs/heads/main" ||
 		strings.Contains(gitOut(t, origin, "for-each-ref"), "cg-rename") {
 		t.Error("something was committed")
@@ -595,7 +598,8 @@ func TestSessionStartDoesntWaitForOrigin(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := applyWorkspace(t, "pr")
 	mustGit(t, ctx, repo, "remote", "set-url", "origin", "ssh://git@example.invalid/x.git")
-	mustGit(t, ctx, repo, "config", "core.sshCommand", "sleep 20 #")
+	mustGit(t, ctx, repo, "config", "core.sshCommand", "sleep 20 #") // it keeps git's output open
+	mustGit(t, ctx, repo, "config", "ssh.variant", "simple")
 	cfg, err := workspace.Detect(repo)
 	if err != nil {
 		t.Fatal(err)
