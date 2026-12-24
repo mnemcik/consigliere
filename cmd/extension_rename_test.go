@@ -862,6 +862,14 @@ func TestPurgeFindsTheCloneUnderTheOldName(t *testing.T) {
 		if _, err := gitx.Run(context.Background(), "", "clone", "--quiet", tc.from, clone); err != nil {
 			t.Fatal(err)
 		}
+		if !tc.gone {
+			// The question is about the clone, whatever repository git is told of.
+			other := filepath.Join(t.TempDir(), "clone")
+			if _, err := gitx.Run(context.Background(), "", "clone", "--quiet", c.repo, other); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+		}
 		if out := mustRunExt(t, c.cfgHome, copyWorkspace(t, c.ws), "remove", "cg-tool"); strings.Contains(out, "legacy clone left") != tc.gone {
 			t.Errorf("from %s: %s", tc.from, out)
 		}
@@ -872,24 +880,40 @@ func TestPurgeFindsTheCloneUnderTheOldName(t *testing.T) {
 	}
 }
 
-// After a cut-off cg init, an update finishes what the docs say it does.
-func TestUpdateFinishesAStoppedInit(t *testing.T) {
+// After a cut-off cg init, what the docs say finishes it, also for skill files
+// that git ignores, which an update doesn't write again.
+func TestFinishAStoppedInit(t *testing.T) {
 	requireGit(t)
 	c := newRenameCase(t)
 	mustRunExt(t, c.cfgHome, c.ws, "update")
+	ignore := filepath.Join(c.ws, ".gitignore")
+	mustWrite(t, ignore, readFile(t, ignore)+".claude/skills/\n")
 	want := files(t, c.ws)
 	ws, home := copyWorkspace(t, c.ws), t.TempDir()
-	hook := filepath.Join(ws, ".claude", "hooks", "cg-tool-gate.sh")
-	if err := os.Remove(hook); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{"hooks", "skills"} {
+		if err := os.RemoveAll(filepath.Join(ws, ".claude", dir)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !stopAt(t, 1, func() { _, _ = runInitForce(t, home, ws) }) {
 		t.Fatal("cg init changed nothing")
 	}
-	mustRunExt(t, home, ws, "update")
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", home)
+	source := extension.SourceRoot(findRef(cfg.Extensions, "cg-tool"))
+	mustExist(t, source) // so the next cg init takes it for restored
+	if err := os.RemoveAll(source); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runInitForce(t, home, ws); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
 	got := files(t, ws)
 	for rel, body := range want {
-		if strings.HasPrefix(rel, ".claude/hooks/") && got[rel] != body {
+		if (strings.HasPrefix(rel, ".claude/hooks/") || strings.HasPrefix(rel, ".claude/skills/")) && strings.Contains(rel, "tool") && got[rel] != body {
 			t.Errorf("%s: %q, want %q", rel, got[rel], body)
 		}
 	}

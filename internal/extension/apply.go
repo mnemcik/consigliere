@@ -863,7 +863,7 @@ func (f *fileSnapshot) unchanged() bool {
 		stat = os.Stat
 	}
 	info, err := stat(f.path)
-	if err != nil || info.Mode().Perm() != f.mode {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != f.mode {
 		return false
 	}
 	data, err := os.ReadFile(f.path)
@@ -877,14 +877,19 @@ func (s *snapshot) undo(err error) error {
 	if len(left) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w\nthese files couldn't be put back as they were; restore them from git: %s", err, strings.Join(left, ", "))
+	return fmt.Errorf("%w\nthese files couldn't be put back as they were; restore them from git, or delete the ones that are new: %s", err, strings.Join(left, ", "))
 }
 
 // restore returns every captured file to its recorded state. It does what it
-// can, and returns the paths of the files it couldn't put back.
+// can, and returns the paths of the files it couldn't put back, with " (new)"
+// after one of the run that it couldn't delete.
 func (s *snapshot) restore() (left []string) {
-	check := func(rel string, err error) {
-		if name := session.Neutralise(rel); err != nil && !slices.Contains(left, name) {
+	check := func(rel string, err error, isNew ...bool) {
+		name := session.Neutralise(rel)
+		if len(isNew) > 0 {
+			name += " (new)"
+		}
+		if err != nil && !slices.Contains(left, name) {
 			left = append(left, name)
 		}
 	}
@@ -912,7 +917,7 @@ func (s *snapshot) restore() (left []string) {
 			if f.existed {
 				check(rel, writeOwnFile(s.root, rel, f.data, f.mode))
 			} else {
-				check(rel, removeOwnFile(s.root, rel))
+				check(rel, removeOwnFile(s.root, rel), true)
 			}
 			continue
 		}
@@ -935,7 +940,7 @@ func (s *snapshot) restore() (left []string) {
 			}
 			check(rel, writeFileMode(s.root, rel, f.data, f.mode))
 		} else if info, err := os.Lstat(f.path); err == nil && !info.IsDir() {
-			check(rel, removeFile(s.root, rel)) // a file the run wrote; a directory is never removed here
+			check(rel, removeFile(s.root, rel), true) // a file the run wrote; a directory is never removed here
 		} else if err == nil && info.IsDir() && !f.wasDir {
 			_ = removeEmptyDir(s.root, rel) // an empty directory the run left where nothing was (removed only if empty)
 		}

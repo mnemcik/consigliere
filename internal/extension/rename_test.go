@@ -163,21 +163,27 @@ func TestSnapshotReadsNothingThroughAHookLink(t *testing.T) {
 
 // A hook that became a link to the same bytes during the run is put back as a file.
 func TestRestoreReplacesALinkToTheSameContent(t *testing.T) {
-	root := t.TempDir()
-	p := putFile(t, root, "hooks/x.sh", "same\n")
-	snap := newSnapshot(root)
-	if err := snap.captureOwn("hooks/x.sh"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(p); err != nil {
-		t.Fatal(err)
-	}
-	putLink(t, putFile(t, t.TempDir(), "x", "same\n"), root, "hooks/x.sh")
-	if left := snap.restore(); len(left) != 0 {
-		t.Errorf("not put back: %v", left)
-	}
-	if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
-		t.Errorf("still a link: %v, %v", info, err)
+	// Links have mode 0755 on macOS, as hooks do, and 0777 on Linux.
+	for _, mode := range []os.FileMode{0o600, 0o755, 0o777} {
+		root := t.TempDir()
+		p := putFile(t, root, "hooks/x.sh", "same\n")
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		snap := newSnapshot(root)
+		if err := snap.captureOwn("hooks/x.sh"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		putLink(t, putFile(t, t.TempDir(), "x", "same\n"), root, "hooks/x.sh")
+		if left := snap.restore(); len(left) != 0 {
+			t.Errorf("%v: not put back: %v", mode, left)
+		}
+		if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+			t.Errorf("%v: still a link: %v, %v", mode, info, err)
+		}
 	}
 }
 
@@ -194,9 +200,13 @@ func TestUndoNamesWhatIsLeft(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := snap.captureOwn("hooks/new.sh"); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, root, "hooks/new.sh", "new\n")
 	full := errors.New("disk full")
 	AfterWrite = func(rel string) error {
-		if rel == "hooks/a.sh" {
+		if rel != "hooks/b.sh" {
 			return full
 		}
 		return nil
@@ -204,7 +214,7 @@ func TestUndoNamesWhatIsLeft(t *testing.T) {
 	t.Cleanup(func() { AfterWrite = nil })
 	first := errors.New("first")
 	err := (&Undo{snap: snap}).Restore(first)
-	if !errors.Is(err, first) || !strings.Contains(err.Error(), "restore them from git: hooks/a.sh") || strings.Contains(err.Error(), "b.sh") {
+	if !errors.Is(err, first) || !strings.Contains(err.Error(), "that are new: hooks/new.sh (new), hooks/a.sh") || strings.Contains(err.Error(), "b.sh") {
 		t.Errorf("error %v", err)
 	}
 	if err := (&Undo{}).Restore(first); !errors.Is(err, first) || err.Error() != "first" {

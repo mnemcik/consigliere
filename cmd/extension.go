@@ -227,6 +227,9 @@ func applyOptionsFor(root, manifestDir string, m *extension.Manifest, e *workspa
 	if err != nil {
 		return extension.ApplyOptions{}, fmt.Errorf("reading ledger for %q: %w", e.InstalledAs(), err)
 	}
+	if old == nil && e.Was != "" { // settleNames saw it
+		return extension.ApplyOptions{}, cgerr.New(cgerr.ExitUsage, "the ledger of %q is gone since this run started; restore .cg/ext/%s.json from git", e.Was, e.Was)
+	}
 	opts := extension.ApplyOptions{
 		Old: old, Others: others, Force: force, NotesIndex: notesIndexRel(root),
 		SkillTargets: run.targets, SkillMode: run.mode, Context: run.ctx,
@@ -1161,7 +1164,7 @@ func legacyClones(ctx context.Context, cfg *workspace.Config, name string, repo 
 	if _, err := os.Stat(filepath.Join(old, ".git")); err != nil {
 		return clones // git would look for a repository further up
 	}
-	if from, err := gitx.RemoteURL(ctx, old, "origin"); err == nil && extension.SameSource(gitx.NewRepo(from), repo) {
+	if from, err := gitx.RunClean(ctx, old, "config", "--get", "remote.origin.url"); err == nil && extension.SameSource(gitx.NewRepo(from), repo) {
 		clones = append(clones, old)
 	}
 	return clones
