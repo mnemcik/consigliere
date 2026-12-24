@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -483,9 +484,16 @@ func TestMigrateNamesLinkBetweenWorktrees(t *testing.T) {
 			}
 			wantLines(t, out, "project \"In Later\"", "  in: "+session.QuotePath(filepath.Join(later, "ws"))+"\n",
 				session.QuotePath(filepath.Join(first, "ws"))+": it is a link")
-			cs := session.Checkouts(filepath.Join(repo, "ws"))
-			if len(cs) != 2 || cs[0].Branch == "session/wt" {
-				t.Errorf("checkouts = %+v", cs)
+			// The lookup of paused projects has each folder once, the caller's own first.
+			for _, top := range []string{repo, later} {
+				file := session.ResumeFile(filepath.Join(top, "ws"), "p")
+				if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o750), os.WriteFile(file, nil, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			found, err := session.LookUp(t.Context(), filepath.Join(repo, "ws"), worktreeListTimeout).Find("p")
+			if err != nil || found.Incomplete != "" || len(found.Resumes) != 2 || found.Resumes[0].Checkout.Branch == "session/wt" {
+				t.Errorf("found = %+v, %v", found, err)
 			}
 		})
 	}

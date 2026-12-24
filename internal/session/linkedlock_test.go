@@ -155,7 +155,7 @@ func TestLinkedContextDirIsNotUsed(t *testing.T) {
 			if c, err := ReadContext(root, "s1"); c != nil || err != nil {
 				t.Errorf("ReadContext through a linked folder = (%+v, %v), want no badge", c, err)
 			}
-			if got, err := ActiveProjects(root, ActiveOptions{All: true}); err != nil || len(got) != 0 {
+			if got, _, err := ActiveProjects(root, ActiveOptions{All: true}); err != nil || len(got) != 0 {
 				t.Errorf("ActiveProjects through a linked folder = (%+v, %v), want none", got, err)
 			}
 			if err := WriteContext(root, "s2", Claim{Area: "a", Project: "p"}); !errors.Is(err, errNotContextDir) {

@@ -118,15 +118,15 @@ func TestPausedUnderBothNames(t *testing.T) {
 				t.Errorf("EndSession released the paused claim: %v, %v", released, err)
 			}
 			opts := ActiveOptions{WorkspaceRoot: mainWS, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour}
-			if got, err := ActiveProjects(mainWS, opts); err != nil || len(got) != 1 || got[0].Project != is || got[0].State != StatePaused {
+			if got, _, err := ActiveProjects(mainWS, opts); err != nil || len(got) != 1 || got[0].Project != is || got[0].State != StatePaused {
 				t.Errorf("paused: %+v, %v", got, err)
 			}
 			claim(t, mainWS, "resumer", is)
-			retired, err := HandOver(mainWS, mainWS, "resumer", is)
+			retired, err := HandOver(mainWS, lookUp(mainWS), "resumer", is)
 			if err != nil || !reflect.DeepEqual(retired, []string{"pauser"}) {
 				t.Errorf("HandOver = %v, %v", retired, err)
 			}
-			if got, err := ActiveProjects(mainWS, opts); err != nil || len(got) != 1 || got[0].Project != is || got[0].State != StateLive {
+			if got, _, err := ActiveProjects(mainWS, opts); err != nil || len(got) != 1 || got[0].Project != is || got[0].State != StateLive {
 				t.Errorf("resumed: %+v, %v", got, err)
 			}
 		})
@@ -165,11 +165,11 @@ func TestClaimsOfProjectsKeptApart(t *testing.T) {
 				t.Fatal(ok, err)
 			}
 			claim(t, mainWS, "worker", other)
-			if retired, err := HandOver(mainWS, ws, "worker", other); err != nil || len(retired) != 0 {
+			if retired, err := HandOver(mainWS, lookUp(ws), "worker", other); err != nil || len(retired) != 0 {
 				t.Errorf("HandOver = %v, %v", retired, err)
 			}
 			opts := ActiveOptions{WorkspaceRoot: mainWS, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour}
-			got, err := ActiveProjects(mainWS, opts)
+			got, _, err := ActiveProjects(mainWS, opts)
 			states := map[string]string{}
 			for _, p := range got {
 				states[p.Project] = p.State
@@ -233,7 +233,7 @@ func TestAliasesMainRecordFirst(t *testing.T) {
 func TestClaimWarningsGiveTheNewName(t *testing.T) {
 	ws := t.TempDir()
 	record(t, ws, Rename{RenameProject, "Old One", "new-one"}, Rename{RenameArea, "Ops", "operations"})
-	got := ClaimWarnings(Claim{Project: "Old One", Area: "Ops, Old One"}, ws)
+	got := ClaimWarnings(Claim{Project: "Old One", Area: "Ops, Old One"}, lookUp(ws))
 	if len(got) != 3 || !strings.Contains(got[0], "this project was renamed to new-one") ||
 		!strings.Contains(got[1], "this area was renamed to operations") || strings.Contains(got[2], "was renamed") {
 		t.Errorf("%q", got)
@@ -255,7 +255,7 @@ func TestProposedNameTakenAnywhere(t *testing.T) {
 			if got := l.names.project("My Project"); got != "My Project" {
 				t.Errorf("taken %s in checkout %d: %q", name, at, got)
 			}
-			if got := l.paused(); len(got) != 2 {
+			if got := l.Paused().Resumes; len(got) != 2 {
 				t.Errorf("taken %s in checkout %d: %d listed", name, at, len(got))
 			}
 		}
@@ -277,7 +277,7 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 	t.Run("two paused with one new name", func(t *testing.T) {
 		cs := setup(t)
 		writeResume(t, cs[0].Dir, "Old Two", time.Now())
-		if got := newLookup(cs).paused(); len(got) != 2 {
+		if got := newLookup(cs).Paused().Resumes; len(got) != 2 {
 			t.Errorf("%+v", got)
 		}
 	})
@@ -292,10 +292,10 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 	apart := func(t *testing.T, cs []Checkout, other string) {
 		t.Helper()
 		l := newLookup(cs)
-		if got := l.paused(); len(got) != 1 || got[0].Project != "Old One" {
+		if got := l.Paused().Resumes; len(got) != 1 || got[0].Project != "Old One" {
 			t.Errorf("paused: %+v", got)
 		}
-		if got, err := l.find(other); err != nil || len(got) != 0 {
+		if got, err := l.Find(other); err != nil || len(got.Resumes) != 0 {
 			t.Errorf("%s: %+v", other, got)
 		}
 		if one, two := l.names.project("Old One"), l.names.project(other); one != "Old One" || two != other {
@@ -314,7 +314,7 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 		readme(t, cs[0].Dir, "new")
 		apart(t, cs, "new")
 		record(t, cs[0].Dir, Rename{RenameProject, "Old One", "new"})
-		if got, err := newLookup(cs).find("new"); err != nil || len(got) != 1 {
+		if got, err := newLookup(cs).Find("new"); err != nil || len(got.Resumes) != 1 {
 			t.Errorf("landed: %+v", got)
 		}
 	})
@@ -339,11 +339,11 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 			for _, more := range []string{"Old Two", "Old Three"} {
 				record(t, cs[2].Dir, Rename{RenameProject, "Old One", "new"}, Rename{RenameProject, more, "new"})
 				l := newLookup(cs)
-				if got := l.paused(); len(got) != 1 || got[0].Project != "new" {
+				if got := l.Paused().Resumes; len(got) != 1 || got[0].Project != "new" {
 					t.Errorf("main known: %v: paused: %+v", known, got)
 				}
 				for _, name := range []string{"Old One", "new"} {
-					if got, err := l.find(name); err != nil || len(got) != 1 {
+					if got, err := l.Find(name); err != nil || len(got.Resumes) != 1 {
 						t.Errorf("main known: %v: %s: %+v, %v", known, name, got, err)
 					}
 				}
@@ -353,11 +353,11 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 	t.Run("the new name is paused too", func(t *testing.T) {
 		cs := setup(t)
 		writeResume(t, cs[0].Dir, "new", time.Now())
-		if got := newLookup(cs).paused(); len(got) != 2 {
+		if got := newLookup(cs).Paused().Resumes; len(got) != 2 {
 			t.Errorf("not landed: %+v", got)
 		}
 		record(t, cs[0].Dir, Rename{RenameProject, "Old One", "new"})
-		if got := newLookup(cs).paused(); len(got) != 1 {
+		if got := newLookup(cs).Paused().Resumes; len(got) != 1 {
 			t.Errorf("landed: %+v", got)
 		}
 	})
@@ -493,7 +493,7 @@ func TestNamesBehindLinksAreInUse(t *testing.T) {
 			if err := os.Symlink(target, filepath.Join(top, rel)); err != nil {
 				t.Skip(err)
 			}
-			if got := newLookup(cs).paused(); len(got) != 2 {
+			if got := newLookup(cs).Paused().Resumes; len(got) != 2 {
 				t.Errorf("%+v", got)
 			}
 			// It gives no names itself.
