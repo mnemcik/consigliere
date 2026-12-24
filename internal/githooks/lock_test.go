@@ -1,0 +1,322 @@
+package githooks
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/mnemcik/consigliere/internal/session"
+)
+
+const userHook = "#!/bin/sh\necho mine\n"
+
+func writeHook(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil { //nolint:gosec // test hook
+		t.Fatal(err)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// together runs n calls of f at once and fails the test for each error.
+func together(t *testing.T, n int, f func(i int) error) {
+	t.Helper()
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := f(i); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if t.Failed() {
+		t.FailNow()
+	}
+}
+
+// hookRepo is a repository with a user's own post-commit hook and one script for
+// that hook, which trusted approves.
+func hookRepo(t *testing.T) (ctx context.Context, root, own string, trusted map[string]string) {
+	t.Helper()
+	ctx, root = repo(t)
+	own = hookPath(t, ctx, root, "post-commit")
+	writeHook(t, own, userHook)
+	script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
+	return ctx, root, own, trustAll(t, ctx, root)
+}
+
+// holdLock takes the lock of the git hooks as another cg would.
+func holdLock(t *testing.T, root string) (release func()) {
+	t.Helper()
+	release, busy, err := session.TryLockFile(filepath.Join(root, ".git", "cg-hooks.lock"))
+	if err != nil || busy {
+		t.Fatalf("taking the lock: %v, busy=%v", err, busy)
+	}
+	return release
+}
+
+// hookFiles is what the hooks folder and the approved-scripts list hold.
+func hookFiles(t *testing.T, root string) string {
+	t.Helper()
+	var b strings.Builder
+	dir := filepath.Join(root, ".git", "hooks")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		b.WriteString(e.Name() + ": " + read(t, filepath.Join(dir, e.Name())) + "\n")
+	}
+	return b.String() + "list: " + read(t, filepath.Join(root, ".git", AllowFile))
+}
+
+// Runs that install and runs that remove, at once: the user's hook is never lost.
+func TestConcurrentInstallAndRemoval(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	for round := 0; round < 8; round++ {
+		together(t, 4, func(i int) error {
+			ids := trusted
+			if i%2 == 1 {
+				ids = nil
+			}
+			_, err := Ensure(ctx, root, time.Minute, trusting(ids))
+			return err
+		})
+		if read(t, own) != userHook && read(t, own+preSuffix) != userHook {
+			t.Fatalf("round %d: user hook lost:\n%s", round, hookFiles(t, root))
+		}
+		if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err != nil {
+			t.Fatal(err)
+		}
+		if mustRead(t, own) != dispatcher || mustRead(t, own+preSuffix) != userHook {
+			t.Fatalf("round %d: not installed:\n%s", round, hookFiles(t, root))
+		}
+		if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if mustRead(t, own) != userHook || exists(own+preSuffix) {
+			t.Fatalf("round %d: not removed:\n%s", round, hookFiles(t, root))
+		}
+	}
+}
+
+// A move of the user's hook that was cut off leaves one file under both names. A
+// check finishes it, whichever way it goes.
+func TestCutOffMoveIsFinished(t *testing.T) {
+	for _, install := range []bool{true, false} {
+		ctx, root, own, trusted := hookRepo(t)
+		if err := os.Link(own, own+preSuffix); err != nil {
+			t.Fatal(err)
+		}
+		if !install {
+			trusted = nil
+		}
+		if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err != nil {
+			t.Fatal(err)
+		}
+		if install && (mustRead(t, own) != dispatcher || mustRead(t, own+preSuffix) != userHook) {
+			t.Errorf("not installed:\n%s", hookFiles(t, root))
+		}
+		if !install && (mustRead(t, own) != userHook || exists(own+preSuffix)) {
+			t.Errorf("not removed:\n%s", hookFiles(t, root))
+		}
+	}
+}
+
+// Everything else at both names is left alone, and so is a cut-off move without the
+// lock: another run can be in the middle of it.
+func TestHookAtBothNamesIsKept(t *testing.T) {
+	for name, tc := range map[string]struct {
+		noLock bool
+		setup  func(own string) error
+	}{
+		"two files": {setup: func(own string) error {
+			return os.WriteFile(own+preSuffix, []byte("#!/bin/sh\necho other\n"), 0o755) //nolint:gosec // test hook
+		}},
+		"kept name is a link": {setup: func(own string) error { return os.Symlink(own, own+preSuffix) }},
+		"hook is a link": {setup: func(own string) error {
+			return errors.Join(os.Rename(own, own+preSuffix), os.Symlink(own+preSuffix, own))
+		}},
+		"no lock": {noLock: true, setup: func(own string) error { return os.Link(own, own+preSuffix) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root, own, trusted := hookRepo(t)
+			if err := tc.setup(own); err != nil {
+				t.Skipf("setup: %v", err)
+			}
+			if tc.noLock {
+				blockLock(t, root)
+			}
+			before := mustRead(t, own) + mustRead(t, own+preSuffix)
+			_, err := Ensure(ctx, root, time.Minute, trusting(trusted))
+			if err == nil || !strings.Contains(err.Error(), "move one of them away") {
+				t.Errorf("installing: %v", err)
+			}
+			if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+				t.Errorf("removing: %v", err)
+			}
+			if got := mustRead(t, own) + mustRead(t, own+preSuffix); got != before {
+				t.Errorf("changed:\n%s", hookFiles(t, root))
+			}
+		})
+	}
+}
+
+// While another process has the lock a check changes nothing, and one that gets its
+// turn acts on what is trusted then.
+func TestEnsureWaitsForItsTurn(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	release := holdLock(t, root)
+	before := hookFiles(t, root)
+	var asked, gone atomic.Bool
+	trust := func(context.Context, string) (map[string]string, error) {
+		asked.Store(true)
+		if gone.Load() {
+			return nil, nil
+		}
+		return trusted, nil
+	}
+	if _, err := Ensure(ctx, root, 100*time.Millisecond, trust); !errors.Is(err, ErrBusy) {
+		t.Errorf("Ensure while the lock is held = %v, want ErrBusy", err)
+	}
+	if asked.Load() {
+		t.Error("read what is trusted before its turn")
+	}
+	if got := hookFiles(t, root); got != before {
+		t.Errorf("changed without its turn:\n%s", got)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := Ensure(ctx, root, time.Minute, trust)
+		done <- err
+	}()
+	time.Sleep(300 * time.Millisecond)
+	gone.Store(true) // the extension went meanwhile
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if mustRead(t, own) != userHook {
+		t.Errorf("acted on what was trusted before its turn:\n%s", hookFiles(t, root))
+	}
+
+	// No time left, and the lock is free.
+	if _, err := Ensure(ctx, root, -time.Second, trusting(trusted)); err != nil {
+		t.Errorf("with no time left: %v", err)
+	}
+	if mustRead(t, own) != dispatcher {
+		t.Error("not installed with no time left")
+	}
+}
+
+// blockLock makes the lock file one that can't be opened.
+func blockLock(t *testing.T, root string) {
+	t.Helper()
+	if err := os.Mkdir(filepath.Join(root, ".git", "cg-hooks.lock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without a lock a check does its work, and says so only when it changed something.
+func TestEnsureWithoutLock(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	blockLock(t, root)
+	res, err := Ensure(ctx, root, time.Minute, trusting(trusted))
+	if err != nil || res.Unprotected == nil {
+		t.Errorf("first check: %+v, %v", res, err)
+	}
+	if mustRead(t, own) != dispatcher || mustRead(t, own+preSuffix) != userHook {
+		t.Errorf("not installed:\n%s", hookFiles(t, root))
+	}
+	if res, err = Ensure(ctx, root, time.Minute, trusting(trusted)); err != nil || res.Unprotected != nil {
+		t.Errorf("nothing to do: %+v, %v", res, err)
+	}
+	if res, err = Ensure(ctx, root, time.Minute, trusting(nil)); err != nil || res.Unprotected == nil {
+		t.Errorf("removal: %+v, %v", res, err)
+	}
+	if mustRead(t, own) != userHook || exists(own+preSuffix) {
+		t.Errorf("not removed:\n%s", hookFiles(t, root))
+	}
+}
+
+// A hook that can't be read stops nothing but its own change.
+func TestUnreadableHookIsSkipped(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	other := hookPath(t, ctx, root, "pre-push")
+	if err := os.Mkdir(other, 0o755); err != nil { // no script needs it
+		t.Fatal(err)
+	}
+	res, err := Ensure(ctx, root, time.Minute, trusting(trusted))
+	if err != nil || len(res.Skipped) > 0 {
+		t.Errorf("a hook no script needs: %+v, %v", res, err)
+	}
+	if mustRead(t, own) != dispatcher {
+		t.Error("the other hook wasn't installed")
+	}
+
+	script(t, root, "pre-push", "b", filepath.Join(t.TempDir(), "log"))
+	script(t, root, "pre-rebase", "c", filepath.Join(t.TempDir(), "log"))
+	res, err = Ensure(ctx, root, time.Minute, trusting(trustAll(t, ctx, root)))
+	if err != nil || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Error(), "pre-push") {
+		t.Errorf("a hook a script needs: %+v, %v", res, err)
+	}
+	if mustRead(t, hookPath(t, ctx, root, "pre-rebase")) != dispatcher {
+		t.Error("the hook after it wasn't installed")
+	}
+
+	// The user's hook that was moved aside can't be read: the dispatcher stays.
+	if err := errors.Join(os.Remove(own+preSuffix), os.Mkdir(own+preSuffix, 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Ensure(ctx, root, time.Minute, trusting(nil))
+	if err != nil || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Error(), "post-commit") {
+		t.Errorf("removal: %+v, %v", res, err)
+	}
+	if mustRead(t, own) != dispatcher || exists(hookPath(t, ctx, root, "pre-rebase")) {
+		t.Errorf("after the removal:\n%s", hookFiles(t, root))
+	}
+}
+
+// A script that can't be read is no script that isn't approved.
+func TestUnreadableScriptStopsTheCheck(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("mode bits don't stop this user from reading")
+	}
+	ctx, root, _, trusted := hookRepo(t)
+	ensure(t, ctx, root)
+	before := hookFiles(t, root)
+	file := filepath.Join(root, DirRel, "post-commit.d", "a")
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err == nil {
+		t.Error("no error")
+	}
+	if got := hookFiles(t, root); got != before {
+		t.Errorf("changed:\n%s", got)
+	}
+}
+
+func isDispatcher(path string) bool {
+	kind, _, err := readHook(path)
+	return err == nil && kind == ownHook
+}

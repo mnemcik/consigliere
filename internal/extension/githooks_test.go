@@ -38,7 +38,10 @@ func TestTrustedGitHookScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := []workspace.ExtensionRef{{Name: "demo", Path: "sub"}, {Name: "missing"}}
-	got := TrustedGitHookScripts(ctx, repo, refs)
+	got, err := TrustedGitHookScripts(ctx, repo, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want, err := gitx.Run(ctx, repo, "hash-object", "--no-filters", "--", filepath.Join(clone, "hooks", "b.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +102,10 @@ func TestTrustedGitHookScriptsMissingSource(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got := TrustedGitHookScripts(ctx, root, []workspace.ExtensionRef{{Name: "a"}, {Name: "a-b"}})
+			got, err := TrustedGitHookScripts(ctx, root, []workspace.ExtensionRef{{Name: "a"}, {Name: "a-b"}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got[dir+"a-b-y.sh"] == "" {
 				t.Errorf("a-b's current path isn't trusted: %v", got)
 			}

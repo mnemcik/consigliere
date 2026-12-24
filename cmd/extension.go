@@ -366,28 +366,46 @@ func printFileOutcomes(w io.Writer, name string, res *reapplyResult) {
 	}
 }
 
-// ensureGitHooks reconciles the git-hook dispatchers of the repository
+// gitHooksWait is how long a check of the git hooks waits for another one. Such a
+// check takes a fraction of a second.
+const gitHooksWait = 5 * time.Second
+
+// ensureGitHooks is ensureGitHooksWithin with the usual wait.
+func ensureGitHooks(ctx context.Context, dir string) []string {
+	return ensureGitHooksWithin(ctx, dir, gitHooksWait)
+}
+
+// ensureGitHooksWithin reconciles the git-hook dispatchers of the repository
 // containing dir with the scripts extensions contributed, approving only those
 // that match an installed extension's machine-local clone (see package
 // githooks), and returns what the user should be told. Callers run it after
-// .cg.json records the extensions, since that is what approval reads.
-func ensureGitHooks(ctx context.Context, dir string) []string {
-	root, err := githooks.MainWorktree(ctx, dir)
-	if err != nil {
-		return nil
-	}
-	var refs []workspace.ExtensionRef
-	if cfg, derr := workspace.Detect(root); derr == nil && cfg != nil {
-		refs = cfg.Extensions
-	}
-	res, err := githooks.Ensure(ctx, root, extension.TrustedGitHookScripts(ctx, root, refs))
+// .cg.json records the extensions, since that is what approval reads. It waits up
+// to wait for another cg command that does the same.
+func ensureGitHooksWithin(ctx context.Context, dir string, wait time.Duration) []string {
+	res, err := githooks.Ensure(ctx, dir, wait, func(ctx context.Context, root string) (map[string]string, error) {
+		cfg, err := workspace.Detect(root)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s: %w", workspace.ConfigFile, err)
+		}
+		if cfg == nil {
+			return nil, nil
+		}
+		return extension.TrustedGitHookScripts(ctx, root, cfg.Extensions)
+	})
+	root := res.Root
 	var msgs []string
 	switch {
 	case err == nil:
 	case errors.Is(err, githooks.ErrHooksPath):
 		msgs = append(msgs, fmt.Sprintf("core.hooksPath is set, so cg did not install a dispatcher for the git-hook scripts in %s; unset core.hooksPath, or run those scripts from your own hooks", githooks.DirRel))
 	default:
-		msgs = append(msgs, fmt.Sprintf("git hooks: %v", err))
+		msgs = append(msgs, "git hooks: "+session.Neutralise(err.Error()))
+	}
+	for _, skipped := range res.Skipped {
+		msgs = append(msgs, "git hooks: "+session.Neutralise(skipped.Error()))
+	}
+	if res.Unprotected != nil {
+		msgs = append(msgs, "git hooks: changed without protection against another cg command at the same time: "+session.Neutralise(res.Unprotected.Error()))
 	}
 	if len(res.Unapproved) > 0 {
 		if inLinkedWorktree(ctx, dir, root) {

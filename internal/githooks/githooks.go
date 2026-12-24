@@ -26,13 +26,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
 // DirRel is the workspace-relative directory holding contributed scripts, one
@@ -136,6 +140,14 @@ type Result struct {
 	// control character. The approved-scripts list has one script per line, so
 	// cg never writes such a name to it.
 	BadNames []string
+	// Skipped says which hooks were left as they are because a file couldn't be
+	// read.
+	Skipped []error
+	// Unprotected is why no lock could be taken, when Ensure changed something
+	// without one.
+	Unprotected error
+	// Root is the main worktree, empty outside a git repository.
+	Root string
 }
 
 // BlobID returns git's object id for the content of file, as the dispatcher
@@ -145,97 +157,192 @@ func BlobID(ctx context.Context, dir, file string) (string, error) {
 	return gitx.Run(ctx, dir, "hash-object", "--no-filters", "--", file)
 }
 
+// ErrNoRepository reports that git finds no repository at a folder.
+var ErrNoRepository = errors.New("not a git repository")
+
+// ErrBusy reports that another process works on the git hooks.
+var ErrBusy = errors.New("another cg command is working on the git hooks, so they were left as they are; the next session start checks them again")
+
 // MainWorktree returns the main worktree of the repository containing dir —
 // the first entry git lists, or for a separate git dir (git init
 // --separate-git-dir), where git lists the git dir itself, dir's own toplevel.
+// It fails with ErrNoRepository when git lists none.
 func MainWorktree(ctx context.Context, dir string) (string, error) {
 	trees, err := gitx.WorktreeList(ctx, dir)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrNoRepository, err)
 	}
 	if len(trees) == 0 || trees[0].Path == "" {
-		return "", errors.New("git worktree list returned no main worktree")
+		return "", fmt.Errorf("%w: git worktree list returned no main worktree", ErrNoRepository)
 	}
 	// With a separate git dir, git lists the git dir itself as the main
 	// worktree; the real one is then only known from inside it.
-	if common, err := gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil &&
-		filepath.Clean(common) == filepath.Clean(trees[0].Path) {
+	common, err := commonDir(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	if filepath.Clean(common) == filepath.Clean(trees[0].Path) {
 		top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
 		return gitx.OSPath(top), err
 	}
 	return trees[0].Path, nil
 }
 
+func commonDir(ctx context.Context, dir string) (string, error) {
+	return gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+// hooksPathSet reports whether core.hooksPath is set for the repository at root.
+// Only git's exit code 1 says that it isn't.
+func hooksPathSet(ctx context.Context, root string) (bool, error) {
+	hp, err := gitx.Run(ctx, root, "config", "--get", "core.hooksPath")
+	var no *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &no) && no.ExitCode() == 1 {
+		return false, nil
+	}
+	return hp != "", err
+}
+
+// Trust returns what an installed extension contributes to the workspace at root:
+// each workspace-relative script path mapped to the blob id of that script in the
+// extension's source on this machine. An error says that it couldn't find out.
+type Trust func(ctx context.Context, root string) (map[string]string, error)
+
 // Ensure reconciles the dispatchers of the repository containing dir with the
-// scripts under its main worktree's .cg/git-hooks. trusted maps each
-// workspace-relative script path an installed extension contributes to the
-// blob id of that script in the extension's clone; only scripts whose content
-// matches are approved. When core.hooksPath is set it installs and approves
-// nothing, and returns ErrHooksPath if there are approved scripts to run. It
-// still takes approvals that ended off the list, because core.hooksPath may name
-// the hooks folder a dispatcher is in.
+// scripts under its main worktree's .cg/git-hooks. Only scripts whose content
+// matches trusted are approved. When core.hooksPath is set it installs and
+// approves nothing, and returns ErrHooksPath if there are approved scripts to
+// run. It still takes approvals that ended off the list, because core.hooksPath
+// may name the hooks folder a dispatcher is in.
 //
 // It always works on the main worktree, which is where the dispatcher reads
 // scripts from: a script added in a session worktree takes effect once landed.
-func Ensure(ctx context.Context, dir string, trusted map[string]string) (Result, error) {
+//
+// One run at a time does this (#185): Ensure waits up to wait for another one,
+// then fails with ErrBusy, and calls trusted once it has its turn. Where no lock
+// can be taken it goes on without one (Result.Unprotected).
+//
+// A git command or a read that fails is never taken for an answer: Ensure then
+// returns the error and installs and removes no hook. Outside a git repository it
+// does nothing.
+func Ensure(ctx context.Context, dir string, wait time.Duration, trusted Trust) (Result, error) {
 	var res Result
 	root, err := MainWorktree(ctx, dir)
-	if err != nil {
-		return res, nil // not a git repository: nothing to run hooks for
+	if errors.Is(err, ErrNoRepository) {
+		return res, nil // nothing to run hooks for
 	}
-	approved := map[string]string{}
-	wanted := map[string]bool{}
-	for _, h := range Hooks {
-		rels, err := scripts(root, h)
-		if err != nil {
-			return res, err
-		}
-		for _, rel := range rels {
-			if session.HasControl(rel) {
-				res.BadNames = append(res.BadNames, rel)
-				continue
-			}
-			oid, herr := BlobID(ctx, root, filepath.Join(root, filepath.FromSlash(rel)))
-			if herr == nil && oid != "" && trusted[rel] == oid {
-				approved[rel] = oid
-				wanted[h] = true
-			} else {
-				res.Unapproved = append(res.Unapproved, rel)
-			}
-		}
-	}
-	common, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return res, err
 	}
+	res.Root = root
+	common, err := commonDir(ctx, root)
+	if err != nil {
+		return res, err
+	}
+	release, lockErr := worktree.AcquireHooksLock(ctx, common, wait)
+	switch {
+	case lockErr == nil:
+		defer release()
+	case ctx.Err() != nil:
+		return res, ctx.Err()
+	case errors.Is(lockErr, worktree.ErrBusy):
+		return res, ErrBusy
+	}
+	changed, err := res.reconcile(ctx, common, trusted, lockErr == nil)
+	if changed {
+		res.Unprotected = lockErr
+	}
+	return res, err
+}
+
+// reconcile is Ensure for the workspace at r.Root once it has its turn. locked says
+// whether other runs are kept out.
+func (r *Result) reconcile(ctx context.Context, common string, trusted Trust, locked bool) (changed bool, err error) {
+	ids, err := trusted(ctx, r.Root)
+	if err != nil {
+		return false, err
+	}
+	approved, wanted, err := r.approve(ids)
+	if err != nil {
+		return false, err
+	}
+	// Approvals that ended go first, so that no failure below keeps one.
 	allow := filepath.Join(common, AllowFile)
-	if hp, _ := gitx.Run(ctx, root, "config", "--get", "core.hooksPath"); hp != "" {
-		if err := pruneAllow(allow, approved); err != nil {
-			return res, err
-		}
-		if len(wanted) > 0 {
-			return res, ErrHooksPath
-		}
-		return res, nil
+	if changed, err = pruneAllow(allow, approved); err != nil {
+		return changed, err
 	}
-	if err := writeAllow(allow, root, approved); err != nil {
-		return res, err
-	}
-	hooksDir, err := gitx.Run(ctx, root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+	set, err := hooksPathSet(ctx, r.Root)
 	if err != nil {
-		return res, err
+		return changed, err
+	}
+	if set {
+		if len(wanted) > 0 {
+			return changed, ErrHooksPath
+		}
+		return changed, nil
+	}
+	hooksDir, err := gitx.Run(ctx, r.Root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+	if err != nil {
+		return changed, err
+	}
+	did, err := writeAllow(allow, r.Root, approved)
+	changed = changed || did
+	if err != nil {
+		return changed, err
 	}
 	for _, h := range Hooks {
 		path := filepath.Join(hooksDir, h)
+		step, doing := uninstall, "removing"
 		if wanted[h] {
-			if err := install(path); err != nil {
-				return res, fmt.Errorf("installing %s hook: %w", h, err)
-			}
-		} else if err := uninstall(path); err != nil {
-			return res, fmt.Errorf("removing %s hook: %w", h, err)
+			step, doing = install, "installing"
+		}
+		did, err := step(path, locked)
+		changed = changed || did
+		var unread *unreadableError
+		if errors.As(err, &unread) {
+			r.Skipped = append(r.Skipped, fmt.Errorf("%s hook: %w", h, err))
+			continue
+		}
+		if err != nil {
+			return changed, fmt.Errorf("%s %s hook: %w", doing, h, err)
 		}
 	}
-	return res, nil
+	return changed, nil
+}
+
+// approve returns the scripts in the workspace whose content is the one ids has
+// for them, and the hooks they are for. It records the others in r.
+func (r *Result) approve(ids map[string]string) (approved map[string]string, wanted map[string]bool, err error) {
+	approved, wanted = map[string]string{}, map[string]bool{}
+	for _, h := range Hooks {
+		rels, err := scripts(r.Root, h)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, rel := range rels {
+			if session.HasControl(rel) {
+				r.BadNames = append(r.BadNames, rel)
+				continue
+			}
+			same := false
+			if ids[rel] != "" {
+				same, err = gitx.HasContent(filepath.Join(r.Root, filepath.FromSlash(rel)), ids[rel])
+				if errors.Is(err, fs.ErrNotExist) {
+					continue // gone since scripts listed it
+				}
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			if same {
+				approved[rel] = ids[rel]
+				wanted[h] = true
+			} else {
+				r.Unapproved = append(r.Unapproved, rel)
+			}
+		}
+	}
+	return approved, wanted, nil
 }
 
 // scripts returns the workspace-relative paths of the regular files in
@@ -260,7 +367,7 @@ func scripts(root, hook string) ([]string, error) {
 // writeAllow writes the approved-scripts list: the workspace root, then one
 // "<blob id> <path>" line per approved script. A list that already has that
 // content is left alone, since Ensure runs at every session start.
-func writeAllow(path, root string, approved map[string]string) error {
+func writeAllow(path, root string, approved map[string]string) (changed bool, err error) {
 	lines := make([]string, 0, 1+len(approved))
 	lines = append(lines, "root "+root)
 	for rel, oid := range approved {
@@ -269,21 +376,22 @@ func writeAllow(path, root string, approved map[string]string) error {
 	sort.Strings(lines[1:])
 	data := []byte(strings.Join(lines, "\n") + "\n")
 	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) { //nolint:gosec // path is in the repository's git dir
-		return nil
+		return false, nil
 	}
-	return writeAtomic(path, data, 0o644)
+	err = writeAtomic(path, data, 0o644)
+	return err == nil, err
 }
 
 // pruneAllow takes the scripts that approved doesn't hold, with the same
 // content, off the approved-scripts list at path. It adds none, and makes no
 // list where there is none.
-func pruneAllow(path string, approved map[string]string) error {
+func pruneAllow(path string, approved map[string]string) (changed bool, err error) {
 	cur, err := os.ReadFile(path) //nolint:gosec // path is in the repository's git dir
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	var kept []string
 	for i, line := range strings.Split(strings.TrimSuffix(string(cur), "\n"), "\n") {
@@ -294,9 +402,10 @@ func pruneAllow(path string, approved map[string]string) error {
 	}
 	data := []byte(strings.Join(kept, "\n") + "\n")
 	if bytes.Equal(cur, data) {
-		return nil
+		return false, nil
 	}
-	return writeAtomic(path, data, 0o644)
+	err = writeAtomic(path, data, 0o644)
+	return err == nil, err
 }
 
 // writeAtomic writes data to path through a uniquely named temp file in the
@@ -324,9 +433,52 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	return werr
 }
 
-func isDispatcher(path string) bool {
+// hookKind is what is at the path of a hook.
+type hookKind int
+
+const (
+	noHook hookKind = iota
+	ownHook
+	foreignHook // any other, a broken symbolic link too
+)
+
+// unreadableError reports a hook that is there and can't be read.
+type unreadableError struct{ err error }
+
+func (e *unreadableError) Error() string { return "left as it is: " + e.err.Error() }
+func (e *unreadableError) Unwrap() error { return e.err }
+
+// readHook returns what is at path, with its content. An error is an
+// unreadableError.
+func readHook(path string) (kind hookKind, content string, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return noHook, "", nil
+	}
+	if err != nil {
+		return noHook, "", &unreadableError{err}
+	}
+	link := info.Mode()&fs.ModeSymlink != 0
+	if link {
+		info, err = os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return foreignHook, "", nil
+		}
+		if err != nil {
+			return noHook, "", &unreadableError{err}
+		}
+	}
+	if !info.Mode().IsRegular() { // reading a FIFO would wait
+		return noHook, "", &unreadableError{fmt.Errorf("%s is not a regular file", path)}
+	}
 	b, err := os.ReadFile(path) //nolint:gosec // path is under the repository's hooks dir
-	return err == nil && strings.Contains(string(b), marker)
+	if err != nil {
+		return noHook, "", &unreadableError{err}
+	}
+	if strings.Contains(string(b), marker) {
+		return ownHook, string(b), nil
+	}
+	return foreignHook, string(b), nil
 }
 
 // exists reports whether path exists, without following a symlink: a
@@ -336,66 +488,111 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// install writes the dispatcher at path, moving a foreign hook aside first.
-// The move never overwrites: os.Link fails when <hook>.pre-cg exists, so two
-// concurrent runs cannot clobber a user's hook with a dispatcher.
-func install(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+func isSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&fs.ModeSymlink != 0
+}
+
+// cutOff reports whether a and b are one regular file under two names, and neither
+// a symbolic link: a move of the user's hook that didn't finish. Without the lock,
+// it can be one that another run is in the middle of.
+func cutOff(a, b string) bool {
+	x, err := os.Lstat(a)
+	if err != nil || !x.Mode().IsRegular() {
+		return false
 	}
-	if exists(path) && !isDispatcher(path) {
-		pre := path + preSuffix
-		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+	y, err := os.Lstat(b)
+	return err == nil && y.Mode().IsRegular() && os.SameFile(x, y)
+}
+
+// install writes the dispatcher at path, moving a foreign hook aside first.
+// The move never overwrites: os.Link fails when <hook>.pre-cg exists, so not even
+// a run without the lock can clobber a user's hook with a dispatcher. The
+// dispatcher then replaces the hook in one step, so there is always one to run.
+func install(path string, locked bool) (changed bool, err error) {
+	kind, content, err := readHook(path)
+	if err != nil {
+		return false, err
+	}
+	if kind == ownHook && content == dispatcher {
+		return false, os.Chmod(path, 0o755) //nolint:gosec // hooks must be executable
+	}
+	pre := path + preSuffix
+	if _, _, err := readHook(pre); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return false, err
+	}
+	if kind == foreignHook && (!locked || !cutOff(path, pre)) {
+		both := fmt.Errorf("both %s and %s exist; move one of them away", session.Neutralise(path), session.Neutralise(pre))
+		if isSymlink(path) {
 			// A hard link to a symlink is not portable; rename, refusing
 			// to overwrite.
 			if exists(pre) {
-				return fmt.Errorf("both %s and %s exist; move one of them away", session.Neutralise(path), session.Neutralise(pre))
+				return false, both
 			}
-			if err := os.Rename(path, pre); err != nil {
-				return err
-			}
-		} else if err := os.Link(path, pre); err != nil {
-			if exists(pre) {
-				return fmt.Errorf("both %s and %s exist; move one of them away", session.Neutralise(path), session.Neutralise(pre))
-			}
-			return err
-		} else if err := os.Remove(path); err != nil {
-			return err
+			err = os.Rename(path, pre)
+		} else if err = os.Link(path, pre); err != nil && exists(pre) {
+			return false, both
 		}
+		if err != nil {
+			return false, err
+		}
+		changed = true
 	}
-	if b, err := os.ReadFile(path); err == nil && string(b) == dispatcher { //nolint:gosec // see isDispatcher
-		return os.Chmod(path, 0o755) //nolint:gosec // hooks must be executable
+	if err := writeAtomic(path, []byte(dispatcher), 0o755); err != nil {
+		return changed, err
 	}
-	return writeAtomic(path, []byte(dispatcher), 0o755)
+	return true, nil
 }
 
-// uninstall removes a dispatcher at path and restores a hook moved aside.
-// A hook cg did not write is left alone.
-func uninstall(path string) error {
-	if exists(path) {
-		if !isDispatcher(path) {
-			return nil
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
+// uninstall removes a dispatcher at path and restores a hook moved aside, in one
+// step where there is one. A hook cg did not write is left alone.
+func uninstall(path string, locked bool) (changed bool, err error) {
 	pre := path + preSuffix
+	kind, _, err := readHook(path)
 	if !exists(pre) {
-		return nil
-	}
-	if info, err := os.Lstat(pre); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if exists(path) {
-			return nil
+		if err != nil || kind != ownHook {
+			return false, nil
 		}
-		return os.Rename(pre, path)
+		err = os.Remove(path)
+		return err == nil, err
 	}
-	// Link, not rename: never overwrite a hook another run just wrote.
-	if err := os.Link(pre, path); err != nil {
-		if exists(path) {
-			return nil
+	if err != nil {
+		return false, err
+	}
+	was, _, err := readHook(pre)
+	if err != nil {
+		return false, err
+	}
+	switch kind {
+	case foreignHook:
+		if !locked || !cutOff(path, pre) {
+			return false, nil
 		}
-		return err
+		err = os.Remove(pre)
+	case ownHook:
+		if was == ownHook { // no hook of the user's to restore
+			if err = os.Remove(pre); err == nil {
+				err = os.Remove(path)
+			}
+			break
+		}
+		err = os.Rename(pre, path)
+	case noHook:
+		if isSymlink(pre) {
+			err = os.Rename(pre, path)
+			break
+		}
+		// Link, not rename: never overwrite a hook another run just wrote.
+		if err = os.Link(pre, path); err != nil {
+			if exists(path) {
+				return false, nil
+			}
+			return false, err
+		}
+		err = os.Remove(pre)
 	}
-	return os.Remove(pre)
+	return err == nil, err
 }

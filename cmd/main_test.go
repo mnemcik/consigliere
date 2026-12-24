@@ -21,6 +21,9 @@ const envTestLockWait = "CG_TEST_LOCK_WAIT"
 // t.Setenv. It also points the root of the old holding folders at a temporary
 // directory, so cg worktree create and remove never prune the developer's own.
 func TestMain(m *testing.M) {
+	if git := os.Getenv(envTestAsGit); git != "" {
+		os.Exit(asGit(git))
+	}
 	// Started by a test as cg itself, such as the run that a session start leaves
 	// behind.
 	if os.Getenv(envTestAsCg) != "" {

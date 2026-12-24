@@ -239,7 +239,7 @@ func TestInstalledSharedHookPathInAnotherCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if trusted := extension.TrustedGitHookScripts(context.Background(), ws, cfg.Extensions); trusted[sharedScript] == "" {
+	if trusted, err := extension.TrustedGitHookScripts(context.Background(), ws, cfg.Extensions); err != nil || trusted[sharedScript] == "" {
 		t.Errorf("a-b's git hook isn't approved: %v", trusted)
 	}
 	mustRunExt(t, cfgHome, ws, "remove", "a")
@@ -294,7 +294,7 @@ func TestInstalledExtensionWithOneFileTwice(t *testing.T) {
 	if _, err := extension.FetchTree(context.Background(), cfg.Extensions[0].Repo, head); err != nil {
 		t.Fatal(err)
 	}
-	if trusted := extension.TrustedGitHookScripts(context.Background(), ws, cfg.Extensions); trusted[caseScript] == "" {
+	if trusted, err := extension.TrustedGitHookScripts(context.Background(), ws, cfg.Extensions); err != nil || trusted[caseScript] == "" {
 		t.Errorf("the git hook isn't approved: %v", trusted)
 	}
 	mustRunExt(t, cfgHome, ws, "remove", "demo")

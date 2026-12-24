@@ -366,6 +366,16 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      install|update|remove`, `cg init`, `cg sync --apply` and every session
      start (`cg session pull-latest`, which reports problems as a session
      message).
+     One cg run at a time does this. Another one waits up to 5 seconds for its
+     turn; if it doesn't get it, it leaves the hooks as they are and says so,
+     and the next session start checks them again. Where cg can't use its lock
+     (`cg-hooks.lock` in the git dir), it goes on without one, and warns when
+     it changed something.
+     When cg can't find out what it needs, because a `git` command or a read
+     fails, it installs and removes no hook and warns with the error: a script
+     that couldn't be checked is not taken for one that isn't approved. When
+     only the hook file itself can't be read, cg leaves that hook alone and
+     does the others.
    - A hook file that existed before cg is moved to `<hook>.pre-cg`, runs
      first, and is restored when the last approved script for that hook goes.
    - When `core.hooksPath` is set, cg installs and approves nothing and warns,
