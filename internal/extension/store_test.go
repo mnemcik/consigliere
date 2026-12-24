@@ -897,6 +897,33 @@ func TestMirrorHoldingAnotherRepositoryIsNotUsed(t *testing.T) {
 	}
 }
 
+// damagePack packs a mirror's objects and overwrites the pack's contents. git
+// still takes the mirror for a repository, but can't read or fetch into it.
+func damagePack(t *testing.T, mirror string) {
+	t.Helper()
+	if _, err := gitx.Run(context.Background(), mirror, "repack", "-a", "-d", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	packs, err := filepath.Glob(filepath.Join(mirror, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("packs = %v, %v, want one", packs, err)
+	}
+	b, err := os.ReadFile(packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header, trailer = 12, 20
+	for i := header; i < len(b)-trailer; i++ {
+		b[i] ^= 0x55
+	}
+	if err := os.Chmod(packs[0], 0o644); err != nil { //nolint:gosec // test temp dir; git writes packs read-only
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(packs[0], b, 0o644); err != nil { //nolint:gosec // test temp dir
+		t.Fatal(err)
+	}
+}
+
 // An older cg's mirror is only read. What has to be fetched goes into a new one,
 // whatever is wrong with the old one.
 func TestOldMirrorIsOnlyRead(t *testing.T) {
@@ -955,6 +982,11 @@ func TestOldMirrorIsOnlyRead(t *testing.T) {
 		if !mirrorOf(old, repo) {
 			t.Fatal("the damage shows in the check; the test needs one that doesn't")
 		}
+		restored(t, repo, commit, old)
+	})
+	t.Run("damaged pack", func(t *testing.T) {
+		repo, commit, old, _ := setUp(t)
+		damagePack(t, old)
 		restored(t, repo, commit, old)
 	})
 	t.Run("damaged file", func(t *testing.T) {
