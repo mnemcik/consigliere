@@ -989,22 +989,26 @@ template the workspace uses. An unreadable directory in another worktree is
 skipped; only an error in the caller's own checkout is reported.
 
 A renamed project is one project under both names, for `cg session set-context`,
-`cg session end`, `cg active` and the gate; `cg active` and the gate show the new
-one. Two names belong together when `.cg/renames.json` in any checkout says so
-(where two records differ, the main checkout's counts). They also do when one is
-a paused folder that the main checkout doesn't have, and the other is the name
-`cg migrate names` would propose for it, unless another folder in any checkout
-has that name or would get it too. Nothing is renamed by this: the folder keeps
-its old name until its branch lands. An old name in the record doesn't count
-where its folder is a project of its own again (in the main checkout it has a
-`README.md`, next to the folder with the new name), or where several old names
-have the same new one and more than one of them has a folder in any checkout. As
-long as the main checkout's record doesn't have the rename, it doesn't count
-either when the new name is in use already: the main checkout has a folder with
-it, or a paused project in another folder has it. In these rare states one
-project can be listed under both names until its branch lands. The record of a checkout that is
-reached through a link, whose `projects` is a link, or that isn't where git
-lists it, isn't read; its project names still count as in use.
+`cg session end`, `cg active` and the gate; `cg active` and the gate show the
+new one. Two names belong together when `.cg/renames.json` in any checkout says
+so (where two records differ, the main checkout's counts). They also do when one
+is a paused folder that the main checkout doesn't have, and the other is the
+name `cg migrate names` would propose for it, unless another folder in any
+checkout has that name or would get it too. Nothing is renamed by this: the
+folder keeps its old name until its branch lands. An old name in the record
+doesn't count where its folder is a project of its own again (in the main
+checkout it has a `README.md`, next to the folder with the new name), or where
+several old names have the same new one and more than one of them has a folder
+in any checkout. As long as the main checkout's record doesn't have the rename,
+it doesn't count either when the new name is in use already: a checkout has a
+folder with it and that checkout's own record doesn't have the rename, or a
+paused project in another folder has it. In these rare states one project can be
+listed under both names until its branch lands. Known limit: when a branch has
+the rename in its record and also an unrelated project with the new name, that
+looks exactly like a rename that hasn't landed, so cg takes the two projects for
+one. The record of a checkout that is reached through a link, whose `projects`
+is a link, or that isn't where git lists it, isn't read; its project names still
+count as in use.
 
 `cg active` never lists the caller's own session (except with `--all`, below).
 It lists the pausing session's badge as `paused` while its project has a

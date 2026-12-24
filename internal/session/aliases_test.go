@@ -143,20 +143,29 @@ func claim(t *testing.T, ws, id, project string) {
 // A session on an ordinary project leaves the claim of a paused one alone, though a
 // record on the paused one's branch says that they are one.
 func TestClaimsOfProjectsKeptApart(t *testing.T) {
-	for name, other := range map[string]string{
-		"the same new name":       "Old Two",
-		"the new name is in main": "new-one",
+	for name, c := range map[string]struct {
+		other string
+		third bool // it is in a worktree of its own
+	}{
+		"the same new name":                   {"Old Two", false},
+		"the new name is in main":             {"new-one", false},
+		"the new name is in a third worktree": {"new-one", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mainWS, linkedWS := renamedPause(t, "Old One", "")
 			record(t, linkedWS, Rename{RenameProject, "Old One", "new-one"}, Rename{RenameProject, "Old Two", "new-one"})
-			mkProject(t, mainWS, other)
+			other, ws := c.other, mainWS
+			if c.third {
+				ws = filepath.Join(filepath.Dir(mainWS), "ws--third")
+				gitRun(t, context.Background(), mainWS, "worktree", "add", "--quiet", "-b", "session/third", ws)
+			}
+			mkProject(t, ws, other)
 			claim(t, mainWS, "pauser", "Old One")
 			if ok, err := MarkPaused(mainWS, "pauser", time.Now()); !ok || err != nil {
 				t.Fatal(ok, err)
 			}
 			claim(t, mainWS, "worker", other)
-			if retired, err := HandOver(mainWS, mainWS, "worker", other); err != nil || len(retired) != 0 {
+			if retired, err := HandOver(mainWS, ws, "worker", other); err != nil || len(retired) != 0 {
 				t.Errorf("HandOver = %v, %v", retired, err)
 			}
 			opts := ActiveOptions{WorkspaceRoot: mainWS, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour}
@@ -309,6 +318,38 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 			t.Errorf("landed: %+v", got)
 		}
 	})
+	t.Run("a third worktree has the new name, not paused", func(t *testing.T) {
+		for _, known := range []bool{true, false} {
+			cs := append(setup(t), Checkout{Dir: t.TempDir()})
+			cs[0].Main = known
+			readme(t, cs[2].Dir, "new")
+			apart(t, cs, "new")
+			// Another record there doesn't make it the renamed project.
+			record(t, cs[2].Dir, Rename{RenameProject, "Older", "older-one"}, Rename{RenameProject, "Old One", "other"})
+			apart(t, cs, "new")
+		}
+	})
+	t.Run("the rename is on its own branch", func(t *testing.T) {
+		for _, known := range []bool{true, false} {
+			cs := append(setup(t), Checkout{Dir: t.TempDir()})
+			cs[0].Main = known
+			readme(t, cs[0].Dir, "Old One")
+			readme(t, cs[2].Dir, "new")
+			// The same record as in the paused worktree, then one of its own.
+			for _, more := range []string{"Old Two", "Old Three"} {
+				record(t, cs[2].Dir, Rename{RenameProject, "Old One", "new"}, Rename{RenameProject, more, "new"})
+				l := newLookup(cs)
+				if got := l.paused(); len(got) != 1 || got[0].Project != "new" {
+					t.Errorf("main known: %v: paused: %+v", known, got)
+				}
+				for _, name := range []string{"Old One", "new"} {
+					if got, err := l.find(name); err != nil || len(got) != 1 {
+						t.Errorf("main known: %v: %s: %+v, %v", known, name, got, err)
+					}
+				}
+			}
+		}
+	})
 	t.Run("the new name is paused too", func(t *testing.T) {
 		cs := setup(t)
 		writeResume(t, cs[0].Dir, "new", time.Now())
@@ -330,6 +371,10 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 		writeResume(t, cs[2].Dir, "new", time.Now())
 		if got := aliasesOf(cs).project("Old One"); got != "Old One" {
 			t.Errorf("%q", got)
+		}
+		record(t, cs[2].Dir, Rename{RenameProject, "Old One", "new"})
+		if got := aliasesOf(cs).project("Old One"); got != "Old One" {
+			t.Errorf("with the rename in its record: %q", got)
 		}
 	})
 	t.Run("both folders on an old branch", func(t *testing.T) {
@@ -406,6 +451,7 @@ func TestRecordAgainstOtherSpellings(t *testing.T) {
 	cs = []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}}
 	writeResume(t, cs[1].Dir, "Old-One", time.Now())
 	record(t, cs[1].Dir, Rename{RenameProject, "Old-One", "old-one"})
+	mkProject(t, cs[0].Dir, "Old-One")
 	if got := aliasesOf(cs).project("Old-One"); got != "old-one" {
 		t.Errorf("only the case: %q", got)
 	}

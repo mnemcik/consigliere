@@ -48,6 +48,8 @@ type folders struct {
 	// real is set when no link leads to them. Paused projects are found behind one
 	// too, so those names are in use, but they and the record there give no names.
 	real bool
+	// renames are the new names of projects in this checkout's own record.
+	renames map[string]string
 }
 
 // holds reports whether there is a folder called name, also when it is spelled in
@@ -77,22 +79,30 @@ func aliasesOf(cs []Checkout) *aliases {
 			in = append(in, f)
 		}
 	}
-	read := map[string]bool{} // most checkouts have the same record
+	read := map[string]map[string]string{} // most checkouts have the same record
 	landed := map[renamedItem]bool{}
 	for i := range in {
 		if !in[i].real {
 			continue
 		}
 		data := readRenames(in[i].Dir)
-		if len(data) == 0 || read[string(data)] {
+		if len(data) == 0 {
 			continue
 		}
-		read[string(data)] = true
+		if same, ok := read[string(data)]; ok {
+			in[i].renames = same
+			continue
+		}
+		in[i].renames = map[string]string{}
+		read[string(data)] = in[i].renames
 		r, err := ParseRenames(data)
 		if err != nil {
 			continue
 		}
 		for _, e := range r.Entries {
+			if e.Kind == RenameProject {
+				in[i].renames[e.Old] = e.New
+			}
 			if k := (renamedItem{e.Kind, e.Old}); a.recorded[k] == "" {
 				a.recorded[k] = e.New
 				landed[k] = in[i].Main
@@ -112,7 +122,7 @@ func aliasesOf(cs []Checkout) *aliases {
 // each other's claims, so an old name doesn't count when it is a project of its own
 // again, next to the new one, and neither do several that have folders and one new
 // name. A rename that isn't in the main checkout's record doesn't count when the
-// new name is in use already, there or by a paused project.
+// new name is in use already.
 func (a *aliases) useRecorded(in []folders, landed map[renamedItem]bool) {
 	olds := map[string][]string{} // by new name: the old ones that have a folder
 	for k, renamed := range a.recorded {
@@ -151,12 +161,13 @@ func otherSpelling(name string) bool {
 	return PathSafe(name) && strings.ContainsFunc(name, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
-// inUse reports whether another folder than old's has the name renamed: any in the
-// main checkout, or a paused project's in another one. It is found as find does,
-// also in another case.
+// inUse reports whether another folder than old's has the name renamed: any in a
+// checkout whose own record doesn't have the rename, or a paused project's. Where
+// the record has it, the folder is taken for the renamed one. It is found as find
+// does, also in another case.
 func inUse(in []folders, old, renamed string) bool {
 	return slices.ContainsFunc(in, func(f folders) bool {
-		if !f.Main && !HoldsPaused(f.Checkout, renamed) {
+		if f.renames[old] == renamed && !HoldsPaused(f.Checkout, renamed) {
 			return false
 		}
 		is, err := os.Stat(filepath.Join(f.Dir, "projects", renamed))
