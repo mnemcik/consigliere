@@ -156,3 +156,39 @@ func TestRemoveHiddenCheckFails(t *testing.T) {
 	opt.Force = true
 	removed(t, ctx, wt, opt)
 }
+
+// An edit made while the ignored files are listed is found before git deletes it, and
+// nothing is deleted when that look fails.
+func TestRemoveLateHiddenEdit(t *testing.T) {
+	for _, check := range []bool{false, true} {
+		ctx, wt, opt := hiddenFixture(t)
+		opt.CheckIgnored = check
+		gitOut(t, ctx, wt, "update-index", "--skip-worktree", "a.txt")
+		savedList, savedEdits := listIgnored, hiddenEdits
+		t.Cleanup(func() { listIgnored, hiddenEdits = savedList, savedEdits })
+		late := func() { putFile(t, wt, "a.txt", "2\n") }
+		listIgnored = func(ctx context.Context, dir string) (gitx.IgnoredFiles, error) {
+			late()
+			return savedList(ctx, dir)
+		}
+		if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, "uncommitted changes in worktree") || !strings.Contains(log, "told not to report:\na.txt\n") {
+			t.Errorf("check %v: %s\n%s", check, msg, log)
+		}
+		if got := readFile(t, wt, "a.txt"); got != "2\n" {
+			t.Errorf("check %v: the edit is now %q", check, got)
+		}
+
+		putFile(t, wt, "a.txt", "1\n")
+		late = func() {
+			hiddenEdits = func(context.Context, string) ([]string, error) { return nil, errors.New("no answer today") }
+		}
+		if err := RemoveWith(ctx, "one", opt, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no answer today") {
+			t.Errorf("check %v: %v", check, err)
+		}
+		if _, err := os.Stat(filepath.Join(wt, "a.txt")); err != nil {
+			t.Error(err)
+		}
+		listIgnored, hiddenEdits = savedList, savedEdits
+		removed(t, ctx, wt, opt)
+	}
+}

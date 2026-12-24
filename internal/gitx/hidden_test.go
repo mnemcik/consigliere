@@ -207,6 +207,73 @@ func TestHiddenEditsLineEndings(t *testing.T) {
 	wantHidden(t, ctx, dir, "edited")
 }
 
+// A2: a file git committed in another form than its attributes now ask for has no edit
+// as long as it is what git has. One with an edit is found.
+func TestHiddenEditsOldForm(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run(format, func(t *testing.T) {
+			if !Available() {
+				t.Skip("git not available on PATH")
+			}
+			ctx, dir := context.Background(), t.TempDir()
+			hiddenGit(t, ctx, dir, "init", "--quiet", "--object-format="+format)
+			hiddenGit(t, ctx, dir, "config", "core.autocrlf", "false")
+			names := []string{"crlf.txt", "edited.txt", "filtered.up", "filtered-edited.up"}
+			for _, n := range names {
+				writeFile(t, dir, n, "a\r\nb\r\n")
+			}
+			hiddenGit(t, ctx, dir, "add", ".")
+			// Afterwards, git would store other content for each of them.
+			writeFile(t, dir, ".gitattributes", "*.txt text\n*.up filter=up\n")
+			hiddenGit(t, ctx, dir, "config", "filter.up.clean", "git hash-object --stdin")
+			hiddenGit(t, ctx, dir, "add", ".gitattributes")
+			hiddenGit(t, ctx, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--no-gpg-sign", "-m", "init")
+			hiddenGit(t, ctx, dir, append([]string{"update-index", "--assume-unchanged"}, names...)...)
+			wantHidden(t, ctx, dir)
+			writeFile(t, dir, "edited.txt", "a\r\nc\r\n")
+			writeFile(t, dir, "filtered-edited.up", "a\r\nc\r\n")
+			wantHidden(t, ctx, dir, "edited.txt", "filtered-edited.up")
+		})
+	}
+}
+
+// Attributes with a merge conflict don't stop the comparison.
+func TestHiddenEditsConflictedAttributes(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "a", ".gitattributes")
+	hiddenGit(t, ctx, dir, "checkout", "--quiet", "-b", "other")
+	writeFile(t, dir, ".gitattributes", "# other\n")
+	commit := []string{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--no-gpg-sign", "-am", "x"}
+	hiddenGit(t, ctx, dir, commit...)
+	hiddenGit(t, ctx, dir, "checkout", "--quiet", "-")
+	writeFile(t, dir, ".gitattributes", "# this\n")
+	hiddenGit(t, ctx, dir, commit...)
+	_, _ = Run(ctx, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "other") // conflicts
+	if out, err := Run(ctx, dir, "ls-files", "--unmerged"); err != nil || out == "" {
+		t.Fatalf("no conflict: %q, %v", out, err)
+	}
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "a")
+	wantHidden(t, ctx, dir)
+	writeFile(t, dir, "a", "2\n")
+	wantHidden(t, ctx, dir, "a")
+}
+
+// C1: in a partial clone, content git doesn't have yet isn't fetched to compare it.
+func TestHiddenEditsPartialClone(t *testing.T) {
+	ctx, origin := hiddenRepo(t, "a", "b")
+	hiddenGit(t, ctx, origin, "config", "uploadpack.allowFilter", "true")
+	dir := filepath.Join(t.TempDir(), "clone")
+	hiddenGit(t, ctx, origin, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://"+filepath.ToSlash(origin), dir)
+	hiddenGit(t, ctx, dir, "read-tree", "HEAD")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "a", "b")
+	writeFile(t, dir, "a", "1\n")
+	writeFile(t, dir, "b", "2\n")
+	before := len(gitFiles(t, dir))
+	wantHidden(t, ctx, dir, "b")
+	if after := len(gitFiles(t, dir)); after != before {
+		t.Errorf("the .git folder had %d files, now %d", before, after)
+	}
+}
+
 // The user's settings for an index neither hide an edit nor start a program.
 func TestHiddenEditsSettings(t *testing.T) {
 	ctx, dir := hiddenRepo(t, "a", "b")

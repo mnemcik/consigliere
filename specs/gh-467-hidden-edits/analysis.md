@@ -66,6 +66,12 @@ both marks, "sparse checkout", "worktree remove"), in `mnemcik/consigliere`, `mn
 | #461 | Same commands: `GIT_DIR` decides which repository they act on | Own item. The new check always looks at the folder that is about to be deleted, whatever `GIT_DIR` says |
 | #358 | Mechanical steps that agents do and code should | Own item. After this one, the wrap's check for marked files is needed only for worktrees cg doesn't manage |
 
+## Limits found in review
+
+- **An edit saved in the last moment is still lost.** cg looks at the marked files again right before git removes the
+  worktree. git itself checks other files once more at that point, but not marked ones, so a very short gap remains.
+- **An empty file added with `git add -N` and then marked** isn't found. Only its existence is lost.
+
 ## Impact
 
 - **Workspaces:** nothing changes on `cg sync`. A removal that succeeded before now refuses when it would delete such

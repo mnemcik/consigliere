@@ -3,15 +3,20 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"crypto/sha1" //nolint:gosec // git's own name for the content
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/mnemcik/consigliere/internal/nofollow"
 )
 
 // HiddenEdits returns the tracked files of the worktree whose top level is dir that
@@ -23,15 +28,21 @@ import (
 // isn't returned. Submodules aren't either: WorktreeIgnored reports those.
 //
 // git compares the files itself, through an index of their own that has the same
-// entries without the marks. The worktree, its index and its marks stay as they are.
-// As in any git status, git may run the clean filters the attributes name.
+// entries without the marks. It is deleted when the function returns. The worktree, its
+// index and its marks stay as they are, and nothing is fetched into a partial clone. As
+// in any git status, git may run the clean filters the attributes name.
+//
+// A file with exactly the bytes git has for it is no edit either, also when the filters
+// or line endings would now make something else of them.
+//
+// One case isn't found: an empty file added with git add -N and then marked.
 func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 	index, err := runLocated(ctx, dir, "-c", "core.fsmonitor=false", "ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}
-	var entries bytes.Buffer // as update-index --index-info reads them
-	marked := map[string]bool{}
+	var entries bytes.Buffer      // as update-index --index-info reads them
+	marked := map[string]string{} // the ids of the marked files on disk
 	for _, rec := range bytes.Split(index, []byte{0}) {
 		// "<tag> <mode> <id> <stage>\t<path>"; the tag is S for skip-worktree and
 		// in lower case for assume-unchanged.
@@ -44,15 +55,17 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 			if err != nil {
 				return nil, err // git would skip a file it can't look at
 			}
-			marked[name] = there
+			if _, rest, _ := strings.Cut(meta[2:], " "); there {
+				marked[name], _, _ = strings.Cut(rest, " ")
+			}
 		}
 		// git reads the attributes of a folder from the index when their file isn't
 		// on disk, and they decide how it compares the files there.
-		if marked[name] || path.Base(name) == ".gitattributes" {
+		if marked[name] != "" || path.Base(name) == ".gitattributes" {
 			entries.WriteString(meta[2:] + "\t" + name + "\x00")
 		}
 	}
-	if !slices.Contains(slices.Collect(maps.Values(marked)), true) {
+	if len(marked) == 0 {
 		return nil, nil
 	}
 
@@ -77,9 +90,7 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 			"-c", "core.ignoreStat=false", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
 			"-c", "core.untrackedCache=false", "-c", "index.sparse=false",
 			"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false",
-			"-c", "core.hooksPath=" + filepath.Join(tmp, "no-hooks"),
-			// Without this, git diff names files that differ only in their timestamps.
-			"-c", "diff.autoRefreshIndex=true"}, args...)
+			"-c", "core.hooksPath=" + filepath.Join(tmp, "no-hooks")}, args...)
 		cmd := newCommand(ctx, dir, env, false, all)
 		cmd.Stdin = &entries
 		return runRaw(cmd, all)
@@ -87,12 +98,54 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 	if _, err := git("-c", "core.ignoreCase=false", "update-index", "-z", "--index-info"); err != nil {
 		return nil, err
 	}
-	out, err := git("diff", "--name-only", "--no-renames", "--no-relative", "--no-ext-diff",
+	// This compares the files by the ids of their content. git diff would do so too,
+	// but then load what it has for a changed file, and in a partial clone fetch it.
+	if _, err := git("update-index", "-q", "--unmerged", "--refresh"); err != nil {
+		return nil, err
+	}
+	out, err := git("diff-files", "--raw", "--no-renames", "--no-relative", "--no-ext-diff",
 		"-O/dev/null", "-z") // no diff.orderFile, which can name a missing file
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(strings.Split(string(out), "\x00"), func(name string) bool { return !marked[name] }), nil
+	var edited []string
+	// ":<old mode> <new mode> <old id> <new id> <status>", then the path.
+	for recs := strings.Split(string(out), "\x00"); len(recs) >= 2; recs = recs[2:] {
+		name, id := recs[1], marked[recs[1]]
+		if id == "" {
+			continue // attributes that aren't marked
+		}
+		change := strings.Fields(strings.TrimPrefix(recs[0], ":"))
+		if len(change) == 5 && change[4] == "M" && change[0] == change[1] && strings.HasPrefix(change[0], "100") &&
+			hasContent(filepath.Join(dir, filepath.FromSlash(name)), id) {
+			continue
+		}
+		edited = append(edited, name)
+	}
+	return edited, nil
+}
+
+// hasContent reports whether the file at p has exactly the bytes of the blob id. One it
+// can't read has not.
+func hasContent(p, id string) bool {
+	f, err := nofollow.Open(p)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	sum := sha1.New() //nolint:gosec // git's own name for the content
+	if len(id) == sha256.Size*2 {
+		sum = sha256.New()
+	}
+	_, _ = fmt.Fprintf(sum, "blob %d\x00", info.Size())
+	if _, err := io.Copy(sum, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(sum.Sum(nil)) == id
 }
 
 // onDisk reports whether something is at p. A name the disk can't have is not there.

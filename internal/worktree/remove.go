@@ -228,14 +228,10 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 				logf("worktree %s has uncommitted changes:\n%s\n", worktreePath, textLines(dirty))
 			}
 			if len(hidden) > 0 {
-				logf("worktree %s has changed files that git was told not to report:\n%s\n", worktreePath, nameLines(hidden))
-				logf("to make git report them again, run both of these in the worktree:\n" +
-					"  git update-index --no-skip-worktree -- <path>\n" +
-					"  git update-index --no-assume-unchanged -- <path>\n")
+				logHidden(worktreePath, hidden, logf)
 			}
 			if dirty != "" || len(hidden) > 0 {
-				logf("commit or discard them, or re-run with --force to delete them\n")
-				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
+				return uncommittedChanges(worktreePath, logf)
 			}
 		}
 		var gone []goneFile // the ignored files the removal deletes
@@ -246,6 +242,19 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			}
 		} else {
 			gone = plainIgnored(ctx, worktreePath, logf)
+		}
+		// Listing the ignored files can take a while. git looks again itself for a late
+		// change to any other file, but not to these. What is saved between this look
+		// and git's removal is still lost.
+		if !opt.Force {
+			hidden, err := hiddenEdits(ctx, worktreePath)
+			if err != nil {
+				return err
+			}
+			if len(hidden) > 0 {
+				logHidden(worktreePath, hidden, logf)
+				return uncommittedChanges(worktreePath, logf)
+			}
 		}
 		err := unmoved()
 		if err == nil {
@@ -306,4 +315,20 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 
 	logf("done\n")
 	return nil
+}
+
+// logHidden names the changed files of the worktree at path that git was told not to
+// report, and how to undo that.
+func logHidden(path string, hidden []string, logf func(string, ...any)) {
+	logf("worktree %s has changed files that git was told not to report:\n%s\n", path, nameLines(hidden))
+	logf("to make git report them again, run both of these in the worktree:\n" +
+		"  git update-index --no-skip-worktree -- <path>\n" +
+		"  git update-index --no-assume-unchanged -- <path>\n")
+}
+
+// uncommittedChanges is the refusal to remove the worktree at path, whose changes were
+// just listed.
+func uncommittedChanges(path string, logf func(string, ...any)) error {
+	logf("commit or discard them, or re-run with --force to delete them\n")
+	return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", path)
 }
