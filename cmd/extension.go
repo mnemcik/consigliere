@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -446,33 +448,33 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 			return out, nil, refusedEntryError(out[i].Name)
 		}
 	}
-	// The trees this run fetches for pinned entries were missing, which is
-	// how cg init tells "not restored yet". If it stops with an error, every
-	// one of them that some entry didn't get applied from is removed again,
-	// so the next cg init restores that entry instead of taking its source
-	// for present. (A tree two entries share stays only when both applied.)
-	var fetched []string
-	fetchedSet := map[string]bool{} // fetched, as a set
 	// Sources missing when the run starts. A tree this run creates for an
-	// earlier entry (two extensions of one repo at one commit share it,
-	// also when the earlier one is legacy) still counts as missing; a tree
-	// that was already there is never removed.
+	// earlier entry (two extensions of one repo at one commit share it, also
+	// when the earlier one is legacy) still counts as missing; a tree that was
+	// already there is never removed.
 	missing := map[string]bool{}
+	pinned := map[string]int{}  // entries that record the commit of each missing tree
+	applied := map[string]int{} // of them, the ones already applied
 	for i := range out {
 		if t := extension.SourceRoot(&out[i]); t != "" {
 			if _, err := os.Stat(t); err != nil {
 				missing[t] = true
+				if extension.ValidCommit(out[i].Commit) {
+					pinned[t]++
+				}
 			}
 		}
 	}
-	users := map[string]int{}   // entries to restore from each fetched tree
-	applied := map[string]int{} // of them, the ones already applied
+	// A missing tree is how cg init tells "not restored yet". If the run stops
+	// with an error, every tree that some entry records and wasn't applied from
+	// is removed again, whichever entry it was fetched for, so the next cg init
+	// restores that entry instead of taking its source for present.
 	defer func() {
 		if retErr == nil {
 			return
 		}
-		for _, t := range fetched {
-			if applied[t] == users[t] {
+		for _, t := range slices.Sorted(maps.Keys(pinned)) {
+			if applied[t] == pinned[t] {
 				continue
 			}
 			if rerr := os.RemoveAll(t); rerr != nil {
@@ -538,16 +540,9 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 			if err != nil {
 				return out, nil, cgerr.New(cgerr.ExitUsage, "restoring %q at %s: %v", e.Name, commit[:12], err)
 			}
-			if t := extension.SourceRoot(e); !fetchedSet[t] {
-				fetchedSet[t] = true
-				fetched = append(fetched, t)
-			}
 			m, err = loadValidManifest(filepath.Join(tree, path))
 		} else {
 			m, tree, commit, err = installFrom(cmd.Context(), e.Repo, "", path)
-		}
-		if tree != "" {
-			users[tree]++ // counted before a failure, so the clean-up removes the tree
 		}
 		if err != nil {
 			return out, nil, err
@@ -617,7 +612,9 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 		}
 		keptFiles.add(r.m.Name, res.KeptFiles)
 		printSkillReport(commandOut(cmd), commandErr(cmd), &res.Skills)
-		applied[r.tree]++
+		if r.prev != "" { // the entry records the tree
+			applied[r.tree]++
+		}
 		r.e.Commit = r.commit
 		done = append(done, fmt.Sprintf("extension %q v%s (re-installed at %s)", r.m.Name, session.Neutralise(r.m.Version), r.commit[:12]))
 	}

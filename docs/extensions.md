@@ -453,7 +453,7 @@ refuses an extension with such an installed name unless it comes from
   a fork; or
 - a folder on this machine, which is how extensions are developed: an absolute
   path (`install` makes a relative one absolute), or a `file://` address without
-  a host or with `localhost`. A path that starts with two slashes or
+  a host or with `localhost`, without `..` in it. A path that starts with two slashes or
   backslashes is a network share, and doesn't count.
 
 Replacing cg's catalogue with `CONSIGLIERE_EXTENSIONS_REGISTRY` changes none of

@@ -1,11 +1,14 @@
 package extension
 
 import (
+	"errors"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
@@ -47,7 +50,7 @@ func MayUseReserved(repo gitx.Repo) bool {
 		// git also reads a bundle file at such a path. A folder that is gone
 		// still counts: cg init restores from the store without it.
 		info, err := os.Stat(folder)
-		return err != nil || info.IsDir()
+		return errors.Is(err, fs.ErrNotExist) || (err == nil && info.IsDir())
 	}
 	return cgSource(repo.Raw())
 }
@@ -123,11 +126,14 @@ func remoteKey(raw string) (key string, ok bool) {
 	} else {
 		return "", false
 	}
+	// On a plain ssh server "~/b" depends on the user, and "host:/a/b" is
+	// another place than "host:a/b": they count only as the text they are.
+	if scheme != "https" && strings.HasPrefix(path, "~") {
+		return "", false
+	}
 	path = strings.TrimSuffix(strings.TrimSuffix(path, "/"), ".git")
 	for _, seg := range strings.Split(path, "/") {
-		// "host:/a/b" and "~x/b" are other places than "host:a/b" on a plain
-		// ssh server, so they count only as the text they are.
-		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, "~") {
+		if seg == "" || seg == "." || seg == ".." { // "host:/a/b" has an empty one
 			return "", false
 		}
 	}
@@ -142,7 +148,9 @@ func remoteKey(raw string) (key string, ok bool) {
 // localFolder returns the folder on this machine that raw names, read as git
 // reads it: an absolute path, or a file:// address without a host or with
 // localhost. A path that starts with two slashes or backslashes is a network
-// share on Windows, so it isn't one.
+// share on Windows, so it isn't one. Neither is a path with "..", which can lead
+// elsewhere through a link than its text says; install records a folder without
+// it.
 func localFolder(raw string) (string, bool) {
 	p := raw
 	if rest, ok := strings.CutPrefix(raw, "file://"); ok {
@@ -163,13 +171,17 @@ func localFolder(raw string) (string, bool) {
 	if len(p) > 1 && isSlash(p[0]) && isSlash(p[1]) {
 		return "", false
 	}
-	if strings.ContainsRune(p, 0) || !filepath.IsAbs(p) {
+	if strings.ContainsRune(p, 0) || !filepath.IsAbs(p) || hasDotDot(p) {
 		return "", false
 	}
 	if runtime.GOOS == osWindows && !hasDrive(p) {
 		return "", false // \??\UNC\… names a share too
 	}
 	return filepath.Clean(p), true
+}
+
+func hasDotDot(p string) bool {
+	return slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }), "..")
 }
 
 // hasDrive reports whether a Windows path starts with a drive letter.

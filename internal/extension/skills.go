@@ -90,11 +90,11 @@ func SkillTargetAliases(root, t string) []string {
 }
 
 // SameSkillTargetDir reports whether targets a and b put skills in the same
-// place on disk. A missing directory counts by where it would be created:
-// its longest existing part, compared with os.SameFile (spelling and case
-// don't matter), and the parts below it, which must be equal. So .claude ->
-// .agents makes .claude/skills and .agents/skills one place even before
-// skills/ exists.
+// place on disk. A missing directory counts by where it would be created,
+// through links too, also ones that lead to nothing yet: its longest existing
+// part, compared with os.SameFile (spelling and case don't matter), and the
+// parts below it, compared like other destinations. So .claude -> .agents makes
+// .claude/skills and .agents/skills one place even before skills/ exists.
 func SameSkillTargetDir(root, a, b string) bool {
 	if a == b {
 		return true
@@ -104,29 +104,29 @@ func SameSkillTargetDir(root, a, b string) bool {
 	if !ok1 || !ok2 {
 		return false
 	}
-	ia, restA, okA := existingPart(root, da)
-	ib, restB, okB := existingPart(root, db)
-	return okA && okB && slices.Equal(restA, restB) && os.SameFile(ia, ib)
+	ia, restA, okA := existingPart(filepath.Join(root, filepath.FromSlash(da)))
+	ib, restB, okB := existingPart(filepath.Join(root, filepath.FromSlash(db)))
+	return okA && okB && destKey(restA) == destKey(restB) && os.SameFile(ia, ib)
 }
 
-// existingPart returns what os.Stat reports for rel's longest existing part,
-// and the parts of rel below it.
-func existingPart(root, rel string) (info os.FileInfo, rest []string, ok bool) {
-	parts := strings.Split(rel, "/")
-	info, err := os.Stat(root)
+// existingPart follows p's links and returns what os.Stat reports for the
+// longest existing part of where it leads, and the slash path below that part.
+func existingPart(p string) (info os.FileInfo, rest string, ok bool) {
+	at, err := resolvePath(p)
 	if err != nil {
-		return nil, nil, false
+		return nil, "", false
 	}
-	n := 0
-	for n < len(parts) {
-		next, err := os.Stat(filepath.Join(root, filepath.FromSlash(strings.Join(parts[:n+1], "/"))))
-		if err != nil {
-			break
+	for {
+		if info, err := os.Stat(at); err == nil {
+			return info, rest, true
 		}
-		info = next
-		n++
+		parent := filepath.Dir(at)
+		if parent == at {
+			return nil, "", false
+		}
+		rest = path.Join(filepath.Base(at), rest)
+		at = parent
 	}
-	return info, parts[n:], true
 }
 
 // SkillDir is the workspace-relative directory of skill name under target.

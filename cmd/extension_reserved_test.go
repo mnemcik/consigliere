@@ -191,11 +191,20 @@ func TestReservedSkillPrefix(t *testing.T) {
 // A5: a skill for another target lands in Claude Code's directory through a link.
 func TestReservedSkillPrefixThroughALink(t *testing.T) {
 	requireGit(t)
-	for _, skill := range []string{"cg-help", "wrap"} {
+	for _, tc := range []struct {
+		skill string
+		dirs  []string // a link to a folder that isn't there yet comes to life
+	}{
+		{"cg-help", []string{".claude", ".agents/skills"}},
+		{"cg-help", []string{".claude", ".agents"}},
+		{"cg-help", []string{".claude"}},
+		{"wrap", []string{".claude"}},
+	} {
+		skill := tc.skill
 		serveAs(t, map[string]string{otherRepoURL: makeExtRepo(t, skillsManifest("demo", "1.0.0", skill))})
 		ws := newWorkspace(t)
 		setTargets(t, ws, "agents")
-		for _, d := range []string{".claude", ".agents/skills"} {
+		for _, d := range tc.dirs {
 			if err := os.MkdirAll(filepath.Join(ws, filepath.FromSlash(d)), 0o750); err != nil {
 				t.Fatal(err)
 			}
@@ -220,6 +229,34 @@ func TestInitRefusesAnInvalidManifestAgain(t *testing.T) {
 	for range 2 {
 		out, err := runInitForce(t, home, ws)
 		wantConflict(t, err, out, "invalid cg-extension.json")
+	}
+}
+
+// The same when the tree was fetched for another entry of that repo, one that
+// records no commit.
+func TestInitStoppedByALegacyEntryRestoresThePinnedOne(t *testing.T) {
+	requireGit(t)
+	repo := makeMonorepo(t, map[string]string{
+		"bad": strings.Replace(testManifest, `"name": "demo"`, `"name": "Not Valid"`, 1), "demo": testManifest,
+	})
+	ws := newWorkspace(t)
+	mustRunExt(t, t.TempDir(), ws, "install", repo, "--path", "demo")
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	demo := cfg.Extensions[0]
+	legacy := demo
+	legacy.Name, legacy.Path, legacy.Commit = "bad", "bad", ""
+	cfg.Extensions = []workspace.ExtensionRef{legacy, demo}
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	out, err := runInitForce(t, home, ws)
+	wantConflict(t, err, out, "invalid cg-extension.json")
+	if _, serr := os.Stat(extension.SourceRoot(&demo)); !os.IsNotExist(serr) {
+		t.Errorf("the tree of demo is left: %v", serr)
 	}
 }
 

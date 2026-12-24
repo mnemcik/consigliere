@@ -111,6 +111,7 @@ func TestLocalFolder(t *testing.T) {
 		"file:////server/share", "file://localhost//server/share", `file:///\server\share`,
 		"file:///%2Fserver/share", "file://%2F%2Fserver/share", "file:///%5Cserver/share",
 		"file://server/share", "file://localhost.evil.example/x", "file://localhost", "file://", "file:///a%zz", "file:///a%00b",
+		"/tmp/link/../ext", "file:///tmp/link/%2E%2E/ext",
 		"FILE:///tmp/ext", "file:/tmp/ext", "file::/tmp/ext", "https://example.com/x",
 	}
 	if runtime.GOOS == osWindows {
@@ -155,6 +156,8 @@ func TestSameSource(t *testing.T) {
 		{"https://example.com:8443/a/b", "https://me@example.com:8443/a/b.git"},
 		{"https://github.com/mnemcik/cg-extensions", "git@github.com:Mnemcik/CG-extensions.git"},
 		{"https://github.com/mnemcik/cg-extensions", "https://git.example.org/cg/extensions"},
+		{"https://git.example.com/~u/r", "https://me@git.example.com:443/~u/r/"},
+		{"https://example.com/a/~b", "git@example.com:a/~b.git"},
 		{"ext::whatever x", "ext::whatever x"},
 		{dir, dir + string(filepath.Separator)},
 		{dir, slash},
