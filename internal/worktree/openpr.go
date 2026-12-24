@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -28,6 +29,9 @@ func (r *redoer) openPR(ctx context.Context) string {
 	repos := []string{""}
 	for _, u := range urls {
 		repo := ghRepo(ctx, u)
+		if !r.knownHost(ctx, repo) {
+			return unknown
+		}
 		for n := 0; !slices.Contains(repos, repo); n++ {
 			repos = append(repos, repo)
 			parent, err := r.parentRepo(ctx, repo)
@@ -59,6 +63,25 @@ func (r *redoer) openPR(ctx context.Context) string {
 		}
 	}
 	return ""
+}
+
+// knownHost reports whether gh is known to be used for the host of repo, as ghRepo
+// gives it: github.com, the one in GH_HOST, or that of the repository gh chooses
+// itself. gh takes any host it is given for one of its own. A folder's full path
+// has no host, and gh refuses it.
+func (r *redoer) knownHost(ctx context.Context, repo string) bool {
+	host, _, _ := strings.Cut(repo, "/")
+	if host == "" || strings.EqualFold(host, "github.com") || strings.EqualFold(host, os.Getenv("GH_HOST")) {
+		return true
+	}
+	var view struct {
+		URL string `json:"url"`
+	}
+	if r.gh(ctx, &view, "repo", "view", "--json=url") != nil {
+		return false
+	}
+	own, err := url.Parse(view.URL)
+	return err == nil && strings.EqualFold(host, own.Host)
 }
 
 // parentRepo is the repository that repo is a fork of, "" when it is none.
