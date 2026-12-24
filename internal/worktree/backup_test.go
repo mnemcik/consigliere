@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // pausedAndLanded is a workspace whose session p was paused (its branch pushed
@@ -166,7 +167,8 @@ func TestRemoveKeepsMovedBackup(t *testing.T) {
 		mustGit(t, ctx, dir, "push", "--quiet", "--force", remote, main+":refs/heads/"+branch)
 		return prev(ctx, dir, remote, branch, commit)
 	}
-	if log, left := removeP(ctx, t, root, nil); left != main || !strings.Contains(log, "warning: could not delete the backup session/p on origin") {
+	if log, left := removeP(ctx, t, root, nil); left != main || strings.Contains(log, "warning") ||
+		!strings.Contains(log, "kept session/p on origin: it changed meanwhile, its last commit is now "+main) {
 		t.Errorf("origin at %q, want %s\n%s", left, main, log)
 	}
 }
@@ -199,11 +201,80 @@ func TestRemoveBackupFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustGit(t, ctx, url, "config", "receive.denyDeletes", "true")
-		if log, left := removeP(ctx, t, root, nil); left != at || !strings.Contains(log, "warning: could not delete the backup") ||
-			!strings.Contains(log, "git push --quiet --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/session/p:"+at+" origin :refs/heads/session/p\n") {
+		if log, left := removeP(ctx, t, root, nil); left != at || !strings.Contains(log, "warning: could not delete the backup") {
 			t.Errorf("origin at %q\n%s", left, log)
 		}
 	})
+	t.Run("gone meanwhile", func(t *testing.T) {
+		ctx, root, _ := pausedAndLanded(t)
+		prev := deleteRemoteBranch
+		t.Cleanup(func() { deleteRemoteBranch = prev })
+		deleteRemoteBranch = func(ctx context.Context, dir, remote, branch, commit string) error {
+			mustGit(t, ctx, dir, "push", "--quiet", remote, ":refs/heads/"+branch)
+			return errors.New("refused")
+		}
+		if log, left := removeP(ctx, t, root, nil); left != "" || strings.Contains(log, "warning") || !strings.Contains(log, "is gone already") {
+			t.Errorf("origin at %q\n%s", left, log)
+		}
+	})
+}
+
+// Whoever stops cg while it talks to origin still learns what is left to do: the
+// local branch is gone by then, so a second run wouldn't look again.
+func TestRemoveBackupSaysWhatItStarts(t *testing.T) {
+	ctx, root, at := pausedAndLanded(t)
+	var buf bytes.Buffer
+	var asking, deleting string // what cg had printed by then
+	prevAsk, prevDelete := remoteBranchCommit, deleteRemoteBranch
+	t.Cleanup(func() { remoteBranchCommit, deleteRemoteBranch = prevAsk, prevDelete })
+	remoteBranchCommit = func(ctx context.Context, dir, remote, branch string) (string, error) {
+		asking = buf.String()
+		return prevAsk(ctx, dir, remote, branch)
+	}
+	deleteRemoteBranch = func(ctx context.Context, dir, remote, branch, commit string) error {
+		deleting = buf.String()
+		return prevDelete(ctx, dir, remote, branch, commit)
+	}
+	opt := RemoveOptions{Options: defaultOpts(root), Backup: BackupDirect}
+	if err := RemoveWith(ctx, "p", &opt, &buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asking, "looking for the backup of session/p on origin") {
+		t.Errorf("before the question:\n%s", asking)
+	}
+	want := "run `git -C " + session.ShellWord(root) + " push --quiet --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/session/p:" + at + " origin :refs/heads/session/p`"
+	if !strings.Contains(deleting, want) {
+		t.Errorf("before the deletion, want %s in:\n%s", want, deleting)
+	}
+}
+
+// Where git pushes to another place than it fetches from, or to several, the
+// question says nothing about what would be deleted.
+func TestRemoveKeepsBackupAtAnotherPushURL(t *testing.T) {
+	for name, both := range map[string]bool{"another": false, "both": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root, at := pausedAndLanded(t)
+			url, err := gitx.RemoteURL(ctx, root, "origin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			second := filepath.Join(t.TempDir(), "second.git")
+			mustGit(t, ctx, "", "clone", "--quiet", "--bare", url, second)
+			mustGit(t, ctx, second, "branch", "-m", "session/p", "shared")
+			mustGit(t, ctx, second, "symbolic-ref", "refs/heads/session/p", "refs/heads/shared")
+			if both {
+				mustGit(t, ctx, root, "remote", "set-url", "--push", "--add", "origin", url)
+			}
+			mustGit(t, ctx, root, "remote", "set-url", "--push", "--add", "origin", second)
+			log, left := removeP(ctx, t, root, nil)
+			if left != at || !strings.Contains(log, "kept session/p on origin, if it is there") {
+				t.Errorf("origin at %q, want %s\n%s", left, at, log)
+			}
+			if shared := revParse(ctx, t, second, "refs/heads/shared"); shared != at {
+				t.Errorf("shared at %q, want %s", shared, at)
+			}
+		})
+	}
 }
 
 // A link on origin stays: git would delete the branch it points to.
@@ -240,6 +311,11 @@ func TestRemoveLeavesOriginAlone(t *testing.T) {
 			o.BranchPrefix = "s/"
 			mustGit(t, ctx, root+"--p", "branch", "-m", "s/p")
 			mustGit(t, ctx, root, "push", "--quiet", "origin", "s/p")
+		}},
+		"another branch": {change: func(ctx context.Context, t *testing.T, root string, o *RemoveOptions) {
+			o.Branch = "feature"
+			mustGit(t, ctx, root+"--p", "branch", "-m", "feature")
+			mustGit(t, ctx, root, "push", "--quiet", "origin", "feature")
 		}},
 		"pull requests": {asks: true, change: func(_ context.Context, _ *testing.T, _ string, o *RemoveOptions) { o.Backup = BackupPR }},
 	} {

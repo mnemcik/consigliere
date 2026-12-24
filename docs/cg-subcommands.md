@@ -181,11 +181,14 @@ In every other case the branch on `origin` stays. If it has a commit the local b
 never had, cg says so. The deletion names the commit it expects (`--force-with-lease`),
 so a push that arrives in between keeps the branch. A branch on `origin` that is only a
 link to another one (a symbolic ref) stays, because git would delete the other one; a
-server without git's protocol version 2 doesn't show such a link. cg asks the URL git
-fetches from and deletes at the URL it pushes to. If `origin` can't be reached or
-refuses, that is a warning: the removal itself is done and exits 0. When the deletion
-failed, the warning names the command that repeats it. The push runs the
-repository's `pre-push` hook, as cg's landing push does.
+server without git's protocol version 2 doesn't show such a link. The branch also stays
+when git pushes to another URL than it fetches from, or to several: cg could then check
+one place and delete at another.
+
+If `origin` can't be reached or refuses, that is a warning: the removal itself is done
+and exits 0. Before the deletion, cg prints the command that repeats it, because a second
+`cg worktree remove` finds no local branch and doesn't look at `origin` again. The push
+runs the repository's `pre-push` hook, as cg's landing push does.
 
 ### Checking ignored files (`ignored`, `remove --check-ignored`)
 

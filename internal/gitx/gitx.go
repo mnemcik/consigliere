@@ -489,7 +489,7 @@ func RemoteBranchCommit(ctx context.Context, dir, remote, branch string) (string
 // would delete the branch it points to. git tells only with protocol version 2,
 // which is asked for here; an older server doesn't show the link.
 func RemoteOwnBranchCommit(ctx context.Context, dir, remote, branch string) (string, error) {
-	commit, target, err := remoteBranch(ctx, dir, remote, branch)
+	commit, target, err := remoteBranch(ctx, dir, remote, branch, "-c", "protocol.version=2")
 	if err == nil && target != "" {
 		return "", fmt.Errorf("%s on %s is a link to %s", branch, remote, target)
 	}
@@ -497,10 +497,10 @@ func RemoteOwnBranchCommit(ctx context.Context, dir, remote, branch string) (str
 }
 
 // remoteBranch asks remote for the commit its branch is at and, when it is a
-// symbolic ref, for the ref it points to.
-func remoteBranch(ctx context.Context, dir, remote, branch string) (commit, target string, err error) {
+// symbolic ref, for the ref it points to. config goes to git as it is.
+func remoteBranch(ctx context.Context, dir, remote, branch string, config ...string) (commit, target string, err error) {
 	ref := "refs/heads/" + branch
-	out, err := Run(ctx, dir, "-c", "protocol.version=2", "ls-remote", "--symref", "--end-of-options", remote, ref)
+	out, err := Run(ctx, dir, append(config, "ls-remote", "--symref", "--end-of-options", remote, ref)...)
 	if err != nil {
 		return "", "", err
 	}
@@ -804,6 +804,17 @@ func IsDetached(ctx context.Context, dir string) bool {
 // RemoteURL returns the configured URL of the named remote in dir.
 func RemoteURL(ctx context.Context, dir, remote string) (string, error) {
 	return Run(ctx, dir, "remote", "get-url", remote)
+}
+
+// PushesWhereItFetches reports whether a push to remote goes to the URL git
+// fetches from, and nowhere else.
+func PushesWhereItFetches(ctx context.Context, dir, remote string) (bool, error) {
+	fetch, err := RemoteURL(ctx, dir, remote)
+	if err != nil {
+		return false, err
+	}
+	push, err := Run(ctx, dir, "remote", "get-url", "--push", "--all", remote)
+	return err == nil && push == fetch, err
 }
 
 // HasRemote reports whether dir's repository has a remote with the given name.
