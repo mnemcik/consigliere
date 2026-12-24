@@ -220,7 +220,7 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		r.logf("note: %s couldn't be fetched, so cg can't tell whether projects or areas were renamed there: %s\n", landingBranch, gitSaid(err))
+		r.say("note: %s couldn't be fetched, so cg can't tell whether projects or areas were renamed there: %s\n", landingBranch, gitSaid(err))
 		return "", nil
 	}
 	ref := "refs/remotes/origin/" + landingBranch

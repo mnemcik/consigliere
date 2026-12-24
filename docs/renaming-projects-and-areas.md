@@ -81,6 +81,8 @@ In these cases the branch lands as it is, can conflict with the rename or bring 
 says why:
 
 - it takes a rename back, or has a file under both names with different content;
+- it changed the record of renames (`.cg/renames.json`) so that it can't be read, or removed or changed an entry there
+  that this version of cg doesn't know;
 - it lands through a pull request and has one open already, or has a merge of its own, or its copy on `origin` has
   commits that aren't from this branch.
 

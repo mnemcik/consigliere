@@ -362,8 +362,8 @@ func TestLandKeepsUnknownEntries(t *testing.T) {
 		t.Errorf("%s", r.log.String())
 	}
 
-	// Taken out again on the branch, in either form.
-	for _, record := range []string{`{"renames":[]}`, "-"} {
+	// Taken out again on the branch, in either form, or changed.
+	for _, record := range []string{`{"renames":[]}`, "-", `{"renames":[` + strings.ReplaceAll(idea, "my-idea", "our-idea") + `]}`} {
 		r = newRenamed(t, workspace.StrategyLocal)
 		r.commit(r.root, "entry", map[string]string{session.RenamesFile: `{"renames":[` + idea + `]}`})
 		r.git(r.wt, "merge", "--quiet", "--ff-only", "main")
@@ -657,6 +657,14 @@ func TestLandRenamePullRequests(t *testing.T) {
 		if got := r.git(r.root, "ls-remote", "origin", "refs/heads/session/s"); !strings.HasPrefix(got, theirs) {
 			t.Error("someone's commit was replaced")
 		}
+	})
+	t.Run("no fetch", func(t *testing.T) {
+		r := start(t, noPR)
+		r.git(r.root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+		if err := r.land(); err == nil {
+			t.Error("landed")
+		}
+		r.said(rename.DataNotice+"\nnote: main couldn't be fetched", `there: "`)
 	})
 	t.Run("after a conflict", func(t *testing.T) {
 		r := start(t, noPR)
