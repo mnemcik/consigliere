@@ -209,11 +209,17 @@ func (r *renamed) asBefore() {
 // with a URL.
 func ghList(t *testing.T, list string) {
 	t.Helper()
+	ghFork(t, list, "echo '{\"parent\":null}'")
+}
+
+// ghFork is ghList with an answer to `repo view` too.
+func ghFork(t *testing.T, list, view string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh is a shell script")
 	}
 	bin := t.TempDir()
-	script := "#!/bin/sh\nif [ \"$2\" = list ]; then\n  " + list + "\nelse\n  echo https://example.com/pull/1\nfi\n"
+	script := "#!/bin/sh\nif [ \"$2\" = list ]; then\n  " + list + "\nelif [ \"$1\" = repo ]; then\n  " + view + "\nelse\n  echo https://example.com/pull/1\nfi\n"
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil { //nolint:gosec // test script
 		t.Fatal(err)
 	}
@@ -693,6 +699,33 @@ func TestLandRenamePullRequests(t *testing.T) {
 		r := start(t, `case "$*" in *--repo=*) echo '[{"number":1}]' ;; *) echo '[]' ;; esac`)
 		r.rename(oldProject)
 		asToday(t, r, "open pull request")
+	})
+	for name, view := range map[string]string{
+		"open at the fork's parent":       `echo '{"parent":{"name":"up","owner":{"login":"acme"}}}'`,
+		"open at the parent's parent":     `case "$*" in *mid/r) p='{"name":"up","owner":{"login":"acme"}}' ;; *) p='{"name":"r","owner":{"login":"mid"}}' ;; esac; echo "{\"parent\":$p}"`,
+		"gh can't tell the fork's parent": "exit 1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := start(t, noPR)
+			ghFork(t, `case "$*" in *acme/up*) echo '[{"number":1}]' ;; *) echo '[]' ;; esac`, view)
+			r.rename(oldProject)
+			asToday(t, r, "open pull request")
+		})
+	}
+	t.Run("old names left after a rebase by hand", func(t *testing.T) {
+		r := start(t, noPR)
+		r.mustLand()
+		at := r.git(r.wt, "rev-parse", "HEAD")
+		r.rename(oldProject)
+		r.git(r.wt, "fetch", "--quiet", "origin")
+		r.git(r.wt, "-c", "merge.directoryRenames=true", "rebase", "--quiet", "origin/main")
+		r.commit(r.root, "later", map[string]string{"notes/n.md": "a\nb\nC\n"})
+		r.git(r.wt, "merge", "--quiet", "--no-edit", "--no-ff", "main")
+		r.rename(oldArea)
+		asToday(t, r, "a merge of its own")
+		if got := r.git(r.root, "ls-remote", "origin", "refs/heads/session/s"); !strings.HasPrefix(got, at) {
+			t.Error("the copy was replaced by a branch with old names")
+		}
 	})
 	t.Run("a clone that keeps another branch", func(t *testing.T) {
 		r := start(t, noPR)

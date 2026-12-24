@@ -201,7 +201,9 @@ func (x *TreeIndex) run(ctx context.Context, in string, args ...string) (string,
 	// The user's settings for a checkout's index have no use here, and
 	// core.ignoreCase could take two entries for one. The two protect settings
 	// make git leave out, without an error, a path that Windows or macOS can't
-	// check out; none is checked out here.
+	// check out; none is checked out here. The last one turns off the hooks in
+	// the hooks folder; git 2.54 and later also run those that the user's
+	// configuration names.
 	all := append([]string{"-c", "core.ignoreCase=false", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
 		"-c", "core.untrackedCache=false", "-c", "index.sparse=false", "-c", "core.sparseCheckout=false",
 		"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false",

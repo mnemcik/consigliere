@@ -3,6 +3,7 @@ package worktree
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os/exec"
 	"slices"
@@ -11,9 +12,13 @@ import (
 	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
+// maxParents is how many forks of forks openPR follows.
+const maxParents = 10
+
 // openPR says why an open pull request, or one that gh can't rule out, keeps the
-// branch as it is. gh is asked for the repository it chooses itself, which for a
-// fork is the one that pull requests go to, and for each that a push goes to.
+// branch as it is. gh is asked for the repository it chooses itself, for each that
+// a push goes to, and for those they are forks of: a fork's pull requests can be
+// there, and gh doesn't look there by itself.
 func (r *redoer) openPR(ctx context.Context) string {
 	const unknown = "gh can't tell whether it has an open pull request"
 	urls, err := gitx.PushURLs(ctx, r.dir, "origin")
@@ -23,11 +28,19 @@ func (r *redoer) openPR(ctx context.Context) string {
 	repos := []string{""}
 	for _, u := range urls {
 		repo := ghRepo(ctx, u)
+		for n := 0; !slices.Contains(repos, repo); n++ {
+			repos = append(repos, repo)
+			parent, err := r.parentRepo(ctx, repo)
+			if err != nil || n == maxParents {
+				return unknown
+			}
+			if parent == "" {
+				break
+			}
+			repo = parent
+		}
 		if repo == "" {
 			return unknown
-		}
-		if !slices.Contains(repos, repo) {
-			repos = append(repos, repo)
 		}
 	}
 	for _, repo := range repos {
@@ -35,14 +48,10 @@ func (r *redoer) openPR(ctx context.Context) string {
 		if repo != "" {
 			args = append(args, "--repo="+repo)
 		}
-		// #nosec G204 -- "gh" is a fixed binary; the values are joined to their options.
-		cmd := exec.CommandContext(ctx, "gh", args...)
-		cmd.Dir = r.dir
-		out, err := cmd.Output()
 		var open []struct {
 			Number int `json:"number"`
 		}
-		if err != nil || json.Unmarshal(out, &open) != nil {
+		if r.gh(ctx, &open, args...) != nil {
 			return unknown
 		}
 		if len(open) > 0 {
@@ -50,6 +59,38 @@ func (r *redoer) openPR(ctx context.Context) string {
 		}
 	}
 	return ""
+}
+
+// parentRepo is the repository that repo is a fork of, "" when it is none.
+func (r *redoer) parentRepo(ctx context.Context, repo string) (string, error) {
+	var view struct {
+		Parent *struct {
+			Name  string `json:"name"`
+			Owner struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		} `json:"parent"`
+	}
+	if err := r.gh(ctx, &view, "repo", "view", "--json=parent", "--", repo); err != nil || view.Parent == nil {
+		return "", err
+	}
+	if view.Parent.Name == "" || view.Parent.Owner.Login == "" {
+		return "", errors.New("gh doesn't name the parent")
+	}
+	host, _, _ := strings.Cut(repo, "/")
+	return host + "/" + view.Parent.Owner.Login + "/" + view.Parent.Name, nil
+}
+
+// gh reads what a gh command prints as JSON into v.
+func (r *redoer) gh(ctx context.Context, v any, args ...string) error {
+	// #nosec G204 -- "gh" is a fixed binary; no value can be taken for an option.
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = r.dir
+	out, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(out, v)
 }
 
 // ghRepo is the repository at a remote's URL as gh takes it, HOST/OWNER/REPO,
