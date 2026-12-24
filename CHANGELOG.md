@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.10.0](https://github.com/mnemcik/consigliere/compare/v2.9.0...v2.10.0) (2026-12-24)
+
+
+### Features
+
+* land branches made before a project or area was renamed ([#470](https://github.com/mnemcik/consigliere/issues/470)) ([abbe365](https://github.com/mnemcik/consigliere/commit/abbe36582ec9d23ce8d415d7af27ae26a1875dba))
+
+
+### Bug Fixes
+
+* ask gh only about hosts it is known to be used for ([#480](https://github.com/mnemcik/consigliere/issues/480)) ([493b5aa](https://github.com/mnemcik/consigliere/commit/493b5aa5adbba26d66ebc75afc168fc563bb3dc5))
+* compare every extension file the same way, and keep one renamed by case ([#471](https://github.com/mnemcik/consigliere/issues/471)) ([a25548e](https://github.com/mnemcik/consigliere/commit/a25548e7d13f0455e446a435276ac4269dde122d))
+* delete a pause's backup branch once its work has landed ([#469](https://github.com/mnemcik/consigliere/issues/469)) ([440d4c2](https://github.com/mnemcik/consigliere/commit/440d4c2415feba747201fe69434b7584c629cba1))
+
 ## [2.9.0](https://github.com/mnemcik/consigliere/compare/v2.8.0...v2.9.0) (2026-12-23)
 
 
