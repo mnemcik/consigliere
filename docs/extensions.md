@@ -78,6 +78,8 @@ one, and a tree when that mirror also holds the tree's commit. Otherwise it
 leaves the old entry alone, and an install, an update or `cg init --force` makes
 a new one. Until then an extension whose old tree can't be checked counts as
 missing: its commands and git hooks don't run, and `cg init --force` restores it.
+cg also makes a new mirror when a fetch into the old one fails, as it does when the
+old one is damaged.
 When upstream has dropped the commit and the mirror no longer holds it, run
 `cg extension update` instead. A
 local repo is recorded and keyed by its absolute, symlink-resolved path. The

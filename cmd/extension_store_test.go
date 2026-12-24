@@ -472,3 +472,52 @@ func TestOldStoreEntryWithoutGit(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	dispatchErr(t, []string{"demo"}, "git isn't on PATH")
 }
+
+// An old mirror whose objects are damaged doesn't keep an extension from being
+// restored or updated.
+func TestDamagedOldMirror(t *testing.T) {
+	requireGit(t)
+	for name, restore := range map[string]func(t *testing.T, cfgHome, ws string) error{
+		"init --force": initForce,
+		"update": func(t *testing.T, cfgHome, ws string) error {
+			t.Helper()
+			_, err := runExtCfg(t, cfgHome, ws, "update", "demo")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfgHome := t.TempDir()
+			ws := newWorkspace(t)
+			repo := extRepoForStore(t)
+			if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
+				t.Fatalf("install: %v\n%s", err, out)
+			}
+			e := entryFor(t, ws)
+			asOldEntry(t, cfgHome, repo, repo, e.Commit)
+			mirror := filepath.Join(cfgHome, "consigliere", "extensions", "mirrors", oldStoreName(repo)+".git")
+			// Every object is cut short.
+			err := filepath.WalkDir(filepath.Join(mirror, "objects"), func(p string, d os.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				if err := os.Chmod(p, 0o644); err != nil { //nolint:gosec // test temp dir; git writes objects read-only
+					return err
+				}
+				return os.Truncate(p, 20)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := extension.SourceRoot(&e); pathExists(got) {
+				t.Fatalf("source = %s, want none before the restore", got)
+			}
+			if err := restore(t, cfgHome, ws); err != nil {
+				t.Fatal(err)
+			}
+			e = entryFor(t, ws)
+			if got := extension.SourceRoot(&e); !pathExists(filepath.Join(got, extension.ManifestFile)) {
+				t.Errorf("no source at %s after the restore", got)
+			}
+		})
+	}
+}

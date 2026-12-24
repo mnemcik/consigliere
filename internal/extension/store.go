@@ -192,7 +192,9 @@ func SourceRoot(ref *workspace.ExtensionRef) string {
 }
 
 // EnsureMirror makes sure repo's mirror exists, creating it, and fetches into
-// an existing one when fetch is true. It returns the mirror's path.
+// an existing one when fetch is true. It returns the mirror's path. When the
+// fetch into a mirror an older cg made fails, whatever the reason, repo gets a
+// new one: the old one may be damaged in a way only a fetch notices.
 //
 // The mirror holds only branches and tags. A full mirror clone would also copy
 // refs such as GitHub's refs/pull/*, which carry commits from unmerged forks:
@@ -207,15 +209,27 @@ func EnsureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, erro
 }
 
 func ensureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, error) {
+	own := mirrorPath(repoKey(repo.Raw()))
 	dir := MirrorDir(repo)
-	if dirExists(dir) {
-		if fetch {
-			if err := fetchMirror(ctx, dir); err != nil {
-				return "", err
-			}
-		}
+	if !dirExists(dir) {
+		return newMirror(ctx, repo, own)
+	}
+	if !fetch {
 		return dir, nil
 	}
+	err := fetchMirror(ctx, dir)
+	switch {
+	case err == nil:
+		return dir, nil
+	case dir == own || ctx.Err() != nil:
+		return "", err
+	}
+	return newMirror(ctx, repo, own)
+}
+
+// newMirror makes repo's mirror at dir and fetches into it. Nothing is left at
+// dir when that fails.
+func newMirror(ctx context.Context, repo gitx.Repo, dir string) (string, error) {
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o755); err != nil { //nolint:gosec // user config dir
 		return "", err
@@ -370,7 +384,7 @@ func FetchTree(ctx context.Context, repo gitx.Repo, commit string) (string, erro
 		return "", err
 	}
 	if !HasCommit(ctx, mirror, commit) || !Reachable(ctx, mirror, commit) {
-		if _, err := EnsureMirror(ctx, repo, true); err != nil {
+		if mirror, err = EnsureMirror(ctx, repo, true); err != nil { // may be another one
 			return "", err
 		}
 		if !HasCommit(ctx, mirror, commit) || !Reachable(ctx, mirror, commit) {

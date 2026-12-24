@@ -890,3 +890,78 @@ func TestMirrorHoldingAnotherRepositoryIsNotUsed(t *testing.T) {
 		t.Error("used a mirror that git wouldn't find there")
 	}
 }
+
+// damagePack packs a mirror's objects and overwrites the pack's contents. git
+// still takes the mirror for a repository, but can't read or fetch into it.
+func damagePack(t *testing.T, mirror string) {
+	t.Helper()
+	if _, err := gitx.Run(context.Background(), mirror, "repack", "-a", "-d", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	packs, err := filepath.Glob(filepath.Join(mirror, "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 1 {
+		t.Fatalf("packs = %v, %v, want one", packs, err)
+	}
+	b, err := os.ReadFile(packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header, trailer = 12, 20
+	for i := header; i < len(b)-trailer; i++ {
+		b[i] ^= 0x55
+	}
+	if err := os.Chmod(packs[0], 0o644); err != nil { //nolint:gosec // test temp dir; git writes packs read-only
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(packs[0], b, 0o644); err != nil { //nolint:gosec // test temp dir
+		t.Fatal(err)
+	}
+}
+
+// An old mirror that a fetch fails in is replaced, and only then.
+func TestOldMirrorThatCannotFetch(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	setUp := func(t *testing.T) (repo gitx.Repo, commit, old, tree string) {
+		t.Helper()
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		repo = gitx.NewRepo(newRepo(t))
+		commit = stored(t, repo)
+		old, tree = asOldEntry(t, repo, repo, commit)
+		return repo, commit, old, tree
+	}
+	t.Run("damaged pack", func(t *testing.T) {
+		repo, commit, old, tree := setUp(t)
+		damagePack(t, old)
+		if !mirrorOf(old, repo) {
+			t.Fatal("the damage shows before a fetch; the test needs one that doesn't")
+		}
+		got, err := FetchTree(ctx, repo, commit)
+		if err != nil || got == tree || !dirExists(got) {
+			t.Errorf("FetchTree = %s, %v, want a new tree", got, err)
+		}
+		if dir := MirrorDir(repo); dir != mirrorPath(repoKey(repo.Raw())) || !HasCommit(ctx, dir, commit) {
+			t.Errorf("MirrorDir = %s, want a new mirror with the commit", dir)
+		}
+		if !dirExists(old) || !dirExists(tree) {
+			t.Error("the old entries are gone")
+		}
+	})
+	t.Run("repository out of reach", func(t *testing.T) {
+		repo, commit, old, tree := setUp(t)
+		if err := os.Rename(repo.Raw(), repo.Raw()+".away"); err != nil {
+			t.Fatal(err)
+		}
+		if dir, err := EnsureMirror(ctx, repo, true); err == nil {
+			t.Errorf("EnsureMirror = %s, want an error", dir)
+		}
+		if left, err := os.ReadDir(filepath.Dir(old)); err != nil || len(left) != 1 {
+			t.Errorf("the mirrors folder holds %v, %v, want only the old mirror", left, err)
+		}
+		if got := TreeDir(repo, commit); got != tree {
+			t.Errorf("TreeDir = %s, want the old %s", got, tree)
+		}
+	})
+}

@@ -134,7 +134,9 @@ func InitBare(ctx context.Context, dir string) error {
 
 // bareEnv returns the environment that names the bare repository at dir, once
 // git has found it there by itself. git checks who owns a repository
-// (safe.directory) only when it finds it, not when it is told where it is.
+// (safe.directory) only when it finds it, not when it is told where it is. The
+// two are separate commands, which relies on only the user being able to write
+// to the store.
 func bareEnv(ctx context.Context, dir string) ([]string, error) {
 	env, err := locatedEnv(ctx)
 	if err != nil {
