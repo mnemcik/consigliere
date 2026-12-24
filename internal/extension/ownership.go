@@ -158,13 +158,17 @@ func LegacyBases(sourceDir string) map[string]string {
 	return bases
 }
 
-// BlobContent reads blob id from the extension's repo: its store mirror, or
-// its legacy clone for an entry that predates the store.
+// BlobContent reads blob id from the extension's repo: its store mirror, the one
+// an older cg made (which may hold versions upstream has dropped since), or its
+// legacy clone for an entry that predates the store.
 func BlobContent(ctx context.Context, ref *workspace.ExtensionRef, id string) ([]byte, error) {
 	if !ValidCommit(id) { // a blob id has the same shape as a commit id
 		return nil, fmt.Errorf("invalid blob id %q", id)
 	}
-	gitDirs := []string{MirrorDir(ref.Repo)}
+	gitDirs := []string{mirrorPath(repoKey(ref.Repo.Raw()))}
+	if old := mirrorPath(oldRepoKey(ref.Repo.Raw())); mirrorOf(old, ref.Repo) {
+		gitDirs = append(gitDirs, old)
+	}
 	if ValidName(ref.Name) {
 		gitDirs = append(gitDirs, filepath.Join(CloneDir(ref.InstalledAs()), ".git"))
 	}

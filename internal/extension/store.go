@@ -158,8 +158,8 @@ var checkedOldTrees sync.Map
 // commit belongs to repo. A tree doesn't record its repo, but it was exported
 // from the mirror with the same key: that one must be repo's and hold commit.
 //
-// The answer stays the same for the whole run, also when a fetch adds the commit
-// meanwhile: cg init compares the paths it gets before and after fetching.
+// The answer stays the same for the whole run, also when an older cg fetches the
+// commit meanwhile: cg init compares the paths it gets before and after fetching.
 func oldTreeOf(repo gitx.Repo, commit string) bool {
 	mirror := mirrorPath(oldRepoKey(repo.Raw()))
 	key := [3]string{mirror, repo.Raw(), commit}
@@ -191,10 +191,10 @@ func SourceRoot(ref *workspace.ExtensionRef) string {
 	return CloneDir(ref.InstalledAs())
 }
 
-// EnsureMirror makes sure repo's mirror exists, creating it, and fetches into
-// an existing one when fetch is true. It returns the mirror's path. When the
-// fetch into a mirror an older cg made fails, whatever the reason, repo gets a
-// new one: the old one may be damaged in a way only a fetch notices.
+// EnsureMirror makes sure repo's mirror exists, creating it, and is up to date
+// when fetch is true. It returns the mirror's path. A mirror an older cg made is
+// only read, never fetched into: it may be damaged in a way neither git's check
+// nor a fetch shows. So with fetch, repo gets a new one beside it.
 //
 // The mirror holds only branches and tags. A full mirror clone would also copy
 // refs such as GitHub's refs/pull/*, which carry commits from unmerged forks:
@@ -210,19 +210,16 @@ func EnsureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, erro
 
 func ensureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, error) {
 	own := mirrorPath(repoKey(repo.Raw()))
-	dir := MirrorDir(repo)
-	if !dirExists(dir) {
-		return newMirror(ctx, repo, own)
+	if dirExists(own) {
+		if fetch {
+			if err := fetchMirror(ctx, own); err != nil {
+				return "", err
+			}
+		}
+		return own, nil
 	}
-	if !fetch {
-		return dir, nil
-	}
-	err := fetchMirror(ctx, dir)
-	switch {
-	case err == nil:
-		return dir, nil
-	case dir == own || ctx.Err() != nil:
-		return "", err
+	if old := MirrorDir(repo); !fetch && dirExists(old) {
+		return old, nil
 	}
 	return newMirror(ctx, repo, own)
 }
@@ -383,13 +380,18 @@ func FetchTree(ctx context.Context, repo gitx.Repo, commit string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	if HasCommit(ctx, mirror, commit) && Reachable(ctx, mirror, commit) {
+		tree, err := EnsureTree(ctx, repo, mirror, commit)
+		if err == nil || mirror == mirrorPath(repoKey(repo.Raw())) {
+			return tree, err
+		}
+		// An older cg's mirror with damaged files: get them from the remote.
+	}
+	if mirror, err = EnsureMirror(ctx, repo, true); err != nil { // may be another one
+		return "", err
+	}
 	if !HasCommit(ctx, mirror, commit) || !Reachable(ctx, mirror, commit) {
-		if mirror, err = EnsureMirror(ctx, repo, true); err != nil { // may be another one
-			return "", err
-		}
-		if !HasCommit(ctx, mirror, commit) || !Reachable(ctx, mirror, commit) {
-			return "", errors.New("commit " + commit[:12] + " is not on any branch or tag of " + session.Neutralise(repo.String()))
-		}
+		return "", errors.New("commit " + commit[:12] + " is not on any branch or tag of " + session.Neutralise(repo.String()))
 	}
 	return EnsureTree(ctx, repo, mirror, commit)
 }

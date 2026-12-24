@@ -398,7 +398,7 @@ func TestOldStoreEntriesKeepWorking(t *testing.T) {
 }
 
 // A cg init that fails removes the trees it made, never one that was there
-// before, also when a fetch during the run brings the old tree's commit.
+// before, also when the run fetches the old tree's commit.
 func TestFailedInitKeepsAnOldTree(t *testing.T) {
 	requireGit(t)
 	cfgHome := t.TempDir()
@@ -473,7 +473,7 @@ func TestOldStoreEntryWithoutGit(t *testing.T) {
 	dispatchErr(t, []string{"demo"}, "git isn't on PATH")
 }
 
-// An old mirror whose objects are damaged doesn't keep an extension from being
+// An old mirror with damaged objects doesn't keep an extension from being
 // restored or updated.
 func TestDamagedOldMirror(t *testing.T) {
 	requireGit(t)
@@ -519,5 +519,36 @@ func TestDamagedOldMirror(t *testing.T) {
 				t.Errorf("no source at %s after the restore", got)
 			}
 		})
+	}
+}
+
+// Without the remote, an update of an extension with old entries says that the
+// fetch failed, and the extension keeps working from them.
+func TestOldStoreEntriesWhenTheFetchFails(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	ws := newWorkspace(t)
+	repo := extRepoForStore(t)
+	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	before := entryFor(t, ws)
+	tree := asOldEntry(t, cfgHome, repo, repo, before.Commit)
+	if err := os.Rename(repo, repo+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runExtCfg(t, cfgHome, ws, "update", "demo")
+	if err == nil || !strings.Contains(err.Error(), "fetching ") || !strings.Contains(err.Error(), "git fetch") {
+		t.Errorf("update = %v, want an error that names the fetch\n%s", err, out)
+	}
+	if e := entryFor(t, ws); e.Commit != before.Commit {
+		t.Errorf("the recorded commit changed from %s to %s", before.Commit, e.Commit)
+	}
+	want := filepath.Join(tree, "bin", "cg-demo")
+	if got := mustDispatch(t, "demo").path; got != want {
+		t.Errorf("cg demo runs %s, want %s", got, want)
+	}
+	if err := initForce(t, cfgHome, ws); err != nil {
+		t.Errorf("init --force: %v", err)
 	}
 }
