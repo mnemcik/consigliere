@@ -145,8 +145,8 @@ func mirrorOf(dir string, repo gitx.Repo) bool {
 	if !dirExists(dir) {
 		return false
 	}
-	// The mirror's own settings, not the user's. --local fails when git doesn't
-	// take dir for a repository: a damaged one, or another user's.
+	// The mirror's own settings, not the user's. RunBareRaw fails when
+	// git can't use dir: a damaged mirror, or another user's.
 	out, err := gitx.RunBareRaw(context.Background(), dir, "config", "--local", "--null", "--get-all", "remote.origin.url")
 	return err == nil && string(out) == repo.Raw()+"\x00"
 }
@@ -225,9 +225,11 @@ func ensureMirror(ctx context.Context, repo gitx.Repo, fetch bool) (string, erro
 		return "", err
 	}
 	defer func() { _ = os.RemoveAll(staging) }() // no-op once renamed
+	if err := gitx.InitBare(ctx, staging); err != nil {
+		return "", err
+	}
 	const config = "config"
 	for _, args := range [][]string{
-		{"init", "--quiet", "--bare"},
 		{config, "remote.origin.url", repo.Raw()},
 		{config, "remote.origin.fetch", "+refs/heads/*:refs/heads/*"},
 		{config, "--add", "remote.origin.fetch", "+refs/tags/*:refs/tags/*"},

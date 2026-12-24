@@ -648,6 +648,13 @@ func TestStoreIgnoresTheEnvironmentsRepository(t *testing.T) {
 	if HasCommit(ctx, enclosing, foreign) {
 		t.Error("read the repository around a damaged mirror")
 	}
+	odd := filepath.Join(otherDir, "a"+string(os.PathListSeparator)+"b", "mirror.git")
+	if err := os.MkdirAll(odd, 0o755); err != nil { //nolint:gosec // test temp dir
+		t.Fatal(err)
+	}
+	if HasCommit(ctx, odd, foreign) {
+		t.Error("read the repository around a damaged mirror whose path holds a list separator")
+	}
 	link := filepath.Join(t.TempDir(), "link.git")
 	if err := os.Symlink(enclosing, link); err != nil {
 		t.Skipf("can't create a link: %v", err)
@@ -845,5 +852,39 @@ func TestBlobContentFromALegacyClone(t *testing.T) {
 	b, err := BlobContent(ctx, &workspace.ExtensionRef{Name: "demo", Repo: repo}, blob)
 	if err != nil || string(b) != "main" {
 		t.Errorf("BlobContent = %q, %v", b, err)
+	}
+}
+
+// A setting given to a git command that runs cg, as an alias does, reaches cg's
+// git commands too. One that allows only named bare repositories changes nothing.
+func TestStoreWithBareRepositoriesOnlyWhenNamed(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := gitx.NewRepo(newRepo(t))
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'safe.bareRepository=explicit'")
+	commit := stored(t, repo)
+	if mirror := MirrorDir(repo); !HasCommit(context.Background(), mirror, commit) || !mirrorOf(mirror, repo) {
+		t.Error("can't use the store's own mirror")
+	}
+}
+
+// git looks in a .git folder first, so its owner check would be about that
+// repository and not the mirror around it.
+func TestMirrorHoldingAnotherRepositoryIsNotUsed(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ctx := context.Background()
+	repo := gitx.NewRepo(newRepo(t))
+	commit := stored(t, repo)
+	mirror := MirrorDir(repo)
+	if _, err := gitx.Run(ctx, "", "init", "--quiet", "--bare", filepath.Join(mirror, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if HasCommit(ctx, mirror, commit) {
+		t.Error("used a mirror that git wouldn't find there")
 	}
 }

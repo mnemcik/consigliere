@@ -453,7 +453,22 @@ func TestOldStoreEntryWithoutGit(t *testing.T) {
 	if out, err := runExtCfg(t, cfgHome, ws, "install", repo); err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	asOldEntry(t, cfgHome, repo, repo, entryFor(t, ws).Commit)
+	e := entryFor(t, ws)
+	path := os.Getenv("PATH")
+
+	// A tree with the new name needs no git, so git isn't to blame here.
+	manifest := filepath.Join(extension.SourceRoot(&e), extension.ManifestFile)
+	if err := os.Rename(manifest, manifest+".away"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	dispatchErr(t, []string{"demo"}, "can't read its manifest")
+	if err := os.Rename(manifest+".away", manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", path)
+	asOldEntry(t, cfgHome, repo, repo, e.Commit)
 	t.Setenv("PATH", t.TempDir())
 	dispatchErr(t, []string{"demo"}, "git isn't on PATH")
 }

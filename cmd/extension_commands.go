@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -35,12 +34,13 @@ func verifiedManifest(e *workspace.ExtensionRef) (dir string, m *extension.Manif
 	if err != nil {
 		return "", nil, fmt.Errorf("%w %q in %s", errBadPath, e.Path, workspace.ConfigFile)
 	}
-	dir = filepath.Join(extension.SourceRoot(e), sub)
+	root := extension.SourceRoot(e)
+	dir = filepath.Join(root, sub)
 	m, err = extension.LoadManifest(dir)
 	if err == nil {
 		err = m.Validate()
 	}
-	if errors.Is(err, fs.ErrNotExist) && !gitx.Available() {
+	if err != nil && !dirExists(root) && !gitx.Available() {
 		return "", nil, errors.New("its source isn't on this machine, or cg can't check it, because git isn't on PATH")
 	}
 	if err != nil {

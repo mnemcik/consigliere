@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -104,8 +103,7 @@ func RunEnv(ctx context.Context, dir string, env []string, args ...string) (stri
 
 // RunBare is RunEnv for the bare repository at dir and no other: neither a
 // repository the environment names nor, when dir is damaged, one it lies in.
-// The settings in the environment stay, since a remote may need them. git finds
-// the repository itself, so its check of who owns dir (safe.directory) applies.
+// The settings in the environment stay, since a remote may need them.
 func RunBare(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	base, err := bareEnv(ctx, dir)
 	if err != nil {
@@ -123,39 +121,37 @@ func RunBareRaw(ctx context.Context, dir string, args ...string) ([]byte, error)
 	return runRaw(newCommand(ctx, dir, env, readsRemote(args), args), args)
 }
 
-// bareEnv is the environment in which git, run in dir, finds the bare
-// repository there or none.
+// InitBare makes the folder dir a bare repository, whatever repository the
+// environment names.
+func InitBare(ctx context.Context, dir string) error {
+	env, err := locatedEnv(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = runEnv(ctx, dir, env, nil, false, []string{"init", "-q", "--bare"})
+	return err
+}
+
+// bareEnv returns the environment that names the bare repository at dir, once
+// git has found it there by itself. git checks who owns a repository
+// (safe.directory) only when it finds it, not when it is told where it is.
 func bareEnv(ctx context.Context, dir string) ([]string, error) {
 	env, err := locatedEnv(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// git looks from the folder dir really is, so the limit is that one's parent.
-	at, err := filepath.Abs(dir)
+	// The setting lets git find a bare repository, also when the user's own says
+	// to use only a named one.
+	found, err := runEnv(ctx, dir, env, nil, false, []string{"-c", "safe.bareRepository=all", "rev-parse", "--git-dir"})
 	if err != nil {
 		return nil, err
 	}
-	if at, err = filepath.EvalSymlinks(at); err != nil {
-		return nil, err
+	if found != "." { // a repository further up, or one in a .git folder in dir
+		return nil, fmt.Errorf("git can't use %s as a repository", dir)
 	}
-	// One setting more than the environment has: use a bare repository that git
-	// found itself, also when the user's settings say to use only a named one.
-	n := 0
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "GIT_CONFIG_COUNT="); ok && v != "" {
-			if n, err = strconv.Atoi(v); err != nil || n < 0 {
-				return nil, fmt.Errorf("invalid GIT_CONFIG_COUNT %q", v)
-			}
-		}
-	}
-	return append(slices.Clone(env),
-		"GIT_CEILING_DIRECTORIES="+filepath.Dir(at),
-		// Not among the variables git lists, and it would choose other refs of a
-		// local remote.
-		"GIT_NAMESPACE=",
-		fmt.Sprintf("GIT_CONFIG_KEY_%d=safe.bareRepository", n),
-		fmt.Sprintf("GIT_CONFIG_VALUE_%d=all", n),
-		fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1)), nil
+	// GIT_DIR is relative to dir, where git runs. GIT_NAMESPACE isn't among the
+	// variables git lists, and would choose other refs of a local remote.
+	return append(slices.Clone(env), "GIT_DIR=.", "GIT_NAMESPACE="), nil
 }
 
 // RunLimited is RunEnv for a command that isn't a remote read by name but can
