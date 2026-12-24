@@ -271,7 +271,15 @@ func TestSessionStartThroughPullRequests(t *testing.T) {
 	if _, claude := startSession(t, repo); claude != "" {
 		t.Errorf("origin doesn't answer, and it says %q", claude)
 	}
-	if gitOut(t, repo, "rev-parse", "HEAD") != head {
+	// Also when the settings changed after the run was started.
+	if err := os.Rename(origin+".gone", origin); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runSession(t, repo, "", "rename-names", repo); err != nil || out != "" {
+		t.Errorf("a run: %v, %q", err, out)
+	}
+	if gitOut(t, repo, "rev-parse", "HEAD") != head || gitOut(t, repo, "for-each-ref", "refs/heads", "--format=%(refname)") != "refs/heads/main" ||
+		strings.Contains(gitOut(t, origin, "for-each-ref"), "cg-rename") {
 		t.Error("something was committed")
 	}
 }
@@ -293,6 +301,13 @@ func TestSessionStartAsksForNames(t *testing.T) {
 	user, claude = startSession(t, repo)
 	if user != "" || !strings.Contains(claude, "\nIDs: p-") || strings.Contains(claude, "link") {
 		t.Errorf("the next start: %q, %q", user, claude)
+	}
+	// The link isn't named again together with another result.
+	if err := changeAuto(context.Background(), repo, func(a *rename.Auto) { a.Done = []rename.AutoDone{{Moved: 1}} }); err != nil {
+		t.Fatal(err)
+	}
+	if user, _ = startSession(t, repo); !strings.Contains(user, "moved") || strings.Contains(user, "link") {
+		t.Errorf("another result: %q", user)
 	}
 	// An old name that comes back can be what an older branch left.
 	if strings.Contains(claude, "leftover") {

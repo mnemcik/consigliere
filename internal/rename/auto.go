@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -324,7 +325,7 @@ func MoveAgain(ctx context.Context, root string, moves []Move) (moved int, left 
 	defer func() { _ = ws.Close() }()
 	for _, m := range moves {
 		from, to := strings.SplitN(m.From, "/", 3), strings.SplitN(m.To, "/", 3)
-		if !filepath.IsLocal(filepath.FromSlash(m.From)) || !filepath.IsLocal(filepath.FromSlash(m.To)) || len(from) < 2 || len(from) != len(to) ||
+		if !fs.ValidPath(m.From) || !fs.ValidPath(m.To) || !filepath.IsLocal(m.From) || !filepath.IsLocal(m.To) || len(from) < 2 || len(from) != len(to) ||
 			from[0] != to[0] || from[0] != path.Dir(namecheck.Project.Path("x")) && from[0] != path.Dir(namecheck.Area.Path("x")) || strings.ContainsRune(from[1], filepath.Separator) {
 			continue // not what a run writes
 		}
