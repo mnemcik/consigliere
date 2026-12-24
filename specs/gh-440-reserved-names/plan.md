@@ -73,7 +73,8 @@ extensions up by name.
 - Each scenario of A, B and C in the three commands, with extensions from a local folder. For cg's repository, the tests
   replace the list of addresses.
 - C6: an error after each write of a rename and of a plain update, one test case for each write, comparing the whole
-  workspace with its state before; the same for the second of two extensions in update and in `cg init`. C7: the same places, but stopping without the undo, then running again, and a new `x`
+  workspace with its state before; the same for the second of two extensions in update and in `cg init`.
+  C7: the same places, but stopping without the undo, then running again, and a new `x`
   from someone else installed while the old ledger is still there.
 - C2 and C3 with CRLF files, with text before and after each block, with another extension's blocks between, and with a
   notes index that has moved.

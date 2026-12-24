@@ -18,7 +18,7 @@ extension (C6).
 - **cg's repository:** `github.com/mnemcik/cg-extensions`, or a later address of it that is built into cg.
 - **The checked commands:** `cg extension install`, `cg extension update`, and `cg init` when it restores an extension.
 - **Refuse:** stop with an error before any extension is applied. Install and update have then changed nothing in the
-  workspace; `cg init` has written its own files by then, as today. `--force` and `--switch-source` don't skip it, unless
+  workspace, apart from the left-over ledger of C7; `cg init` has written its own files by then, as today. `--force` and `--switch-source` don't skip it, unless
   a scenario says so.
 - **Rename:** an installed extension `x` becomes `cg-x`.
 
@@ -88,7 +88,8 @@ extension (C6).
   already finished stay as they are and are recorded in `.cg.json`, also in `cg init`. *(S2: this covers every
   extension, not only a rename.)*
 - **C7** When a rename is cut off (the machine stops, the process is killed) before `.cg.json` has the new name, running
-  `cg extension update` or the same install again finishes it, with the result of C2 to C4. Once `.cg.json` has the new
+  `cg extension update` or the same install again finishes it, with the result of C2 to C4, as long as the source has no
+  newer version by then. Once `.cg.json` has the new
   name, the rename counts as done, and only the old ledger can be left. The next install, update or removal of any
   extension first deletes such a ledger: one of `x`, while `.cg.json` has `cg-x` from a source A1 accepts and no `x`.
 - **C8** After a rename, cg says that `x` is now called `cg-x`, and once at the end of the run that open agent sessions
@@ -111,7 +112,8 @@ extension (C6).
 - **E2** cg-extensions' CI fails when a manifest's name isn't `cg-` plus its folder.
 - **E3** Text an extension ships that contains its own installed name has the new one: the notes of `1password`,
   `obsidian` and `spec-driven`, the `CLAUDE.md` text of `gh-account-resolver`, and any other text that names an
-  installed extension, its hook file or its markers. The READMEs show `cg/tmux` for installing and `cg-tmux` for updating and removing.
+  installed extension, its hook file or its markers. The READMEs show `cg/tmux` for installing and `cg-tmux` for
+  updating and removing.
 - **E4** Each extension gets a new minor version. Its changelog says what the rename changes in a workspace, to update cg
   first on every machine that shares it, and to restart open sessions.
 - **E5** The registry's schema refuses a catalogue entry with a reserved name. All 14 entries have the new versions.
@@ -122,7 +124,8 @@ extension (C6).
 
 - `docs/extensions.md`: installed name and catalogue name; reserved names (A); one source for each name (B), which
   closes the open point about equal names; the rename, with what an older cg does (its `cg extension update` stops until
-  cg is updated); that a rename should be committed before others change their extensions in the same workspace; and that
+  cg is updated); that an update that was cut off should be run again before anything else is done with that extension;
+  that a rename should be committed before others change their extensions in the same workspace; and that
   the user's own files that name an old hook file, such as a permission rule, have to be changed by hand.
 - `EXTENSIONS.md`: the reserved names for authors, that a fork has to rename its copies, and that these renames aren't
   major versions.
@@ -136,8 +139,8 @@ extension (C6).
   those first, cg refuses its own extension and names both, as today.
 - What `Manifest.Validate` accepts, and the format of `.cg.json` and the ledger.
 - A command other than the one that was cut off. An update that is cut off can leave a hook or text that no ledger
-  records, today as after a rename (C7). Running the update again settles it; removing `x` instead, or installing it
-  from another source, can leave those parts behind. The documentation says to run the update again first.
+  records, today as after a rename (C7). Running the update again settles it. Removing `x` instead, installing it from
+  another source, or an update that meets a newer version by then can leave those parts behind, or a note pending. The documentation says to run the update again first.
 - `cg extension remove` when it fails partway: that part of #449 stays there.
 - Two cg runs at the same time in one workspace.
 - A name isn't a signature. The rule says which repository an extension comes from, and extensions still aren't signed.
