@@ -2,12 +2,11 @@ package worktree
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -39,6 +38,7 @@ type redoer struct {
 	// refuse says why this branch can't be redone, or "".
 	refuse func(*rename.Redone) string
 	redone bool
+	kept   bool   // the branch has old names, and stays as it is
 	warned bool   // rename.DataNotice is printed
 	tried  string // the commits of the last try, which gave nothing to do
 }
@@ -87,6 +87,7 @@ func (r *redoer) rebase(ctx context.Context, ref, label string) (done bool, err 
 		why = r.refuse(redo)
 	}
 	if why != "" {
+		r.kept = true
 		r.say("note: %s has old names of renamed projects or areas, and cg doesn't change them in its commits: %s\n", r.branch, why)
 		return false, nil
 	}
@@ -184,17 +185,14 @@ func (r *redoer) start(ctx context.Context, redo *rename.Redone, tip, label stri
 	if list.Len() == 0 {
 		list.WriteString("noop\n")
 	}
-	file, err := gitx.Run(ctx, r.dir, "rev-parse", "--path-format=absolute", "--git-path", "cg-redo")
+	file, err := r.writeList(ctx, list.String())
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(gitx.OSPath(file), []byte(list.String()), 0o600); err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(gitx.OSPath(file)) }()
+	defer func() { _ = os.Remove(file) }()
 	// git gives its own list to the editor, which puts this one in its place. It
 	// runs in a shell, on Windows too, with the path of git's list added.
-	editor := "GIT_SEQUENCE_EDITOR=cp '" + strings.ReplaceAll(file, "'", `'\''`) + "'"
+	editor := "GIT_SEQUENCE_EDITOR=cp '" + strings.ReplaceAll(filepath.ToSlash(file), "'", `'\''`) + "'"
 	_, err = gitx.RunEnv(ctx, r.dir, []string{editor, englishGit[0]}, "-c", "rebase.autoStash=false", "-c", "rebase.autoSquash=false",
 		"-c", "rebase.updateRefs=false", "-c", "rebase.rebaseMerges=false",
 		"rebase", "--interactive", "--empty=drop", "--onto", tip, "HEAD")
@@ -204,9 +202,33 @@ func (r *redoer) start(ctx context.Context, redo *rename.Redone, tip, label stri
 	if gitx.RebasingBranch(ctx, r.dir) == "" {
 		return fmt.Errorf("the rebase onto %s couldn't start, and nothing was changed. %s git says: %s", label, rename.DataNotice, gitSaid(err))
 	}
+	if files, ferr := gitx.ConflictedFiles(ctx, r.dir); ferr == nil && len(files) == 0 {
+		return cgerr.New(cgerr.ExitConflict, "the rebase stopped without a conflict — clear up what git says, continue with "+
+			"'git rebase --continue' and re-run, or go back to the branch as it was with 'git rebase --abort'. "+
+			rename.DataNotice+" git says: %s", gitSaid(err))
+	}
 	return cgerr.New(cgerr.ExitConflict, "rebase conflict — resolve with 'git rebase --continue' then re-run, "+
 		"or go back to the branch as it was with 'git rebase --abort'. Until it has finished, put no new files into the "+
 		"renamed folders: git overwrites those it ignores. "+rename.DataNotice+" Conflicts: %s", conflictedFiles(ctx, r.dir))
+}
+
+// writeList writes the list for the rebase to a new file in the worktree's git
+// folder.
+func (r *redoer) writeList(ctx context.Context, list string) (string, error) {
+	dir, err := gitx.Run(ctx, r.dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	f, err := os.CreateTemp(gitx.OSPath(dir), "cg-redo-")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(list)
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // beforePR redoes the branch for a pull request where that is possible. replace
@@ -226,7 +248,12 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 	ref := "refs/remotes/origin/" + landingBranch
 	tip, err := gitx.RevParse(ctx, r.dir, ref)
 	if err != nil {
-		return "", err
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		// As after git clone --single-branch of another branch.
+		r.logf("note: this clone doesn't keep origin's %s, so cg can't tell whether projects or areas were renamed there\n", landingBranch)
+		return "", nil
 	}
 	r.refuse = func(redo *rename.Redone) string {
 		if redo.Merges {
@@ -254,36 +281,25 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 	if done {
 		return replace, nil
 	}
-	// The user can have finished the rebase of an earlier try.
+	if r.kept {
+		return "", nil
+	}
+	// The user can have finished the rebase of an earlier try. The landing branch
+	// can have moved since, so what counts is where this branch leaves it now.
 	at, err := gitx.RemoteBranchCommit(ctx, r.dir, "origin", r.branch)
-	if err != nil || !gitx.IsAncestor(ctx, r.dir, tip, "HEAD") || gitx.IsAncestor(ctx, r.dir, at, "HEAD") ||
-		!r.replaceable(ctx, tip, at) || r.openPR(ctx) != "" {
+	if err != nil || gitx.IsAncestor(ctx, r.dir, at, "HEAD") {
 		return "", nil //nolint:nilerr // an ordinary push, which says what is wrong
+	}
+	from, err := gitx.Run(ctx, r.dir, "merge-base", tip, "HEAD")
+	if err != nil || !r.replaceable(ctx, from, at) || r.openPR(ctx) != "" {
+		return "", nil //nolint:nilerr // as above
 	}
 	return at, nil
 }
 
-// openPR says why an open pull request, or one that gh can't rule out, keeps the
-// branch as it is.
-func (r *redoer) openPR(ctx context.Context) string {
-	// #nosec G204 -- "gh" is a fixed binary; the branch is this worktree's.
-	cmd := exec.CommandContext(ctx, "gh", "pr", "list", "--head="+r.branch, "--state=open", "--json=number", "--limit=1")
-	cmd.Dir = r.dir
-	out, err := cmd.Output()
-	var open []struct {
-		Number int `json:"number"`
-	}
-	if err != nil || json.Unmarshal(out, &open) != nil {
-		return "gh can't tell whether it has an open pull request"
-	}
-	if len(open) > 0 {
-		return "it has an open pull request"
-	}
-	return ""
-}
-
 // replaceable reports whether the branch on origin, at the commit at, can be
-// replaced by this one: cg would redo it too, and all of it was in this branch.
+// replaced by this one: cg would redo it too on the landing commit tip, and all of
+// it was in this branch.
 func (r *redoer) replaceable(ctx context.Context, tip, at string) bool {
 	if !gitx.CommitishExists(ctx, r.dir, at) {
 		return false
@@ -298,7 +314,7 @@ func (r *redoer) replaceable(ctx context.Context, tip, at string) bool {
 		return false
 	}
 	redo, err := r.copies(ctx, tip, at)
-	return err == nil && redo != nil
+	return err == nil && redo != nil && !redo.Merges
 }
 
 // tidy moves files that git doesn't track out of the old folders.

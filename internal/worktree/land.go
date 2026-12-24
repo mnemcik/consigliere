@@ -14,6 +14,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/pause"
+	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -340,7 +341,7 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		if err := gitx.Rebase(ctx, dir, landingRef); err != nil {
 			where := conflictedFiles(ctx, dir)
 			return LandResult{}, cgerr.New(cgerr.ExitConflict,
-				"rebase conflict on: %s — resolve with 'git rebase --continue' then re-run", where)
+				"rebase conflict — resolve with 'git rebase --continue' then re-run. "+rename.DataNotice+" Conflicts: %s", where)
 		}
 	}
 	if !pushed { // defensive; the loop either breaks on success or returns above
@@ -619,7 +620,7 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 			if err := gitx.Rebase(ctx, dir, branchRef); err != nil {
 				where := conflictedFiles(ctx, dir)
 				return LandResult{}, cgerr.New(cgerr.ExitConflict,
-					"rebase conflict on: %s — resolve with 'git rebase --continue' then re-run", where)
+					"rebase conflict — resolve with 'git rebase --continue' then re-run. "+rename.DataNotice+" Conflicts: %s", where)
 			}
 		}
 		head, err := gitx.RevParse(ctx, dir, "HEAD")

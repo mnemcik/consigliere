@@ -374,6 +374,9 @@ func (c *copier) copyAll(ctx context.Context, own, from []*commit) error {
 			if one.record.broken && own {
 				return &NotRedoneError{"commit " + one.id[:7] + " has a record of renames that can't be read"}
 			}
+			if err := c.renamesOtherwise(one, byID); err != nil {
+				return err
+			}
 			if err := takesBack(one, byID); err != nil {
 				return err
 			}
@@ -390,6 +393,19 @@ func (c *copier) copyAll(ctx context.Context, own, from []*commit) error {
 			return err
 		}
 		byID[one.id] = one
+	}
+	return nil
+}
+
+// renamesOtherwise fails when a commit of the branch adds an entry whose old name
+// has another new name on the landing branch: only one of them can stay.
+func (c *copier) renamesOtherwise(one *commit, byID map[string]*commit) error {
+	for _, r := range one.record.entries {
+		renamed := c.record.Lookup(r.Kind, r.Old)
+		if renamed == "" || renamed == r.New || slices.ContainsFunc(one.parents, func(p string) bool { return slices.Contains(byID[p].record.entries, r) }) {
+			continue
+		}
+		return &NotRedoneError{"commit " + one.id[:7] + " records another new name for " + session.Quote(r.Old) + " than the landing branch"}
 	}
 	return nil
 }
@@ -617,7 +633,8 @@ func (c *copier) pick(ctx context.Context, res *Redone, own, from []*commit, hea
 	}
 	for _, one := range own {
 		if len(one.parents) > 1 {
-			res.Merges = true // left out, as in every rebase
+			res.Merges = true
+			res.LeftOut = append(res.LeftOut, Copy{Commit: one.id, Subject: one.subject(), Why: "it is a merge, and a rebase keeps none"})
 			continue
 		}
 		n := Copy{Commit: one.id, ID: one.copy, Subject: one.subject()}

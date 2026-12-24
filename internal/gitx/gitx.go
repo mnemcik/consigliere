@@ -806,6 +806,15 @@ func RemoteURL(ctx context.Context, dir, remote string) (string, error) {
 	return Run(ctx, dir, "remote", "get-url", remote)
 }
 
+// PushURLs are the URLs a push to remote goes to.
+func PushURLs(ctx context.Context, dir, remote string) ([]string, error) {
+	out, err := Run(ctx, dir, "remote", "get-url", "--push", "--all", remote)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n"), nil
+}
+
 // PushesWhereItFetches reports whether a push to remote goes to the URL git
 // fetches from, and nowhere else.
 func PushesWhereItFetches(ctx context.Context, dir, remote string) (bool, error) {

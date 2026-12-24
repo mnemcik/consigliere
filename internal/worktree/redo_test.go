@@ -271,6 +271,9 @@ func TestLandRenameAndMerges(t *testing.T) {
 	r.commit(r.wt, "three", map[string]string{"projects/new-one/c.md": "[l](../../areas/Home%20Lab.md)\n"})
 	r.rename(oldArea)
 	r.mustLand()
+	if n := strings.Count(r.log.String(), "it is a merge, and a rebase keeps none"); n != 2 {
+		t.Errorf("%d merges named:\n%s", n, r.log.String())
+	}
 	r.has("projects/new-one/plan.md", "ONE\ntwo\nthree\n")
 	r.has("projects/new-one/b.md", "b\n")
 	r.has("projects/new-one/c.md", "[l](../../areas/home-lab.md)\n")
@@ -342,6 +345,42 @@ func TestLandKeepsOwnRecord(t *testing.T) {
 	r.mustLand()
 	r.has(session.RenamesFile, "{\n  \"renames\": [\n    {\"kind\":\"project\",\"old\":\"My Own\",\"new\":\"my-own\"},\n"+
 		"    {\"kind\":\"project\",\"old\":\"Old One\",\"new\":\"new-one\"}\n  ]\n}\n")
+}
+
+// With two new names for one old name, only one entry could stay.
+func TestLandRenamedOtherwise(t *testing.T) {
+	t.Parallel()
+	r := newRenamed(t, workspace.StrategyLocal)
+	r.git(r.wt, "mv", "projects/Old One", "projects/my-one")
+	r.commit(r.wt, "mine", map[string]string{session.RenamesFile: `{"renames":[{"kind":"project","old":"Old One","new":"my-one"}]}`})
+	r.rename(oldProject)
+	before := r.git(r.wt, "rev-parse", "HEAD")
+	if err := r.land(); err == nil {
+		t.Error("landed")
+	}
+	r.said(`records another new name for "Old One" than the landing branch`)
+	if got := r.git(r.wt, "rev-parse", "session/s"); got != before {
+		t.Error("the branch was redone")
+	}
+}
+
+// A rebase can stop without a conflict, here for a signature.
+func TestLandRenameStopsWithoutConflict(t *testing.T) {
+	t.Parallel()
+	r := newRenamed(t, workspace.StrategyLocal)
+	r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+	r.commit(r.root, "later", map[string]string{"notes/n.md": "a\nb\nC\n"})
+	r.rename(oldProject)
+	r.git(r.root, "config", "gpg.program", filepath.Join(t.TempDir(), "none"))
+	r.git(r.root, "config", "commit.gpgsign", "true")
+	err := r.land()
+	wantExit(t, err, cgerr.ExitConflict, &r.log)
+	if !strings.Contains(err.Error(), "stopped without a conflict") || !strings.Contains(err.Error(), "gpg") {
+		t.Errorf("%v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(r.root, ".git", "worktrees", "*", "cg-redo*")); len(left) > 0 {
+		t.Errorf("left behind: %q", left)
+	}
 }
 
 // An entry this cg doesn't know stays too, also in a commit of its own, and a
@@ -632,6 +671,39 @@ func TestLandRenamePullRequests(t *testing.T) {
 		asToday(t, r, "a merge of its own")
 		r.has("projects/Old One/a.md", "a\n")
 	})
+	t.Run("a copy with a merge", func(t *testing.T) {
+		r := start(t, noPR)
+		r.commit(r.root, "later", map[string]string{"notes/n.md": "a\nb\nC\n"})
+		r.git(r.wt, "merge", "--quiet", "--no-edit", "main")
+		r.push()
+		r.mustLand()
+		at := r.git(r.wt, "rev-parse", "HEAD")
+		r.rename(oldProject)
+		// The user rebases by hand, which leaves the merge out.
+		r.git(r.wt, "fetch", "--quiet", "origin")
+		r.git(r.wt, "-c", "merge.directoryRenames=true", "rebase", "--quiet", "origin/main")
+		if err := r.land(); err == nil {
+			t.Error("landed")
+		}
+		if got := r.git(r.root, "ls-remote", "origin", "refs/heads/session/s"); !strings.HasPrefix(got, at) {
+			t.Error("the copy with a merge was replaced")
+		}
+	})
+	t.Run("open where the push goes", func(t *testing.T) {
+		r := start(t, `case "$*" in *--repo=*) echo '[{"number":1}]' ;; *) echo '[]' ;; esac`)
+		r.rename(oldProject)
+		asToday(t, r, "open pull request")
+	})
+	t.Run("a clone that keeps another branch", func(t *testing.T) {
+		r := start(t, noPR)
+		r.git(r.root, "config", "remote.origin.fetch", "+refs/heads/dev:refs/remotes/origin/dev")
+		r.git(r.root, "update-ref", "-d", "refs/remotes/origin/main")
+		r.mustLand()
+		r.said("this clone doesn't keep origin's main")
+		if got := r.git(r.root, "ls-remote", "origin", "refs/heads/session/s"); !strings.HasPrefix(got, r.git(r.wt, "rev-parse", "HEAD")) {
+			t.Errorf("not pushed: %q", got)
+		}
+	})
 	t.Run("a copy of this branch", func(t *testing.T) {
 		r := start(t, noPR)
 		r.mustLand()
@@ -676,6 +748,8 @@ func TestLandRenamePullRequests(t *testing.T) {
 		r.write(r.wt, map[string]string{"projects/new-one/plan.md": "BOTH\n"})
 		r.git(r.wt, "add", "projects/new-one/plan.md")
 		r.git(r.wt, "-c", "core.editor=true", "rebase", "--continue")
+		r.commit(r.root, "someone else", map[string]string{"notes/n.md": "a\nb\nC\n"}) // main moves on
+		r.push()
 		r.mustLand()
 		r.has("projects/new-one/plan.md", "BOTH\n")
 	})

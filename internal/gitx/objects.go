@@ -204,7 +204,8 @@ func (x *TreeIndex) run(ctx context.Context, in string, args ...string) (string,
 	// check out; none is checked out here.
 	all := append([]string{"-c", "core.ignoreCase=false", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
 		"-c", "core.untrackedCache=false", "-c", "index.sparse=false", "-c", "core.sparseCheckout=false",
-		"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false"}, args...)
+		"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false",
+		"-c", "core.hooksPath=" + filepath.Join(filepath.Dir(x.File), "no-hooks")}, args...)
 	cmd := newCommand(ctx, x.Dir, append(os.Environ(), "GIT_INDEX_FILE="+x.File), false, all)
 	cmd.Stdin = strings.NewReader(in)
 	out, err := runRaw(cmd, all)
