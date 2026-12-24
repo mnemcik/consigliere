@@ -30,7 +30,7 @@ func TestMoveAgain(t *testing.T) {
 		t.Fatalf("left %+v", left)
 	}
 	// Still in the way.
-	if moved, again := MoveAgain(r.ctx, r.dir, left); moved != 0 || !slices.Equal(again, want) || r.read("projects/new/a") != "theirs" {
+	if moved, _, again := MoveAgain(r.ctx, r.dir, left); moved != 0 || !slices.Equal(again, want) || r.read("projects/new/a") != "theirs" {
 		t.Errorf("moved %d, left %+v", moved, again)
 	}
 	write("projects/Old One/later", "x")
@@ -39,7 +39,7 @@ func TestMoveAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if moved, again := MoveAgain(r.ctx, r.dir, left); moved != 2 || len(again) != 0 || r.read("projects/new/deep/b") != "mine" ||
+	if moved, _, again := MoveAgain(r.ctx, r.dir, left); moved != 2 || len(again) != 0 || r.read("projects/new/deep/b") != "mine" ||
 		r.read("projects/Old One/later") != "x" {
 		t.Errorf("moved %d, left %+v", moved, again)
 	}
@@ -49,7 +49,7 @@ func TestMoveAgain(t *testing.T) {
 	// Gone, or in use again: no longer tried.
 	write("projects/Old One/a", "tracked")
 	r.git("add", "projects/Old One/a")
-	if moved, again := MoveAgain(r.ctx, r.dir, left); moved != 0 || len(again) != 0 || r.read("projects/Old One/a") != "tracked" {
+	if moved, _, again := MoveAgain(r.ctx, r.dir, left); moved != 0 || len(again) != 0 || r.read("projects/Old One/a") != "tracked" {
 		t.Errorf("moved %d, left %+v", moved, again)
 	}
 }
@@ -71,7 +71,7 @@ func TestMoveAgainRefusesOtherPaths(t *testing.T) {
 		{"", ""},
 		{"/projects/Old One/x", "/projects/new/x"},
 	} {
-		if moved, left := MoveAgain(r.ctx, r.dir, []Move{m}); moved != 0 || len(left) != 0 {
+		if moved, _, left := MoveAgain(r.ctx, r.dir, []Move{m}); moved != 0 || len(left) != 0 {
 			t.Errorf("%+v: moved %d, left %+v", m, moved, left)
 		}
 	}

@@ -123,7 +123,7 @@ func runMigrateNames(cmd *cobra.Command, _ []string) error {
 	if len(migrateNamesNames) > 0 && !migrateNamesApply {
 		return errors.New("--name works only together with --apply")
 	}
-	checkouts, listErr := session.CheckoutsWithin(root, worktreeListTimeout)
+	checkouts, listErr := session.CheckoutsWithin(cmd.Context(), root, worktreeListTimeout)
 	if migrateNamesApply {
 		return applyNames(cmd, root, cfg, checkouts, listErr)
 	}

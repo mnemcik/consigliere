@@ -113,13 +113,21 @@ func Count(renamed []session.Rename) string {
 	for _, r := range renamed {
 		n[r.Kind]++
 	}
+	return CountOf(n[session.RenameProject], n[session.RenameArea])
+}
+
+// CountOf is Count for numbers.
+func CountOf(projects, areas int) string {
 	var parts []string
-	for _, k := range []string{session.RenameProject, session.RenameArea} {
+	for _, k := range []struct {
+		kind string
+		n    int
+	}{{session.RenameProject, projects}, {session.RenameArea, areas}} {
 		switch {
-		case n[k] == 1:
-			parts = append(parts, "1 "+k)
-		case n[k] > 1:
-			parts = append(parts, fmt.Sprintf("%d %ss", n[k], k))
+		case k.n == 1:
+			parts = append(parts, "1 "+k.kind)
+		case k.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %ss", k.n, k.kind))
 		}
 	}
 	return strings.Join(parts, " and ")

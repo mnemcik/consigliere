@@ -98,18 +98,16 @@ type AutoRun struct {
 type AutoDone struct {
 	Projects   int  `json:"projects,omitempty"`
 	Areas      int  `json:"areas,omitempty"`
+	References bool `json:"references,omitempty"` // it only rewrote references to earlier renames
 	Moved      int  `json:"moved,omitempty"`
+	Unignored  int  `json:"unignored,omitempty"` // of Moved
 	Stays      int  `json:"stays,omitempty"`
+	Indexes    int  `json:"indexes,omitempty"` // paths in .cg.json that aren't right any more
+	Pending    bool `json:"pending,omitempty"` // the main checkout doesn't have the rename yet
 	Unverified bool `json:"unverified,omitempty"`
 	// Failure is why it did nothing: a FailureKind and, after a colon, a hash
 	// that tells two failures of a kind apart.
 	Failure string `json:"failure,omitempty"`
-}
-
-// Renamed returns as many renames as the run made, for Count.
-func (d *AutoDone) Renamed() []session.Rename {
-	return append(slices.Repeat([]session.Rename{{Kind: session.RenameProject}}, max(d.Projects, 0)),
-		slices.Repeat([]session.Rename{{Kind: session.RenameArea}}, max(d.Areas, 0))...)
 }
 
 // Move is a file, or a name in another spelling, that has to move. Both paths
@@ -278,21 +276,22 @@ func NewRenames(ctx context.Context, root, from, to string) []session.Rename {
 }
 
 // TidyMain does what Tidy does in the main checkout, for the renames that it got
-// between the commits from and to.
-func TidyMain(ctx context.Context, root, from, to string) (moved int, stays []Stays) {
+// between the commits from and to. unignored is how many of the moved files git
+// ignored before and doesn't any more.
+func TidyMain(ctx context.Context, root, from, to string) (moved, unignored int, stays []Stays) {
 	renames := NewRenames(ctx, root, from, to)
 	if len(renames) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	dir, behind, err := mainCheckout(ctx, root, to)
 	if err != nil {
-		return 0, []Stays{noPrefix}
+		return 0, 0, []Stays{noPrefix}
 	}
 	if dir == "" || behind {
-		return 0, nil
+		return 0, 0, nil
 	}
-	moved, stays, _ = Tidy(ctx, dir, renames)
-	return moved, stays
+	moved, stays, names := Tidy(ctx, dir, renames)
+	return moved, len(names), stays
 }
 
 // Again returns what can be tried again of what stays: single files, and names
@@ -308,19 +307,19 @@ func Again(stays []Stays) []Move {
 }
 
 // MoveAgain tries the moves that failed before in the main checkout, each for
-// its exact path. It returns how many it made and what is still left. A move
-// is dropped when its file is gone, or when git tracks it: then the old name is
+// its exact path. It returns how many it made, how many of those files git
+// ignored before and doesn't any more, and what is still left. A move is dropped when its file is gone, or when git tracks it: then the old name is
 // in use again.
-func MoveAgain(ctx context.Context, root string, moves []Move) (moved int, left []Move) {
+func MoveAgain(ctx context.Context, root string, moves []Move) (moved, unignored int, left []Move) {
 	top := confirmedMainDir(ctx, root)
 	prefix, err := topPrefix(ctx, root)
 	if top == "" || err != nil {
-		return 0, moves
+		return 0, 0, moves
 	}
 	dir := filepath.Join(top, filepath.FromSlash(prefix))
 	ws, err := os.OpenRoot(dir)
 	if err != nil {
-		return 0, moves
+		return 0, 0, moves
 	}
 	defer func() { _ = ws.Close() }()
 	for _, m := range moves {
@@ -337,14 +336,18 @@ func MoveAgain(ctx context.Context, root string, moves []Move) (moved int, left 
 		if len(tracked) > 0 && len(from) == 3 {
 			continue
 		}
+		ignored := len(untracked(ctx, dir, prefix+m.From, "--ignored")) > 0
 		switch done, keep := moveAgain(ws, from, to); {
 		case done:
 			moved++
+			if ignored && len(untracked(ctx, dir, prefix+m.To)) > 0 {
+				unignored++
+			}
 		case keep:
 			left = append(left, m)
 		}
 	}
-	return moved, left
+	return moved, unignored, left
 }
 
 func moveAgain(ws *os.Root, from, to []string) (done, keep bool) {

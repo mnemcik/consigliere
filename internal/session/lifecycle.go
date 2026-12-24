@@ -53,7 +53,7 @@ type Checkout struct {
 // workspace nested below the git top level is mapped to the same subdirectory
 // of each worktree. Outside git, or when git fails, only wsRoot is returned.
 func Checkouts(wsRoot string) []Checkout {
-	cs, _ := CheckoutsWithin(wsRoot, resumeLookupTimeout)
+	cs, _ := CheckoutsWithin(context.Background(), wsRoot, resumeLookupTimeout)
 	var out []Checkout
 	seen := map[string]bool{}
 	for _, c := range cs {
@@ -74,12 +74,12 @@ func Checkouts(wsRoot string) []Checkout {
 // git lists, and always the caller's own. Worktrees whose own
 // paths lead to one folder count as one, the first that git lists, except one
 // that is Misread: it is another worktree than its path says.
-func CheckoutsWithin(wsRoot string, timeout time.Duration) ([]Checkout, error) {
+func CheckoutsWithin(ctx context.Context, wsRoot string, timeout time.Duration) ([]Checkout, error) {
 	if wsRoot == "" {
 		return nil, nil
 	}
 	own := Checkout{Dir: wsRoot, Own: true}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	top := gitx.ShowToplevel(ctx, wsRoot)
 	if top == "" {

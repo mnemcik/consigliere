@@ -26,8 +26,9 @@ When a session starts in a workspace that has the session-start hook, cg looks a
 | A pull that brought a rename from another machine | Moves the files git doesn't track to the new folders |
 
 The rename is a process of its own. The session waits for it for at most 5 seconds; what happens after that is said at
-the next session start. When it fails, the reason is said once and each later start tries again.
-`cg migrate names --apply` shows the full reason. The run ends after 10 minutes, for example when nobody answers a
+the next session start. Files are only counted, not named: when it says that git no longer ignores some, correct
+`.gitignore` before your next commit (`git status` shows them). When the rename fails, the reason is said once and each
+later start tries again. `cg migrate names --apply` shows the full reason. The run ends after 10 minutes, for example when nobody answers a
 window that asks for a password.
 
 There is no setting to turn this off. A workspace without the hook is left alone: use the command there. What a rename
@@ -91,7 +92,7 @@ doesn't track where a new folder goes: move it away, or choose another name.
 - one that is a link or a submodule, or a project with a submodule in it: rename it by hand;
 - links on disk that led to a renamed project or area: make them again;
 - rules in `.gitignore` that spell the old name. Correct them before your next commit: the output names the files they no
-  longer cover;
+  longer cover, and a session start says how many;
 - files git doesn't track, when they can't be moved to the new folder, also because a folder has an access list. When the main checkout doesn't have the rename
   yet, as with a pull request, the output only says so: once it has it, look in the old folders and move them yourself.
 

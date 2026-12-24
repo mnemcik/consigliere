@@ -3,9 +3,11 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -401,6 +403,154 @@ func TestSessionStartAfterACutOffRun(t *testing.T) {
 	silent(t, repo)
 	if got := gitOut(t, repo, "status", "--porcelain"); got != "" {
 		t.Errorf("status:\n%s", got)
+	}
+}
+
+const unignoredText = "git ignored 1 of them before and doesn't any more"
+
+// What a run leaves to correct is said, as a number: files that git ignored
+// under the old name only, and an index in a renamed project.
+func TestSessionStartSaysWhatToCorrect(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, ".cg.json", `{"type":"consigliere","indexes":{"ideas":"projects/My Project/ideas.md"}}`)
+	writeFile(t, repo, "projects/My Project/ideas.md", "x")
+	writeFile(t, repo, ".gitignore", "/projects/My Project/secret.env\n")
+	commitAll(t, repo)
+	writeFile(t, repo, "projects/My Project/secret.env", "x")
+	user, claude := startSession(t, repo)
+	wantLines(t, user, renamedLine, unignoredText, "Paths under indexes in .cg.json that still have an old name, to correct so that cg finds the index: 1.")
+	if claude != user || strings.Contains(user, "secret") || strings.Contains(user, "My Project") {
+		t.Errorf("user %q, Claude %q", user, claude)
+	}
+	if got := gitOut(t, repo, "status", "--porcelain"); got != "?? projects/my-project/secret.env" {
+		t.Errorf("status:\n%s", got)
+	}
+}
+
+// The same when a pull brings the rename, for files moved right after it and for
+// those moved at a later start. Claude is told too, because it often commits.
+func TestSessionStartSaysWhatAPulledRenameUnignored(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+	writeFile(t, repo, ".gitignore", "/projects/My Project/*.env\n")
+	commitAll(t, repo)
+	mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
+	other := filepath.Join(t.TempDir(), "other")
+	mustGit(t, ctx, "", "clone", "--quiet", origin, other)
+	mustGit(t, ctx, other, "config", "user.name", "o")
+	mustGit(t, ctx, other, "config", "user.email", "o@example.com")
+	mustGit(t, ctx, other, "config", "commit.gpgsign", "false")
+	if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, other, "projects/my-project/b.env", "theirs")
+	commitAll(t, other)
+	mustGit(t, ctx, other, "push", "--quiet", "origin", "HEAD:main")
+	writeFile(t, repo, "projects/My Project/a.env", "mine")
+	writeFile(t, repo, "projects/My Project/b.env", "mine")
+	for _, when := range []string{"after the pull", "later"} {
+		user, claude := startSession(t, repo)
+		if !strings.Contains(user, unignoredText) || !strings.Contains(claude, unignoredText) {
+			t.Errorf("%s: user %q, Claude %q", when, user, claude)
+		}
+		mustGit(t, ctx, repo, "rm", "-q", "--cached", "--ignore-unmatch", "projects/my-project/b.env")
+		if err := os.RemoveAll(filepath.Join(repo, "projects", "my-project", "b.env")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSessionStartWithTheMainCheckoutElsewhere(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	mustGit(t, context.Background(), repo, "checkout", "--quiet", "-b", "elsewhere")
+	user, _ := startSession(t, repo)
+	wantLines(t, user, renamedLine, "The main checkout doesn't have the rename yet.")
+	silent(t, repo)
+}
+
+// A run that only finishes one that was cut off lands nothing, and neither does
+// one that finds commits which origin doesn't have.
+func TestSessionRenameRunLandsNothing(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	run := func(why string) {
+		t.Helper()
+		before := gitOut(t, origin, "rev-parse", "main")
+		if out, err := runSession(t, repo, "", "rename-names", repo); err != nil || out != "" {
+			t.Errorf("%s: %v, %q", why, err, out)
+		}
+		if gitOut(t, origin, "rev-parse", "main") != before {
+			t.Errorf("%s: something was pushed", why)
+		}
+		if got := rename.ReadAuto(ctx, repo); got.Run != nil || len(got.Done) != 0 {
+			t.Errorf("%s: remembered %+v", why, got)
+		}
+	}
+	writeFile(t, repo, "ideas/unpushed.md", "x")
+	commitAll(t, repo)
+	run("commits that origin doesn't have")
+	mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, "ideas/older.md", "See [P](../projects/My%20Project/README.md).") // as an older branch brings it
+	commitAll(t, repo)
+	mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	run("only a reference to an earlier rename")
+}
+
+// The result of a run that was cut off is kept before the next one goes on, and
+// it isn't lost when that one fails.
+func TestSessionRenameKeepsWhatACutOffRunDid(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, "projects/Another One/README.md", "x")
+	writeFile(t, repo, "ideas/k.md", "[x](../projects/Another%20One/README.md)")
+	commitAll(t, repo)
+	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")
+	mustGit(t, ctx, repo, "config", "gpg.program", filepath.Join(t.TempDir(), "none"))
+	user, _ := startSession(t, repo)
+	wantLines(t, user, renamedLine, "couldn't rename")
+}
+
+// C7: a git command that is slow to end doesn't hold up the start.
+func TestSessionStartDoesntWaitForOrigin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for ssh is a shell command")
+	}
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "pr")
+	mustGit(t, ctx, repo, "remote", "set-url", "origin", "ssh://git@example.invalid/x.git")
+	mustGit(t, ctx, repo, "config", "core.sshCommand", "sleep 20 #")
+	cfg, err := workspace.Detect(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := namesLander(ctx, io.Discard, repo, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := namesLimits
+	defer func() { namesLimits = was }()
+	namesLimits.origin = 500 * time.Millisecond
+	before := time.Now()
+	if (&namesStart{root: repo, l: l}).mayOffer(ctx) {
+		t.Error("offered without an answer")
+	}
+	if took := time.Since(before); took > 3*time.Second {
+		t.Errorf("it took %v", took)
 	}
 }
 

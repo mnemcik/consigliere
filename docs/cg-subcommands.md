@@ -825,7 +825,10 @@ names. Without this, the branch would conflict with the rename or bring the old 
 - The run is a process of its own (`cg session rename-names`, internal). The hook waits for it at most 5 seconds, and
   never beyond 27 seconds after its own start. The run ends after 10 minutes and asks for nothing on a terminal.
 - A result is reported once, now or at the next session start, to the user and to Claude. So is a failure, until a run
-  succeeds or fails for another reason; every start tries again.
+  succeeds or fails for another reason; every start tries again. A run that was cut off, for example by a restart, is
+  finished and reported by the next one.
+- What the command lists by name is only counted here: moved files that git ignored before and doesn't any more
+  (`git status` shows them), files left in old folders, and index paths in `.cg.json` to correct.
 - With commits on the landing branch that `origin` doesn't have, nothing is renamed, and it says so once. In a workspace
   that lands through pull requests, Claude is asked to offer `cg migrate names --apply`, unless the branch of an earlier
   run exists or `origin` doesn't answer within 3 seconds.
@@ -833,7 +836,7 @@ names. Without this, the branch would conflict with the rename or bring the old 
 - When the pull brings a rename, files that git left in the old folder of the main checkout are moved. Those that can't
   be moved are tried again at later starts, each by its exact path.
 
-The texts have no folder names, only counts and IDs. What cg remembers between two starts is in `cg-rename.json` in the
+The texts have no folder or file names, only counts and IDs. What cg remembers between two starts is in `cg-rename.json` in the
 repository's git folder; it is never committed, and when it is missing or damaged it counts as empty.
 
 Two other places point to `cg migrate names`. `cg session set-context` still writes the badge for such a name, and prints a warning on

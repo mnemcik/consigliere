@@ -83,7 +83,7 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 	for _, r := range renames {
 		k := kindOf(r)
 		from, to := k.Path(r.Old), k.Path(r.New)
-		ignored := untracked(ctx, root, prefix+from, "--ignored")
+		ignored := untracked(ctx, root, prefix+from+"/", "--ignored")
 		files, s := tidyOne(ctx, ws, root, prefix, k, from, to, keepProjects)
 		for _, p := range files {
 			t.Moved = append(t.Moved, Moved{From: from + "/" + p, To: to + "/" + p})
@@ -96,7 +96,7 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 		for _, p := range ignored {
 			was[strings.TrimPrefix(p, from)] = true
 		}
-		for _, p := range untracked(ctx, root, prefix+to) {
+		for _, p := range untracked(ctx, root, prefix+to+"/") {
 			if was[strings.TrimPrefix(p, to)] {
 				t.Unignored = append(t.Unignored, p)
 			}
@@ -181,12 +181,12 @@ func respell(folder *os.Root, old, renamed string) error {
 	return folder.Rename(old, renamed)
 }
 
-// untracked lists the files under the folder at p, from the top of the checkout,
-// that git doesn't track: the
-// ones it doesn't ignore, or with "--ignored" only the others.
+// untracked lists the files at p that git doesn't track: the ones it doesn't
+// ignore, or with "--ignored" only the others. p is from the top of the checkout,
+// a file or, with "/" at its end, a folder.
 func untracked(ctx context.Context, root, p string, more ...string) []string {
 	args := append([]string{"ls-files", "-z", "--others", "--exclude-standard"}, more...)
-	out, err := gitx.RunRaw(ctx, root, append(args, "--", ":(top,literal)"+p+"/")...)
+	out, err := gitx.RunRaw(ctx, root, append(args, "--", ":(top,literal)"+p)...)
 	if err != nil || len(out) == 0 {
 		return nil
 	}

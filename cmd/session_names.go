@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,9 +22,11 @@ import (
 )
 
 // namesLimits are the limits at session start: Claude Code ends the hook after 30
-// seconds, the pull included. A variable for tests on slow machines.
+// seconds, the pull included. A git command that is ended can take 5 seconds more
+// (gitx), so the hook is done 27 seconds after its start. A variable for tests on
+// slow machines.
 var namesLimits = struct{ hook, wait, origin time.Duration }{
-	hook:   27 * time.Second, // after the hook's own start
+	hook:   22 * time.Second, // after the hook's own start
 	wait:   5 * time.Second,  // for the run
 	origin: 3 * time.Second,
 }
@@ -68,65 +71,89 @@ func runSessionRename(cmd *cobra.Command, args []string) error {
 	if err != nil || cfg == nil {
 		return err
 	}
-	done, left, err := renameInBackground(ctx, root, cfg)
-	if err != nil {
-		done = append(done, rename.AutoDone{Failure: rename.Failure(ctx, err)})
+	began, err := renameInBackground(ctx, root, cfg)
+	if began || err == nil {
+		return err
 	}
-	// Also after the limit: the result has to be kept.
-	return changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) {
-		if err == nil {
-			a.Said = ""
-		}
-		a.Done = append(a.Done, done...)
-		a.Left = append(a.Left, left...)
-	})
+	return changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) { d := failed(ctx, err); noteDone(a, &d, nil) })
 }
 
-func renameInBackground(ctx context.Context, root string, cfg *workspace.Config) (done []rename.AutoDone, left []rename.Move, err error) {
-	checkouts, listErr := session.CheckoutsWithin(root, worktreeListTimeout)
+// renameInBackground keeps what became of the run in one step with its end. When
+// that step is missing, the run was cut off, and the next one finds out what it
+// did. began is false when nothing was kept.
+func renameInBackground(ctx context.Context, root string, cfg *workspace.Config) (began bool, err error) {
+	checkouts, listErr := session.CheckoutsWithin(ctx, root, worktreeListTimeout)
 	o, release, err := beginNames(ctx, io.Discard, root, cfg, checkouts, listErr)
 	if err != nil {
-		return nil, nil, err
+		return false, err
 	}
 	defer release()
 	l, ok := o.Lander.(*nameLander)
 	if !ok || l.Strategy == workspace.StrategyPR {
-		return nil, nil, nil // changed since the start: only the user opens a pull request
+		return false, nil // changed since the start: only the user opens a pull request
 	}
 	tip, err := l.LocalTip(ctx)
 	if err != nil {
-		return nil, nil, err
+		return false, err
 	}
 	// This run has the lock, so one that is still noted was cut off. What it
-	// landed is finished and reported here.
-	var cut *rename.AutoRun
-	if err := changeAuto(ctx, root, func(a *rename.Auto) {
-		cut = a.Run
-		a.Run = &rename.AutoRun{Tip: tip, Main: rename.Head(ctx, root)}
-	}); err != nil {
-		return nil, nil, err
+	// landed is finished here, and kept in one step with the start of this run.
+	head := rename.Head(ctx, root)
+	var d rename.AutoDone
+	var stays []rename.Stays
+	if cut := readAuto(ctx, root).Run; cut != nil {
+		d = autoDone(rename.NewRenames(ctx, root, cut.Tip, tip))
+		d.Moved, d.Unignored, stays = rename.TidyMain(ctx, root, cut.Main, head)
+		d.Stays = len(stays)
 	}
-	defer func() {
-		_ = changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) { a.Run = nil })
-	}()
-	if cut != nil {
-		d := autoDone(rename.NewRenames(ctx, root, cut.Tip, tip))
-		moved, stays := rename.TidyMain(ctx, root, cut.Main, rename.Head(ctx, root))
-		d.Moved, d.Stays, left = moved, len(stays), rename.Again(stays)
-		if d != (rename.AutoDone{}) {
-			done = append(done, d)
-		}
+	if err := changeAuto(ctx, root, func(a *rename.Auto) {
+		a.Run = &rename.AutoRun{Tip: tip, Main: head}
+		noteDone(a, &d, stays)
+	}); err != nil {
+		return false, err
+	}
+	d, stays = applyInBackground(ctx, o, l, tip)
+	// Also after the limit: the result has to be kept.
+	return true, changeAuto(context.WithoutCancel(ctx), root, func(a *rename.Auto) {
+		a.Run = nil
+		noteDone(a, &d, stays)
+	})
+}
+
+// applyInBackground renames, unless something changed since the session start:
+// nothing is left to rename, or there are commits that origin doesn't have.
+func applyInBackground(ctx context.Context, o *rename.ApplyOptions, l *nameLander, tip string) (rename.AutoDone, []rename.Stays) {
+	open, err := rename.Look(ctx, o, tip, func() ([]session.Checkout, error) { return o.Checkouts, nil })
+	if err != nil {
+		return failed(ctx, err), nil
+	}
+	if open.Renames == 0 || unpushed(ctx, l, tip) {
+		return rename.AutoDone{}, nil
 	}
 	rep, err := rename.Apply(ctx, o)
 	if err != nil {
-		return done, left, err
+		return failed(ctx, err), nil
 	}
-	if len(rep.Renamed) > 0 && rep.Changed() {
-		d := autoDone(rep.Renamed)
-		d.Moved, d.Stays, d.Unverified = rep.Moved, len(rep.Stays), rep.Landed.Unverified
-		done, left = append(done, d), append(left, rename.Again(rep.Stays)...)
+	if !rep.Changed() {
+		return rename.AutoDone{}, nil
 	}
-	return done, left, nil
+	d := autoDone(rep.Renamed)
+	d.References = len(rep.Renamed) == 0
+	d.Moved, d.Unignored, d.Stays, d.Indexes = rep.Moved, len(rep.Unignored), len(rep.Stays), len(rep.Indexes)
+	d.Pending, d.Unverified = rep.Pending, rep.Landed.Unverified
+	return d, rep.Stays
+}
+
+func failed(ctx context.Context, err error) rename.AutoDone {
+	return rename.AutoDone{Failure: rename.Failure(ctx, err)}
+}
+
+// noteDone adds a result to what is remembered, if there is one.
+func noteDone(a *rename.Auto, d *rename.AutoDone, stays []rename.Stays) {
+	if *d != (rename.AutoDone{}) {
+		a.Done = append(a.Done, *d)
+	}
+	a.Left = append(a.Left, rename.Again(stays)...)
 }
 
 func autoDone(renamed []session.Rename) rename.AutoDone {
@@ -154,6 +181,15 @@ func changeAuto(ctx context.Context, root string, change func(*rename.Auto)) err
 	return a.Write(ctx, root)
 }
 
+// readAuto reads what is remembered while no other process replaces it: on
+// Windows, a file that is open can't be replaced.
+func readAuto(ctx context.Context, root string) *rename.Auto {
+	if release, err := worktree.AcquireRenameStateLock(ctx, root); err == nil {
+		defer release()
+	}
+	return rename.ReadAuto(ctx, root)
+}
+
 // namesAtStart is the part of the session-start hook that renames what the next
 // major version refuses. It returns lines for the user and texts for Claude;
 // neither has anything from the workspace's files, so an ID stands for an item.
@@ -164,21 +200,23 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 	if err != nil || cfg == nil || !underGit(root) || gitx.ClearRepoLocation(ctx) != nil || gitx.ClearPathspecs() != nil {
 		return nil, nil
 	}
+	n := &namesStart{root: root, was: readAuto(ctx, root)}
+	user = n.tidy(ctx, pulled)
+	claude = slices.Clone(user)
 	l, err := namesLander(ctx, io.Discard, root, cfg)
 	if err != nil {
-		return nil, nil
+		return user, claude
 	}
+	n.l = l
 	tip, err := l.LocalTip(ctx)
 	if err != nil || tip == "" {
-		return nil, nil
+		return user, claude
 	}
-	n := &namesStart{root: root, l: l, was: rename.ReadAuto(ctx, root)}
-	user = n.tidy(ctx, pulled)
 	open, err := rename.Look(ctx, namesOptions(root, cfg, nil, l), tip, func() ([]session.Checkout, error) {
-		return session.CheckoutsWithin(root, worktreeListTimeout)
+		return session.CheckoutsWithin(ctx, root, worktreeListTimeout)
 	})
 	if err != nil {
-		return user, nil
+		return user, claude
 	}
 	why := ""
 	switch {
@@ -186,7 +224,7 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 		if open.Renames > 0 && n.mayOffer(ctx) {
 			claude = append(claude, offerNames(open.Renames))
 		}
-	case open.Renames > 0 && l.Strategy != workspace.StrategyLocal && n.ahead(ctx, tip):
+	case open.Renames > 0 && unpushed(ctx, l, tip):
 		why = saidAhead
 	case open.Renames > 0 || n.was.Run != nil:
 		n.run(ctx)
@@ -211,41 +249,51 @@ type namesStart struct {
 // tidy moves the files that git left in old folders when the pull brought new
 // names, and tries again those that were left before.
 func (n *namesStart) tidy(ctx context.Context, pulled *session.PullResult) []string {
-	moved, stays := rename.TidyMain(ctx, n.root, pulled.From, pulled.To)
+	moved, unignored, stays := rename.TidyMain(ctx, n.root, pulled.From, pulled.To)
 	if moved == 0 && len(stays) == 0 && len(n.was.Left) == 0 {
 		return nil
 	}
-	var again int
-	if err := changeAuto(ctx, n.root, func(a *rename.Auto) {
-		again, a.Left = rename.MoveAgain(ctx, n.root, a.Left)
+	// What was moved is said also when the rest can't be kept.
+	d := rename.AutoDone{Moved: moved, Unignored: unignored, Stays: len(stays)}
+	_ = changeAuto(ctx, n.root, func(a *rename.Auto) {
+		var again, shown int
+		again, shown, a.Left = rename.MoveAgain(ctx, n.root, a.Left)
+		d.Moved, d.Unignored = d.Moved+again, d.Unignored+shown
 		a.Left = append(a.Left, rename.Again(stays)...)
-	}); err != nil {
+	})
+	if d == (rename.AutoDone{}) {
 		return nil
 	}
-	var out []string
-	if moved+again > 0 {
-		out = append(out, "cg: "+movedText(moved+again))
-	}
-	if len(stays) > 0 {
-		out = append(out, "cg: "+staysText(len(stays)))
-	}
-	return out
+	return []string{doneText(&d)}
 }
 
-// ahead reports whether the landing branch here has commits that origin's
-// doesn't have.
-func (n *namesStart) ahead(ctx context.Context, tip string) bool {
-	local, err := gitx.RefCommit(ctx, n.root, "refs/heads/"+n.l.LandingBranch)
-	return err != nil || local != "" && !gitx.IsAncestor(ctx, n.root, local, tip)
+// unpushed reports whether the landing branch here has commits that origin's,
+// which is at tip, doesn't have.
+func unpushed(ctx context.Context, l *nameLander, tip string) bool {
+	if l.Strategy == workspace.StrategyLocal {
+		return false
+	}
+	local, err := gitx.RefCommit(ctx, l.Dir, "refs/heads/"+l.LandingBranch)
+	return err != nil || local != "" && !gitx.IsAncestor(ctx, l.Dir, local, tip)
 }
 
 // mayOffer reports whether no earlier run's branch exists. When origin doesn't
-// answer, that isn't known.
+// answer, that isn't known. It doesn't wait for a git command that is slow to
+// end.
 func (n *namesStart) mayOffer(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, namesLimits.origin)
 	defer cancel()
-	where, err := n.l.EarlierBranch(ctx)
-	return err == nil && where == ""
+	none := make(chan bool, 1)
+	go func() {
+		where, err := n.l.EarlierBranch(ctx)
+		none <- err == nil && where == ""
+	}()
+	select {
+	case ok := <-none:
+		return ok
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // run starts a run and waits a moment for it. What it does after that is
@@ -266,7 +314,7 @@ func (n *namesStart) run(ctx context.Context) {
 // gets a result. why is the reason for not starting a run, or "".
 func (n *namesStart) report(ctx context.Context, open rename.Open, why string) []string {
 	fixed := strings.Join(open.Fixed, " ")
-	now := rename.ReadAuto(ctx, n.root)
+	now := readAuto(ctx, n.root)
 	if len(now.Done) == 0 && now.Fixed == fixed && (why == "" || now.Said == why) && (open.Renames > 0 || now.Said == "") {
 		return nil
 	}
@@ -306,26 +354,31 @@ func (n *namesStart) report(ctx context.Context, open rename.Open, why string) [
 func doneText(d *rename.AutoDone) string {
 	var parts []string
 	if d.Projects+d.Areas > 0 {
-		parts = append(parts, fmt.Sprintf("Renamed %s to the new name rule. The record: %s.", rename.Count(d.Renamed()), session.RenamesFile))
+		parts = append(parts, fmt.Sprintf("Renamed %s to the new name rule. The record: %s.", rename.CountOf(d.Projects, d.Areas), session.RenamesFile))
+	}
+	if d.References {
+		parts = append(parts, "Rewrote references to projects and areas that were renamed earlier.")
 	}
 	if d.Unverified {
 		parts = append(parts, "The push succeeded, but origin couldn't be read again to confirm it.")
 	}
 	if d.Moved > 0 {
-		parts = append(parts, movedText(d.Moved))
+		parts = append(parts, fmt.Sprintf("Files git doesn't track, moved to the new folders of renamed projects: %d.", d.Moved))
+	}
+	if d.Unignored > 0 {
+		parts = append(parts, fmt.Sprintf("git ignored %d of them before and doesn't any more: correct .gitignore before the next commit (git status shows them).", d.Unignored))
 	}
 	if d.Stays > 0 {
-		parts = append(parts, staysText(d.Stays))
+		parts = append(parts, fmt.Sprintf("Left in the old folders of renamed projects, to move or delete by hand: %d.", d.Stays))
+	}
+	if d.Pending {
+		parts = append(parts, "The main checkout doesn't have the rename yet. Once it does, look for files git doesn't track in the old folders. "+
+			"Before that, correct rules in .gitignore that spell an old name, or git no longer ignores the files.")
+	}
+	if d.Indexes > 0 {
+		parts = append(parts, fmt.Sprintf("Paths under indexes in .cg.json that still have an old name, to correct so that cg finds the index: %d.", d.Indexes))
 	}
 	return "cg: " + strings.Join(parts, " ")
-}
-
-func movedText(n int) string {
-	return fmt.Sprintf("Files git doesn't track, moved to the new folders of renamed projects: %d.", n)
-}
-
-func staysText(n int) string {
-	return fmt.Sprintf("Left in the old folders of renamed projects, to move or delete by hand: %d.", n)
 }
 
 func failureText(kind rename.FailureKind) string {
