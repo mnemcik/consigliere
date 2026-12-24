@@ -981,9 +981,10 @@ a paused folder that the main checkout doesn't have, and the other is the name
 `cg migrate names` would propose for it, unless another folder in any checkout
 has that name or would get it too. Nothing is renamed by this: the folder keeps
 its old name until its branch lands. An old name in the record doesn't count
-where its folder is a project of its own again (it has a `README.md`, next to
-the folder with the new name), or where several paused projects have the same
-new name.
+where its folder is a project of its own again (in the main checkout it has a
+`README.md`, next to the folder with the new name), or where several paused projects have the same
+new name. As long as the main checkout's record doesn't have the rename, it
+doesn't count either when a project with the new name is paused too.
 
 `cg active` never lists the caller's own session (except with `--all`, below).
 It lists the pausing session's badge as `paused` while its project has a

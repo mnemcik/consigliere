@@ -77,6 +77,7 @@ func TestPausedUnderBothNames(t *testing.T) {
 		old, renamed string
 	}{
 		"in the record":        {"Old One", "new-one"},
+		"with an accent":       {"M\u00f4j", "moj"},
 		"only the case":        {"Old-One", "old-one"},
 		"only in its worktree": {"Old One", ""},
 	} {
@@ -235,6 +236,29 @@ func TestRecordDoesNotJoinProjects(t *testing.T) {
 			t.Errorf("%+v", got)
 		}
 	})
+	t.Run("the new name is paused too", func(t *testing.T) {
+		cs := setup(t)
+		writeResume(t, cs[0].Dir, "new", time.Now())
+		if got := newLookup(cs).paused(); len(got) != 2 {
+			t.Errorf("not landed: %+v", got)
+		}
+		record(t, cs[0].Dir, Rename{RenameProject, "Old One", "new"})
+		if got := newLookup(cs).paused(); len(got) != 1 {
+			t.Errorf("landed: %+v", got)
+		}
+	})
+	t.Run("both folders on an old branch", func(t *testing.T) {
+		cs := append(setup(t), Checkout{Dir: t.TempDir()})
+		mkProject(t, cs[0].Dir, "new")
+		mkProject(t, cs[2].Dir, "new")
+		mkProject(t, cs[2].Dir, "Old One")
+		if err := os.WriteFile(filepath.Join(cs[2].Dir, "projects", "Old One", "README.md"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := aliasesOf(cs).project("Old One"); got != "new" {
+			t.Errorf("%q", got)
+		}
+	})
 	t.Run("the old name is a project again", func(t *testing.T) {
 		cs := setup(t)
 		mkProject(t, cs[0].Dir, "new")
@@ -269,12 +293,33 @@ func TestAliasesFollowNoLink(t *testing.T) {
 	if got := at(Checkout{Dir: filepath.Join(top, "ws"), Top: top}); got != "Old One" {
 		t.Errorf("behind a link: %q", got)
 	}
-	// Nor is a projects folder that is a link listed.
-	if err := os.Symlink(outside, filepath.Join(top, "projects")); err != nil {
-		t.Fatal(err)
-	}
-	if got := projectFolders(top); len(got) != 0 {
-		t.Errorf("listed %q", got)
+}
+
+// A project behind a link is found as before, so its name is in use.
+func TestNamesBehindLinksAreInUse(t *testing.T) {
+	for name, rel := range map[string]string{"the workspace": "ws", "projects": "projects"} {
+		t.Run(name, func(t *testing.T) {
+			outside, top := t.TempDir(), t.TempDir()
+			target := outside
+			c := Checkout{Dir: filepath.Join(top, "ws"), Top: top}
+			if rel == "projects" {
+				c.Dir, target = top, filepath.Join(outside, "projects")
+			}
+			writeResume(t, outside, "my-project", time.Now())
+			cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}, c}
+			writeResume(t, cs[1].Dir, "My Project", time.Now())
+			if err := os.Symlink(target, filepath.Join(top, rel)); err != nil {
+				t.Skip(err)
+			}
+			if got := newLookup(cs).paused(); len(got) != 2 {
+				t.Errorf("%+v", got)
+			}
+			// It gives no names itself.
+			writeResume(t, outside, "Other One", time.Now())
+			if got := aliasesOf(cs).project("Other One"); got != "Other One" {
+				t.Errorf("%q", got)
+			}
+		})
 	}
 }
 

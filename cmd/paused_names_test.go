@@ -53,7 +53,7 @@ func TestPausedProjectUnderItsNewName(t *testing.T) {
 
 	out := inSession("sB", "set-context", "--area", "ops", "--project", "my-project")
 	for _, want := range []string{"released session sA", "cg worktree create work", cursor,
-		`still has the old name "My Project": work in that folder and don't create one named my-project; it is renamed when that branch lands (`} {
+		`still has the old name "My Project": work in that folder and don't create one named my-project; it is usually renamed when that branch lands`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
