@@ -70,8 +70,18 @@ reads:
     <path>/                          # the extension's manifest dir (repo root when path is empty)
 ```
 
-`<key>` is the repo URL's last path segment plus 12 hex characters of the URL's
-SHA-256, which keeps it readable, collision-safe and free of path traversal. A
+`<key>` is the repo URL's last path segment (at most 40 characters of it) plus 40
+hex characters of the URL's SHA-256, which keeps it readable, free of path
+traversal, and tied to that one URL. Up to 2.11.0 it had 12 hex characters. cg
+still uses a mirror with such a name when the URL recorded in it is the requested
+one, and a tree when that mirror also holds the tree's commit. It only reads an
+old entry: whenever it has to fetch, it makes a new mirror beside the old one. That
+downloads the repo once in full, the first time an install, an update or `cg init`
+fetches it; if the download fails, the old entry stays in use as before. An
+extension whose old tree can't be checked counts as missing: its commands and git
+hooks don't run until `cg init --force` restores it or an update replaces it.
+When upstream has dropped the commit and the mirror no longer holds it, run
+`cg extension update` instead. A
 local repo is recorded and keyed by its absolute, symlink-resolved path. The
 mirror fetches only branches and tags, and follows the remote's default branch.
 Only a commit that is on a branch or tag, as of the store's last fetch, is installed or restored.
