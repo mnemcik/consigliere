@@ -499,9 +499,20 @@ func TestScriptNamesWithControlCharacters(t *testing.T) {
 	if n := strings.Count(string(out), "is never approved"); n != len(bad) || strings.Contains(string(out), "install or update") || strings.ContainsAny(string(out), "\x1b\u0085") {
 		t.Errorf("dispatcher said %q", out)
 	}
+	// A backslash code in a name isn't one, and is printed as it is.
+	script(t, root, "post-commit", `demo-z\033[31m`, log)
+	out, err = exec.CommandContext(ctx, "git", "-C", root, "commit", "--allow-empty", "-m", "y").CombinedOutput() //nolint:gosec // test repository
+	if err != nil {
+		t.Fatalf("commit: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), `demo-z\033[31m: it is not an approved`) || strings.Contains(string(out), "\x1b") {
+		t.Errorf("dispatcher said %q", out)
+	}
 	// Only such scripts: no dispatcher.
-	if err := os.Remove(filepath.Join(root, DirRel, "post-commit.d", "demo-good")); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"demo-good", `demo-z\033[31m`} {
+		if err := os.Remove(filepath.Join(root, DirRel, "post-commit.d", name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ensure(t, ctx, root)
 	if exists(hookPath(t, ctx, root, "post-commit")) {

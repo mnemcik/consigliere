@@ -115,7 +115,7 @@ for script in "$root/.cg/git-hooks/$hook.d"/*; do
 	rel=".cg/git-hooks/$hook.d/$name"
 	oid=$(git hash-object --no-filters -- "$script") || continue
 	if ! grep -qxF "$oid $rel" "$allow"; then
-		echo "cg: not running $rel: it is not an approved extension script (cg extension install or update approves it)" >&2
+		printf '%s\n' "cg: not running $rel: it is not an approved extension script (cg extension install or update approves it)" >&2
 		continue
 	fi
 	if [ -x "$script" ]; then
