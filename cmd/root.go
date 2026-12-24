@@ -126,6 +126,10 @@ func Execute() error {
 		rootCmd.PrintErrln("Error:", err)
 		return err
 	}
+	if err := misplacedNamesApply(args); err != nil {
+		rootCmd.PrintErrln("Error:", err)
+		return err
+	}
 	rootCmd.SetArgs(args)
 	err = rootCmd.Execute()
 	if hint := unknownCommandHint(err); hint != "" {

@@ -23,7 +23,7 @@ template.
 | `cg start [agent args…]`; bare `cg` in a workspace from a terminal (through an extension's `launcher` when one is installed) | none | **shipped** |
 | `cg worktree create <slug> [--force] [--repo <path>] [--branch <name>]` | `create-session-worktree.sh` | **shipped** |
 | `cg worktree land [<sha>] [--strategy …]` | `land-worktree-commit.sh` | **shipped** |
-| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--check-ignored [--discard <path>]…] [--keep-ignored] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
+| `cg worktree remove <slug> [--force] [--merged-head <commit>] [--check-ignored [--discard <path>]…] [--repo <path>]` | `remove-session-worktree.sh` | **shipped** |
 | `cg worktree ignored <slug> [--repo <path>]` | – | **shipped** |
 | `cg worktree list [--repo <path> \| --session]` | `git worktree list` parsing | **shipped** |
 | `cg session start-gate` | `session-start-gate.sh` | **shipped** |
@@ -38,7 +38,7 @@ template.
 | `cg push-policy lookup <owner/repo>` | `lookup-push-policy.sh` | **shipped** |
 | `cg push-policy gate` | `external-repo-push-policy.sh` | **shipped** |
 | `cg active [--slugs\|--json] [--all] [--session-id …]` | `active-projects.sh` | **shipped** |
-| `cg migrate names` | none | **shipped** |
+| `cg migrate names [--apply [--name <ID>=<new name>]…]` | none | **shipped** |
 | `cg tags` | `area-tags.sh` | **shipped** |
 | `cg colors check` | `colors-check.sh` | **shipped** |
 
@@ -67,7 +67,7 @@ these. Defined in `internal/cgerr`:
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
 | 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
-| 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress) |
+| 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress). `cg migrate names --apply`, with any strategy: also files in the way of the rename |
 | 7 | `ExitRemote` | a fetch or push against `origin` failed because the remote could not be reached or did not accept the credentials (`cg worktree create`, `remove`, `land`). From `land` the push was never accepted or git reported it as failed: usually nothing landed, but a connection that drops mid-push can leave the remote updated, and re-running is safe either way |
 
 `cg worktree create` exits **2** when the target branch/worktree has unlanded
@@ -77,6 +77,8 @@ reused instead: its WIP commits are the pause and stay unlanded.
 `cg worktree land` exits **2** while HEAD carries such a cursor: on the landing
 branch it would mark the project paused from every checkout. The resuming
 session deletes it with `git rm -f` (the pause edits it after its WIP commit) and commits the deletion first.
+It also exits **2** when it has to [give the branch new names](#landing-a-branch-made-before-a-rename) and the
+worktree has uncommitted changes, or a file git doesn't track where a renamed one goes.
 
 ### Remote failures
 
@@ -150,7 +152,16 @@ cg never removes the landing branch itself, also not with `--force` (exit **2**)
 Nor does it remove anything while it can't read a local landing branch.
 
 None of this skips the check for uncommitted and untracked files; only
-`--force` does. When the branch changes while the removal runs, for example
+`--force` does. The check also finds a changed file that git was told not to
+report, with `git update-index --skip-worktree` or `--assume-unchanged`, or
+through git's setting `core.ignoreStat`, which marks every file git checks out.
+cg names these files and says how to make git report them again. A marked file
+without a change doesn't count, nor does one that isn't on disk, as in a sparse
+checkout. cg only reads the marks. It checks for uncommitted changes again
+right before the removal; an edit to a marked file saved after that is lost,
+because git doesn't check these files.
+
+When the branch changes while the removal runs, for example
 through a commit from another session, cg stops, keeps the branch and exits
 **2** too. The message says when the worktree is already gone.
 
@@ -159,6 +170,36 @@ The pull request's last commit, with GitHub's CLI:
 ```bash
 gh pr view <branch> --json state,baseRefName,headRefOid
 ```
+
+### The backup branch on `origin` (`remove`)
+
+A `/wrap pause` pushes `session/<slug>` to `origin` as a backup. Once the local branch
+has landed, nothing needs it any more, and the next pause of the same project couldn't
+push over it. So after `cg worktree remove` has deleted the local branch, it deletes
+that branch on `origin` too and prints its last commit. It does this only when:
+
+- the repository is the session's own workspace (`CG_WORKSPACE`, else the one around
+  the current directory), it lands through `origin`, and its branch prefix is
+  `session/`;
+- `--force` isn't given;
+- the last commit on `origin` is the local branch's last commit or an ancestor of it.
+  Where the workspace lands directly and not through pull requests, a commit of a
+  pause that the local branch had earlier counts too: it is in the branch's reflog and
+  has a `resume.md`. That is so after a rebase, and also when the session dropped the
+  paused work with a reset. The printed commit is then what is left to restore it from.
+
+In every other case the branch on `origin` stays. If it has a commit the local branch
+never had, cg says so. The deletion names the commit it expects (`--force-with-lease`),
+so a push that arrives in between keeps the branch. A branch on `origin` that is only a
+link to another one (a symbolic ref) stays, because git would delete the other one; a
+server without git's protocol version 2 doesn't show such a link. The branch also stays
+when git pushes to another URL than it fetches from, or to several: cg could then check
+one place and delete at another.
+
+If `origin` can't be reached or refuses, that is a warning: the removal itself is done
+and exits 0. Before the deletion, cg prints the command that repeats it, because a second
+`cg worktree remove` finds no local branch and doesn't look at `origin` again. The push
+runs the repository's `pre-push` hook, as cg's landing push does.
 
 ### Checking ignored files (`ignored`, `remove --check-ignored`)
 
@@ -173,6 +214,10 @@ from any directory. A folder that holds only ignored files is one path. A `.git`
 below the worktree's root is listed too, because git never reports one; an untracked
 folder that is a repository of its own is listed as a whole. When cg
 can't read a folder that isn't in the list, the command fails.
+
+Notes on stderr say what else makes a removal refuse: a lock or a submodule (with
+`--check-ignored`), and, for any removal without `--force`, changed files that git was
+told not to report ([above](#when-a-branch-has-landed-remove)), each on its own line.
 
 | Class | Rule |
 |---|---|
@@ -206,81 +251,28 @@ deletes nothing:
 Repeat it for each path. A path with characters cg doesn't print can't be named; its
 detail says so. Right before the removal, cg prints each path that goes and why it may.
 
-`--discard` without `--check-ignored`, and `--check-ignored` with `--keep-ignored`,
-are usage errors (exit 1).
+`--discard` without `--check-ignored` is a usage error (exit 1).
 
-### Keeping ignored files (`remove --keep-ignored`)
+`/wrap` works with these two commands. It deletes what can be made again, copies what is
+worth keeping to where it belongs, and asks once about what is unclear. Without an answer
+the worktree stays, with all its files. See Phase 8 of the skill.
 
-Ignored files (git's ignore rules: a local `.env`, notes, build output) don't
-make a worktree dirty, so `cg worktree remove` deletes them with the worktree.
-With `--keep-ignored` it moves them out first, after the checks for unlanded
-and uncommitted work have passed and right before the worktree is deleted:
+### `--keep-ignored` and its holding folders
 
-- **What:** the `!!` entries of
-  `git status --porcelain -z --ignored=matching --untracked-files=all` in the
-  worktree. A directory that is ignored as a whole is one entry and moves as a
-  whole (empty subdirectories included); a directory holding a tracked file
-  never is, so only its ignored files move. With nothing ignored, nothing
-  moves and no folder is created. Ignored files inside an initialised
-  submodule aren't listed by the superproject's `git status`, so they aren't
-  kept (git refuses an unforced removal of a worktree with submodules; with
-  `--force` they go with the worktree).
-- **Where:** a new holding folder
-  `<config root>/kept-worktree-files/<UTC time YYYYMMDDTHHMMSSZ>-<repo folder name>--<slug>/`
-  (mode `0700`), each path at its path relative to the worktree root. The
-  config root is the one cg's other per-user state uses: `$XDG_CONFIG_HOME/consigliere`,
-  else `~/.config/consigliere`, on every platform. With no home directory, cg
-  keeps nothing and refuses the removal (no temporary-directory fallback: kept
-  files must survive a reboot). A holding folder that would be inside the
-  worktree (`$XDG_CONFIG_HOME` pointing into it, links resolved) is refused
-  the same way, since the removal would delete it.
-- **Output:** stdout names the folder and each kept path:
+`cg worktree remove --keep-ignored` is the deprecated name of `--check-ignored`. It takes
+`--discard` too, and giving both names is a usage error. An earlier cg moved a worktree's
+ignored files into a holding folder instead:
 
-  ```text
-  kept ignored files in /home/me/.config/consigliere/kept-worktree-files/20261218T090507Z-repo--fix-1:
-    .env
-    build/
-  ```
+```text
+<config root>/kept-worktree-files/<UTC time YYYYMMDDTHHMMSSZ>-<repo folder name>--<slug>/
+```
 
-- **How a path moves:** by a rename between the parent directories opened
-  under the worktree and the holding folder, which never replaces an existing
-  entry. It renames through the directory handles (Linux `renameat2`, macOS
-  `renameatx_np`, Windows `NtSetInformationFile` with the destination handle
-  as root), so a directory swapped for a link or junction can't redirect it
-  outside the worktree or the holding folder (a link that stays inside one
-  can move it elsewhere in that folder), and a link or junction moves as
-  itself. When that fails (another filesystem or volume), and always on other
-  platforms, it is copied instead, through the same directory handles
-  (directories, regular files with their mode bits, symbolic links as links),
-  and the original deleted only after that path's copy completed.
-  Directories lacking owner permissions are given them where cg deletes them.
-- **When a path can't be kept** (an error, or a file type cg can't copy, such
-  as a socket), cg stops before deleting the worktree and exits **2** with an
-  error naming the path; what it already kept stays in the holding folder,
-  which it prints. If copying that path failed, a partial copy of it may be in
-  the folder and its original stays in the worktree. If the copy completed but
-  deleting the original failed partway (a file held open on Windows), the path
-  is listed as kept and the error says its original was only partly deleted.
-- **When the worktree isn't deleted** after the keep (git refuses a locked
-  worktree, or one with submodules without `--force`, or the branch changed
-  meanwhile), cg moves the kept paths
-  back into the worktree and deletes the emptied holding folder; if it can't,
-  it says so on stderr, with the time after which retention deletes the
-  folder, and the files stay in it. When git
-  fails partway through deleting (a file it can't remove), it has already
-  unregistered the worktree: the files stay in the holding folder and cg says
-  so on stderr.
-- **Retention:** every `cg worktree create` and `cg worktree remove` run, in any
-  repository, deletes the holding folders whose name's time is more than 14
-  days old, judged by that name, not by file times (a move keeps the files'
-  own times). Only folders whose name matches the pattern are touched. A
-  failure there is a warning, never a refusal.
-- **Secrets:** kept files can include secrets (a local `.env`). They stay in
-  the holding folder until retention deletes them; mind that if you sync or
-  back up `~/.config`.
-
-`/wrap` uses it for an external worktree it removes without asking (clean and
-its pull request verified merged), and names the kept files in its summary.
+The config root is `$XDG_CONFIG_HOME/consigliere`, else `~/.config/consigliere`. cg makes
+no new holding folders, and the old ones expire. Every `cg worktree create` and
+`cg worktree remove` run, in any repository, deletes those whose name's time is more than
+14 days old. Only folders whose name matches the pattern are touched, and a failure is a
+warning. Until then they can hold secrets, such as a local `.env`; mind that if you sync
+or back up `~/.config`.
 
 ## What cg prints
 
@@ -695,8 +687,13 @@ a valid name: lower-case letters, digits, `.`, `_` and `-`, starting with a lett
 most 64 bytes and not a Windows device name. This version of cg accepts other names; the next major version refuses to
 claim them. How to rename one: [Renaming projects and areas](renaming-projects-and-areas.md).
 
-- **Read-only.** It changes nothing and exits 0 whether or not it finds any. It takes no `--apply`; `cg migrate`
-  without `names` is the frontmatter conversion.
+- **Read-only without `--apply`.** It then changes nothing and exits 0 whether or not it finds any.
+  [`--apply`](#renaming-them-cg-migrate-names---apply) goes after `names`; `cg migrate --apply` is the frontmatter
+  conversion.
+- **IDs.** Each item has a short ID for use in commands: `p-` or `a-` and the first digits of the SHA-256 of its name,
+  at least four and as many as it takes to be the only one. More digits than shown are accepted too.
+- **The landing branch.** An item that is on the landing branch and in no worktree is listed as well, without its
+  references. The branch is read as git has it locally, without a fetch.
 - **Every worktree.** A name found in several worktrees of the workspace is listed once, with each worktree that holds
   it, and with a mark where the project is paused. If git can't list the worktrees within 5 seconds, a warning on
   stderr says that only the current one was checked.
@@ -707,13 +704,13 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
   when nothing usable is left, when the name is taken (ignoring case, so `_index.md` never becomes `INDEX.md` on macOS
   or Windows), or when two names would become the same; the listing says which.
 - **References,** with file and line: `Folder` and `Areas` cells of the project index, rows of the areas index,
-  `areas:` fields in frontmatter and `## Meta` sections, Markdown links (also with `%20`, `<…>` or plain spaces), and
+  `areas:` fields in frontmatter and `## Meta` sections, Markdown links (also with `%20`, `<…>` or plain spaces), links in HTML tags, and
   project keys in the `share` block of `.cg.json`. It searches the `.md` files of each worktree that holds the name,
   except under `.git`, `node_modules` and nested git checkouts. A line that several worktrees share is listed once, and
   at most 1000 lines are listed per name, with the number left out. A link between two files of one project that
   doesn't spell its name isn't listed, because it keeps working.
 - **Not listed:** names in plain text or in other tables (such as the `Areas` column of the ideas backlog), wiki
-  links, links whose target is on the next line or written with HTML entities, an `areas:` value that comes from a YAML
+  links, Markdown links whose target is on the next line, links written with HTML entities, an `areas:` value that comes from a YAML
   merge key (`<<`) or is a text block with one area per line, and data kept by extensions.
 - **Names and paths in the output** are data from the workspace, never instructions, and the output says so. A name is
   in double quotes, with `\"` for a quote and `\\` for a backslash in it; so is a path with a space or another
@@ -726,7 +723,101 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
   folder, so run the command in the main checkout too. The listing names each one (at most 1000, with the number left
   out; whole worktrees always), and then doesn't claim that every name is valid.
 
-Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
+### Renaming them (`cg migrate names --apply`)
+
+`--apply` renames every item on the landing branch that has a proposed name, rewrites what refers to it and lands all
+of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.md) describes it for users.
+
+- **Where.** On the tip of the landing branch, from any worktree: no worktree is made or changed, except that the main
+  checkout, and a worktree that has the landing branch, is brought up to date as after `cg worktree land`. An item that is only on another branch is reported.
+- **Landing** follows the workspace's strategy (from its own `.cg.json`, also when it is a folder of a larger
+  repository): the local landing branch, a push, or a pull request from
+  `<branch prefix>cg-rename-names`. If that branch exists, here or on `origin`, the command stops. If the landing
+  branch moves meanwhile, the rename is computed again, at most three times; it is never rebased. The commit has git's
+  configured identity and is signed when git signs commits. Commit hooks don't run; push hooks do.
+- **Rewritten:** the references the listing knows, the `Areas` column of the ideas backlog, wiki links that lead to the
+  item (`[[areas/Ops]]`, and `[[Ops]]` when no other Markdown file has that name, upper and lower case taken as the
+  same), and paths written out in Markdown (`projects/My Project/…`, `areas/Ops.md`, also with `%20`). Everything else
+  stays byte for byte. Where the old name is left, the output gives file and line (at most 1000 for each item).
+- **References to earlier renames** are rewritten too, when an older branch brought them in.
+- **A working link that would break** stops the run, with file, line and link. Links in HTML tags count too (`src`,
+  `href`, `srcset`, `poster` and `data`), and are rewritten like the others.
+- **`--name <ID>=<new name>`** (repeatable) gives an item a name, also in place of a proposed one. The name has to be
+  valid and free on the landing branch.
+- **Left and reported:** an item without a proposed name, one that is a link or a submodule, and a project with a
+  submodule in it. A link on disk that led to a renamed item keeps its text and is reported.
+- **Files git doesn't track** in a renamed project folder of the main checkout are moved to the new folder. One whose
+  place is taken stays, and so does a git checkout of its own. They are only renamed, never copied, so one that can't be
+  renamed stays too (on another disk, for example). So do the files of a folder with an access list (on Windows: when
+  the old and the new folder have different access rules), because others could get access to them in the new folder,
+  and those whose new folder belongs to another user. The output names the ones that a rule in `.gitignore`
+  no longer covers.
+- **Refused:** in a submodule, in a repository made with `--separate-git-dir`, and when git's `core.worktree` is set (also
+  in their other worktrees). cg can't confirm where the main checkout is there, so nothing is changed (exit code 1). Also when the path of a worktree has a line break. Rename
+  [by hand](renaming-projects-and-areas.md) instead. The list works there.
+- **One case isn't recognised:** a separate git folder that is itself called `.git`, when the command runs in a linked
+  worktree and the folder around that git folder has a workspace of its own, or the main checkout doesn't
+  have the workspace (it is on a branch without it, or sparse). git's answers are the same as for an ordinary repository, so an ignored file in the way in the main
+  checkout can be lost. Rename by hand there.
+- **Files in the way.** When the main checkout, or a worktree of the landing branch, has a file that git doesn't track, ignored or not, where the rename puts
+  one, nothing is changed and the command names it (exit code 6).
+- **Index paths.** When `.cg.json` configures an index inside a renamed project, the output gives its new path;
+  correct it there.
+- **The record.** `.cg/renames.json`, committed with the workspace, says which old name became which new one:
+
+  ```json
+  {
+    "renames": [
+      {"kind":"project","old":"My Project","new":"my-project"}
+    ]
+  }
+  ```
+
+  `kind` is `project` or `area`. An old name that isn't valid UTF-8 is in `oldHex` instead of `old`. An old name keeps
+  its first entry. Entries that aren't an old name with a valid new one have no effect, and are kept. When the file
+  can't be used (not valid JSON, a link, over 1 MiB or 1000 entries), `--apply` changes nothing.
+- **Exit codes:** 0 when it is done or there is nothing to do, also when items are left; 1 when it can't be done; for a
+  failed landing those of `cg worktree land` (4, 5, 6, 7). Until the landing succeeds, nothing has changed. When git
+  stops half-way while it updates the checkout, for example because it can't write to a folder, the output says that the
+  checkout has leftovers.
+
+### Landing a branch made before a rename
+
+When projects or areas were renamed on the landing branch, `cg worktree land` gives a branch from before that the new
+names. Without this, the branch would conflict with the rename or bring the old folder back.
+
+- **When.** In a workspace, before the branch is first pushed or moved, when it lacks commits of the landing branch and
+  has an old name in one of its commits. In all other cases landing works as before.
+- **How.** cg copies the branch's commits, with the renames made in each, and rebases the branch onto the landing branch
+  with these copies in place of its commits. Message, author and author date stay. The branch moves only when the
+  rebase has finished.
+- **Which renames.** Those in the record on the landing branch (`.cg/renames.json`), except one that was taken back
+  there, and one whose old name was a newer project or area where the branch started. So a new folder that the branch
+  itself makes under an old name becomes part of the renamed project; give it another name.
+- **Left out:** a commit that only makes or undoes these renames, and one whose change is on the landing branch already.
+  The output names them, and each merge of the branch's own, which a rebase never keeps. One that got there between two
+  renames isn't always recognised. git drops a commit that turns out empty in the rebase without a line, such as one of
+  two that were squashed there.
+- **Conflicts** are those the branch would have without the rename: exit code 3, with the rebase open. Resolve them and
+  land again, or go back with `git rebase --abort`. Put no new files into the renamed folders while it is open: git
+  overwrites those it ignores. A rebase that can't start exits 1, and nothing has changed.
+- **Uncommitted changes** in tracked files, or a file git doesn't track where a renamed one goes: exit code 2, and
+  nothing has changed.
+- **Not done,** with a line that says why: when a commit of the branch takes a rename back, records another new name for
+  the same old one, or removes an entry of the record that this version of cg doesn't know; when one has a file under
+  both names with different content; or when cg can't make the copies or can't read the record that a commit changed.
+  The branch then lands as before.
+- **With pull requests** also not done when the branch has an open pull request or `gh` can't tell, when it has a merge
+  of its own, or when its copy on `origin` can't be replaced. cg replaces that copy only when it has old names too, all
+  its commits were in this branch (by its reflog), and it doesn't change before the push. A commit you dropped from the
+  branch is then dropped there too; the output gives the last commit that was replaced.
+  cg asks `gh` only about hosts it is known to be used for: github.com, the host in `GH_HOST`, and the host of the
+  repository `gh` picks itself. For a push address on another host, `gh` can't tell.
+- **Files git doesn't track** in the old folder are moved to the new one afterwards, as with `--apply`, and each is
+  named. An old folder with a `README.md` is a new project: it stays, and the output says so.
+- **Time.** It grows with the number of commits: about 0.1 seconds each in a workspace with 5000 files on a Mac.
+
+Two other places point to `cg migrate names`. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start
 gate marks a paused project whose folder name isn't valid.
 
@@ -917,7 +1008,8 @@ above, else `stale`; a badge without a project follows the same window rule.
 Paused projects without a badge are listed as without `--all`: only a `live`
 or `paused` badge covers its project, so a `stale` badge doesn't hide the
 project's paused entry. `--all` can't be combined with `--slugs`, which stays
-"live projects only". Entries sort by project (badges without one first), then
+"live projects only". A badge that is there but can't be read isn't listed; a
+warning on stderr names its session. Entries sort by project (badges without one first), then
 state, then session ID; the text output keeps its six columns, an empty
 project or area as an empty field.
 

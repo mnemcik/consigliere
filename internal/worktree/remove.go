@@ -18,7 +18,8 @@ var worktreeRemove = gitx.WorktreeRemove
 // (judgeLanded, which also recognises a squash merge) unless opt.Force. It
 // will not run from inside the worktree being removed.
 //
-// A dirty working tree (modified, staged or untracked files) is a second,
+// A dirty working tree (modified, staged or untracked files, also a modified one
+// that git was told not to report: gitx.HiddenEdits) is a second,
 // independent refusal, also ExitDirty and also overridden by opt.Force — which
 // then deletes those files along with the worktree. Callers should treat an
 // unforced success as evidence that the worktree was both landed and clean,
@@ -45,12 +46,6 @@ func RemoveOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	return RemoveWith(ctx, slug, &RemoveOptions{Options: opt, Branch: branch}, logw)
 }
 
-// Before is a step RemoveWith runs right before it deletes the worktree at
-// path. An error stops the removal with the worktree and the branch kept.
-// When the worktree then isn't deleted (git refuses a locked one or one with
-// submodules, or the branch got a new commit), RemoveWith calls undo, when not nil, to reverse the step.
-type Before func(path string) (undo func() error, err error)
-
 // RemoveOptions is Options with what only a removal takes.
 type RemoveOptions struct {
 	Options
@@ -66,12 +61,23 @@ type RemoveOptions struct {
 	CheckIgnored bool
 	// Discard names ignored paths of the worktree that may go (CheckIgnored only).
 	Discard []string
-	// Before, when not nil, runs after the checks for unlanded and uncommitted
-	// work and right before the worktree is deleted; only a branch that changed
-	// meanwhile, or git, can still refuse then. It doesn't run when there is no
-	// worktree to delete.
-	Before Before
+	// Backup says what happens to origin's copy of a landed session branch.
+	Backup BackupMode
 }
+
+// BackupMode is what a removal does with origin's copy of a session branch.
+type BackupMode int
+
+const (
+	// BackupKeep leaves origin alone: the repository isn't the session's workspace.
+	BackupKeep BackupMode = iota
+	// BackupPR deletes the copy when its last commit is the local tip or an
+	// ancestor of it. The copy is also a pull request's branch.
+	BackupPR
+	// BackupDirect also deletes it when it is at a pause's commit that the local
+	// branch had before a rebase or reset. Only pauses push it there.
+	BackupDirect
+)
 
 // branchLeftError is an error from after the worktree went: only the branch, if any,
 // is left.
@@ -97,9 +103,6 @@ func RemoveWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Writer) error {
 	if !ValidSlug(slug) {
 		return cgerr.New(cgerr.ExitUsage, "invalid slug %q — must match [a-z0-9][a-z0-9._-]*", slug)
-	}
-	if opt.CheckIgnored && opt.Before != nil {
-		return cgerr.New(cgerr.ExitUsage, "the check of the ignored files can't be combined with a step before the removal")
 	}
 	logf := neutralLogf(logw)
 
@@ -212,31 +215,26 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		// an untracked-only worktree silently with exit 0. StatusPorcelain
 		// overrides that, and reports the paths so the message can name them.
 		if !opt.Force {
-			dirty, err := gitx.StatusPorcelain(ctx, worktreePath)
-			if err != nil {
+			if err := refuseUncommitted(ctx, worktreePath, logf); err != nil {
 				return err
-			}
-			if dirty != "" {
-				logf("worktree %s has uncommitted changes:\n%s\n", worktreePath, textLines(dirty))
-				logf("commit or discard them, or re-run with --force to delete them\n")
-				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
 			}
 		}
-		var undo func() error
 		var gone []goneFile // the ignored files the removal deletes
-		switch {
-		case opt.Before != nil:
-			var err error
-			if undo, err = opt.Before(worktreePath); err != nil {
-				return err
-			}
-		case opt.CheckIgnored:
+		if opt.CheckIgnored {
 			var err error
 			if gone, err = opt.checkIgnored(ctx, worktreePath, logf); err != nil {
 				return err
 			}
-		default:
+		} else {
 			gone = plainIgnored(ctx, worktreePath, logf)
+		}
+		// Listing the ignored files can take a while, and git's own look before it deletes
+		// leaves out marked files and, under status.showUntrackedFiles=no, new ones.
+		// What is saved from here until git deletes the files can still be lost.
+		if !opt.Force {
+			if err := refuseUncommitted(ctx, worktreePath, logf); err != nil {
+				return err
+			}
 		}
 		err := unmoved()
 		if err == nil {
@@ -247,22 +245,6 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			err = worktreeRemove(ctx, opt.Root, worktreePath, opt.Force)
 		}
 		if err != nil {
-			// Undo only when the worktree is still there: a git that failed
-			// partway through deleting has unregistered it, and what it left
-			// is no worktree to move anything back into.
-			if undo != nil {
-				now, lerr := gitx.WorktreePaths(ctx, opt.Root)
-				switch {
-				case lerr != nil:
-					logf("could not tell whether git still has worktree %s (%v); not undoing the step before the removal\n", worktreePath, lerr)
-				case !containsPath(now, worktreePath):
-					logf("git failed partway through removing worktree %s (it is no longer registered); not undoing the step before the removal\n", worktreePath)
-				default:
-					if uerr := undo(); uerr != nil {
-						logf("could not undo the step before the removal: %v\n", uerr)
-					}
-				}
-			}
 			return err
 		}
 	} else {
@@ -287,6 +269,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	left, lerr := gitx.RefCommit(ctx, opt.Root, branchRef)
 	switch {
 	case judged != "":
+		backup := opt.backupOf(ctx, branch, judged, landing)
 		logf("deleting branch %s\n", branch)
 		if err := gitx.BranchDeleteAt(ctx, opt.Root, branch, judged); err != nil {
 			// It may have moved since that check: git then deleted nothing.
@@ -297,6 +280,9 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 		}
 		if err := gitx.BranchForgetConfig(ctx, opt.Root, branch); err != nil {
 			logf("warning: could not remove the configuration of branch %s: %v\n", branch, err)
+		}
+		if backup != nil {
+			backup.delete(ctx, opt.Root, logf)
 		}
 	case opt.Force && (left != "" || lerr != nil):
 		logf("deleting branch %s\n", branch)
@@ -309,4 +295,32 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 
 	logf("done\n")
 	return nil
+}
+
+// refuseUncommitted returns an error when the worktree at path has uncommitted changes,
+// and lists them, the ones git was told not to report included.
+func refuseUncommitted(ctx context.Context, path string, logf func(string, ...any)) error {
+	dirty, err := gitx.StatusPorcelain(ctx, path)
+	if err != nil {
+		return err
+	}
+	// The changes git status keeps quiet about, because it was told to.
+	hidden, err := hiddenEdits(ctx, path)
+	if err != nil {
+		return err
+	}
+	if dirty == "" && len(hidden) == 0 {
+		return nil
+	}
+	if dirty != "" {
+		logf("worktree %s has uncommitted changes:\n%s\n", path, textLines(dirty))
+	}
+	if len(hidden) > 0 {
+		logf("worktree %s has changed files that git was told not to report:\n%s\n", path, nameLines(hidden))
+		logf("to make git report them again, run both of these in the worktree:\n" +
+			"  git update-index --no-skip-worktree -- <path>\n" +
+			"  git update-index --no-assume-unchanged -- <path>\n")
+	}
+	logf("commit or discard them, or re-run with --force to delete them\n")
+	return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", path)
 }

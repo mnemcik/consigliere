@@ -191,12 +191,22 @@ func TestClearRepoEnv(t *testing.T) {
 	}
 }
 
+func TestClearPathspecs(t *testing.T) {
+	t.Setenv("GIT_GLOB_PATHSPECS", "1")
+	if err := ClearPathspecs(); err != nil {
+		t.Fatal(err)
+	}
+	if _, set := os.LookupEnv("GIT_GLOB_PATHSPECS"); set {
+		t.Error("still set")
+	}
+}
+
 // ClearRepoLocation drops what chooses a repository and keeps the settings.
 func TestClearRepoLocation(t *testing.T) {
 	if !Available() {
 		t.Skip("git not available on PATH")
 	}
-	gone := []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"}
+	gone := []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG"}
 	for _, v := range gone {
 		t.Setenv(v, filepath.Join(t.TempDir(), "none"))
 	}

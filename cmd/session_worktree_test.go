@@ -24,7 +24,7 @@ func runCg(t *testing.T, dir string, args ...string) (string, error) {
 	t.Chdir(dir)
 	worktreeCreateForce, worktreeRemoveForce = false, false
 	worktreeCreateBranch, worktreeRepo, worktreeLandStrategy = "", "", ""
-	for _, c := range []*cobra.Command{sessionSetContextCmd, worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd, worktreeIgnoredCmd, worktreeLandCmd} {
+	for _, c := range []*cobra.Command{sessionSetContextCmd, worktreeCreateCmd, worktreeRemoveCmd, worktreeListCmd, worktreeIgnoredCmd, worktreeLandCmd, migrateNamesCmd} {
 		c.SilenceUsage = false
 		c.Flags().VisitAll(func(f *pflag.Flag) {
 			if list, ok := f.Value.(pflag.SliceValue); ok {

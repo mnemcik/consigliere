@@ -79,3 +79,38 @@ func TestMigrateApplyRefusesDirtyTree(t *testing.T) {
 		t.Errorf("file rewritten despite the refusal:\n%s", got)
 	}
 }
+
+// #414 C1, C2: cg migrate --apply changes nothing when an installed extension's
+// ledger can't be used, and never an extension's note under another spelling.
+func TestMigrateReadsInstalledLedgers(t *testing.T) {
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", `{"type":"consigliere","extensions":[{"name":"demo"}]}`)
+	writeFile(t, repo, "ideas/one.md", migrateItem)
+	writeFile(t, repo, "notes/x.md", migrateItem)
+	writeFile(t, repo, ".cg/ext/demo.json", `{"name":"other"}`)
+	commit := func() {
+		t.Helper()
+		ctx := context.Background()
+		mustGit(t, ctx, repo, "add", "-A")
+		mustGit(t, ctx, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "x")
+	}
+	commit()
+	out, err := runMigrateCmd(t, repo, "--apply")
+	if err == nil || !strings.Contains(err.Error(), ".cg/ext/demo.json") {
+		t.Fatalf("err = %v, want one naming the ledger\n%s", err, out)
+	}
+	if got := readFile(t, filepath.Join(repo, "ideas", "one.md")); got != migrateItem {
+		t.Errorf("changed all the same:\n%s", got)
+	}
+
+	writeFile(t, repo, ".cg/ext/demo.json", `{"name":"demo","notes":["./notes/x.md"]}`)
+	commit()
+	if out, err := runMigrateCmd(t, repo, "--apply"); err != nil {
+		t.Fatalf("apply: %v\n%s", err, out)
+	}
+	if got := readFile(t, filepath.Join(repo, "notes", "x.md")); got != migrateItem {
+		t.Errorf("the extension's note was converted:\n%s", got)
+	}
+	if got := readFile(t, filepath.Join(repo, "ideas", "one.md")); !strings.HasPrefix(got, "---\n") {
+		t.Errorf("the item wasn't converted:\n%s", got)
+	}
+}

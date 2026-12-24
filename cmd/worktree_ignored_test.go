@@ -107,6 +107,54 @@ func TestWorktreeIgnoredSubmoduleNote(t *testing.T) {
 	}
 }
 
+// A note names the changed files that git was told not to report, also with a GIT_DIR
+// of the caller's, and the removal refuses for them.
+func TestWorktreeIgnoredHiddenEdit(t *testing.T) {
+	repo, wt, _ := keepFixture(t)
+	writeKeepFile(t, filepath.Join(wt, "settings"), "1\n")
+	writeKeepFile(t, filepath.Join(wt, "build", "out"), "1")
+	for _, args := range [][]string{
+		{"add", "settings"},
+		{"commit", "--quiet", "-m", "settings"},
+		{"push", "--quiet", "origin", "HEAD:master"},
+		{"update-index", "--skip-worktree", "settings"},
+	} {
+		if _, err := gitx.RunClean(t.Context(), wt, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := []string{"worktree", "ignored", "--repo", repo, "--", "one"}
+	before, stderr, err := runCgSplit(t, t.TempDir(), list...)
+	if err != nil || stderr != "" {
+		t.Fatalf("no edit: %v, stderr %q", err, stderr)
+	}
+	writeKeepFile(t, filepath.Join(wt, "settings"), "2\n")
+	other := t.TempDir()
+	if _, err := gitx.RunClean(t.Context(), other, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	const note = "note: git was told not to report changes in these changed files, so cg worktree remove refuses the worktree:\n  settings\n"
+	for _, gitDir := range []string{"", filepath.Join(other, ".git")} {
+		if gitDir != "" {
+			t.Setenv("GIT_DIR", gitDir)
+		}
+		stdout, stderr, err := runCgSplit(t, t.TempDir(), list...)
+		if err != nil || stdout != before || stderr != note {
+			t.Errorf("GIT_DIR %q: %v\nstdout %q\nwant   %q\nstderr %q", gitDir, err, stdout, before, stderr)
+		}
+		if gitDir != "" { // the command before took it out of the environment
+			t.Setenv("GIT_DIR", gitDir)
+		}
+		_, stderr, err = runCgSplit(t, t.TempDir(), "worktree", "remove", "--check-ignored", "--discard", "build", "--repo", repo, "--", "one")
+		if exitCode(err) != 2 || !strings.Contains(stderr, "told not to report:\nsettings\n") {
+			t.Errorf("GIT_DIR %q: remove: %v, stderr %q", gitDir, err, stderr)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(wt, "settings")); err != nil || string(got) != "2\n" { //nolint:gosec // the test's own file
+		t.Errorf("the edit is now %q, %v", got, err)
+	}
+}
+
 // failWriter fails like a full disk.
 type failWriter struct{}
 
@@ -141,7 +189,7 @@ func TestWorktreeRemoveCheckIgnoredFlags(t *testing.T) {
 	remove := func(args ...string) (stdout, stderr string, err error) {
 		return runCgSplit(t, t.TempDir(), append(append([]string{"worktree", "remove", "--repo", repo}, args...), "--", "one")...)
 	}
-	for _, args := range [][]string{{"--discard", "build"}, {"--discard", "build", "--keep-ignored"}, {"--check-ignored", "--keep-ignored"}} {
+	for _, args := range [][]string{{"--discard", "build"}, {"--check-ignored", "--keep-ignored"}, {"--check-ignored", "--keep-ignored", "--discard", "build"}} {
 		if _, _, err := remove(args...); exitCode(err) != 1 {
 			t.Errorf("%v: %v, want exit 1", args, err)
 		}

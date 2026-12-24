@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,7 +47,7 @@ func init() {
 	worktreeRemoveCmd.Flags().StringVar(&worktreeRemoveMerged, "merged-head", "",
 		"full ID of the last commit of the branch's merged pull request; a branch at that commit counts as landed")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveKeep, "keep-ignored", false,
-		"move the worktree's ignored files into a holding folder before removing it, instead of deleting them")
+		"deprecated: the same as --check-ignored; it no longer moves files into a holding folder")
 	worktreeRemoveCmd.Flags().BoolVar(&worktreeRemoveCheck, "check-ignored", false,
 		"refuse when an ignored file might matter: not recreatable, not the same in the main checkout and not named with --discard")
 	worktreeRemoveCmd.Flags().StringArrayVar(&worktreeDiscard, "discard", nil,
@@ -356,12 +355,18 @@ projects/*/resume.md that is not on the landing branch): landing it would mark
 the project paused from every checkout. The session that resumed the project
 deletes it and commits the deletion (git rm -f) before landing.
 
+When projects or areas were renamed on the landing branch (cg migrate names
+--apply) and this branch is from before that, its commits get the new names as
+part of the rebase, before the first push. That is refused (exit 2) while
+tracked files have uncommitted changes or a file git doesn't track is where a
+renamed one goes. git rebase --abort goes back from a conflict.
+
 Normally run with NO arguments. The optional argument is a commit SHA — NOT a
 slug (unlike 'worktree create <slug>' / 'remove <slug>'). When given, it asserts
 that commit is reachable from HEAD before landing. As a convenience, passing
 this worktree's own slug (or 'session/<slug>') is tolerated and lands HEAD.
 
-Exit codes: 1 usage, 2 pause cursor on HEAD, 3 rebase conflict, 4 push (or local move) failed after
+Exit codes: 1 usage, 2 pause cursor on HEAD or files in the way of new names, 3 rebase conflict, 4 push (or local move) failed after
 retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
 unreachable or credentials refused.`,
 	Args: cobra.MaximumNArgs(1),
@@ -372,6 +377,10 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 	// Past arg validation, failures are operational — don't dump usage.
 	cmd.SilenceUsage = true
 
+	// They would change which files git finds for the paths cg asks about.
+	if err := gitx.ClearPathspecs(); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	// The land runs from inside the session worktree (cwd); config lives in the
 	// main workspace root (the shared common dir's parent).
@@ -396,6 +405,7 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 		Strategy:      strategy,
 		TargetSHA:     targetSHA,
 		AnyBranch:     t.outside,
+		Names:         landNames(ctx, t.cwd),
 	}, cmd.ErrOrStderr())
 	if err != nil {
 		return err
@@ -403,6 +413,35 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 
 	writeLandResult(cmd.OutOrStdout(), res)
 	return nil
+}
+
+// landNames is what a land needs to bring a branch's commits to the new names of
+// projects and areas, or nil when cwd isn't in a workspace.
+func landNames(ctx context.Context, cwd string) *worktree.NamesOptions {
+	top := gitx.ShowToplevel(ctx, cwd)
+	if top == "" {
+		return nil
+	}
+	root := top
+	cfg, err := workspace.Detect(top)
+	if err == nil && cfg == nil {
+		// A workspace in a folder of its repository. git has resolved the links in
+		// its path.
+		if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
+			return nil
+		}
+		if root, _, err = workspace.FindRoot(cwd); err != nil || root == "" {
+			return nil
+		}
+		if rel, rerr := filepath.Rel(top, root); rerr != nil || !filepath.IsLocal(rel) {
+			return nil
+		}
+		cfg, err = workspace.Detect(root)
+	}
+	if err != nil || cfg == nil {
+		return nil
+	}
+	return &worktree.NamesOptions{Root: root, Indexes: cfg.Indexes, ParseIndex: parseNameRows}
 }
 
 // writeLandResult prints what a land produced on stdout: the PR URL for the
@@ -432,7 +471,9 @@ Refuses (exit 2) in two independent cases, both of which --force overrides:
   * unlanded commits — the branch has commits not on the landing branch;
     --force discards them.
   * a dirty working tree — the worktree contains modified, staged or
-    untracked files; --force deletes them.
+    untracked files; --force deletes them. A modified file counts too when
+    git was told not to report it (git update-index --skip-worktree or
+    --assume-unchanged, or git's setting core.ignoreStat).
 
 Both list what they found before exiting. It also refuses when git can't read
 the branch, and when the branch changes during the removal. It never removes the
@@ -472,25 +513,18 @@ refuses in this order, also with --force:
 --discard <path> says that one listed path may go, a folder with everything in
 it. Repeat it for each path.
 
-With --keep-ignored it moves the ignored files first, after every check for
-unlanded and uncommitted work has passed, into a new holding folder, keeping their paths
-relative to the worktree root (an ignored directory moves as a whole), and
-prints the folder and the paths it kept:
+--keep-ignored is deprecated and does the same as --check-ignored. An earlier
+cg moved the ignored files into a holding folder instead. Every cg worktree
+create and remove run deletes those folders once the time in their name is
+more than 14 days ago; a failure there is a warning.
 
-  <config root>/kept-worktree-files/<UTC time>-<repo folder name>--<slug>/
-
-where the config root is $XDG_CONFIG_HOME/consigliere, else
-~/.config/consigliere. With nothing ignored it creates no folder. When a
-path can't be renamed (another filesystem or volume), it is copied
-and the original deleted after the copy completed. When a path can't be
-kept, no home directory is found, or the folder would be inside the
-worktree, the removal stops (exit 2) before the worktree is deleted, naming
-the path; what was already kept stays in the folder. Ignored files inside
-submodules aren't kept. When git then refuses to delete the worktree (a
-locked one), or the branch changed meanwhile, the kept paths move back.
-
-Every cg worktree create and remove run deletes the holding folders whose
-name's time is more than 14 days old. A failure there is a warning.
+In the session's own workspace, when it lands through origin and its branch
+prefix is session/, an unforced removal also deletes session/<slug> on origin,
+the backup a /wrap pause pushed. It does so only while that branch ends at a
+commit the local branch ended with or contained, or, when the workspace doesn't
+land through pull requests, at a pause's commit the local branch had earlier,
+before a rebase or before a reset that dropped it. Otherwise it stays and cg
+says so. A failure there is a warning.
 
 Will not run from inside the worktree being removed.
 
@@ -507,13 +541,17 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 		return cgerr.New(cgerr.ExitUsage, "--merged-head needs a full commit ID (40 or 64 lowercase hex digits), not %q",
 			session.Neutralise(worktreeRemoveMerged))
 	}
+	check := worktreeRemoveCheck || worktreeRemoveKeep
 	switch {
 	case worktreeRemoveCheck && worktreeRemoveKeep:
-		return cgerr.New(cgerr.ExitUsage, "--check-ignored and --keep-ignored are mutually exclusive")
-	case len(worktreeDiscard) > 0 && !worktreeRemoveCheck:
+		return cgerr.New(cgerr.ExitUsage, "--keep-ignored is the deprecated name of --check-ignored; give only --check-ignored")
+	case len(worktreeDiscard) > 0 && !check:
 		return cgerr.New(cgerr.ExitUsage, "--discard needs --check-ignored")
 	}
-	if worktreeRemoveCheck { // the same repository as for cg worktree ignored
+	if worktreeRemoveKeep {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: --keep-ignored is deprecated and now does the same as --check-ignored: nothing is moved into a holding folder")
+	}
+	if check { // the same repository as for cg worktree ignored
 		if err := gitx.ClearRepoLocation(cmd.Context()); err != nil {
 			return err
 		}
@@ -537,13 +575,8 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 			Force:         worktreeRemoveForce,
 		},
 		MergedHead:   worktreeRemoveMerged,
-		CheckIgnored: worktreeRemoveCheck,
+		CheckIgnored: check,
 		Discard:      worktreeDiscard,
-	}
-	if worktreeRemoveKeep {
-		opts.Before = func(path string) (func() error, error) {
-			return keepIgnored(ctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), path, filepath.Base(root), args[0])
-		}
 	}
 	if t.outside && worktree.ValidSlug(args[0]) {
 		// The branch is the one checked out at <repo>--<slug>, whatever its
@@ -552,9 +585,24 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
+	if badge := sessionBadgeRoot(ctx); !t.outside && badge != "" && samePath(badge, root) {
+		opts.Backup = worktree.BackupPR
+		if t.w.LandingStrategy == workspace.StrategyDirectToMain {
+			opts.Backup = worktree.BackupDirect
+		}
+	}
 	path := recordPath(opts.Path(args[0]))
 	err = worktree.RemoveWith(ctx, args[0], &opts, cmd.ErrOrStderr())
 	if !worktree.WorktreeGone(err) {
+		var coded *cgerr.CodedError
+		if worktreeRemoveKeep && errors.As(err, &coded) && coded.Code == cgerr.ExitDirty {
+			// Who still passes the old flag is most likely an older wrap skill.
+			paths, perr := gitx.WorktreePaths(ctx, root)
+			if perr == nil && slices.ContainsFunc(paths, func(p string) bool { return samePath(p, path) }) {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "the worktree is kept, with its ignored files")
+			}
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "cg sync updates the wrap skill that uses --keep-ignored")
+		}
 		return err
 	}
 	// Every session's record of this worktree goes with it (S37), so a
@@ -578,9 +626,9 @@ func runWorktreeRemove(cmd *cobra.Command, args []string) error {
 // they never touch the developer's own config root.
 var keptFilesRoot = keptfiles.Root
 
-// pruneKeptFiles deletes the holding folders of --keep-ignored past their
-// retention. It is best effort: with no config root it does nothing, and a
-// failure is a warning.
+// pruneKeptFiles deletes the holding folders an earlier cg made for
+// --keep-ignored once they are past their retention. It is best effort: with
+// no config root it does nothing, and a failure is a warning.
 func pruneKeptFiles(errw io.Writer) {
 	root, err := keptFilesRoot()
 	if err != nil {
@@ -589,62 +637,6 @@ func pruneKeptFiles(errw io.Writer) {
 	if err := keptfiles.Prune(root, time.Now()); err != nil {
 		_, _ = fmt.Fprintf(errw, "warning: could not delete expired kept worktree files: %s\n", session.Neutralise(err.Error()))
 	}
-}
-
-// keptNow is the time a holding folder is named for; tests fix it.
-var keptNow = time.Now
-
-// keepIgnored moves the ignored paths of the worktree at path into a new
-// holding folder named for repoName and slug, and prints the folder and the
-// paths it kept on w. With nothing ignored it does nothing. Any path it
-// can't keep, or no config root, refuses the removal (ExitDirty) after
-// printing what it already kept. The undo it returns moves the kept paths
-// back, for a removal git then refuses; it reports on errw.
-func keepIgnored(ctx context.Context, w, errw io.Writer, path, repoName, slug string) (undo func() error, err error) {
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil // a registered worktree whose directory is gone holds nothing
-	}
-	paths, err := gitx.IgnoredPaths(ctx, path)
-	if err != nil {
-		return nil, cgerr.New(cgerr.ExitDirty, "could not list the ignored files of worktree %s, so they can't be kept: %v", path, err)
-	}
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	root, err := keptFilesRoot()
-	if err != nil {
-		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
-	}
-	if inside, err := keptfiles.Inside(root, path); err != nil || inside {
-		if err == nil {
-			err = fmt.Errorf("the holding folder root %s is inside the worktree, which the removal deletes", root)
-		}
-		return nil, cgerr.New(cgerr.ExitDirty, "could not keep the ignored files of worktree %s: %v", path, err)
-	}
-	at := keptNow()
-	dst := filepath.Join(root, keptfiles.FolderName(at, repoName, slug))
-	_, existed := os.Lstat(dst)
-	kept, keepErr := keptfiles.Keep(path, dst, paths)
-	if len(kept) > 0 || keepErr == nil {
-		_, _ = fmt.Fprintf(w, "kept ignored files in %s:\n", session.Neutralise(dst))
-		for _, p := range kept {
-			_, _ = fmt.Fprintf(w, "  %s\n", session.Neutralise(p))
-		}
-	}
-	if keepErr != nil {
-		if _, err := os.Stat(dst); len(kept) == 0 && err == nil && existed != nil {
-			_, _ = fmt.Fprintf(w, "kept nothing; holding folder %s\n", session.Neutralise(dst))
-		}
-		return nil, cgerr.New(cgerr.ExitDirty, "%v; the worktree was not removed", keepErr)
-	}
-	return func() error {
-		if err := keptfiles.Restore(dst, path, kept); err != nil {
-			return fmt.Errorf("the kept ignored files not moved back stay in %s, which a cg worktree create or remove after %s deletes: %w",
-				dst, at.Add(keptfiles.Retention).UTC().Format(time.RFC3339), err)
-		}
-		_, _ = fmt.Fprintf(errw, "moved the kept ignored files back into %s\n", session.Neutralise(path))
-		return nil
-	}, nil
 }
 
 // uniqueRoots returns the non-empty roots, each directory once.
@@ -791,7 +783,9 @@ Names such as build, dist or tmp decide nothing.
 
 cg worktree remove --check-ignored refuses to delete an undecided path unless
 --discard names it. It also refuses a locked worktree and one with a submodule;
-notes on stderr say when that is so.
+notes on stderr say when that is so. Another note names the changed files that
+git was told not to report (skip-worktree, assume-unchanged): any removal
+without --force refuses for those.
 
 Exits 1 when there is no worktree for <slug>.`,
 	Args: cobra.ExactArgs(1),
@@ -827,6 +821,15 @@ func runWorktreeIgnored(cmd *cobra.Command, args []string) error {
 	if report.Submodule != "" {
 		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: git doesn't list ignored files in submodules, so cg worktree remove --check-ignored refuses the worktree: %s\n",
 			session.Neutralise(report.Submodule)); err != nil {
+			return err
+		}
+	}
+	if len(report.Hidden) > 0 {
+		note := "note: git was told not to report changes in these changed files, so cg worktree remove refuses the worktree:\n"
+		for _, name := range report.Hidden {
+			note += "  " + session.Neutralise(name) + "\n"
+		}
+		if _, err := fmt.Fprint(cmd.ErrOrStderr(), note); err != nil {
 			return err
 		}
 	}

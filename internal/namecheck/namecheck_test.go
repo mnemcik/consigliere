@@ -421,6 +421,8 @@ func TestHostileContentIsFast(t *testing.T) {
 	write(t, root, "links.md", strings.Repeat("](", 1<<19))
 	write(t, root, "quotes.md", strings.Repeat("]( \"", 1<<18))
 	write(t, root, "bars.md", strings.Repeat("|-", 1<<19))
+	write(t, root, "text.md", strings.Repeat("some text ", maxFileBytes/10))
+	write(t, root, "attributes.md", strings.Repeat(" src='a\n> srcset=\"b,", 1<<14))
 	// yaml takes any of its line breaks before a directive, a CR too.
 	var tags strings.Builder
 	for i := range maxFileBytes / 20 {
@@ -550,35 +552,29 @@ func TestAreaIndexIsReserved(t *testing.T) {
 	}
 }
 
-// linear fails the test when run takes far longer than four times as long for
-// 4n as for n. It compares times instead of limiting them, so that it holds
-// on a slow machine, and tries again to leave out a busy moment. It repeats
-// run until the time is far longer than a tick of the clock, which can be
-// 16 ms on Windows.
+// linear fails the test when run allocates far more than four times as much
+// for 4n as for n. It compares memory and not times, which a busy machine
+// changes: work that is repeated for each part of a file mostly copies text each time. It
+// doesn't see work that allocates nothing.
 func linear(t *testing.T, n int, run func(n int)) {
 	t.Helper()
-	repeat := 1
-	once := func(n int) time.Duration {
-		start := time.Now()
-		for range repeat {
-			run(n)
-		}
-		return time.Since(start)
+	allocated := func(n int) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		run(n)
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
 	}
-	took := func(n int) time.Duration { return min(once(n), once(n)) }
-	for took(n) < 100*time.Millisecond {
-		repeat *= 2
+	allocated(n) // what is set up only once isn't counted
+	small, large := allocated(n), allocated(4*n)
+	t.Logf("%d bytes for %d, %d bytes for %d: %.1f times", small, n, large, 4*n, float64(large)/float64(small))
+	if large > 8*small {
+		t.Errorf("%d bytes for %d, %d bytes for %d", small, n, large, 4*n)
 	}
-	var small, large time.Duration
-	for range 3 {
-		if small, large = took(n), took(4*n); large < 8*small {
-			return
-		}
-	}
-	t.Errorf("%s for %d, %s for %d", small, n, large, 4*n)
 }
 
-// The lines up to each share key aren't counted from the start of the file.
+// A share key far down in a large file is found on its line, and many keys don't
+// make memory grow faster than the file.
 func TestManyShareKeysAreLinear(t *testing.T) {
 	c := &checkout{items: map[Kind]map[string]*Item{Project: {"My Project": {}}}}
 	linear(t, 100_000, func(n int) {
