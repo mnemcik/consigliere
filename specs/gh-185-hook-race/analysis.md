@@ -54,7 +54,9 @@ always taken last: while cg holds it, it takes no other lock and runs no git com
 
 ## Limits
 
-- An older cg takes no lock. While one runs beside a new one, today's risks remain.
+- An older cg takes no lock. While one runs beside a new one, a user's hook can still be lost, also when the new cg takes
+  the older one's unfinished move for one that was cut off. It needs both within the same moment, and ends once every cg
+  on the machine is new.
 - Another program that changes `.git/hooks` at that moment isn't held back either (as in #494, point 2).
 - An extension source that only the store layout of an older cg holds is still taken for missing when `git` fails on it.
   The dispatcher then goes until the next check; the user's hook is safe.
