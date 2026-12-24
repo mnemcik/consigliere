@@ -483,7 +483,7 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 			if rerr := os.RemoveAll(t); rerr != nil {
 				// Left in place, the tree would look restored to the next
 				// cg init.
-				retErr = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init", retErr, session.Neutralise(t), rerr)
+				retErr = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init --force", retErr, session.Neutralise(t), rerr)
 			}
 		}
 	}()
@@ -637,7 +637,7 @@ func reinstallMissingExtensions(cmd *cobra.Command, root string, exts []workspac
 // until `cg init --force`. cg init has the same gap.
 type newTrees struct {
 	dirs    []string
-	applied map[string]bool // an extension of the run was applied from it
+	applied map[string][]string // the extensions of the run applied from each
 }
 
 // export is extension.EnsureTree that notes a tree it created. A nil t notes
@@ -653,26 +653,32 @@ func (t *newTrees) export(ctx context.Context, repo gitx.Repo, mirror, commit st
 // markApplied notes that ref, as .cg.json records it now, was applied.
 func (t *newTrees) markApplied(ref *workspace.ExtensionRef) {
 	if t.applied == nil {
-		t.applied = map[string]bool{}
+		t.applied = map[string][]string{}
 	}
-	t.applied[extension.SourceRoot(ref)] = true
+	dir := extension.SourceRoot(ref)
+	t.applied[dir] = append(t.applied[dir], ref.Name)
 }
 
 // drop removes the trees of a run that ends with err, and returns err with
 // whatever couldn't be removed. Without an error it does nothing. A tree an
 // extension was applied from stays, so that extension keeps working, unless one
 // of the entries the run didn't get to (rest) records it too: that one would
-// look restored, and cg init --force restores both.
+// look restored. The error then says which extensions have no source until
+// cg init --force restores them.
 func (t *newTrees) drop(err error, rest []workspace.ExtensionRef) error {
 	if err == nil {
 		return nil
 	}
 	for _, dir := range t.dirs {
-		if t.applied[dir] && !slices.ContainsFunc(rest, func(e workspace.ExtensionRef) bool { return extension.SourceRoot(&e) == dir }) {
+		applied := t.applied[dir]
+		if len(applied) > 0 && !slices.ContainsFunc(rest, func(e workspace.ExtensionRef) bool { return extension.SourceRoot(&e) == dir }) {
 			continue
 		}
 		if rerr := os.RemoveAll(dir); rerr != nil {
 			err = fmt.Errorf("%w; also couldn't remove %s (%w): remove it before the next cg init --force", err, session.Neutralise(dir), rerr)
+		}
+		for _, name := range applied {
+			err = fmt.Errorf("%w\nextension %q was updated, but its source was removed again, because an extension that wasn't updated records the same one; its commands won't run until you fix the error above and run `cg init --force`", err, name)
 		}
 	}
 	return err

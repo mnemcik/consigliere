@@ -295,7 +295,7 @@ func TestFailedApplyLeavesNoSource(t *testing.T) {
 		mustRunExt(t, cfgHome, ws, "install", url, "--path", name)
 	}
 	// fails runs args while name's block in the notes index is broken.
-	fails := func(home, name string, args ...string) {
+	fails := func(home, name string, args ...string) string {
 		t.Helper()
 		good := readFile(t, index)
 		end := "<!-- ext:" + name + ":index:end -->\n"
@@ -310,6 +310,7 @@ func TestFailedApplyLeavesNoSource(t *testing.T) {
 		if err := os.WriteFile(index, []byte(good), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		return err.Error()
 	}
 	restores := func(home string, names ...string) {
 		t.Helper()
@@ -322,6 +323,11 @@ func TestFailedApplyLeavesNoSource(t *testing.T) {
 		}
 	}
 
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldCommit := findRef(cfg.Extensions, "aa").Commit
 	newHome := t.TempDir()
 	fails(newHome, "aa", "install", url, "--path", "aa")
 	restores(newHome, "aa", "bb")
@@ -338,27 +344,90 @@ func TestFailedApplyLeavesNoSource(t *testing.T) {
 	if _, err := gitx.Run(context.Background(), mono, "commit", "--quiet", "-am", "release"); err != nil {
 		t.Fatal(err)
 	}
-	fails(cfgHome, "bb", "update")
+	if msg := fails(cfgHome, "bb", "update"); strings.Contains(msg, `"aa"`) {
+		t.Errorf("names aa, which keeps its source: %s", msg)
+	}
 	if out := mustRunExt(t, cfgHome, ws, "list"); !strings.Contains(out, "1.1.0") || !strings.Contains(out, "1.0.0") || strings.Contains(out, "won't run") {
 		t.Errorf("after the first update:\n%s", out)
 	}
 	restores(cfgHome)
+
+	// aa worked here, and bb already records the commit aa moves to, as in a
+	// pulled .cg.json. aa loses its source again, and the error says so.
+	mustRunExt(t, t.TempDir(), ws, "update", "bb")
+	recordedAt(t, ws, "aa", oldCommit, "1.0.0")
+	oldHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", oldHome)
+	if _, err := extension.FetchTree(context.Background(), gitx.NewRepo(url), oldCommit); err != nil {
+		t.Fatal(err)
+	}
+	msg := fails(oldHome, "bb", "update")
+	for _, want := range []string{`extension "aa" was updated`, "its source was removed again", "run `cg init --force`"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("no %q in: %s", want, msg)
+		}
+	}
+	restores(oldHome, "aa", "bb")
+	if out := mustRunExt(t, oldHome, ws, "list"); strings.Contains(out, "won't run") || strings.Contains(out, "1.0.0") {
+		t.Errorf("after cg init --force:\n%s", out)
+	}
 }
 
-// S20, on a machine without the source: the refusal says what to do.
+// recordedAt makes ws's entry for name one at an older commit.
+func recordedAt(t *testing.T, ws, name, commit, version string) {
+	t.Helper()
+	cfg, err := workspace.Detect(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := findRef(cfg.Extensions, name)
+	if ref == nil {
+		t.Fatalf("%s isn't installed", name)
+	}
+	ref.Commit, ref.Version = commit, version
+	if err := cfg.Save(ws); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// S20, on a machine without the source: the refusal names cg init --force only
+// when that helps, which is when the skill is installed for Claude Code.
 func TestFrameworkSkillHintsAtInit(t *testing.T) {
 	requireGit(t)
+	const hint = "run `cg init --force` first"
 	cfgHome, ws := t.TempDir(), newWorkspace(t)
 	setTargets(t, ws, "agents")
 	repo := installRepo(t, cfgHome, ws, skillsManifest("demo", "1.0.0", "wrap"))
 	releaseExtRepo(t, repo, skillsManifest("demo", "1.1.0", "wrap"))
 	setTargets(t, ws, "claude")
 	out, err := runExtCfg(t, t.TempDir(), ws, "update")
-	wantConflict(t, err, out, `"wrap"`, "run `cg init --force` first")
-	out, err = runExtCfg(t, cfgHome, ws, "update")
 	wantConflict(t, err, out, `"wrap"`)
 	if strings.Contains(err.Error(), "cg init") {
-		t.Errorf("hints at cg init with the source here: %v", err)
+		t.Errorf("hints at cg init, which can't help: %v", err)
+	}
+
+	// Installed for Claude Code before the framework had a skill of that name.
+	ledger := extension.LedgerPath(ws, "demo")
+	text := strings.NewReplacer(`"agents"`, `"claude"`, ".agents/", ".claude/").Replace(readFile(t, ledger))
+	if err := os.WriteFile(ledger, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, ".claude"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(ws, ".agents", "skills"), filepath.Join(ws, ".claude", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	newHome := t.TempDir()
+	out, err = runExtCfg(t, newHome, ws, "update")
+	wantConflict(t, err, out, `"wrap"`, hint)
+	wantRestored(t, newHome, ws, "demo")
+	// cg init also wrote the framework's skill over it, which is for the user to
+	// settle: the same hint doesn't come again.
+	out, err = runExtCfg(t, newHome, ws, "update")
+	wantConflict(t, err, out, "commit or discard your change to .claude/skills/wrap/SKILL.md")
+	if strings.Contains(err.Error(), "cg init") {
+		t.Errorf("hints at cg init again: %v", err)
 	}
 }
 

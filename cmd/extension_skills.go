@@ -62,9 +62,13 @@ func reservedSkillNames() []string {
 // whose tree can't be read ships nothing.
 func shipsForClaude(root string, e *workspace.ExtensionRef, name string) bool {
 	_, m, err := verifiedManifest(e)
-	if err != nil || !slices.ContainsFunc(m.Contributes.Skills, func(s extension.SkillContribution) bool { return extension.SkillName(s) == name }) {
-		return false
-	}
+	return err == nil && recordedForClaude(root, e, name) &&
+		slices.ContainsFunc(m.Contributes.Skills, func(s extension.SkillContribution) bool { return extension.SkillName(s) == name })
+}
+
+// recordedForClaude reports whether the ledger of e records skill name for the
+// claude target, which it says without e's source.
+func recordedForClaude(root string, e *workspace.ExtensionRef, name string) bool {
 	led, err := extension.LoadLedger(root, e.Name)
 	if err != nil || led == nil {
 		return false
@@ -184,11 +188,11 @@ func checkSkills(c *skillCheck) ([]string, error) {
 			if (framework || prefixed) && forClaude(c.root, targets) {
 				ref, installed := findRefByName(c.installed, name)
 				ships := installed && shipsForClaude(c.root, ref, skill)
-				// Without the installed version cg can't tell that it already
-				// ships the skill.
+				// Without its source, an installed version that has the skill
+				// doesn't count as shipping it.
 				hint := ""
-				if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) {
-					hint = "; if the installed version already has this skill, run `cg init --force` first: this machine doesn't have its source"
+				if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) && recordedForClaude(c.root, ref, skill) {
+					hint = "; the installed version has this skill already, but its source isn't on this machine: run `cg init --force` first"
 				}
 				switch {
 				case framework && !c.restore && !ships:
