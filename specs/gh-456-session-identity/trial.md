@@ -123,8 +123,8 @@ where a row names one. "Protected" means listed in `sandbox.credentials` and, fo
   such as `post-commit` the scripts just don't run;
 - `sandbox.network.allowLocalBinding`, for unit tests that start a local web server.
 
-No socket had to be allowed. A last run built consigliere and ran all its unit tests with exactly these settings;
-only `TestMoveKeepsSetgid` failed.
+No socket had to be allowed. A last run built consigliere and ran all its unit tests with exactly these settings,
+plus the folder for the test session's own log; only `TestMoveKeepsSetgid` failed.
 
 ## Mistakes in the tests, corrected and repeated
 
