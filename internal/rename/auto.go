@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -17,7 +15,6 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
-	"github.com/mnemcik/consigliere/internal/keptfiles"
 	"github.com/mnemcik/consigliere/internal/namecheck"
 	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
@@ -72,8 +69,7 @@ func Look(ctx context.Context, o *ApplyOptions, tip string, checkouts func() ([]
 	return open, nil
 }
 
-// Auto is what the renames at session start remember between two starts. It has
-// names from the workspace, so nothing in it is printed but the numbers.
+// Auto is what the renames at session start remember between two starts.
 type Auto struct {
 	// Run is set while a run goes on. One that is still there when no run holds
 	// the lock was cut off.
@@ -84,8 +80,6 @@ type Auto struct {
 	// the items reported last that have to be renamed by hand.
 	Said  string `json:"said,omitempty"`
 	Fixed string `json:"fixed,omitempty"`
-	// Left are the files that couldn't be moved to a new folder.
-	Left []Move `json:"left,omitempty"`
 }
 
 // AutoRun is where a run began.
@@ -102,8 +96,9 @@ type AutoDone struct {
 	Moved      int  `json:"moved,omitempty"`
 	Unignored  int  `json:"unignored,omitempty"` // of Moved
 	Stays      int  `json:"stays,omitempty"`
-	Indexes    int  `json:"indexes,omitempty"` // paths in .cg.json that aren't right any more
-	Pending    bool `json:"pending,omitempty"` // the main checkout doesn't have the rename yet
+	Unfinished bool `json:"unfinished,omitempty"` // the time ran out, so more files can have stayed
+	Indexes    int  `json:"indexes,omitempty"`    // paths in .cg.json that aren't right any more
+	Pending    bool `json:"pending,omitempty"`    // the main checkout doesn't have the rename yet
 	Unverified bool `json:"unverified,omitempty"`
 	CutOff     bool `json:"cutOff,omitempty"` // found out later, so not all it left to correct is known
 	// Failure is why it did nothing: a FailureKind and, after a colon, a hash
@@ -111,22 +106,11 @@ type AutoDone struct {
 	Failure string `json:"failure,omitempty"`
 }
 
-// Move is a file, or a name in another spelling, that has to move. Both paths
-// are from the workspace, with "/".
-type Move struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
 // autoFile is in the repository's git folder.
 const autoFile = "cg-rename.json"
 
-// maxAutoBytes and maxMoves bound what is kept: a run can leave any number of
-// files.
-const (
-	maxAutoBytes = 4 << 20
-	maxMoves     = 1000
-)
+// maxAutoBytes is far more than Write writes.
+const maxAutoBytes = 4 << 20
 
 // ReadAuto reads what is remembered for the repository of root. A file that is
 // missing or can't be read counts as empty.
@@ -154,7 +138,6 @@ func (a *Auto) Write(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	a.Left = a.Left[:min(len(a.Left), maxMoves)]
 	data, err := json.Marshal(a)
 	if err != nil {
 		return err
@@ -199,13 +182,13 @@ func Failure(ctx context.Context, err error) string {
 	kind := FailedOther
 	var coded *cgerr.CodedError
 	switch {
+	case errors.As(err, &coded) && coded.Code == cgerr.ExitAssertFail: // also when the time is over: the push came first
+		return string(FailedUnsure)
 	case ctx.Err() != nil:
 		return string(FailedTimeout)
 	case !errors.As(err, &coded):
 	case coded.Code == cgerr.ExitPushFail:
 		return string(FailedBusy)
-	case coded.Code == cgerr.ExitAssertFail:
-		return string(FailedUnsure)
 	case coded.Code == cgerr.ExitRemote:
 		return string(FailedRemote)
 	case coded.Code == cgerr.ExitLandingBlocked:
@@ -248,155 +231,55 @@ func confirmedMainDir(ctx context.Context, root string) string {
 }
 
 // NewRenames returns the renames that the record has at the commit to and not at
-// from, and whose new name is an item there while the old one isn't.
-func NewRenames(ctx context.Context, root, from, to string) []session.Rename {
+// from. The old name was an item at from, and the new one is an item at to while
+// the old one isn't: a record can come from someone else, and must not lead to
+// folders that nobody renamed. After an error it isn't known whether there are any.
+func NewRenames(ctx context.Context, root, from, to string) ([]session.Rename, error) {
 	if from == "" || to == "" || from == to {
-		return nil
+		return nil, nil
 	}
 	t, err := ReadTree(ctx, root, to)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	now, err := t.Record(ctx)
 	if err != nil || len(now.Entries) == 0 {
-		return nil
+		return nil, ctx.Err() // a record that can't be read has no entries
 	}
-	var had session.Renames
-	if before, err := ReadTree(ctx, root, from); err != nil {
-		return nil
-	} else if had, err = before.Record(ctx); err != nil {
-		return nil // not known, so none is known to be new
+	before, err := ReadTree(ctx, root, from)
+	if err != nil {
+		return nil, err
+	}
+	had, err := before.Record(ctx)
+	if err != nil {
+		return nil, ctx.Err() // none is known to be new
 	}
 	var out []session.Rename
 	for _, r := range now.Entries {
-		if k := kindOf(r); !slices.Contains(had.Entries, r) && t.has(k, r.New) && !t.has(k, r.Old) {
+		if k := kindOf(r); !slices.Contains(had.Entries, r) && before.has(k, r.Old) && t.has(k, r.New) && !t.has(k, r.Old) {
 			out = append(out, r)
 		}
 	}
-	return out
+	return out, nil
 }
 
-// TidyMain does what Tidy does in the main checkout, for the renames that it got
-// between the commits from and to. unignored is how many of the moved files git
-// ignored before and doesn't any more.
-func TidyMain(ctx context.Context, root, from, to string) (moved, unignored int, stays []Stays) {
-	renames := NewRenames(ctx, root, from, to)
+// TidyMain does what Tidy does in the main checkout, right after a pull to the
+// commit to that brought renames. An old folder with a README.md that git doesn't
+// track is a new project and stays.
+func TidyMain(ctx context.Context, root, to string, renames []session.Rename) (d AutoDone) {
 	if len(renames) == 0 {
-		return 0, 0, nil
+		return d
 	}
 	dir, behind, err := mainCheckout(ctx, root, to)
-	if err != nil {
-		return 0, 0, []Stays{noPrefix}
+	switch {
+	case ctx.Err() != nil:
+		d.Unfinished = true
+	case err != nil:
+		d.Stays = 1
+	case dir != "" && !behind:
+		t := tidy(ctx, dir, renames, true)
+		d.Moved, d.Unignored = len(t.Moved), len(t.Unignored)
+		d.Stays, d.Unfinished = CountStays(t.Stays)
 	}
-	if dir == "" || behind {
-		return 0, 0, nil
-	}
-	moved, stays, names := Tidy(ctx, dir, renames)
-	return moved, len(names), stays
-}
-
-// Again returns what can be tried again of what stays: single files, and names
-// to spell in another way.
-func Again(stays []Stays) []Move {
-	var out []Move
-	for _, s := range stays {
-		if s.to != "" {
-			out = append(out, Move{From: s.Path, To: s.to})
-		}
-	}
-	return out
-}
-
-// MoveAgain tries the moves that failed before in the main checkout, each for
-// its exact path. It returns how many it made, how many of those files git
-// ignored before and doesn't any more, and what is still left. A move
-// is dropped when its file is gone, or when it could be made but git tracks the
-// file: then the old name is in use again. When ctx ends, those it didn't get to come first in left.
-func MoveAgain(ctx context.Context, root string, moves []Move) (moved, unignored int, left []Move) {
-	top := confirmedMainDir(ctx, root)
-	prefix, err := topPrefix(ctx, root)
-	if top == "" || err != nil {
-		return 0, 0, moves
-	}
-	dir := filepath.Join(top, filepath.FromSlash(prefix))
-	ws, err := os.OpenRoot(dir)
-	if err != nil {
-		return 0, 0, moves
-	}
-	defer func() { _ = ws.Close() }()
-	for i, m := range moves {
-		if ctx.Err() != nil {
-			return moved, unignored, append(slices.Clone(moves[i:]), left...)
-		}
-		from, to := strings.SplitN(m.From, "/", 3), strings.SplitN(m.To, "/", 3)
-		if !fs.ValidPath(m.From) || !fs.ValidPath(m.To) || !filepath.IsLocal(m.From) || !filepath.IsLocal(m.To) || len(from) < 2 || len(from) != len(to) ||
-			from[0] != to[0] || from[0] != path.Dir(namecheck.Project.Path("x")) && from[0] != path.Dir(namecheck.Area.Path("x")) || strings.ContainsRune(from[1], filepath.Separator) {
-			continue // not what a run writes
-		}
-		var ignored []string
-		// Asked only for a file that can be moved: git takes a while for each.
-		done, keep := moveAgain(ws, from, to, func() (free, keep bool) {
-			tracked, err := gitx.RunRaw(ctx, dir, "ls-files", "-z", "--", ":(top,literal)"+prefix+m.From)
-			if err != nil || len(tracked) > 0 {
-				return false, err != nil
-			}
-			ignored, err = untracked(ctx, dir, prefix+m.From, "--ignored")
-			return err == nil, err != nil
-		})
-		switch {
-		case done:
-			moved++
-			if len(ignored) > 0 {
-				if shown, err := untracked(ctx, dir, prefix+m.To); err != nil || len(shown) > 0 {
-					unignored++
-				}
-			}
-		case keep:
-			left = append(left, m)
-		}
-	}
-	return moved, unignored, left
-}
-
-// moveAgain moves one file when nothing is in the way and check, which is asked
-// last, says that it is free. keep is set when it can be tried later.
-func moveAgain(ws *os.Root, from, to []string, check func() (free, keep bool)) (done, keep bool) {
-	folder, _, err := keptfiles.OpenFolder(ws, from[0])
-	if err != nil {
-		return false, true
-	}
-	defer func() { _ = folder.Close() }()
-	if len(from) == 2 {
-		return false, respell(folder, from[1], to[1]) != nil
-	}
-	src, _, err := keptfiles.OpenFolder(folder, from[1])
-	if err != nil {
-		return false, !errors.Is(err, os.ErrNotExist)
-	}
-	dst, _, err := keptfiles.OpenFolder(folder, to[1])
-	if err != nil {
-		_ = src.Close()
-		return false, true
-	}
-	switch _, err := src.Lstat(from[2]); {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil || occupied(dst, to[2]) != "":
-		keep = true
-	default:
-		if done, keep = check(); !done {
-			break
-		}
-		if keptfiles.Move(src, dst, from[2]) != nil {
-			done, keep = false, true
-			break
-		}
-		for p := path.Dir(from[2]); p != "." && keptfiles.RemoveDir(src, p) == nil; p = path.Dir(p) {
-		}
-	}
-	_ = src.Close() // Windows removes no folder that is open
-	_ = dst.Close()
-	if done {
-		_ = keptfiles.RemoveDir(folder, from[1]) // fails when something is left in it
-	}
-	return done, keep
+	return d
 }

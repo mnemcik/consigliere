@@ -20,7 +20,22 @@ import (
 type Stays struct {
 	Path string // from the workspace, with "/"
 	Why  string
-	to   string // where it belongs, when a later try can move it there
+}
+
+// noTime is why something stays when ctx ended before all of it was looked at.
+const noTime = "the time ran out before cg was done with it"
+
+// CountStays returns how many of stays are known, and whether there can be more
+// because the time ran out.
+func CountStays(stays []Stays) (n int, unfinished bool) {
+	for _, s := range stays {
+		if s.Why == noTime {
+			unfinished = true
+		} else {
+			n++
+		}
+	}
+	return n, unfinished
 }
 
 // Tidy finishes renames in a checkout at root that has them: git leaves the
@@ -28,7 +43,8 @@ type Stays struct {
 // when only upper and lower case differ. It moves those files to the same place
 // in the new folder and corrects the spelling. It replaces nothing and follows
 // no link. It returns how many files it moved, what it couldn't, and the moved
-// files that git ignored before and doesn't any more.
+// files that git ignored before and doesn't any more. When ctx ends, it stops
+// before the next file.
 func Tidy(ctx context.Context, root string, renames []session.Rename) (moved int, stays []Stays, unignored []string) {
 	t := tidy(ctx, root, renames, false)
 	return len(t.Moved), t.Stays, t.Unignored
@@ -77,13 +93,20 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 	}
 	defer func() { _ = ws.Close() }()
 	prefix, err := topPrefix(ctx, root)
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		return Tidied{Stays: []Stays{noPrefix}}
 	}
 	for _, r := range renames {
 		k := kindOf(r)
 		from, to := k.Path(r.Old), k.Path(r.New)
+		if _, err := ws.Lstat(from); err != nil {
+			continue
+		}
 		ignored, err := untracked(ctx, root, prefix+from+"/", "--ignored")
+		if ctx.Err() != nil {
+			t.Stays = append(t.Stays, Stays{Path: from, Why: noTime})
+			continue
+		}
 		if err != nil {
 			t.Stays = append(t.Stays, Stays{Path: from, Why: "git can't tell which files in it are ignored"})
 			continue
@@ -101,6 +124,10 @@ func tidy(ctx context.Context, root string, renames []session.Rename, keepProjec
 			was[strings.TrimPrefix(p, from)] = true
 		}
 		shown, err := untracked(ctx, root, prefix+to+"/")
+		if err != nil && ctx.Err() != nil {
+			t.Stays = append(t.Stays, Stays{Path: from, Why: noTime})
+			continue
+		}
 		if err != nil { // not known, so each that was ignored is named
 			for _, p := range files {
 				shown = append(shown, to+"/"+p)
@@ -138,9 +165,7 @@ func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.
 	}
 	if os.SameFile(a, b) {
 		if err := respell(folder, old, renamed); err != nil {
-			s := failed(err)
-			s[0].to = to
-			return nil, s
+			return nil, failed(err)
 		}
 		return nil, nil
 	}
@@ -159,6 +184,8 @@ func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.
 	tracked, err := gitx.RunRaw(ctx, root, "ls-files", "-z", "--", ":(top,literal)"+prefix+from+"/")
 	_, readme := src.Lstat("README.md")
 	switch {
+	case err != nil && ctx.Err() != nil:
+		stays = []Stays{{Path: from, Why: noTime}}
 	case err != nil: // git's error has the command, and that has the old name
 		stays = []Stays{{Path: from, Why: "git can't tell whether it tracks files in it"}}
 	case len(tracked) > 0:
@@ -166,7 +193,7 @@ func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.
 	case keepProjects && readme == nil:
 		stays = []Stays{{Path: from, Why: "it has a README.md that git doesn't track, so it is a new project; give it a name of its own"}}
 	default:
-		moved, stays = moveFiles(src, dst, from, to)
+		moved, stays = moveFiles(ctx, src, dst, from)
 	}
 	_ = src.Close() // Windows removes no folder that is open
 	_ = dst.Close()
@@ -210,7 +237,7 @@ func topPrefix(ctx context.Context, dir string) (string, error) {
 }
 
 // noPrefix is reported when topPrefix fails: nothing is moved then.
-var noPrefix = Stays{Path: "projects", Why: "git can't tell where the workspace is in its repository, so files it doesn't track weren't moved"}
+var noPrefix = Stays{Path: path.Dir(namecheck.Project.Path("x")), Why: "git can't tell where the workspace is in its repository, so files it doesn't track weren't moved"}
 
 func listDir(dir *os.Root) ([]string, error) {
 	f, err := dir.Open(".")
@@ -222,14 +249,16 @@ func listDir(dir *os.Root) ([]string, error) {
 }
 
 // moveFiles moves what is in the folder src to the folder dst, and removes the
-// folders in src that are empty then. from and to are their paths.
-func moveFiles(src, dst *os.Root, from, to string) (moved []string, stays []Stays) {
+// folders in src that are empty then. from is the path of src. It stops when ctx
+// ends: a caller that is ended itself says nothing of what it did.
+func moveFiles(ctx context.Context, src, dst *os.Root, from string) (moved []string, stays []Stays) {
 	stay := func(p, why string) { stays = append(stays, Stays{Path: path.Join(from, p), Why: why}) }
-	stayFile := func(p, why string) {
-		stays = append(stays, Stays{Path: path.Join(from, p), Why: why, to: path.Join(to, p)})
-	}
 	var folders []string
 	err := fs.WalkDir(src.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			stay(".", noTime)
+			return fs.SkipAll
+		}
 		if err != nil {
 			stay(p, cause(err))
 			if d != nil && d.IsDir() {
@@ -246,11 +275,11 @@ func moveFiles(src, dst *os.Root, from, to string) (moved []string, stays []Stay
 			return nil
 		}
 		if why := occupied(dst, p); why != "" {
-			stayFile(p, why)
+			stay(p, why)
 			return nil
 		}
 		if err := keptfiles.Move(src, dst, p); err != nil {
-			stayFile(p, cause(err))
+			stay(p, cause(err))
 			return nil
 		}
 		moved = append(moved, p)

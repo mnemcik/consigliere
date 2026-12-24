@@ -248,6 +248,8 @@ func applyOnce(ctx context.Context, o *ApplyOptions) (*Report, error) {
 			rep.Stays = []Stays{noPrefix}
 		} else if dir != "" {
 			rep.Moved, rep.Stays, rep.Unignored = Tidy(ctx, dir, rep.Renamed)
+		} else if ctx.Err() != nil {
+			rep.Stays = []Stays{{Path: noPrefix.Path, Why: noTime}}
 		}
 	}
 	return rep, nil

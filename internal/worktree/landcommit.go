@@ -188,7 +188,8 @@ func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, lo
 		}
 		// Rejected: because the branch moved, or for a reason of its own.
 		if ferr := gitx.Fetch(ctx, l.Dir, "origin", l.LandingBranch); ferr != nil {
-			return LandResult{}, remoteFailure(ferr)
+			// Neither worked, so it isn't known what origin took before it was lost.
+			return LandResult{}, cgerr.Wrap(cgerr.ExitRemote, ferr)
 		}
 		if tip, terr := l.LocalTip(ctx); terr == nil && tip != parent {
 			return LandResult{}, ErrMoved

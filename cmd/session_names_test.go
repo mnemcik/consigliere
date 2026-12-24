@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -25,7 +27,7 @@ func startSession(t *testing.T, repo string) (user, claude string) {
 	t.Helper()
 	was := namesLimits
 	defer func() { namesLimits = was }()
-	namesLimits.hook, namesLimits.wait, namesLimits.origin, namesLimits.again = 4*time.Minute, 2*time.Minute, time.Minute, time.Minute
+	namesLimits.hook, namesLimits.wait, namesLimits.origin = 4*time.Minute, 2*time.Minute, time.Minute
 	return startSessionWithLimits(t, repo)
 }
 
@@ -363,7 +365,7 @@ func TestSessionStartFinishesAPulledRename(t *testing.T) {
 	mustGit(t, ctx, other, "push", "--quiet", "origin", "HEAD:main")
 
 	user, _ := startSession(t, repo)
-	wantLines(t, user, "Pulled origin/main", "moved to the new folders of renamed projects: 1.", "Left in the old folders of renamed projects, to move or delete by hand: 1.")
+	wantLines(t, user, "Pulled origin/main", "moved to the new folders of renamed projects: 1.", "Left in the old folders of renamed projects: 1.", ".cg/renames.json has the old and the new names.")
 	read := func(p string) string {
 		b, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(p))) //nolint:gosec // a path of this test
 		return string(b)
@@ -372,22 +374,19 @@ func TestSessionStartFinishesAPulledRename(t *testing.T) {
 		t.Error("the files aren't where they belong")
 	}
 	silent(t, repo)
-	// A new file in the old folder isn't one that was left.
-	writeFile(t, repo, "projects/My Project/new.local", "x")
+	// No later start moves anything, also when nothing is in the way any more: the
+	// old folder can be a new project by then.
 	if err := os.Remove(filepath.Join(repo, "projects", "my-project", "a.local")); err != nil {
 		t.Fatal(err)
 	}
-	if user, _ := startSession(t, repo); !strings.Contains(user, "renamed projects: 1.") {
-		t.Errorf("tried again: %q", user)
-	}
-	if read("projects/my-project/a.local") != "mine" || read("projects/My Project/new.local") != "x" {
-		t.Error("the wrong file was moved")
-	}
 	silent(t, repo)
+	if read("projects/My Project/a.local") != "mine" {
+		t.Error("a later start moved a file")
+	}
 }
 
 // C12: a file that can't be read counts as empty. A run that was cut off after
-// it landed is finished and reported.
+// it landed is reported, and the files it didn't move stay.
 func TestSessionStartAfterACutOffRun(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := applyWorkspace(t, "")
@@ -403,8 +402,11 @@ func TestSessionStartAfterACutOffRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	user, _ := startSession(t, repo)
-	wantLines(t, user, renamedLine, "moved to the new folders of renamed projects: 1.")
+	wantLines(t, user, renamedLine, "That run was cut off. Files that git doesn't track can still be in the old folders", ".cg/renames.json has the old and the new names.")
 	silent(t, repo)
+	if _, err := os.Stat(filepath.Join(repo, "projects", "My Project", "left.txt")); err != nil {
+		t.Error(err)
+	}
 	if got := gitOut(t, repo, "status", "--porcelain"); got != "" {
 		t.Errorf("status:\n%s", got)
 	}
@@ -431,8 +433,8 @@ func TestSessionStartSaysWhatToCorrect(t *testing.T) {
 	}
 }
 
-// The same when a pull brings the rename, for files moved right after it and for
-// those moved at a later start. Claude is told too, because it often commits.
+// The same when a pull brings the rename. Claude is told too, because it often
+// commits.
 func TestSessionStartSaysWhatAPulledRenameUnignored(t *testing.T) {
 	ctx := context.Background()
 	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
@@ -447,20 +449,11 @@ func TestSessionStartSaysWhatAPulledRenameUnignored(t *testing.T) {
 	if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, other, "projects/my-project/b.env", "theirs")
-	commitAll(t, other)
 	mustGit(t, ctx, other, "push", "--quiet", "origin", "HEAD:main")
 	writeFile(t, repo, "projects/My Project/a.env", "mine")
-	writeFile(t, repo, "projects/My Project/b.env", "mine")
-	for _, when := range []string{"after the pull", "later"} {
-		user, claude := startSession(t, repo)
-		if !strings.Contains(user, unignoredText) || !strings.Contains(claude, unignoredText) {
-			t.Errorf("%s: user %q, Claude %q", when, user, claude)
-		}
-		mustGit(t, ctx, repo, "rm", "-q", "--cached", "--ignore-unmatch", "projects/my-project/b.env")
-		if err := os.RemoveAll(filepath.Join(repo, "projects", "my-project", "b.env")); err != nil {
-			t.Fatal(err)
-		}
+	user, claude := startSession(t, repo)
+	if !strings.Contains(user, unignoredText) || !strings.Contains(claude, unignoredText) {
+		t.Errorf("user %q, Claude %q", user, claude)
 	}
 }
 
@@ -478,16 +471,23 @@ func TestSessionStartWithoutTimeAfterThePull(t *testing.T) {
 	writeFile(t, repo, "projects/My Project/a.env", "x") // as the pull would have left it
 	was := namesLimits
 	defer func() { namesLimits = was }()
-	namesLimits.hook = time.Second
-	started := time.Now().Add(-time.Second)
+	namesLimits.hook, namesLimits.late = time.Second, time.Minute
+	started := time.Now().Add(-time.Hour)
 	for _, c := range []struct {
 		from string
 		said bool
 	}{{from, true}, {to, false}} {
 		user, claude := namesAtStart(ctx, repo, started, &session.PullResult{From: c.from, To: to})
-		if got := strings.Contains(strings.Join(user, ""), "there was no time to move"); got != c.said || !slices.Equal(user, claude) {
+		if got := strings.Contains(strings.Join(user, ""), "There was no time to move"); got != c.said || !slices.Equal(user, claude) {
 			t.Errorf("%+v: user %q, Claude %q", c, user, claude)
 		}
+	}
+	// Not even time to find out what the pull brought.
+	n := &namesStart{root: repo}
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if got := n.tidy(ended, ended, &session.PullResult{From: from, To: to}); len(got) != 1 || !strings.Contains(got[0], "it isn't known whether the pull brought new names") {
+		t.Errorf("%q", got)
 	}
 	namesLimits = was
 	silent(t, repo)
@@ -569,6 +569,51 @@ func TestSessionRenameFindsAnUnnoticedPush(t *testing.T) {
 	}
 }
 
+// A run that loses origin can have pushed all the same: the next one finds out.
+func TestSessionRenameAfterOriginWasLost(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	run := func() *rename.Auto {
+		t.Helper()
+		_, _ = runSession(t, repo, "", "rename-names", repo) // the first ends with an error
+		return rename.ReadAuto(ctx, repo)
+	}
+	mustGit(t, ctx, repo, "remote", "set-url", "origin", "https://127.0.0.1:1/x.git")
+	if got := run(); got.Run == nil || got.Run.Tip != head || len(got.Done) != 1 || rename.KindOf(got.Done[0].Failure) != rename.FailedRemote {
+		t.Fatalf("remembered %+v", got)
+	}
+	// As if that push had reached origin.
+	mustGit(t, ctx, repo, "remote", "set-url", "origin", origin)
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, repo, "reset", "--quiet", "--hard", head)
+	mustGit(t, ctx, repo, "update-ref", "refs/remotes/origin/main", head)
+	if got := run(); got.Run != nil || len(got.Done) != 2 || got.Done[1].Projects != 1 {
+		t.Errorf("remembered %+v", got)
+	}
+}
+
+// A run that only found another one at work leaves the result to that one.
+func TestSessionRenameWhileAnotherRuns(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	if err := noteUnstarted(ctx, repo, cgerr.New(cgerr.ExitPushFail, "another rename")); err == nil {
+		t.Error("the error is lost")
+	}
+	if got := rename.ReadAuto(ctx, repo); len(got.Done) != 0 {
+		t.Errorf("remembered %+v", got)
+	}
+	if err := noteUnstarted(ctx, repo, errors.New("x")); err != nil {
+		t.Error(err)
+	}
+	if got := rename.ReadAuto(ctx, repo); len(got.Done) != 1 {
+		t.Errorf("remembered %+v", got)
+	}
+}
+
 // The result of a run that was cut off is kept before the next one goes on, and
 // it isn't lost when that one fails.
 func TestSessionRenameKeepsWhatACutOffRunDid(t *testing.T) {
@@ -587,7 +632,7 @@ func TestSessionRenameKeepsWhatACutOffRunDid(t *testing.T) {
 	mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")
 	mustGit(t, ctx, repo, "config", "gpg.program", filepath.Join(t.TempDir(), "none"))
 	user, _ := startSession(t, repo)
-	wantLines(t, user, renamedLine, "That run was cut off, so check two things", "couldn't rename")
+	wantLines(t, user, renamedLine, "That run was cut off.", "couldn't rename")
 }
 
 // C7: a git command that is slow to end doesn't hold up the start.

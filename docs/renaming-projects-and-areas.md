@@ -23,11 +23,17 @@ When a session starts in a workspace that has the session-start hook, cg looks a
 | The same, but the workspace lands through pull requests | Changes nothing. Claude offers you to run the command, which opens the pull request. It isn't offered while the branch of an earlier run exists |
 | A name without a proposed one | Claude suggests a name and asks you |
 | A link, a submodule, or a project with a submodule in it | Says that you have to rename it by hand |
-| A pull that brought a rename from another machine | Moves the files git doesn't track to the new folders |
+| A pull that brought a rename from another machine | Moves the files git doesn't track to the new folders. An old folder with a `README.md` is a new project and stays |
 
 The rename is a process of its own. The session waits for it for at most 5 seconds; what happens after that is said at
 the next session start. Files are only counted, not named: when it says that git no longer ignores some, correct
-`.gitignore` before your next commit (`git status` shows them). When the rename fails, the reason is said once and each
+`.gitignore` before your next commit (`git status` shows them).
+
+Files that git doesn't track are moved only by the run that renames and right after the pull that brought a rename, never
+at a later start: by then, the old folder can be a new project. When some stay, because their place is taken, the time ran
+out or the run was cut off, it says so once. Move them by hand; `.cg/renames.json` has the old and the new names.
+
+When the rename fails, the reason is said once and each
 later start tries again. `cg migrate names --apply` shows the full reason. The run ends after 10 minutes, for example when nobody answers a
 window that asks for a password.
 

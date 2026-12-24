@@ -255,11 +255,12 @@ This is part of `cg session pull-latest`, after its pull, for every landing stra
   each session start while it is open, as for extension files. WHEN an item is a link or a submodule (A21), THEN one
   line says that it has to be renamed by hand, once as in C5.
 - **C9** WHEN the pull brought a rename that another machine made, THEN A26 and A27 are done here too, right after the
-  pull. Later starts try only the files that were left then, by their exact paths, so a new folder with an old name is
-  never touched.
+  pull. This is only for an item that was there under its old name before the pull. An old folder with a `README.md` that
+  git doesn't track is a new project and is left alone. No later start moves files. WHEN files stay, or may have stayed
+  because the time ran out or a run was cut off, THEN cg says so once, and that they have to be moved by hand.
 - **C10** WHEN there is nothing to do, THEN session start adds no text.
 - **C11** No text for Claude or in the user's line holds a folder name or anything else from the workspace's files.
-- **C12** What cg remembers between starts (a result not yet reported, the last failure, the files left by a move) is in
+- **C12** What cg remembers between starts (a run that was started, a result not yet reported, the last failure) is in
   one file in the repository's git folder, never committed. WHEN it is missing or can't be read, THEN it counts as
   empty.
 - **C13** There is no setting to turn this off. In a workspace without the session-start hook nothing starts by itself;
