@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
+	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -27,20 +29,35 @@ type InstallPaths struct {
 	Unreadable bool
 }
 
-// has reports whether p is one of the extension's hook paths.
-func (h *InstallPaths) has(p string) bool {
-	if h.Unreadable {
-		return hookInstallForm(h.name, p) || gitHookInstallForm(h.name, p)
-	}
-	return containsInstallPath(h.paths, p)
+// mayHaveHook reports whether p may be one file with a hook path of the
+// extension. It is for refusing (places.mayHave).
+func (h *InstallPaths) mayHaveHook(at *places, p string) bool {
+	return h.mayHaveForm(p) || at.mayHave(h.paths, p)
 }
 
-// hasExactly is has without treating two spellings of one file as the same.
-func (h *InstallPaths) hasExactly(p string) bool {
-	if h.Unreadable {
-		return h.has(p)
+// mayHaveForm reports whether the extension's ledger can't be read, and p may be
+// one file with a path of the form an install writes for it.
+func (h *InstallPaths) mayHaveForm(p string) bool {
+	if !h.Unreadable {
+		return false
 	}
-	return containsStr(h.paths, p)
+	key := destKey(CleanDest(p))
+	if file, ok := strings.CutPrefix(key, hooksDirRel+"/"+h.name+"-"); ok {
+		return !strings.Contains(file, "/")
+	}
+	rest, ok := strings.CutPrefix(key, githooks.DirRel+"/")
+	if !ok {
+		return false
+	}
+	dir, file, _ := strings.Cut(rest, "/")
+	hook, ok := strings.CutSuffix(dir, ".d")
+	return ok && ValidName(hook) && strings.HasPrefix(file, h.name+"-") && !strings.Contains(file, "/")
+}
+
+// hasFile reports whether p is one file on disk with a file of the extension. It
+// is for keeping (places.has).
+func (h *InstallPaths) hasFile(at *places, p string) bool {
+	return h.mayHaveForm(p) || at.has(h.paths, p) || at.has(h.copies, p) || at.has(h.skills, p)
 }
 
 // addManifest adds the hook paths an install of m writes, each once: one
@@ -51,12 +68,24 @@ func (h *InstallPaths) addManifest(m *Manifest) {
 			h.paths = append(h.paths, p)
 		}
 	}
+	hooks, gitHooks := hookDests(m)
+	for _, p := range slices.Concat(hooks, gitHooks) {
+		add(p)
+	}
+}
+
+// hookDests are the install paths of m's hook wrappers, each once, and of its
+// git-hook scripts.
+func hookDests(m *Manifest) (hooks, gitHooks []string) {
 	for _, w := range m.Contributes.Hooks {
-		add(hookDestRel(m.Name, w.Wrapper))
+		if p := hookDestRel(m.Name, w.Wrapper); !containsStr(hooks, p) {
+			hooks = append(hooks, p)
+		}
 	}
 	for _, g := range m.Contributes.GitHooks {
-		add(gitHookDestRel(m.Name, g))
+		gitHooks = append(gitHooks, gitHookDestRel(m.Name, g))
 	}
+	return hooks, gitHooks
 }
 
 // RecordedPaths returns, by extension name, the files the installed
@@ -120,13 +149,13 @@ type HookConflict struct {
 	Unreadable bool
 }
 
-// CheckHooks returns the hook paths an incoming extension would share with
-// another incoming one or with an installed one (recorded, see RecordedPaths),
+// CheckHooks returns the hook paths an incoming extension would, on some system,
+// share with another incoming one or with an installed one (recorded, see RecordedPaths),
 // each pair once, in a stable order. An incoming extension's recorded paths
 // don't count: its new manifest replaces them. A hand-edited .cg.json can list
 // one name twice, from two repos; the run applies both manifests, so the paths
 // of both count.
-func CheckHooks(recorded map[string]InstallPaths, manifests []*Manifest) []HookConflict {
+func CheckHooks(root string, recorded map[string]InstallPaths, manifests []*Manifest) []HookConflict {
 	final := maps.Clone(recorded)
 	if final == nil {
 		final = map[string]InstallPaths{}
@@ -140,12 +169,13 @@ func CheckHooks(recorded map[string]InstallPaths, manifests []*Manifest) []HookC
 		h.addManifest(m)
 		final[m.Name], incoming[m.Name] = h, true
 	}
+	at := newPlaces(root)
 	var out []HookConflict
 	for name := range incoming {
 		for _, p := range final[name].paths {
 			for other, h := range final {
 				both := incoming[other]
-				if other == name || (both && other < name) || !h.has(p) {
+				if other == name || (both && other < name) || !h.mayHaveHook(at, p) {
 					continue // itself, or reported from other's side
 				}
 				c := HookConflict{Path: p, First: min(name, other), Second: max(name, other)}
@@ -187,7 +217,7 @@ func othersWith(at *places, recorded map[string]InstallPaths, name, p string) []
 		if other == name {
 			continue
 		}
-		if h.has(CleanDest(p)) || at.has(h.paths, p) || at.has(h.copies, p) || at.has(h.skills, p) || (h.Unreadable && onDisk(at.root, p)) {
+		if h.hasFile(at, p) || (h.Unreadable && onDisk(at.root, p)) {
 			out = append(out, KeptFile{Path: p, Other: other, Unreadable: h.Unreadable})
 		}
 	}
@@ -199,15 +229,16 @@ func othersWith(at *places, recorded map[string]InstallPaths, name, p string) []
 // unregisters none of them, and the paths it left out. l itself isn't changed.
 func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths) (*Ledger, []KeptFile) {
 	var kept []KeptFile
-	// owned reports whether another extension has p, and whether under this
-	// very spelling.
+	at := newPlaces(root)
+	// owned reports whether another extension has the hook file p, and whether
+	// its registration may be that extension's too.
 	owned := func(p string) (same, exact bool) {
 		for _, other := range slices.Sorted(maps.Keys(recorded)) {
 			h := recorded[other]
-			if other == l.Name || !h.has(p) {
+			if other == l.Name || !h.hasFile(at, p) {
 				continue
 			}
-			same, exact = true, exact || h.hasExactly(p)
+			same, exact = true, exact || h.Unreadable || containsStr(h.paths, p)
 			if k := (KeptFile{Path: p, Other: other, Unreadable: h.Unreadable}); !slices.Contains(kept, k) {
 				kept = append(kept, k)
 			}
@@ -216,7 +247,6 @@ func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths) (
 	}
 	// others leaves out of copies (notes or templates) the files another
 	// extension has, a hook path included: an older cg installed a note there.
-	at := newPlaces(root)
 	others := func(copies []string) []string {
 		return slices.DeleteFunc(slices.Clone(copies), func(p string) bool {
 			with := othersWith(at, recorded, l.Name, p)

@@ -17,6 +17,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -383,8 +385,8 @@ func leadsInto(dir, p string) bool {
 	return keyWithin(destKey(dir), destKey(p)) || withinDir(dir, p)
 }
 
-// destKey is the form destinations are compared in: some
-// file systems ignore case, and Windows drops trailing spaces and dots and
+// destKey is the form destinations are compared in: some file systems ignore
+// case, or whether a letter is composed or decomposed, and Windows drops trailing spaces and dots and
 // reads what follows a colon as a stream of the file. A manifest is refused
 // the same way on every OS.
 func destKey(p string) string {
@@ -397,8 +399,9 @@ func destKey(p string) string {
 	return foldName(vol) + strings.Join(segs, "/")
 }
 
-// foldName maps names that strings.EqualFold calls equal to one string, without
-// the invisible formatting characters HFS+ ignores.
+// foldName maps names that strings.EqualFold calls equal to one string, in
+// composed form (NFC), without the invisible formatting characters HFS+ ignores.
+// It folds the decomposed form, since a letter and its mark can fold on their own.
 func foldName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) {
@@ -406,7 +409,7 @@ func foldName(s string) string {
 		}
 		return r
 	}, s)
-	return strings.ToLower(strings.ToUpper(s))
+	return norm.NFC.String(strings.ToLower(strings.ToUpper(norm.NFD.String(s))))
 }
 
 // keyWithin reports whether key p is key dir or below it.
@@ -548,7 +551,35 @@ func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
 			return err
 		}
 	}
+	return c.checkSeparate(m)
+}
+
+// checkSeparate refuses m when two of its hooks, git-hook scripts, notes and
+// templates may be installed to one file.
+func (c *destChecker) checkSeparate(m *Manifest) error {
+	hooks, gitHooks := hookDests(m)
+	dests := slices.Concat(hooks, gitHooks, copyDests(m))
+	at := newPlaces(c.root)
+	for i, a := range dests {
+		for _, b := range dests[:i] {
+			if at.of(a).mayBe(at.of(b)) {
+				return errOneFile(b, a)
+			}
+		}
+	}
 	return nil
+}
+
+// errOneFile says that a and b, destinations of one extension, may be one file.
+func errOneFile(a, b string) error {
+	if destKey(CleanDest(a)) != destKey(CleanDest(b)) { // so the disk says it, not the names
+		return fmt.Errorf("%s and %s lead to one file in this workspace; replace the link between them with a real file or folder, "+
+			"or have its author give one of them another name (cg extension remove removes an installed extension)",
+			session.Neutralise(a), session.Neutralise(b))
+	}
+	return fmt.Errorf("%s and %s are one file, or are on some systems (letter case, for example, doesn't always count); "+
+		"its author has to give one of them another name (cg extension remove removes an installed extension)",
+		session.Neutralise(a), session.Neutralise(b))
 }
 
 // CheckDestinations refuses m when one of its files may not be installed at its
@@ -725,7 +756,12 @@ func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Mani
 				}
 			}
 			for _, dest := range files {
-				if !at.has(own.copies, dest) && !at.has(own.skills, dest) {
+				// A file both have from an older cg, under a new name after the user deleted it.
+				shared := func(f string) bool {
+					theirs := recorded[other].copies
+					return containsDest(theirs, f) && !containsDest(theirs, dest) && at.renamed(f, dest)
+				}
+				if !at.has(own.copies, dest) && !at.has(own.skills, dest) && !slices.ContainsFunc(own.copies, shared) {
 					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)
 					add(dest, skill || at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest), skill)
 				}
@@ -748,11 +784,11 @@ type places struct {
 
 // place is where a path leads: at is resolvePath's result (the plain path when
 // that can't be told: such a destination is refused before, checkReserved), key
-// its destKey form, and onDisk what exists there and at the folders above it.
+// its destKey form, name that of the path as written, and onDisk what exists there and at the folders above it.
 type place struct {
-	at, key string
-	onDisk  []fs.FileInfo
-	exists  bool // onDisk[0] is at itself
+	at, key, name string
+	onDisk        []fs.FileInfo
+	exists        bool // onDisk[0] is at itself
 }
 
 func newPlaces(root string) *places {
@@ -767,7 +803,7 @@ func (ps *places) of(rel string) *place {
 	if resolved, err := resolvePath(at); err == nil {
 		at = resolved
 	}
-	p := &place{at: at, key: destKey(at)}
+	p := &place{at: at, key: destKey(at), name: destKey(CleanDest(rel))}
 	for cur := at; ; {
 		info, seen := ps.infos[cur]
 		if !seen {
@@ -799,8 +835,11 @@ func (p *place) within(dir *place) bool {
 // mayBeWithin is within that also counts names only some file systems take as
 // one. It is for refusing; what exempts or removes a file asks within.
 func (p *place) mayBeWithin(dir *place) bool {
-	return keyWithin(dir.key, p.key) || p.within(dir)
+	return keyWithin(dir.name, p.name) || keyWithin(dir.key, p.key) || p.within(dir)
 }
+
+// mayBe reports whether p and q may be one file: mayBeWithin both ways.
+func (p *place) mayBe(q *place) bool { return p.mayBeWithin(q) && q.mayBeWithin(p) }
 
 // has reports whether dest is one of files, by where they lead, so another
 // spelling and a path through a link count.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -617,6 +618,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			shipped[CleanDest(c.Dest)] = true
 		}
 	}
+	at := newPlaces(root)
 	plan := &skillPlan{now: map[string]string{}, shipped: shipped, kept: map[string]bool{}}
 	type want struct {
 		data []byte
@@ -633,12 +635,11 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			if _, ok := plan.now[s.name]; !ok {
 				plan.now[s.name] = dir
 			}
-			for _, alias := range SkillTargetAliases(root, t) {
-				adir := SkillDir(alias, s.name)
-				for c := range shipped {
-					if c == adir || strings.HasPrefix(c, adir+"/") {
-						return nil, fmt.Errorf("%s, which extension %q ships as a note or template, lies inside its skill %q (%s)", session.Neutralise(c), m.Name, s.name, session.Neutralise(dir))
-					}
+			for _, c := range slices.Sorted(maps.Keys(shipped)) {
+				if at.mayHaveIn([]string{c}, dir) {
+					return nil, fmt.Errorf("%s, which extension %q ships as a note or template, lies inside its skill %q (%s), or does on some systems; "+
+						"its author has to give one of them another name (cg extension remove removes an installed extension)",
+						session.Neutralise(c), m.Name, s.name, session.Neutralise(dir))
 				}
 			}
 			for _, f := range s.files {
@@ -653,6 +654,10 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			}
 		}
 		plan.skills = append(plan.skills, ls)
+	}
+	copies := slices.Sorted(maps.Keys(shipped))
+	if err := checkSeparateSkills(at, plan.skills, copies); err != nil {
+		return nil, err
 	}
 	oldFiles := oldSkillFiles(old)
 	// renamed maps a wanted path to the old path it is the same file as on
@@ -669,8 +674,8 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	}
 	var dropped []string
 	for dest := range oldFiles {
-		if _, ok := wanted[dest]; ok || shipped[dest] {
-			continue
+		if _, ok := wanted[dest]; ok || at.has(copies, dest) {
+			continue // a note or template now, maybe through a linked target directory
 		}
 		if w := sameFileAs(root, dest, wantedInfo); w != "" {
 			// The same file on disk: through a case-only rename, or because
@@ -682,7 +687,6 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		dropped = append(dropped, dest)
 	}
 	sort.Strings(dropped)
-	at := newPlaces(root)
 	dropped = slices.DeleteFunc(dropped, func(dest string) bool {
 		kept := othersWith(at, opts.Others, opts.ExtensionName, dest)
 		if report != nil {
@@ -891,6 +895,33 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		warnSkills(root, sources, targets, old, opts, report)
 	}
 	return plan, nil
+}
+
+// checkSeparateSkills refuses skills when two of their files, or one of them and
+// one of copies, may be installed to one file. One file of a skill that is
+// installed for several targets is fine: a target's folder can link to another's.
+func checkSeparateSkills(at *places, skills []LedgerSkill, copies []string) error {
+	type file struct{ skill, rel, dest string }
+	var files []file
+	for _, s := range skills {
+		for _, dest := range s.Files {
+			files = append(files, file{s.Name, strings.TrimPrefix(dest, skillDirOf(dest)+"/"), dest})
+		}
+	}
+	for i, f := range files {
+		p := at.of(f.dest)
+		for _, g := range files[:i] {
+			if (f.skill != g.skill || f.rel != g.rel) && p.mayBe(at.of(g.dest)) {
+				return errOneFile(g.dest, f.dest)
+			}
+		}
+		for _, c := range copies {
+			if p.mayBe(at.of(c)) {
+				return errOneFile(c, f.dest)
+			}
+		}
+	}
+	return nil
 }
 
 // sameFileAs returns the path in wanted that names the same file on disk as
@@ -1273,8 +1304,9 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 		if err != nil {
 			return err
 		}
+		at, copies := newPlaces(root), slices.Collect(maps.Keys(plan.shipped))
 		for _, f := range left {
-			if plan.shipped[d.dir+"/"+f] || plan.kept[d.dir+"/"+f] {
+			if at.has(copies, d.dir+"/"+f) || plan.kept[d.dir+"/"+f] {
 				continue
 			}
 			where := ""

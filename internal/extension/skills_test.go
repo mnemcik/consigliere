@@ -670,7 +670,7 @@ func TestSkillTemplateMoves(t *testing.T) {
 	l, _ := mustRunSkills(t, root, clone, asTemplates, skillRunOpts{})
 	writeTree(t, clone, map[string]string{"skills/s/a.md": "a2"})
 	l2, r := mustRunSkills(t, root, clone, oneSkill("s"), skillRunOpts{old: l})
-	if orphan := OrphanLedger(l, l2); orphan != nil {
+	if orphan := OrphanLedger(root, l, l2); orphan != nil {
 		t.Errorf("moved files reported as orphans: %+v", orphan)
 	}
 	if readFile(t, filepath.Join(root, ".claude", "skills", "s", "a.md")) != "a2" || len(r.Notices) != 0 {
@@ -682,7 +682,7 @@ func TestSkillTemplateMoves(t *testing.T) {
 	if readFile(t, filepath.Join(root, ".claude", "skills", "s", "a.md")) != "a3" || len(l3.Pending) != 0 || len(l3.Skills) != 0 {
 		t.Errorf("skill→templates: pending %v", l3.Pending)
 	}
-	if orphan := OrphanLedger(l2, l3); orphan != nil {
+	if orphan := OrphanLedger(root, l2, l3); orphan != nil {
 		t.Errorf("orphans: %+v", orphan)
 	}
 }
@@ -1138,7 +1138,7 @@ func TestSkillTemplateDotSlashMove(t *testing.T) {
 	root := t.TempDir()
 	l, _ := mustRunSkills(t, root, clone, asTemplate, skillRunOpts{})
 	l2, _ := mustRunSkills(t, root, clone, oneSkill("s"), skillRunOpts{old: l})
-	if orphan := OrphanLedger(l, l2); orphan != nil && len(orphan.Templates) > 0 {
+	if orphan := OrphanLedger(root, l, l2); orphan != nil && len(orphan.Templates) > 0 {
 		t.Errorf("the adopted file is an orphan: %v", orphan.Templates)
 	}
 }
@@ -1268,7 +1268,7 @@ func TestSkillNoteDotSlashToSkill(t *testing.T) {
 	if readText(t, filepath.Join(root, ".claude", "skills", "s", "x.md")) != "x2" {
 		t.Error("the unedited note wasn't updated")
 	}
-	if orphan := OrphanLedger(l, l2); orphan != nil && len(orphan.Notes) > 0 {
+	if orphan := OrphanLedger(root, l, l2); orphan != nil && len(orphan.Notes) > 0 {
 		t.Errorf("orphans: %v", orphan.Notes)
 	}
 }
