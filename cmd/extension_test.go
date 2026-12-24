@@ -37,7 +37,7 @@ func runExtCfg(t *testing.T, configHome, workdir string, args ...string) (string
 	extInstallRef = ""
 	extInstallPath = ""
 	extRemovePurge = false
-	extInstallForce = false
+	extInstallForce, extInstallSwitchSource = false, false
 	extPendingJSON = false
 	extResolveKeep, extResolveTake, extResolveMerge = false, false, false
 	// cobra keeps a flag's Changed state across Execute calls, which the

@@ -114,13 +114,14 @@ type skillCheck struct {
 	root      string
 	installed []workspace.ExtensionRef
 	incoming  map[string]*extension.Manifest // keyed by extension name
+	repos     map[string]gitx.Repo           // where each incoming one comes from
 	targets   []string
 	update    bool // an update run: moves are detected, hints added
 	restore   bool // cg init: reserved names only warn (S20c)
 }
 
 // checkSkills refuses, before anything is applied, skills that conflict by
-// name for a shared target (S19, S21, S22), reserved names (S20), notes or
+// name for a shared target (S19, S21, S22), reserved names (S20, #440 A5), notes or
 // templates inside a skill's directory (S24) and skills moving between
 // extensions in one update (S37, S38). It returns the warnings to print
 // (S20b, S20c).
@@ -165,13 +166,21 @@ func checkSkills(c *skillCheck) ([]string, error) {
 		in := final[name]
 		for _, skill := range slices.Sorted(maps.Keys(in.skills)) {
 			targets := in.skills[skill]
-			if slices.Contains(reserved, skill) && slices.Contains(targets, "claude") {
+			framework := slices.Contains(reserved, skill)
+			// #440 A5: names starting with cg- are for cg's own skills.
+			prefixed := strings.HasPrefix(skill, extension.ReservedPrefix) && !extension.MayUseReserved(c.repos[name])
+			if (framework || prefixed) && slices.Contains(targets, "claude") {
 				ref, installed := findRefByName(c.installed, name)
+				ships := installed && shipsForClaude(c.root, ref, skill)
 				switch {
-				case c.restore || (installed && shipsForClaude(c.root, ref, skill)):
+				case framework && !c.restore && !ships:
+					lines = append(lines, fmt.Sprintf("skill %q of extension %q has the name of the framework's skill or command %q, for target claude", skill, name, skill))
+				case prefixed && !c.restore && (!ships || !extension.SameSource(ref.Repo, c.repos[name])):
+					lines = append(lines, fmt.Sprintf("skill %q of extension %q, for target claude: %s", skill, name, reservedRule))
+				case framework:
 					warnings = append(warnings, fmt.Sprintf("skill %q of extension %q hides the framework's skill or command %q in Claude Code", skill, name, skill))
 				default:
-					lines = append(lines, fmt.Sprintf("skill %q of extension %q has the name of the framework's skill or command %q, for target claude", skill, name, skill))
+					warnings = append(warnings, fmt.Sprintf("skill %q of extension %q: %s", skill, name, reservedRule))
 				}
 			}
 			for _, other := range others {
