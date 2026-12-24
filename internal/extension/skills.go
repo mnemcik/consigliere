@@ -1020,6 +1020,9 @@ func checkLedgerSkills(l *Ledger, onLoad bool) error {
 					return strings.HasPrefix(f, dir) && !isSkillLocal(strings.TrimPrefix(f, dir))
 				})
 				ok = inKnown || unknown && inSkillNamedDir(f, s.Name)
+				if unknown && isLocalInNamedDir(f, s.Name) {
+					ok = false
+				}
 			}
 			if !ok {
 				return fmt.Errorf("%s records %q for skill %q, which isn't a path inside that skill's directory; %s", ledgerRel(l), f, s.Name, ledgerFix(l))
@@ -1563,20 +1566,22 @@ func CheckSkillPaths(root string, targets []string, l *Ledger) error {
 
 // inSkillNamedDir reports, for a skill whose target this cg doesn't know (so
 // its directory isn't known either), whether f is a workspace path below a
-// directory named after the skill, and isn't the workspace's own file in any
-// such directory: each may be the skill's.
+// directory named after the skill.
 func inSkillNamedDir(f, name string) bool {
 	if !validWorkspacePath(f) {
 		return false
 	}
 	segs := strings.Split(f, "/")
 	last := len(segs) - 1
-	// Only the file at the top of the skill's directory is the workspace's,
-	// as for a known target.
-	if last > 0 && isSkillLocal(segs[last]) && destKey(segs[last-1]) == destKey(name) {
-		return false
-	}
-	return last > 1 && slices.Contains(segs[1:last], name)
+	return last > 1 && segs[last] != "" && slices.Contains(segs[1:last], name)
+}
+
+// isLocalInNamedDir reports whether f is a SKILL.local.md directly in a
+// directory named after the skill. With a target this cg doesn't know, each such
+// directory may be the skill's, and the file there the workspace's own.
+func isLocalInNamedDir(f, name string) bool {
+	dir, file := path.Split(f)
+	return isSkillLocal(file) && destKey(path.Base(dir)) == destKey(name)
 }
 
 // skillFileText reports whether a skill file path, as install records it and a

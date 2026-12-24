@@ -334,6 +334,15 @@ func TestLoadLedgerUnknownTargetSkillLocalInAnyNamedFolder(t *testing.T) {
 			t.Errorf("%s: err = %v, want loaded %v", f, err, ok)
 		}
 	}
+	// Also when the skill has a known target too; with known ones only, an
+	// extension may ship such a file.
+	for targets, ok := range map[string]bool{`"claude","future-tool"`: false, `"claude"`: true} {
+		root := t.TempDir()
+		writeRawLedger(t, root, `{"name":"p","skills":[{"name":"demo","targets":[`+targets+`],"files":[".claude/skills/demo/demo/SKILL.local.md"]}]}`)
+		if _, err := LoadLedger(root, "p"); (err == nil) != ok {
+			t.Errorf("targets %s: err = %v, want loaded %v", targets, err, ok)
+		}
+	}
 }
 
 // #414 C3: no earlier source isn't the current folder.
