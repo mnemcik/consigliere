@@ -517,7 +517,8 @@ type skillPlan struct {
 	// shipped are the note and template destinations of the new version,
 	// which a gone skill directory may still hold (S41).
 	shipped map[string]bool
-	// kept are dropped files that stay because another extension has them.
+	// kept are dropped files that stay and are already reported: another extension
+	// has them, or they are one file with one the extension still has.
 	kept map[string]bool
 }
 
@@ -675,21 +676,35 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			}
 		}
 	}
+	// leave says that dest, no longer recorded, stays because it is one file with
+	// f. Where dest is only another way to the directory entry of a file the new
+	// version has, nothing is left.
+	next := slices.Concat(copies, order)
+	leave := func(dest, f string) {
+		if onDisk(root, dest) && !hasEntry(root, next, dest) {
+			plan.kept[dest] = true
+			report.notice("left %s: it was one file with %s, which the extension still has, so cg didn't delete it and no longer manages it", dest, f)
+		}
+	}
 	var dropped []string
-	for dest := range oldFiles {
-		if _, ok := wanted[dest]; ok || at.has(copies, dest) {
-			continue // a note or template now, maybe through a linked target directory
+	for _, dest := range slices.Sorted(maps.Keys(oldFiles)) {
+		if _, ok := wanted[dest]; ok {
+			continue
+		}
+		if n := slices.IndexFunc(copies, func(c string) bool { return at.has([]string{c}, dest) }); n >= 0 {
+			leave(dest, copies[n]) // a note or template now, maybe through a linked target directory
+			continue
 		}
 		if w := sameFileAs(root, dest, wantedInfo); w != "" {
 			// The same file on disk: through a case-only rename, or because
 			// one target directory links to another. Not dropped; its base
 			// carries over.
 			renamed[w] = dest
+			leave(dest, w)
 			continue
 		}
 		dropped = append(dropped, dest)
 	}
-	sort.Strings(dropped)
 	dropped = slices.DeleteFunc(dropped, func(dest string) bool {
 		kept := othersWith(at, opts.Others, opts.ExtensionName, dest)
 		if report != nil {

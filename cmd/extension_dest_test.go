@@ -331,6 +331,44 @@ func TestSharedNoteKeptOnRemove(t *testing.T) {
 	}
 }
 
+// #472: a note two extensions share, from an older cg, that the user deleted can be
+// renamed by letter case in both, whether they are updated together or in turn, and
+// stays deleted.
+func TestUpdateRenamesASharedDeletedNote(t *testing.T) {
+	requireGit(t)
+	for name, runs := range map[string][][]string{
+		"together": {{"update"}},
+		"in turn":  {{"update", "a"}, {"update", "b"}},
+		"b first":  {{"update", "b"}, {"update", "a"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfgHome, ws := t.TempDir(), newWorkspace(t)
+			a, b := notesRepo(t, "a", "# Same\n", "notes/X.md"), notesRepo(t, "b", "# Same\n", "notes/X.md")
+			mustRunExt(t, cfgHome, ws, "install", a)
+			back := hideExt(t, ws, "a")
+			mustRunExt(t, cfgHome, ws, "install", b)
+			back()
+			if err := os.Remove(filepath.Join(ws, "notes", "X.md")); err != nil {
+				t.Fatal(err)
+			}
+			updateExtRepo(t, a, notesManifest("a", "1.1.0", "notes/x.md"), "")
+			updateExtRepo(t, b, notesManifest("b", "1.1.0", "notes/x.md"), "")
+			for _, args := range runs {
+				mustRunExt(t, cfgHome, ws, args...)
+			}
+			for _, n := range []string{"a", "b"} {
+				l, err := extension.LoadLedger(ws, n)
+				if err != nil || l == nil || len(l.Notes) != 1 || l.Notes[0] != "notes/x.md" {
+					t.Errorf("%s's ledger: %+v (%v)", n, l, err)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(ws, "notes", "x.md")); !os.IsNotExist(err) {
+				t.Errorf("the deleted note is back (%v)", err)
+			}
+		})
+	}
+}
+
 // cg init restores nothing when a hook's destination is a link, and does once
 // the link is gone.
 func TestInitRefusesALinkedHookDestination(t *testing.T) {
