@@ -209,7 +209,7 @@ func (r *renamed) asBefore() {
 // with a URL.
 func ghList(t *testing.T, list string) {
 	t.Helper()
-	ghFork(t, list, "echo '{\"parent\":null}'")
+	ghFork(t, list, "echo '{\"isFork\":false,\"parent\":null}'")
 }
 
 // ghFork is ghList with an answer to `repo view` too.
@@ -701,9 +701,11 @@ func TestLandRenamePullRequests(t *testing.T) {
 		asToday(t, r, "open pull request")
 	})
 	for name, view := range map[string]string{
-		"open at the fork's parent":       `echo '{"parent":{"name":"up","owner":{"login":"acme"}}}'`,
-		"open at the parent's parent":     `case "$*" in *mid/r) p='{"name":"up","owner":{"login":"acme"}}' ;; *) p='{"name":"r","owner":{"login":"mid"}}' ;; esac; echo "{\"parent\":$p}"`,
+		"open at the fork's parent":       `echo '{"isFork":true,"parent":{"name":"up","owner":{"login":"acme"}}}'`,
+		"open at the parent's parent":     `case "$*" in *mid/r) p='{"name":"up","owner":{"login":"acme"}}' ;; *) p='{"name":"r","owner":{"login":"mid"}}' ;; esac; echo "{\"isFork\":true,\"parent\":$p}"`,
 		"gh can't tell the fork's parent": "exit 1",
+		"a fork without a parent":         `echo '{"isFork":true,"parent":null}'`,
+		"gh doesn't say if it is a fork":  `echo '{"parent":null}'`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := start(t, noPR)

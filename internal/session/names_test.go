@@ -63,10 +63,10 @@ func TestNameProblemsMatchValidName(t *testing.T) {
 }
 
 func TestClaimWarnings(t *testing.T) {
-	if got := ClaimWarnings(Claim{Project: "api", Area: "platform, billing"}); len(got) != 0 {
+	if got := ClaimWarnings(Claim{Project: "api", Area: "platform, billing"}, ""); len(got) != 0 {
 		t.Errorf("names warned about: %q", got)
 	}
-	got := ClaimWarnings(Claim{Project: "My\x1b Project", Area: "Ops, ok,Ops,,"})
+	got := ClaimWarnings(Claim{Project: "My\x1b Project", Area: "Ops, ok,Ops,,"}, "")
 	if len(got) != 3 {
 		t.Fatalf("warnings = %q", got)
 	}

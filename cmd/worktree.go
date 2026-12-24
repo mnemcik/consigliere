@@ -366,8 +366,8 @@ slug (unlike 'worktree create <slug>' / 'remove <slug>'). When given, it asserts
 that commit is reachable from HEAD before landing. As a convenience, passing
 this worktree's own slug (or 'session/<slug>') is tolerated and lands HEAD.
 
-Exit codes: 1 usage, 2 pause cursor on HEAD or files in the way of new names, 3 rebase conflict, 4 push (or local move) failed after
-retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
+Exit codes: 1 usage, 2 uncommitted changes, pause cursor on HEAD or files in the
+way of new names, 3 rebase conflict, 4 push (or local move) failed after retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
 unreachable or credentials refused.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runWorktreeLand,

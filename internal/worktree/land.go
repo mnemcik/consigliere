@@ -189,18 +189,18 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 	}
 	if cursors := pause.OnRev(ctx, dir, "HEAD", landingRef); len(cursors) > 0 {
 		// The cursor paths are tree entries on the branch, which can name any
-		// directory: the message prints them neutralised. ":/" makes each
-		// path top-level relative, so the suggested command works from any
+		// directory: the message prints them neutralised. ":(top,literal)" makes
+		// each path top-level relative and a "*" in it no wildcard, so the suggested command works from any
 		// directory of the worktree; the commit pathspec keeps anything else
 		// that is staged out of it. Each pathspec is shell-quoted, and a name
-		// that neutralising changed gets no command: the "?" in it would be a
-		// pathspec wildcard.
+		// that neutralising changed gets no command: the "?" in it could name
+		// another file.
 		names := session.Neutralise(strings.Join(cursors, ", "))
 		printable := true
 		specs := make([]string, len(cursors))
 		for i, c := range cursors {
 			printable = printable && session.Printable(c)
-			specs[i] = session.ShellWord(":/" + c)
+			specs[i] = session.ShellWord(":(top,literal)" + c)
 		}
 		fix := "delete it and commit only the deletion (its path holds characters cg doesn't print, " +
 			"shown as ?, so no command is given)"

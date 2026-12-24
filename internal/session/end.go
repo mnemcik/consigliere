@@ -22,7 +22,7 @@ func EndSession(root, wsRoot, sessionID string) (bool, error) {
 	}
 	// Resolve the worktrees before taking the lock: the SessionEnd budget is
 	// shared between the lock wait and the git call.
-	checkouts := Checkouts(wsRoot)
+	l := newLookup(Checkouts(wsRoot))
 	released := false
 	err := withBadgeLock(root, sessionID, func() error {
 		c, err := ReadContext(root, sessionID)
@@ -30,7 +30,7 @@ func EndSession(root, wsRoot, sessionID string) (bool, error) {
 			return err
 		}
 		if c.Paused {
-			paused, err := pausedIn(checkouts, c.Project)
+			paused, err := l.isPaused(c.Project)
 			if err != nil || paused {
 				return err
 			}

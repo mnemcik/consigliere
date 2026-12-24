@@ -130,9 +130,9 @@ func TestFindResumeUnsafeProject(t *testing.T) {
 	plantEscapes(t, ws)
 	cs := []Checkout{{Dir: ws, Own: true}}
 	for _, p := range []string{"../x", "a/b", ".."} {
-		found, err := findResume(cs, p)
+		found, err := newLookup(cs).find(p)
 		if err != nil || len(found) != 0 {
-			t.Errorf("findResume(%q) = %+v, %v; want none", p, found, err)
+			t.Errorf("find(%q) = %+v, %v; want none", p, found, err)
 		}
 		if paused, err := IsPaused(ws, p); err != nil || paused {
 			t.Errorf("IsPaused(%q) = %v, %v; want false", p, paused, err)

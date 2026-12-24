@@ -61,11 +61,11 @@ func (r *redoer) rebase(ctx context.Context, ref, label string) (done bool, err 
 	}
 	tip, err := gitx.RevParse(ctx, r.dir, ref)
 	if err != nil {
-		return false, err
+		return false, r.said(ctx, err)
 	}
 	head, err := gitx.RevParse(ctx, r.dir, "HEAD")
 	if err != nil {
-		return false, err
+		return false, r.said(ctx, err)
 	}
 	if r.tried == tip+head || gitx.IsAncestor(ctx, r.dir, tip, head) {
 		return false, nil
@@ -315,6 +315,14 @@ func (r *redoer) replaceable(ctx context.Context, tip, at string) bool {
 	}
 	redo, err := r.copies(ctx, tip, at)
 	return err == nil && redo != nil && !redo.Merges
+}
+
+// said is the error of a git command, with what git said as data.
+func (r *redoer) said(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fmt.Errorf("%s git says: %s", rename.DataNotice, gitSaid(err))
 }
 
 // tidy moves files that git doesn't track out of the old folders.

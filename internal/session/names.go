@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -66,16 +67,23 @@ func nameRune(r rune) bool {
 // a name: the project, and each element of the comma-separated area list with
 // the spaces around it removed (a repeated element once). The next major
 // version of cg refuses such a claim. The values are quoted (Quote), and whether
-// a folder or file has the name isn't looked up.
-func ClaimWarnings(c Claim) []string {
+// a folder or file has the name isn't looked up. For an old name in the record of
+// renames of any of the workspace's checkouts, the line gives the new one.
+func ClaimWarnings(c Claim, wsRoot string) []string {
 	var out []string
-	warn := func(flag, v string) {
+	names := sync.OnceValue(func() *aliases { return aliasesOf(Checkouts(wsRoot)) })
+	warn := func(flag, kind, v string) {
+		if is := names().renamed(kind, v); is != "" {
+			out = append(out, fmt.Sprintf("warning: %s %s isn't a valid name: this %s was renamed to %s, so use that name; "+
+				"the next major version of cg refuses the old one", flag, Quote(v), kind, is))
+			return
+		}
 		out = append(out, fmt.Sprintf("warning: %s %s isn't a valid name (%s); the next major version of cg refuses it. "+
 			"If a folder or file has this name, cg migrate names --apply renames it and lands that commit, by a push or pull request where the workspace does (without --apply it lists what would change): %s",
 			flag, Quote(v), strings.Join(NameProblems(v), "; "), RenameDocs))
 	}
 	if !ValidName(c.Project) {
-		warn("--project", c.Project)
+		warn("--project", RenameProject, c.Project)
 	}
 	seen := map[string]bool{}
 	for _, a := range strings.Split(c.Area, ",") {
@@ -88,7 +96,7 @@ func ClaimWarnings(c Claim) []string {
 			out = append(out, "warning: --area "+Quote(c.Area)+" has an empty element; the next major version of cg refuses it")
 			continue
 		}
-		warn("--area", a)
+		warn("--area", RenameArea, a)
 	}
 	return out
 }

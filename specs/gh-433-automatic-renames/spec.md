@@ -206,6 +206,16 @@ Scenarios:
 also the same when one is a folder with a `resume.md` that exists only in worktrees other than the main checkout, and
 the other is its proposed name.
 
+A pair in a record doesn't count:
+
+- when the old name is a project of its own again: in the main checkout, its folder has a `README.md` and the folder with
+  the new name is there too;
+- when several old names in the records have the same new name, and more than one of them has a folder in any checkout;
+- when the main checkout's record doesn't have the pair, and the new name is already in use: a checkout has a folder with
+  it and that checkout's own record doesn't have the pair, or a paused project in another folder has it.
+
+A proposed name counts only when no other folder in any checkout has it or would get it.
+
 - **B12** WHEN a project is paused and its old name was renamed on the landing branch, THEN `cg session set-context`
   with the new name finds its worktree and `resume.md`, prints the same notice as today, and releases the pausing
   session's claim on the old name. The same WHEN the project exists only in that worktree.
