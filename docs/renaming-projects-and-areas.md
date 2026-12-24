@@ -73,11 +73,24 @@ doesn't track where a new folder goes: move it away, or choose another name.
 
 **Take it back** with `git revert` and the commit from the output. The next run renames again.
 
-**Branches made before the rename** still have the old folder, and can conflict with the rename when they land, or
-bring the old folder back. Land them first where you can, or bring them up to date as in step 7 below. A
-[paused project](#paused-projects) is such a branch. If a branch did bring the old folder back, the list says that the
-new name is taken: move the files to the new folder and delete the old one. When only references came back, run
-`cg migrate names --apply` again.
+**Branches made before the rename** get the new names when you land them with `cg worktree land`: cg rebases the
+branch, with the new names in each of its commits. You don't have to do anything first. When you and someone else
+changed the same lines, you resolve that as in any rebase, or go back with `git rebase --abort`.
+
+In these cases the branch lands as it is, can conflict with the rename or bring the old folder back, and the output
+says why:
+
+- it takes a rename back, gave the item another new name, or has a file under both names with different content;
+- it changed the record of renames (`.cg/renames.json`) so that it can't be read, or removed or changed an entry there
+  that this version of cg doesn't know;
+- it lands through a pull request and has one open already, or has a merge of its own, or its copy on `origin` has
+  commits that aren't from this branch.
+
+The same goes for a branch that you land without `cg worktree land`, or that already has the landing branch merged
+into it. If the old folder came back, the list says that the new name is taken: move the files to the new folder and
+delete the old one. When only references came back, run `cg migrate names --apply` again.
+
+While a [paused project](#paused-projects) isn't landed, its branch keeps the old name.
 
 ## What a rename touches
 

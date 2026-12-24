@@ -77,6 +77,8 @@ reused instead: its WIP commits are the pause and stay unlanded.
 `cg worktree land` exits **2** while HEAD carries such a cursor: on the landing
 branch it would mark the project paused from every checkout. The resuming
 session deletes it with `git rm -f` (the pause edits it after its WIP commit) and commits the deletion first.
+It also exits **2** when it has to [give the branch new names](#landing-a-branch-made-before-a-rename) and the
+worktree has uncommitted changes, or a file git doesn't track where a renamed one goes.
 
 ### Remote failures
 
@@ -766,7 +768,41 @@ of it as one commit. [Renaming projects and areas](renaming-projects-and-areas.m
   stops half-way while it updates the checkout, for example because it can't write to a folder, the output says that the
   checkout has leftovers.
 
-Two other places point to it. `cg session set-context` still writes the badge for such a name, and prints a warning on
+### Landing a branch made before a rename
+
+When projects or areas were renamed on the landing branch, `cg worktree land` gives a branch from before that the new
+names. Without this, the branch would conflict with the rename or bring the old folder back.
+
+- **When.** In a workspace, before the branch is first pushed or moved, when it lacks commits of the landing branch and
+  has an old name in one of its commits. In all other cases landing works as before.
+- **How.** cg copies the branch's commits, with the renames made in each, and rebases the branch onto the landing branch
+  with these copies in place of its commits. Message, author and author date stay. The branch moves only when the
+  rebase has finished.
+- **Which renames.** Those in the record on the landing branch (`.cg/renames.json`), except one that was taken back
+  there, and one whose old name was a newer project or area where the branch started. So a new folder that the branch
+  itself makes under an old name becomes part of the renamed project; give it another name.
+- **Left out:** a commit that only makes or undoes these renames, and one whose change is on the landing branch already.
+  The output names them, and each merge of the branch's own, which a rebase never keeps. One that got there between two
+  renames isn't always recognised. git drops a commit that turns out empty in the rebase without a line, such as one of
+  two that were squashed there.
+- **Conflicts** are those the branch would have without the rename: exit code 3, with the rebase open. Resolve them and
+  land again, or go back with `git rebase --abort`. Put no new files into the renamed folders while it is open: git
+  overwrites those it ignores. A rebase that can't start exits 1, and nothing has changed.
+- **Uncommitted changes** in tracked files, or a file git doesn't track where a renamed one goes: exit code 2, and
+  nothing has changed.
+- **Not done,** with a line that says why: when a commit of the branch takes a rename back, records another new name for
+  the same old one, or removes an entry of the record that this version of cg doesn't know; when one has a file under
+  both names with different content; or when cg can't make the copies or can't read the record that a commit changed.
+  The branch then lands as before.
+- **With pull requests** also not done when the branch has an open pull request or `gh` can't tell, when it has a merge
+  of its own, or when its copy on `origin` can't be replaced. cg replaces that copy only when it has old names too, all
+  its commits were in this branch (by its reflog), and it doesn't change before the push. A commit you dropped from the
+  branch is then dropped there too; the output gives the last commit that was replaced.
+- **Files git doesn't track** in the old folder are moved to the new one afterwards, as with `--apply`, and each is
+  named. An old folder with a `README.md` is a new project: it stays, and the output says so.
+- **Time.** It grows with the number of commits: about 0.1 seconds each in a workspace with 5000 files on a Mac.
+
+Two other places point to `cg migrate names`. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start
 gate marks a paused project whose folder name isn't valid.
 

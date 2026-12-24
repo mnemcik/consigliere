@@ -38,6 +38,9 @@ func tree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if d != nil && d.Name() == "maintenance.lock" {
+			return nil // git commit starts maintenance in the background, which removes its lock at any time
+		}
 		if err != nil {
 			return err
 		}

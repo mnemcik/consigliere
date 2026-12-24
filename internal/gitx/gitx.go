@@ -806,6 +806,15 @@ func RemoteURL(ctx context.Context, dir, remote string) (string, error) {
 	return Run(ctx, dir, "remote", "get-url", remote)
 }
 
+// PushURLs are the URLs a push to remote goes to.
+func PushURLs(ctx context.Context, dir, remote string) ([]string, error) {
+	out, err := Run(ctx, dir, "remote", "get-url", "--push", "--all", remote)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n"), nil
+}
+
 // PushesWhereItFetches reports whether a push to remote goes to the URL git
 // fetches from, and nowhere else.
 func PushesWhereItFetches(ctx context.Context, dir, remote string) (bool, error) {
@@ -926,6 +935,14 @@ func Push(ctx context.Context, dir, remote, refspec string) error {
 	return err
 }
 
+// PushReplacing pushes HEAD to the branch of remote also when that loses commits
+// there, but only while the branch is still at the commit old.
+func PushReplacing(ctx context.Context, dir, remote, branch, old string) error {
+	ref := "refs/heads/" + branch
+	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+old, remote, "HEAD:"+ref)
+	return err
+}
+
 // Rebase runs `git rebase <onto>` in dir.
 func Rebase(ctx context.Context, dir, onto string) error {
 	_, err := Run(ctx, dir, "rebase", onto)
@@ -934,14 +951,11 @@ func Rebase(ctx context.Context, dir, onto string) error {
 
 // ConflictedFiles returns the paths with unresolved merge conflicts in dir.
 func ConflictedFiles(ctx context.Context, dir string) ([]string, error) {
-	out, err := Run(ctx, dir, "diff", "--name-only", "--diff-filter=U")
-	if err != nil {
+	out, err := RunRaw(ctx, dir, "diff", "--name-only", "-z", "--diff-filter=U")
+	if err != nil || len(out) == 0 {
 		return nil, err
 	}
-	if out == "" {
-		return nil, nil
-	}
-	return strings.Split(out, "\n"), nil
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
 }
 
 // RevParse returns the resolved object id of rev in dir.

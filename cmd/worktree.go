@@ -355,12 +355,18 @@ projects/*/resume.md that is not on the landing branch): landing it would mark
 the project paused from every checkout. The session that resumed the project
 deletes it and commits the deletion (git rm -f) before landing.
 
+When projects or areas were renamed on the landing branch (cg migrate names
+--apply) and this branch is from before that, its commits get the new names as
+part of the rebase, before the first push. That is refused (exit 2) while
+tracked files have uncommitted changes or a file git doesn't track is where a
+renamed one goes. git rebase --abort goes back from a conflict.
+
 Normally run with NO arguments. The optional argument is a commit SHA — NOT a
 slug (unlike 'worktree create <slug>' / 'remove <slug>'). When given, it asserts
 that commit is reachable from HEAD before landing. As a convenience, passing
 this worktree's own slug (or 'session/<slug>') is tolerated and lands HEAD.
 
-Exit codes: 1 usage, 2 pause cursor on HEAD, 3 rebase conflict, 4 push (or local move) failed after
+Exit codes: 1 usage, 2 pause cursor on HEAD or files in the way of new names, 3 rebase conflict, 4 push (or local move) failed after
 retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
 unreachable or credentials refused.`,
 	Args: cobra.MaximumNArgs(1),
@@ -371,6 +377,10 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 	// Past arg validation, failures are operational — don't dump usage.
 	cmd.SilenceUsage = true
 
+	// They would change which files git finds for the paths cg asks about.
+	if err := gitx.ClearPathspecs(); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	// The land runs from inside the session worktree (cwd); config lives in the
 	// main workspace root (the shared common dir's parent).
@@ -395,6 +405,7 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 		Strategy:      strategy,
 		TargetSHA:     targetSHA,
 		AnyBranch:     t.outside,
+		Names:         landNames(ctx, t.cwd),
 	}, cmd.ErrOrStderr())
 	if err != nil {
 		return err
@@ -402,6 +413,35 @@ func runWorktreeLand(cmd *cobra.Command, args []string) error {
 
 	writeLandResult(cmd.OutOrStdout(), res)
 	return nil
+}
+
+// landNames is what a land needs to bring a branch's commits to the new names of
+// projects and areas, or nil when cwd isn't in a workspace.
+func landNames(ctx context.Context, cwd string) *worktree.NamesOptions {
+	top := gitx.ShowToplevel(ctx, cwd)
+	if top == "" {
+		return nil
+	}
+	root := top
+	cfg, err := workspace.Detect(top)
+	if err == nil && cfg == nil {
+		// A workspace in a folder of its repository. git has resolved the links in
+		// its path.
+		if cwd, err = filepath.EvalSymlinks(cwd); err != nil {
+			return nil
+		}
+		if root, _, err = workspace.FindRoot(cwd); err != nil || root == "" {
+			return nil
+		}
+		if rel, rerr := filepath.Rel(top, root); rerr != nil || !filepath.IsLocal(rel) {
+			return nil
+		}
+		cfg, err = workspace.Detect(root)
+	}
+	if err != nil || cfg == nil {
+		return nil
+	}
+	return &worktree.NamesOptions{Root: root, Indexes: cfg.Indexes, ParseIndex: parseNameRows}
 }
 
 // writeLandResult prints what a land produced on stdout: the PR URL for the
