@@ -1161,10 +1161,10 @@ func legacyClones(ctx context.Context, cfg *workspace.Config, name string, repo 
 		return clones
 	}
 	old := extension.CloneDir(plain)
-	if _, err := os.Stat(filepath.Join(old, ".git")); err != nil {
-		return clones // git would look for a repository further up
-	}
-	if from, err := gitx.RunClean(ctx, old, "config", "--get", "remote.origin.url"); err == nil && extension.SameSource(gitx.NewRepo(from), repo) {
+	// The clone's own file: git would otherwise also look in the user's settings,
+	// or in a repository further up.
+	config := filepath.Join(old, ".git", "config")
+	if from, err := gitx.RunClean(ctx, "", "config", "--file", config, "--get", "remote.origin.url"); err == nil && extension.SameSource(gitx.NewRepo(from), repo) {
 		clones = append(clones, old)
 	}
 	return clones

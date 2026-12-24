@@ -78,7 +78,7 @@ func settleNames(root string, installed []workspace.ExtensionRef, incoming []nam
 		if old == nil {
 			// Without it nothing says what the workspace has under the old
 			// name: it would stay, next to the new one's.
-			lines = append(lines, fmt.Sprintf("extension %q is now called %q, but its record .cg/ext/%s.json is missing, so cg can't tell what to rename; restore that file from git, then run this command again; if git has no copy, run `cg extension remove %s`, delete its old texts and hooks by hand, and install the extension again", e.Was, e.Name, e.Was, e.Was))
+			lines = append(lines, fmt.Sprintf("extension %q is now called %q, but its record .cg/ext/%s.json is missing, so cg can't tell what to rename; restore that file from git, then run this command again; if git has no copy, run `cg extension remove %s`, delete its old texts, its hooks (also in .claude/settings.json) and its skill files by hand, and install the extension again", e.Was, e.Name, e.Was, e.Was))
 			continue
 		}
 		if err := extension.CheckRename(root, old); err != nil {

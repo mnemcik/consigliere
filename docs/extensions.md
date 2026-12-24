@@ -528,8 +528,10 @@ cg doesn't rename any other extension. It refuses, and changes nothing, when
   folder is installed;
 - one block of text stands under both names in a file: delete one of the two;
 - the ledger `.cg/ext/x.json` is missing, so nothing says what to rename: restore
-  it from git, or, when git has no copy, run `cg extension remove x`, delete its
-  old texts and hooks by hand and install it again;
+  it from git. When git has no copy, run `cg extension remove x`, delete by hand
+  its old texts, its hooks (also their entries in `.claude/settings.json`) and its
+  skill files, and install it again. `--force` on that install would also
+  overwrite notes you edited;
 - `.cg.json` lists `x` twice: delete one of the entries.
 
 #### An update that fails or is cut off
@@ -554,8 +556,8 @@ A `cg init` that was cut off while it restored extensions is different: a second
 one takes an extension whose source is already on the machine for restored, and
 doesn't apply it again. Delete the sources of this workspace's extensions first
 (their folders under `trees/`, see [Install layout](#install-layout-dec-002)),
-then run `cg init --force`. Other workspaces that use the same source need
-`cg init --force` too.
+then run `cg init --force`. Until that has finished, other workspaces that use the
+same source can't run its commands.
 
 ### Install destinations
 

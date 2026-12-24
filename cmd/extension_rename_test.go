@@ -884,6 +884,15 @@ func TestPurgeFindsTheCloneUnderTheOldName(t *testing.T) {
 			t.Errorf("from %s: %v", tc.from, err)
 		}
 	}
+	// A clone that names no origin, while the user's settings do.
+	if _, err := gitx.RunClean(context.Background(), clone, "remote", "remove", "origin"); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(t.TempDir(), "gitconfig")
+	mustWrite(t, global, fmt.Sprintf("[remote \"origin\"]\n\turl = %q\n", c.repo))
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	mustRunExt(t, c.cfgHome, copyWorkspace(t, c.ws), "remove", "--purge", "cg-tool")
+	mustExist(t, clone)
 }
 
 // After a cut-off cg init, what the docs say finishes it, also for skill files
