@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -35,12 +36,17 @@ import (
 // A file with exactly the bytes git has for it is no edit either, also when the filters
 // or line endings would now make something else of them.
 //
+// A file that checkout itself writes in another form than git would store, such as one
+// with mixed line endings under eol=crlf, counts as edited, as it does in git status.
+//
 // One case isn't found: an empty file added with git add -N and then marked.
 func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 	index, err := runLocated(ctx, dir, "-c", "core.fsmonitor=false", "ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}
+	var attributes []string       // the folders with a .gitattributes
+	var ids bytes.Buffer          // the ids of those files, one on a line
 	var entries bytes.Buffer      // as update-index --index-info reads them
 	marked := map[string]string{} // the ids of the marked files on disk
 	for _, rec := range bytes.Split(index, []byte{0}) {
@@ -64,6 +70,10 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 		if marked[name] != "" || path.Base(name) == ".gitattributes" {
 			entries.WriteString(meta[2:] + "\t" + name + "\x00")
 		}
+		if f := strings.Fields(meta); path.Base(name) == ".gitattributes" && len(f) == 4 {
+			attributes = append(attributes, path.Dir(name))
+			ids.WriteString(f[2] + "\n")
+		}
 	}
 	if len(marked) == 0 {
 		return nil, nil
@@ -82,9 +92,9 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 		return nil, err
 	}
 	// In a partial clone, git would fetch content it wants for line endings or attributes
-	// and doesn't have. It can compare without. git before 2.45 may not know this setting.
+	// and doesn't have. git before 2.45 may not know this setting.
 	env = append(env, "GIT_INDEX_FILE="+filepath.Join(tmp, "index"), "GIT_NO_LAZY_FETCH=1")
-	git := func(args ...string) ([]byte, error) {
+	git := func(stdin io.Reader, args ...string) ([]byte, error) {
 		// Settings that would mark the entries again, write outside tmp, start the
 		// file monitor or a hook from the hooks folder, or leave out an entry
 		// without an error (the protect ones; see TreeIndex).
@@ -94,18 +104,18 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 			"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false",
 			"-c", "core.hooksPath=" + filepath.Join(tmp, "no-hooks")}, args...)
 		cmd := newCommand(ctx, dir, env, false, all)
-		cmd.Stdin = &entries
+		cmd.Stdin = stdin
 		return runRaw(cmd, all)
 	}
-	if _, err := git("-c", "core.ignoreCase=false", "update-index", "-z", "--index-info"); err != nil {
+	if _, err := git(&entries, "-c", "core.ignoreCase=false", "update-index", "-z", "--index-info"); err != nil {
 		return nil, err
 	}
 	// This compares the files by the ids of their content. git diff would do so too,
 	// but then load what it has for a changed file, and in a partial clone fetch it.
-	if _, err := git("update-index", "-q", "--unmerged", "--refresh"); err != nil {
+	if _, err := git(nil, "update-index", "-q", "--unmerged", "--refresh"); err != nil {
 		return nil, err
 	}
-	out, err := git("diff-files", "--raw", "--no-renames", "--no-relative", "--no-ext-diff",
+	out, err := git(nil, "diff-files", "--raw", "--no-renames", "--no-relative", "--no-ext-diff",
 		"-O/dev/null", "-z") // no diff.orderFile, which can name a missing file
 	if err != nil {
 		return nil, err
@@ -124,6 +134,37 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 		}
 		edited = append(edited, name)
 	}
+
+	// git compares without attributes it has nowhere, and says nothing. An edit in the
+	// line endings can then look like none, so below such a folder only a file with
+	// exactly git's bytes has no edit.
+	if len(attributes) == 0 {
+		return edited, nil
+	}
+	if out, err = git(&ids, "cat-file", "--batch-check"); err != nil {
+		return nil, err
+	}
+	answers := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(answers) != len(attributes) {
+		return nil, fmt.Errorf("git cat-file: %d answers for %d files", len(answers), len(attributes))
+	}
+	for i, folder := range attributes {
+		if !strings.HasSuffix(strings.TrimSpace(answers[i]), " missing") {
+			continue
+		}
+		for name, id := range marked {
+			if folder != "." && !strings.HasPrefix(name, folder+"/") || slices.Contains(edited, name) {
+				continue
+			}
+			p := filepath.Join(dir, filepath.FromSlash(name))
+			// Attributes have no say in links.
+			if info, err := os.Lstat(p); err == nil && info.Mode()&fs.ModeSymlink != 0 || hasContent(p, id) {
+				continue
+			}
+			edited = append(edited, name)
+		}
+	}
+	slices.Sort(edited)
 	return edited, nil
 }
 

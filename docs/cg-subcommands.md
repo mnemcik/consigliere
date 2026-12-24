@@ -157,8 +157,9 @@ report, with `git update-index --skip-worktree` or `--assume-unchanged`, or
 through git's setting `core.ignoreStat`, which marks every file git checks out.
 cg names these files and says how to make git report them again. A marked file
 without a change doesn't count, nor does one that isn't on disk, as in a sparse
-checkout. cg only reads the marks. It looks at these files again right before
-the removal; an edit saved after that is lost, because git doesn't check them.
+checkout. cg only reads the marks. It checks for uncommitted changes again
+right before the removal; an edit to a marked file saved after that is lost,
+because git doesn't check these files.
 
 When the branch changes while the removal runs, for example
 through a commit from another session, cg stops, keeps the branch and exits

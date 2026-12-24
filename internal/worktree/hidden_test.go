@@ -192,3 +192,24 @@ func TestRemoveLateHiddenEdit(t *testing.T) {
 		removed(t, ctx, wt, opt)
 	}
 }
+
+// A new file made while the ignored files are listed is found before git deletes it, also
+// when git's settings leave new files out.
+func TestRemoveLateNewFile(t *testing.T) {
+	for _, check := range []bool{false, true} {
+		ctx, wt, opt := hiddenFixture(t)
+		opt.CheckIgnored = check
+		gitOut(t, ctx, wt, "config", "status.showUntrackedFiles", "no")
+		saved := listIgnored
+		t.Cleanup(func() { listIgnored = saved })
+		listIgnored = func(ctx context.Context, dir string) (gitx.IgnoredFiles, error) {
+			files, err := saved(ctx, dir)
+			putFile(t, wt, "late.txt", "x") // after the list, so that it isn't in it
+			return files, err
+		}
+		if msg, log := refused(t, ctx, wt, opt); !strings.HasPrefix(msg, "uncommitted changes in worktree") || !strings.Contains(log, "late.txt") {
+			t.Errorf("check %v: %s\n%s", check, msg, log)
+		}
+		listIgnored = saved
+	}
+}

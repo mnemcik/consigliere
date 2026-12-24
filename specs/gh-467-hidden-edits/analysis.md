@@ -68,8 +68,11 @@ both marks, "sparse checkout", "worktree remove"), in `mnemcik/consigliere`, `mn
 
 ## Limits found in review
 
-- **An edit saved in the last moment is still lost.** cg looks at the marked files again right before git removes the
-  worktree. git itself checks other files once more at that point, but not marked ones, so a very short gap remains.
+- **An edit saved in the last moment is still lost.** cg looks for uncommitted changes again right before git removes
+  the worktree. git's own look after that leaves out marked files and, under `status.showUntrackedFiles=no`, new ones.
+  The gap lasts as long as that look, which is short unless a clean filter is slow.
+- **A file that checkout itself writes in another form than git would store** (mixed line endings under `eol=crlf`, an
+  old `$Id$` under `ident`) counts as edited. git refuses the same file when it isn't marked.
 - **An empty file added with `git add -N` and then marked** isn't found. Only its existence is lost.
 
 ## Impact

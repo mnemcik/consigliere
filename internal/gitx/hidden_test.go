@@ -282,6 +282,29 @@ func TestHiddenEditsPartialClone(t *testing.T) {
 	}
 }
 
+// Without a .gitattributes that git has nowhere, an edit in the line endings could look
+// like none. It is found, and files elsewhere are compared as always.
+func TestHiddenEditsMissingAttributes(t *testing.T) {
+	ctx, origin := hiddenRepo(t, "a", "sub/b", "sub/c", "sub/deep/d")
+	if v := hiddenGit(t, ctx, origin, "version"); !gitAtLeast(v, 2, 45) {
+		t.Skipf("%s can't be told not to fetch", v)
+	}
+	writeFile(t, origin, "sub/.gitattributes", "* -text\n")
+	hiddenGit(t, ctx, origin, "add", ".")
+	hiddenGit(t, ctx, origin, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--no-gpg-sign", "-m", "attributes")
+	hiddenGit(t, ctx, origin, "config", "uploadpack.allowFilter", "true")
+	dir := filepath.Join(t.TempDir(), "clone")
+	hiddenGit(t, ctx, origin, "clone", "--quiet", "--no-checkout", "--filter=blob:none", "file://"+filepath.ToSlash(origin), dir)
+	hiddenGit(t, ctx, dir, "config", "core.autocrlf", "input")
+	hiddenGit(t, ctx, dir, "read-tree", "HEAD")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "a", "sub/b", "sub/c", "sub/deep/d")
+	writeFile(t, dir, "a", "1\r\n") // no edit: autocrlf applies here
+	writeFile(t, dir, "sub/b", "1\r\n")
+	writeFile(t, dir, "sub/c", "1\n")
+	writeFile(t, dir, "sub/deep/d", "1\r\n")
+	wantHidden(t, ctx, dir, "sub/b", "sub/deep/d")
+}
+
 // gitAtLeast reports whether version, as git version prints it, is major.minor or later.
 func gitAtLeast(version string, major, minor int) bool {
 	var a, b int
