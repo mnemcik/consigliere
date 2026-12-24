@@ -370,6 +370,12 @@ func printFileOutcomes(w io.Writer, name string, res *reapplyResult) {
 // check takes a fraction of a second.
 const gitHooksWait = 5 * time.Second
 
+// gitHooksWaitAtStart is gitHooksWait for a session start whose hook began at
+// started: it ends early enough for the hook to finish.
+func gitHooksWaitAtStart(started time.Time) time.Duration {
+	return min(gitHooksWait, time.Until(started.Add(namesLimits.hook)))
+}
+
 // ensureGitHooks is ensureGitHooksWithin with the usual wait.
 func ensureGitHooks(ctx context.Context, dir string) []string {
 	return ensureGitHooksWithin(ctx, dir, gitHooksWait)

@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -195,12 +196,12 @@ func commonDir(ctx context.Context, dir string) (string, error) {
 // hooksPathSet reports whether core.hooksPath is set for the repository at root.
 // Only git's exit code 1 says that it isn't.
 func hooksPathSet(ctx context.Context, root string) (bool, error) {
-	hp, err := gitx.Run(ctx, root, "config", "--get", "core.hooksPath")
+	_, err := gitx.Run(ctx, root, "config", "--get", "core.hooksPath")
 	var no *exec.ExitError
 	if ctx.Err() == nil && errors.As(err, &no) && no.ExitCode() == 1 {
 		return false, nil
 	}
-	return hp != "", err
+	return err == nil, err // an empty value is one too
 }
 
 // Trust returns what an installed extension contributes to the workspace at root:
@@ -218,8 +219,8 @@ type Trust func(ctx context.Context, root string) (map[string]string, error)
 // It always works on the main worktree, which is where the dispatcher reads
 // scripts from: a script added in a session worktree takes effect once landed.
 //
-// One run at a time does this (#185): Ensure waits up to wait for another one,
-// then fails with ErrBusy, and calls trusted once it has its turn. Where no lock
+// One run at a time does this (#185): Ensure waits for another one until wait has
+// passed since the call, then fails with ErrBusy, and calls trusted once it has its turn. Where no lock
 // can be taken it goes on without one (Result.Unprotected).
 //
 // A git command or a read that fails is never taken for an answer: Ensure then
@@ -227,6 +228,7 @@ type Trust func(ctx context.Context, root string) (map[string]string, error)
 // does nothing.
 func Ensure(ctx context.Context, dir string, wait time.Duration, trusted Trust) (Result, error) {
 	var res Result
+	deadline := time.Now().Add(wait)
 	root, err := MainWorktree(ctx, dir)
 	if errors.Is(err, ErrNoRepository) {
 		return res, nil // nothing to run hooks for
@@ -239,7 +241,7 @@ func Ensure(ctx context.Context, dir string, wait time.Duration, trusted Trust) 
 	if err != nil {
 		return res, err
 	}
-	release, lockErr := worktree.AcquireHooksLock(ctx, common, wait)
+	release, lockErr := worktree.AcquireHooksLock(ctx, common, time.Until(deadline))
 	switch {
 	case lockErr == nil:
 		defer release()
@@ -505,6 +507,18 @@ func cutOff(a, b string) bool {
 	return err == nil && y.Mode().IsRegular() && os.SameFile(x, y)
 }
 
+// makeReplaceable lets a rename replace the regular file at path, if there is one:
+// on Windows it can't while the file is read-only.
+func makeReplaceable(path string) error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	return os.Chmod(path, 0o755) //nolint:gosec // hooks must be executable
+}
+
 // install writes the dispatcher at path, moving a foreign hook aside first.
 // The move of a regular file never overwrites: os.Link fails when <hook>.pre-cg
 // exists. The dispatcher then replaces the hook in one step, so there is always one
@@ -542,6 +556,9 @@ func install(path string, locked bool) (changed bool, err error) {
 		}
 		changed = true
 	}
+	if err := makeReplaceable(path); err != nil {
+		return changed, err
+	}
 	if err := writeAtomic(path, []byte(dispatcher), 0o755); err != nil {
 		return changed, err
 	}
@@ -552,8 +569,11 @@ func install(path string, locked bool) (changed bool, err error) {
 // step where there is one. A hook cg did not write is left alone.
 func uninstall(path string, locked bool) (changed bool, err error) {
 	pre := path + preSuffix
+	// Looked up before path: when another run without the lock puts the user's hook
+	// back in between, that isn't taken for a dispatcher with nothing to restore.
+	kept := exists(pre)
 	kind, _, err := readHook(path)
-	if !exists(pre) {
+	if !kept {
 		if err != nil || kind != ownHook {
 			return false, nil
 		}
@@ -566,6 +586,9 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 	was, _, err := readHook(pre)
 	if err != nil {
 		return false, err
+	}
+	if was == noHook {
+		return false, nil // another run without the lock did it
 	}
 	switch kind {
 	case foreignHook:
@@ -580,7 +603,9 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 			}
 			break
 		}
-		err = os.Rename(pre, path)
+		if err = makeReplaceable(path); err == nil {
+			err = os.Rename(pre, path)
+		}
 	case noHook:
 		if isSymlink(pre) {
 			err = os.Rename(pre, path)

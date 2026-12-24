@@ -12,9 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 // envTestAsGit makes the test binary run as the git at the path it holds, except
@@ -236,5 +238,63 @@ func TestFailedHooksPathCallKeepsNoEndedApproval(t *testing.T) {
 	}
 	if list := readFile(t, filepath.Join(gitDir, "cg-hooks.allow")); !strings.Contains(list, "demo-x.sh") {
 		t.Errorf("list after the next check:\n%s", list)
+	}
+}
+
+// What the user is told when the lock is taken, can't be used, or a hook can't be
+// read.
+func TestGitHookLockMessages(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	ctx := context.Background()
+	ws, gitDir := hookWorkspaceFixture(t, false)
+	lock := filepath.Join(gitDir, "cg-hooks.lock")
+	fresh := hookState(t, gitDir)
+	check := func(want string) {
+		t.Helper()
+		if msgs := ensureGitHooksWithin(ctx, ws, 0); len(msgs) != 1 || !strings.Contains(msgs[0], want) {
+			t.Errorf("messages %v, want one with %q", msgs, want)
+		}
+	}
+
+	release, busy, err := session.TryLockFile(lock)
+	if err != nil || busy {
+		t.Fatalf("taking the lock: %v, busy=%v", err, busy)
+	}
+	check("the next session start checks them again")
+	release()
+	if state := hookState(t, gitDir); state != fresh {
+		t.Errorf("changed while the lock was taken:\n%s", state)
+	}
+
+	if err := os.RemoveAll(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lock, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	check("without protection against another cg command")
+	if msgs := ensureGitHooksWithin(ctx, ws, 0); len(msgs) > 0 {
+		t.Errorf("nothing to do without the lock: %v", msgs)
+	}
+
+	hook := filepath.Join(gitDir, "hooks", "post-commit")
+	if err := errors.Join(os.Remove(hook), os.Mkdir(hook, 0o750)); err != nil {
+		t.Fatal(err)
+	}
+	check("post-commit hook: left as it is")
+}
+
+// A session start waits for the hooks' lock only as long as its hook has time.
+func TestGitHooksWaitAtStart(t *testing.T) {
+	if got := gitHooksWaitAtStart(time.Now()); got != gitHooksWait {
+		t.Errorf("at the start: %v", got)
+	}
+	if got := gitHooksWaitAtStart(time.Now().Add(-namesLimits.hook + 2*time.Second)); got > 2*time.Second || got < 0 {
+		t.Errorf("2 seconds before the limit: %v", got)
+	}
+	if got := gitHooksWaitAtStart(time.Now().Add(-time.Minute)); got > 0 {
+		t.Errorf("past the limit: %v", got)
 	}
 }

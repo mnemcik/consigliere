@@ -361,3 +361,36 @@ func TestLinkToDispatcherIsKept(t *testing.T) {
 		kept(t, link)
 	})
 }
+
+// A read-only hook is moved and put back like any other; on Windows a rename can't
+// replace such a file.
+func TestReadOnlyHook(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	if err := os.Chmod(own, 0o444); err != nil { //nolint:gosec // the case under test
+		t.Fatal(err)
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err != nil {
+		t.Fatal(err)
+	}
+	if mustRead(t, own) != dispatcher || mustRead(t, own+preSuffix) != userHook {
+		t.Fatalf("not installed:\n%s", hookFiles(t, root))
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if mustRead(t, own) != userHook || exists(own+preSuffix) {
+		t.Errorf("not put back:\n%s", hookFiles(t, root))
+	}
+}
+
+// Only git's answer that core.hooksPath isn't set counts as that; an empty value doesn't.
+func TestEmptyHooksPathIsSet(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	git(t, ctx, root, "config", "core.hooksPath", "")
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); !errors.Is(err, ErrHooksPath) {
+		t.Errorf("Ensure = %v, want ErrHooksPath", err)
+	}
+	if mustRead(t, own) != userHook {
+		t.Error("installed a dispatcher")
+	}
+}
