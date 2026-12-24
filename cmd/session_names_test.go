@@ -16,8 +16,17 @@ import (
 )
 
 // startSession runs the session-start hook in repo, and returns what it says to
-// the user and to Claude. The run it starts is a process of its own.
+// the user and to Claude. The run it starts is a process of its own, and the
+// hook waits for its end, however slow the machine is.
 func startSession(t *testing.T, repo string) (user, claude string) {
+	t.Helper()
+	was := namesLimits
+	defer func() { namesLimits = was }()
+	namesLimits.hook, namesLimits.wait, namesLimits.origin = 3*time.Minute, 2*time.Minute, time.Minute
+	return startSessionWithLimits(t, repo)
+}
+
+func startSessionWithLimits(t *testing.T, repo string) (user, claude string) {
 	t.Helper()
 	t.Setenv("CLAUDE_PROJECT_DIR", repo)
 	if os.Getenv(envTestAsCg) == "" {
@@ -128,12 +137,12 @@ func TestSessionStartBehindTheRename(t *testing.T) {
 // next start.
 func TestSessionStartLeavesASlowRun(t *testing.T) {
 	repo, _ := applyWorkspace(t, "")
-	t.Setenv(envTestAsCg, "9s")
+	t.Setenv(envTestAsCg, "15s")
 	before := time.Now()
-	if user, claude := startSession(t, repo); user != "" || claude != "" {
+	if user, claude := startSessionWithLimits(t, repo); user != "" || claude != "" {
 		t.Errorf("it says %q, %q", user, claude)
 	}
-	if took := time.Since(before); took < namesWait || took > namesWait+3*time.Second {
+	if took := time.Since(before); took < namesLimits.wait || took > namesLimits.wait+8*time.Second {
 		t.Errorf("the hook took %v", took)
 	}
 	for deadline := time.Now().Add(time.Minute); len(rename.ReadAuto(context.Background(), repo).Done) == 0; time.Sleep(100 * time.Millisecond) {
@@ -142,6 +151,7 @@ func TestSessionStartLeavesASlowRun(t *testing.T) {
 		}
 	}
 	wantRenamed(t, repo, "HEAD")
+	t.Setenv(envTestAsCg, "0s")
 	if user, _ := startSession(t, repo); user != renamedLine {
 		t.Errorf("the next start says %q", user)
 	}
@@ -171,6 +181,11 @@ func TestTwoSessionStartsTogether(t *testing.T) {
 	for i := range cmds {
 		if err := cmds[i].Wait(); err != nil {
 			t.Errorf("%v\n%s", err, outs[i].String())
+		}
+	}
+	for deadline := time.Now().Add(time.Minute); gitOut(t, repo, "rev-list", "--count", "HEAD") == before || rename.ReadAuto(context.Background(), repo).Run != nil; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no run finished")
 		}
 	}
 	// One hook says it to the user and to Claude. On a slow machine neither does,
@@ -287,7 +302,7 @@ func TestSessionStartThroughPullRequests(t *testing.T) {
 // C8, C11.
 func TestSessionStartAsksForNames(t *testing.T) {
 	repo, _ := applyWorkspace(t, "")
-	writeFile(t, repo, "projects/???/README.md", "x")
+	writeFile(t, repo, "projects/###/README.md", "x")
 	if err := os.Symlink("my-target", filepath.Join(repo, "projects", "A Link")); err != nil {
 		t.Skip(err)
 	}
@@ -295,7 +310,7 @@ func TestSessionStartAsksForNames(t *testing.T) {
 	user, claude := startSession(t, repo)
 	wantLines(t, user, renamedLine, "1 with an old name can't be renamed by cg, because it is a link")
 	wantLines(t, claude, renamedLine, "ask the user", migrateNamesCommand+" --name <ID>=<new name>", "\nIDs: p-")
-	if strings.Contains(user+claude, "???") || strings.Contains(user+claude, "A Link") || strings.Contains(user, "p-") {
+	if strings.Contains(user+claude, "###") || strings.Contains(user+claude, "A Link") || strings.Contains(user, "p-") {
 		t.Errorf("a name:\n%s\n%s", user, claude)
 	}
 	user, claude = startSession(t, repo)

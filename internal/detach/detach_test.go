@@ -21,7 +21,12 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	case "child":
-		time.Sleep(300 * time.Millisecond) // the starter has ended by then
+		for range 600 { // until the test has seen the starter end
+			if _, err := os.Stat(os.Getenv(fileEnv) + ".go"); err == nil { //nolint:gosec // the test says where
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		dir, _ := os.Getwd()
 		tmp := os.Getenv(fileEnv) + ".tmp"
 		if os.WriteFile(tmp, []byte(dir), 0o600) == nil { //nolint:gosec // the test says where
@@ -44,6 +49,9 @@ func TestStartOutlivesTheStarter(t *testing.T) {
 	<-done
 	if _, err := os.Stat(file); err == nil {
 		t.Error("the starter waited for what it started")
+	}
+	if err := os.WriteFile(file+".go", nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		if got, err := os.ReadFile(file); err == nil {

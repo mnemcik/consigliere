@@ -20,12 +20,13 @@ import (
 	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
-// Claude Code ends the session-start hook after 30 seconds, the pull included.
-const (
-	namesHookLimit   = 27 * time.Second // after the hook's own start
-	namesWait        = 5 * time.Second  // for the run
-	namesOriginLimit = 3 * time.Second
-)
+// namesLimits are the limits at session start: Claude Code ends the hook after 30
+// seconds, the pull included. A variable for tests on slow machines.
+var namesLimits = struct{ hook, wait, origin time.Duration }{
+	hook:   27 * time.Second, // after the hook's own start
+	wait:   5 * time.Second,  // for the run
+	origin: 3 * time.Second,
+}
 
 // namesRunLimit ends a run that hangs, such as on a window that asks for a
 // password.
@@ -157,7 +158,7 @@ func changeAuto(ctx context.Context, root string, change func(*rename.Auto)) err
 // major version refuses. It returns lines for the user and texts for Claude;
 // neither has anything from the workspace's files, so an ID stands for an item.
 func namesAtStart(ctx context.Context, root string, started time.Time, pulled *session.PullResult) (user, claude []string) {
-	ctx, cancel := context.WithDeadline(ctx, started.Add(namesHookLimit))
+	ctx, cancel := context.WithDeadline(ctx, started.Add(namesLimits.hook))
 	defer cancel()
 	cfg, err := workspace.Detect(root)
 	if err != nil || cfg == nil || !underGit(root) || gitx.ClearRepoLocation(ctx) != nil || gitx.ClearPathspecs() != nil {
@@ -241,7 +242,7 @@ func (n *namesStart) ahead(ctx context.Context, tip string) bool {
 // mayOffer reports whether no earlier run's branch exists. When origin doesn't
 // answer, that isn't known.
 func (n *namesStart) mayOffer(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, namesOriginLimit)
+	ctx, cancel := context.WithTimeout(ctx, namesLimits.origin)
 	defer cancel()
 	where, err := n.l.EarlierBranch(ctx)
 	return err == nil && where == ""
@@ -256,7 +257,7 @@ func (n *namesStart) run(ctx context.Context) {
 	}
 	select {
 	case <-ended:
-	case <-time.After(namesWait):
+	case <-time.After(namesLimits.wait):
 	case <-ctx.Done():
 	}
 }
