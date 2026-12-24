@@ -12,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // ledgerSubdir is the per-workspace directory holding one ledger file per
@@ -64,6 +65,10 @@ type Ledger struct {
 	// version has (set by OrphanLedger) or another extension's file (#415, set
 	// by KeepOthersFiles).
 	keepFiles map[string]bool
+
+	// was is the name the workspace still has the extension under while a run
+	// renames it (EntryLedger), and "" otherwise.
+	was string
 }
 
 // HasContentIDs reports whether the ledger records the content ids of the
@@ -105,6 +110,20 @@ func LedgerPath(root, name string) string {
 
 // ledgerFile is LedgerPath relative to the workspace, slash-separated.
 func ledgerFile(name string) string { return ledgerSubdir + "/" + name + ".json" }
+
+// EntryLedger reads the ledger of an extension .cg.json lists. Every reader of
+// an installed extension's ledger goes through it, so none has to know about a
+// rename: during one, the ledger is read under the old name (e.Was) and comes
+// back with the new one. Hook paths and index markers in it stay what they are
+// on disk.
+func EntryLedger(root string, e *workspace.ExtensionRef) (*Ledger, error) {
+	l, err := LoadLedger(root, e.InstalledAs())
+	if err != nil || l == nil || e.Was == "" {
+		return l, err
+	}
+	l.Name, l.was = e.Name, e.Was
+	return l, nil
+}
 
 // LoadLedger reads the ledger for name. A missing ledger is not an error:
 // it returns (nil, nil), meaning "nothing recorded for this extension".

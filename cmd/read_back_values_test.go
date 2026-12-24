@@ -136,7 +136,7 @@ func TestDispatchRefusesEntryWithInvalidName(t *testing.T) {
 func TestInitRestoreRefusesEntryWithInvalidName(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	ws := newWorkspace(t)
-	_, _, err := reinstallMissingExtensions(&cobra.Command{}, ws, []workspace.ExtensionRef{{Name: badEntryName, Repo: gitx.NewRepo("https://example.com/p")}})
+	_, err := reinstallMissingExtensions(&cobra.Command{}, ws, &workspace.Config{Extensions: []workspace.ExtensionRef{{Name: badEntryName, Repo: gitx.NewRepo("https://example.com/p")}}})
 	if err == nil || !strings.Contains(err.Error(), "isn't a valid extension name") {
 		t.Errorf("err = %v, want the refusal", err)
 	}

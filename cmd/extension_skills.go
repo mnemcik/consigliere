@@ -62,19 +62,19 @@ func reservedSkillNames() []string {
 // whose tree can't be read ships nothing.
 func shipsForClaude(root string, e *workspace.ExtensionRef, name string) bool {
 	_, m, err := verifiedManifest(e)
-	return err == nil && recordedForClaude(root, e, name) &&
+	return err == nil && recordsSkill(root, e, name, true) &&
 		slices.ContainsFunc(m.Contributes.Skills, func(s extension.SkillContribution) bool { return extension.SkillName(s) == name })
 }
 
-// recordedForClaude reports whether the ledger of e records skill name for the
-// claude target, which it says without e's source.
-func recordedForClaude(root string, e *workspace.ExtensionRef, name string) bool {
-	led, err := extension.LoadLedger(root, e.Name)
+// recordsSkill reports whether the ledger of e records skill name, for the
+// claude target when claude is set. It says so without e's source.
+func recordsSkill(root string, e *workspace.ExtensionRef, name string, claude bool) bool {
+	led, err := extension.EntryLedger(root, e)
 	if err != nil || led == nil {
 		return false
 	}
 	for _, s := range led.Skills {
-		if s.Name == name && forClaude(root, s.Targets) {
+		if s.Name == name && (!claude || forClaude(root, s.Targets)) {
 			return true
 		}
 	}
@@ -149,12 +149,12 @@ func checkSkills(c *skillCheck) ([]string, error) {
 	old := map[string]extSkills{}
 	for i := range c.installed {
 		e := &c.installed[i]
-		led, err := extension.LoadLedger(c.root, e.Name)
+		led, err := extension.EntryLedger(c.root, e)
 		if err != nil {
 			if !anySkills {
 				continue
 			}
-			return nil, unreadableLedgerError(c.root, e.Name, err)
+			return nil, unreadableLedgerError(c.root, e, err)
 		}
 		old[e.Name] = ledgerSkills(led)
 		if _, in := c.incoming[e.Name]; !in {
@@ -189,9 +189,11 @@ func checkSkills(c *skillCheck) ([]string, error) {
 				ref, installed := findRefByName(c.installed, name)
 				ships := installed && shipsForClaude(c.root, ref, skill)
 				// Without its source, an installed version that has the skill
-				// doesn't count as shipping it.
+				// doesn't count as shipping it. A skill of the framework's name
+				// has to be there for claude; cg init installs one with a cg-
+				// name for claude too when that target is new.
 				hint := ""
-				if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) && recordedForClaude(c.root, ref, skill) {
+				if installed && extension.SameSource(ref.Repo, c.repos[name]) && !pathExists(extension.SourceRoot(ref)) && recordsSkill(c.root, ref, skill, framework) {
 					hint = "; the installed version has this skill already, but its source isn't on this machine: run `cg init --force` first"
 				}
 				switch {
@@ -473,7 +475,7 @@ func preflightSkills(root string, installed []workspace.ExtensionRef, items []pr
 		delete(others, it.m.Name)
 	}
 	for _, it := range items {
-		opts, err := applyOptionsFor(root, it.manifestDir, it.m, others, it.prev, it.prevCertain, it.force, it.run, nil)
+		opts, err := applyOptionsFor(root, it.manifestDir, it.m, settledEntry(installed, it.m.Name), others, it.prev, it.prevCertain, it.force, it.run, nil)
 		if err != nil {
 			return err
 		}

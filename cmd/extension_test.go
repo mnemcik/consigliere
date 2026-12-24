@@ -159,6 +159,9 @@ func writeReferencedStubs(t *testing.T, dir, manifest string) {
 	for _, s := range m.Contributes.ClaudeMDSections {
 		write(s.Path, "rules for "+s.ID)
 	}
+	for _, g := range m.Contributes.Gitignore {
+		write(g.Path, g.ID+"/\n")
+	}
 	for _, n := range m.Contributes.Notes {
 		write(n.Src, "note "+n.Src)
 	}
