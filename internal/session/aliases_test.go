@@ -163,9 +163,9 @@ func TestClaimsOfProjectsKeptApart(t *testing.T) {
 			got, err := ActiveProjects(mainWS, opts)
 			states := map[string]string{}
 			for _, p := range got {
-				states[p.Project] = string(p.State)
+				states[p.Project] = p.State
 			}
-			if want := map[string]string{"Old One": string(StatePaused), other: string(StateLive)}; err != nil || !reflect.DeepEqual(states, want) {
+			if want := map[string]string{"Old One": StatePaused, other: StateLive}; err != nil || !reflect.DeepEqual(states, want) {
 				t.Errorf("active: %v, %v, want %v", states, err, want)
 			}
 		})
