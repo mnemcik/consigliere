@@ -180,19 +180,7 @@ func Step(ctx context.Context, t *Tree, renames []session.Rename, o Options) (*C
 		before: t,
 		texts:  map[string][]byte{},
 		uses:   map[string][]namecheck.Use{},
-		moved: func(p string) string {
-			// An item is the second part of a path.
-			if i := strings.IndexByte(p, '/'); i >= 0 {
-				end := len(p)
-				if j := strings.IndexByte(p[i+1:], '/'); j >= 0 {
-					end = i + 1 + j
-				}
-				if to, ok := moves[p[:end]]; ok {
-					return to + p[end:]
-				}
-			}
-			return p
-		},
+		moved:  mover(moves),
 		sc: &namecheck.Scanner{
 			Names:      names,
 			Markdown:   t.notes,
@@ -211,6 +199,32 @@ func Step(ctx context.Context, t *Tree, renames []session.Rename, o Options) (*C
 		return nil, err
 	}
 	return c, nil
+}
+
+// mover returns what gives a path its new place, when moves has the item it is
+// or is in by its old path.
+func mover(moves map[string]string) func(string) string {
+	return func(p string) string {
+		if item := itemPath(p); item != "" {
+			if to, ok := moves[item]; ok {
+				return to + p[len(item):]
+			}
+		}
+		return p
+	}
+}
+
+// itemPath is the part of p that names an item, the first two names of the
+// path, or "" when it has only one.
+func itemPath(p string) string {
+	i := strings.IndexByte(p, '/')
+	if i < 0 {
+		return ""
+	}
+	if j := strings.IndexByte(p[i+1:], '/'); j >= 0 {
+		return p[:i+1+j]
+	}
+	return p
 }
 
 // rewrite works out the new content of each file with a use.

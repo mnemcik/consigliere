@@ -17,6 +17,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -98,6 +100,9 @@ func (c *destChecker) check(rel string, kind destKind) error {
 		return c.checkNotInGit(rel, "where cg installs no hook files; replace the link between them with a real folder and run the command again")
 	}
 	if kind == destSkill {
+		if err := c.checkNotSkillLocal(rel, false); err != nil {
+			return err
+		}
 		if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
 			return err
 		}
@@ -105,6 +110,31 @@ func (c *destChecker) check(rel string, kind destKind) error {
 		return err
 	}
 	return c.checkReserved(rel, kind)
+}
+
+// checkNames refuses rel, where an extension installs a file, when
+// the name of a file or folder in it has a control character or, for a note,
+// template or skill file, is a Windows device name. A hook file's name starts
+// with the extension's, so it can't be one. Only the commands that install call
+// it (not check), so what an older cg installed keeps working.
+func checkNames(rel string, kind destKind) error {
+	why := ""
+	if session.HasControl(rel) {
+		why = "has a control character in its name"
+	} else if kind != destHook {
+		for _, seg := range strings.Split(CleanDest(rel), "/") {
+			file, _, _ := strings.Cut(seg, ":") // Windows reads the rest as a stream of the file
+			if session.IsDeviceName(file) {
+				why = fmt.Sprintf("has a name that Windows keeps for a device (%s)", session.Neutralise(seg))
+				break
+			}
+		}
+	}
+	if why == "" {
+		return nil
+	}
+	return fmt.Errorf("%s %s; its author has to rename the file (cg extension remove removes an installed extension)",
+		session.Neutralise(rel), why)
 }
 
 // checkOwnFile refuses rel when something other than a regular file is there.
@@ -142,11 +172,83 @@ func (c *destChecker) checkReserved(rel string, kind destKind) error {
 	return nil
 }
 
+// checkNotSkillLocal refuses rel, a skill file to write or, with del, to delete,
+// when it leads to the workspace's own SKILL.local.md of that skill: by another
+// name of the file, such as its Windows short name, or through a link. A
+// SKILL.local.md that is itself a link to rel is fine, so its own entry counts
+// and not where it leads. For a file to write, a name that is the same on some
+// systems counts too; for one to delete, only what is one file here, so that
+// what is installed can go. A rel that isn't in a skill's folder passes.
+func (c *destChecker) checkNotSkillLocal(rel string, del bool) error {
+	target, skill := skillOf(rel)
+	if skill == "" {
+		return nil
+	}
+	folder, err := c.locate(path.Dir(rel))
+	if err != nil {
+		return err
+	}
+	leads, err := c.locate(rel)
+	if err != nil {
+		return err
+	}
+	// rel's own entry, behind the links above it, and where it leads.
+	at := []string{filepath.Join(folder, path.Base(rel)), leads}
+	for _, t := range skillTargets {
+		local := t.Dir + "/" + skill + "/" + SkillLocalFile
+		dir, err := c.locate(path.Dir(local))
+		if err != nil {
+			if t.Dir == target {
+				return err
+			}
+			continue // a broken folder of another target doesn't concern rel
+		}
+		own := filepath.Join(dir, SkillLocalFile)
+		if !slices.ContainsFunc(at, func(p string) bool {
+			return p == own || !del && destKey(p) == destKey(own) || sameEntry(p, own)
+		}) {
+			continue
+		}
+		rel, local := session.Neutralise(rel), session.Neutralise(local)
+		if del {
+			return fmt.Errorf("%s leads to %s, the workspace's own file, which cg never deletes; "+
+				"remove the link between them, but not %s, and run the command again", rel, local, SkillLocalFile)
+		}
+		return fmt.Errorf("%s leads to %s, or does on some systems, and that is the workspace's own file, which cg never writes; "+
+			"remove the link between them, or if there is none, the extension's author has to rename the file", rel, local)
+	}
+	return nil
+}
+
+// skillOf returns the target folder and the name of the skill that rel is a file
+// of, or "" for both.
+func skillOf(rel string) (dir, name string) {
+	for _, t := range skillTargets {
+		if rest, ok := strings.CutPrefix(rel, t.Dir+"/"); ok {
+			if name, file, _ := strings.Cut(rest, "/"); file != "" {
+				return t.Dir, name
+			}
+		}
+	}
+	return "", ""
+}
+
+// sameEntry reports whether a and b are there and one file, without following a
+// link at either.
+func sameEntry(a, b string) bool {
+	ai, aerr := os.Lstat(a)
+	bi, berr := os.Lstat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
+}
+
 // checkSkillDelete refuses rel, a skill file or folder the run only deletes, when
-// it leads outside the workspace or into .git. Other reserved places are fine,
+// it leads outside the workspace, into .git or to the workspace's SKILL.local.md. Other reserved places are fine,
 // so that a skill installed there can go. In .git cg can't tell a file of the
 // user's from its own: git lists none, so none counts as edited.
 func (c *destChecker) checkSkillDelete(rel string) error {
+	if err := c.checkNotSkillLocal(rel, true); err != nil {
+		return err
+	}
 	if err := checkInsideWorkspace(c.root, c.rootReal, rel, skillFiles); err != nil {
 		return err
 	}
@@ -383,8 +485,8 @@ func leadsInto(dir, p string) bool {
 	return keyWithin(destKey(dir), destKey(p)) || withinDir(dir, p)
 }
 
-// destKey is the form destinations are compared in: some
-// file systems ignore case, and Windows drops trailing spaces and dots and
+// destKey is the form destinations are compared in: some file systems ignore
+// case, or whether a letter is composed or decomposed, and Windows drops trailing spaces and dots and
 // reads what follows a colon as a stream of the file. A manifest is refused
 // the same way on every OS.
 func destKey(p string) string {
@@ -397,8 +499,13 @@ func destKey(p string) string {
 	return foldName(vol) + strings.Join(segs, "/")
 }
 
-// foldName maps names that strings.EqualFold calls equal to one string, without
-// the invisible formatting characters HFS+ ignores.
+// DestKey is the form in which cg compares dest, a destination as a manifest or
+// ledger spells it, with others: equal for two names that some system takes as one.
+func DestKey(dest string) string { return destKey(CleanDest(dest)) }
+
+// foldName maps names that strings.EqualFold calls equal to one string, in
+// composed form (NFC), without the invisible formatting characters HFS+ ignores.
+// It folds the decomposed form, since a letter and its mark can fold on their own.
 func foldName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) {
@@ -406,7 +513,7 @@ func foldName(s string) string {
 		}
 		return r
 	}, s)
-	return strings.ToLower(strings.ToUpper(s))
+	return norm.NFC.String(strings.ToLower(strings.ToUpper(norm.NFD.String(s))))
 }
 
 // keyWithin reports whether key p is key dir or below it.
@@ -500,7 +607,7 @@ func isJunction(p string, info fs.FileInfo) bool {
 }
 
 // checkManifest refuses m when one of its hooks, git-hook scripts, notes or
-// templates may not be installed at its destination, or a file that installing
+// templates may not be installed at its destination or has a name cg refuses, or a file that installing
 // it edits leads outside the workspace. Skill files are checked when their plan
 // is made (planSkills), which knows them.
 func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
@@ -533,6 +640,17 @@ func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
 			return err
 		}
 	}
+	hooks, gitHooks := hookDests(m)
+	for _, p := range slices.Concat(hooks, gitHooks) {
+		if err := checkNames(p, destHook); err != nil {
+			return err
+		}
+	}
+	for _, p := range copyDests(m) {
+		if err := checkNames(p, destCopy); err != nil {
+			return err
+		}
+	}
 	for _, h := range m.Contributes.Hooks {
 		if err := c.check(hookDestRel(m.Name, h.Wrapper), destHook); err != nil {
 			return fmt.Errorf("hook %q: %w", h.Wrapper, err)
@@ -548,7 +666,35 @@ func (c *destChecker) checkManifest(m *Manifest, notesIndex string) error {
 			return err
 		}
 	}
+	return c.checkSeparate(m)
+}
+
+// checkSeparate refuses m when two of its hooks, git-hook scripts, notes and
+// templates may be installed to one file.
+func (c *destChecker) checkSeparate(m *Manifest) error {
+	hooks, gitHooks := hookDests(m)
+	dests := slices.Concat(hooks, gitHooks, copyDests(m))
+	at := newPlaces(c.root)
+	for i, a := range dests {
+		for _, b := range dests[:i] {
+			if at.of(a).mayBe(at.of(b)) {
+				return errOneFile(b, a)
+			}
+		}
+	}
 	return nil
+}
+
+// errOneFile says that a and b, destinations of one extension, may be one file.
+func errOneFile(a, b string) error {
+	if destKey(CleanDest(a)) != destKey(CleanDest(b)) { // so the disk says it, not the names
+		return fmt.Errorf("%s and %s lead to one file in this workspace; replace the link between them with a real file or folder, "+
+			"or have its author give one of them another name (cg extension remove removes an installed extension)",
+			session.Neutralise(a), session.Neutralise(b))
+	}
+	return fmt.Errorf("%s and %s are one file, or are on some systems (letter case, for example, doesn't always count); "+
+		"its author has to give one of them another name (cg extension remove removes an installed extension)",
+		session.Neutralise(a), session.Neutralise(b))
 }
 
 // CheckDestinations refuses m when one of its files may not be installed at its
@@ -725,7 +871,12 @@ func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Mani
 				}
 			}
 			for _, dest := range files {
-				if !at.has(own.copies, dest) && !at.has(own.skills, dest) {
+				// A file both have from an older cg, under a new name after the user deleted it.
+				shared := func(f string) bool {
+					theirs := recorded[other].copies
+					return containsDest(theirs, f) && !containsDest(theirs, dest) && at.renamed(f, dest)
+				}
+				if !at.has(own.copies, dest) && !at.has(own.skills, dest) && !slices.ContainsFunc(own.copies, shared) {
 					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)
 					add(dest, skill || at.mayHave(h.copies, dest) || at.mayHave(h.skills, dest), skill)
 				}
@@ -748,11 +899,11 @@ type places struct {
 
 // place is where a path leads: at is resolvePath's result (the plain path when
 // that can't be told: such a destination is refused before, checkReserved), key
-// its destKey form, and onDisk what exists there and at the folders above it.
+// its destKey form, name that of the path as written, and onDisk what exists there and at the folders above it.
 type place struct {
-	at, key string
-	onDisk  []fs.FileInfo
-	exists  bool // onDisk[0] is at itself
+	at, key, name string
+	onDisk        []fs.FileInfo
+	exists        bool // onDisk[0] is at itself
 }
 
 func newPlaces(root string) *places {
@@ -767,7 +918,7 @@ func (ps *places) of(rel string) *place {
 	if resolved, err := resolvePath(at); err == nil {
 		at = resolved
 	}
-	p := &place{at: at, key: destKey(at)}
+	p := &place{at: at, key: destKey(at), name: destKey(CleanDest(rel))}
 	for cur := at; ; {
 		info, seen := ps.infos[cur]
 		if !seen {
@@ -799,8 +950,11 @@ func (p *place) within(dir *place) bool {
 // mayBeWithin is within that also counts names only some file systems take as
 // one. It is for refusing; what exempts or removes a file asks within.
 func (p *place) mayBeWithin(dir *place) bool {
-	return keyWithin(dir.key, p.key) || p.within(dir)
+	return keyWithin(dir.name, p.name) || keyWithin(dir.key, p.key) || p.within(dir)
 }
+
+// mayBe reports whether p and q may be one file: mayBeWithin both ways.
+func (p *place) mayBe(q *place) bool { return p.mayBeWithin(q) && q.mayBeWithin(p) }
 
 // has reports whether dest is one of files, by where they lead, so another
 // spelling and a path through a link count.

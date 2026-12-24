@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -617,6 +618,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			shipped[CleanDest(c.Dest)] = true
 		}
 	}
+	at := newPlaces(root)
 	plan := &skillPlan{now: map[string]string{}, shipped: shipped, kept: map[string]bool{}}
 	type want struct {
 		data []byte
@@ -633,16 +635,18 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			if _, ok := plan.now[s.name]; !ok {
 				plan.now[s.name] = dir
 			}
-			for _, alias := range SkillTargetAliases(root, t) {
-				adir := SkillDir(alias, s.name)
-				for c := range shipped {
-					if c == adir || strings.HasPrefix(c, adir+"/") {
-						return nil, fmt.Errorf("%s, which extension %q ships as a note or template, lies inside its skill %q (%s)", session.Neutralise(c), m.Name, s.name, session.Neutralise(dir))
-					}
+			for _, c := range slices.Sorted(maps.Keys(shipped)) {
+				if at.mayHaveIn([]string{c}, dir) {
+					return nil, fmt.Errorf("%s, which extension %q ships as a note or template, lies inside its skill %q (%s), or does on some systems; "+
+						"its author has to give one of them another name (cg extension remove removes an installed extension)",
+						session.Neutralise(c), m.Name, s.name, session.Neutralise(dir))
 				}
 			}
 			for _, f := range s.files {
 				dest := dir + "/" + f.rel
+				if err := checkNames(dest, destSkill); err != nil {
+					return nil, err
+				}
 				mode := os.FileMode(0o644)
 				if f.exec {
 					mode = 0o755
@@ -653,6 +657,10 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			}
 		}
 		plan.skills = append(plan.skills, ls)
+	}
+	copies := slices.Sorted(maps.Keys(shipped))
+	if err := checkSeparateSkills(at, plan.skills, copies); err != nil {
+		return nil, err
 	}
 	oldFiles := oldSkillFiles(old)
 	// renamed maps a wanted path to the old path it is the same file as on
@@ -669,8 +677,8 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	}
 	var dropped []string
 	for dest := range oldFiles {
-		if _, ok := wanted[dest]; ok || shipped[dest] {
-			continue
+		if _, ok := wanted[dest]; ok || at.has(copies, dest) {
+			continue // a note or template now, maybe through a linked target directory
 		}
 		if w := sameFileAs(root, dest, wantedInfo); w != "" {
 			// The same file on disk: through a case-only rename, or because
@@ -682,7 +690,6 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		dropped = append(dropped, dest)
 	}
 	sort.Strings(dropped)
-	at := newPlaces(root)
 	dropped = slices.DeleteFunc(dropped, func(dest string) bool {
 		kept := othersWith(at, opts.Others, opts.ExtensionName, dest)
 		if report != nil {
@@ -893,6 +900,33 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	return plan, nil
 }
 
+// checkSeparateSkills refuses skills when two of their files, or one of them and
+// one of copies, may be installed to one file. One file of a skill that is
+// installed for several targets is fine: a target's folder can link to another's.
+func checkSeparateSkills(at *places, skills []LedgerSkill, copies []string) error {
+	type file struct{ skill, rel, dest string }
+	var files []file
+	for _, s := range skills {
+		for _, dest := range s.Files {
+			files = append(files, file{s.Name, strings.TrimPrefix(dest, skillDirOf(dest)+"/"), dest})
+		}
+	}
+	for i, f := range files {
+		p := at.of(f.dest)
+		for _, g := range files[:i] {
+			if (f.skill != g.skill || f.rel != g.rel) && p.mayBe(at.of(g.dest)) {
+				return errOneFile(g.dest, f.dest)
+			}
+		}
+		for _, c := range copies {
+			if p.mayBe(at.of(c)) {
+				return errOneFile(c, f.dest)
+			}
+		}
+	}
+	return nil
+}
+
 // sameFileAs returns the path in wanted that names the same file on disk as
 // old, or "": a case variant on a file system that ignores case, or the
 // same file reached through a target directory that links to another (say
@@ -989,6 +1023,9 @@ func checkLedgerSkills(l *Ledger, onLoad bool) error {
 					return strings.HasPrefix(f, dir) && !isSkillLocal(strings.TrimPrefix(f, dir))
 				})
 				ok = inKnown || unknown && inSkillNamedDir(f, s.Name)
+				if unknown && isLocalInNamedDir(f, s.Name) {
+					return fmt.Errorf("%s records %q for skill %q, which may be the workspace's own %s; %s", ledgerRel(l), f, s.Name, SkillLocalFile, ledgerFix(l))
+				}
 			}
 			if !ok {
 				return fmt.Errorf("%s records %q for skill %q, which isn't a path inside that skill's directory; %s", ledgerRel(l), f, s.Name, ledgerFix(l))
@@ -1273,8 +1310,9 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 		if err != nil {
 			return err
 		}
+		at, copies := newPlaces(root), slices.Collect(maps.Keys(plan.shipped))
 		for _, f := range left {
-			if plan.shipped[d.dir+"/"+f] || plan.kept[d.dir+"/"+f] {
+			if at.has(copies, d.dir+"/"+f) || plan.kept[d.dir+"/"+f] {
 				continue
 			}
 			where := ""
@@ -1531,15 +1569,22 @@ func CheckSkillPaths(root string, targets []string, l *Ledger) error {
 
 // inSkillNamedDir reports, for a skill whose target this cg doesn't know (so
 // its directory isn't known either), whether f is a workspace path below a
-// directory named after the skill, and isn't the workspace's own file there.
+// directory named after the skill.
 func inSkillNamedDir(f, name string) bool {
 	if !validWorkspacePath(f) {
 		return false
 	}
-	dir, file, ok := strings.Cut(f, "/"+name+"/")
-	// Only the file at the top of the skill's directory is the workspace's,
-	// as for a known target.
-	return ok && dir != "" && file != "" && !isSkillLocal(file)
+	segs := strings.Split(f, "/")
+	last := len(segs) - 1
+	return last > 1 && segs[last] != "" && slices.Contains(segs[1:last], name)
+}
+
+// isLocalInNamedDir reports whether f is a SKILL.local.md directly in a
+// directory named after the skill. With a target this cg doesn't know, each such
+// directory may be the skill's, and the file there the workspace's own.
+func isLocalInNamedDir(f, name string) bool {
+	dir, file := path.Split(f)
+	return destKey(file) == destKey(SkillLocalFile) && destKey(path.Base(dir)) == destKey(name)
 }
 
 // skillFileText reports whether a skill file path, as install records it and a

@@ -56,8 +56,9 @@ type hookReg struct {
 // each event's existing groups, and saves settings.json once. It is
 // idempotent: every prior registration of each command (in any event) is
 // removed first, so re-applying an extension can't accumulate duplicate hooks,
-// and a changed or dropped filter doesn't linger.
-func registerHooks(root string, regs []hookReg) error {
+// and a changed or dropped filter doesn't linger. The registrations of renamed,
+// commands that have a new name in regs, are removed too.
+func registerHooks(root string, regs []hookReg, renamed ...string) error {
 	if len(regs) == 0 {
 		return nil
 	}
@@ -69,6 +70,9 @@ func registerHooks(root string, regs []hookReg) error {
 	if hooks == nil {
 		hooks = map[string]any{}
 		settings["hooks"] = hooks
+	}
+	for _, rel := range renamed {
+		removeHookCommand(hooks, rel)
 	}
 	removed := map[string]bool{}
 	for _, r := range regs {

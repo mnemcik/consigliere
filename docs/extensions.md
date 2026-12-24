@@ -285,9 +285,10 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      registration, and says to run `cg extension update <other>`, because the
      file may hold the wrong extension's version. When that other extension
      may not have the path, because its ledger can't be read, cg also says how
-     to delete the file if it turns out not to. Paths that differ only by case
-     are not compared
-     ([#321](https://github.com/mnemcik/consigliere/issues/321)).
+     to delete the file if it turns out not to. Two paths that are one file only
+     on some systems, such as `X.sh` and `x.sh`, are refused on every system, but
+     kept only where they really are one file: see
+     [Install destinations](#install-destinations).
 
 4. **`commands`** — `[{ command, binary }]` (manifest v2). Each entry declares
    that `cg <command> …` runs the extension's `bin/<binary>`. A command is one
@@ -343,7 +344,9 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      arrives by pull or checkout therefore does not run until `cg extension
      install` or `update` approves it, unless the tree for that exact commit is
      already on this machine (below), and on a new machine scripts start running
-     once `cg init` or `cg extension install` has fetched it.
+     once `cg init` or `cg extension install` has fetched it. The list has one
+     script per line, so a script with a control character in its name is never
+     approved.
      Approval follows `.cg.json`, and trees are shared by every workspace on the
      machine. So a `.cg.json` entry, including one that arrives by pull,
      approves the scripts of a commit already in the store for another
@@ -451,6 +454,26 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   the workspace's folders, without following links. In a folder it can't list,
   it looks only for a `.git` and a `.claude` directly in it, so it doesn't
   recognise a link deeper there.
+- **two files of one extension that are one file, or would be on some systems**:
+  hook wrappers, git-hook scripts, notes, templates and skill files, in any
+  combination, and a note or template inside the folder of one of the extension's
+  own skills. Letter case, composed or decomposed Unicode letters, invisible
+  formatting characters, trailing spaces and dots, and what follows a colon don't
+  count, and links are followed. The answer for two names is the same on every
+  system, so an extension that installs for its author installs for everyone. An
+  extension installed by an older cg that breaks this keeps working and can be
+  removed. Until its author renames the file, updating it is refused, and so is
+  `cg init` on a machine that doesn't have the extension's source yet.
+- **a file or folder name with a control character**, for any file an extension
+  installs, and, for a note, template or skill file, **a name that Windows keeps
+  for a device**, such as `nul`, `con.md` or `COM1.txt`. Hook files start with the
+  extension's name, so theirs can't be one. The answer is the same on every
+  system. An extension that an older cg installed with such a name keeps working,
+  as above; only its git-hook scripts with a control character in the name never
+  run, since cg doesn't approve them.
+- **a skill file that leads to the workspace's own `SKILL.local.md`** of that
+  skill, for example by its Windows short name or through a link. A
+  `SKILL.local.md` that is itself a link to a skill file is fine.
 - **an extension that adds text to `CLAUDE.md`, `.gitignore` or the notes
   index** when that file leads into one of these reserved places, or into the
   `.git/` of a subfolder.
@@ -471,12 +494,30 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 `cg extension update` and `cg extension remove` refuse in the same way, before
 changing anything, when a file they would edit or delete leads outside the
 workspace, or when `.claude/settings.json`, the ledger or a skill file they would
-change leads into `.git/`. A hook file that an older cg put in `.git/` can still
+change leads into `.git/`, or when a skill file they would delete leads to that
+skill's `SKILL.local.md`. A hook file that an older cg put in `.git/` can still
 be removed.
 `cg extension resolve --merge` and `--take` make the checks for
 reserved places and for links too; `--keep` leaves the file as it is.
 All three refuse when the ledger, which they update, leads outside or into
 `.git/`.
+
+### Renamed files
+
+When a new version renames a hook wrapper, git-hook script, note or template only
+in one of the ways that don't count above, such as `Guide.md` to `guide.md`, both
+names are one file on macOS and Windows. `cg extension update` then treats it as
+the same file: your edits to a note or template are kept, one you deleted stays
+deleted, and a hook is registered once, under its new name. cg also gives the file its new name on disk,
+as it does when the name on disk isn't the recorded one, for example after a clone
+in which git kept the old name. Folder names stay as they are. Where git still
+tracks the old name, cg prints the `git mv` command to run. If the update fails, the
+old name comes back.
+
+On Linux the two names are two files as long as the old one is there: the new one is
+installed, and the old one is handled like any
+[file the extension no longer ships](#files-you-change). A note or template whose old
+file you deleted counts as renamed on Linux too, so it stays deleted.
 
 ### Credentials in repo and registry URLs
 
@@ -926,6 +967,13 @@ entry). An entry whose name fails is refused wherever cg would use it: no
 ledger, clone or tree is read for it, `cg start` skips it with a warning, the
 commands that stop on an unreadable ledger stop on it, and
 `cg extension remove <name>` drops just the entry.
+
+`cg migrate` leaves the notes an installed extension's ledger records alone, also
+when a recorded name differs only in ways that don't count
+([Install destinations](#install-destinations)). It stops before changing anything
+when such a ledger can't be read or is refused, and names the file. It ignores a
+file in `.cg/ext/` that belongs to no extension in `.cg.json`, and an entry whose
+name isn't valid.
 
 ```jsonc
 {

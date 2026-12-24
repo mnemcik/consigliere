@@ -29,23 +29,66 @@ type Stays struct {
 // no link. It returns how many files it moved, what it couldn't, and the moved
 // files that git ignored before and doesn't any more.
 func Tidy(ctx context.Context, root string, renames []session.Rename) (moved int, stays []Stays, unignored []string) {
+	t := tidy(ctx, root, renames, false)
+	return len(t.Moved), t.Stays, t.Unignored
+}
+
+// Tidied is what TidyBranch did.
+type Tidied struct {
+	Moved     []Moved
+	Stays     []Stays
+	Unignored []string
+}
+
+// Moved is a file that was moved to the new folder. Both paths are from the
+// workspace, with "/".
+type Moved struct{ From, To string }
+
+// TidyBranch does what Tidy does for the branch checked out at root, for each
+// rename in its record whose new name is an item there and whose old one isn't.
+// An old folder with a README.md is a new project and stays.
+func TidyBranch(ctx context.Context, root string) (Tidied, error) {
+	head, err := gitx.RevParse(ctx, root, "HEAD")
+	if err != nil {
+		return Tidied{}, err
+	}
+	t, err := ReadTree(ctx, root, head)
+	if err != nil {
+		return Tidied{}, err
+	}
+	record, _ := t.Record(ctx) // one that can't be read has no entries
+	var renames []session.Rename
+	for _, r := range record.Entries {
+		if k := kindOf(r); t.has(k, r.New) && !t.has(k, r.Old) {
+			renames = append(renames, r)
+		}
+	}
+	if len(renames) == 0 {
+		return Tidied{}, nil
+	}
+	return tidy(ctx, root, renames, true), nil
+}
+
+func tidy(ctx context.Context, root string, renames []session.Rename, keepProjects bool) (t Tidied) {
 	ws, err := os.OpenRoot(root)
 	if err != nil {
-		return 0, []Stays{{Path: ".", Why: cause(err)}}, nil
+		return Tidied{Stays: []Stays{{Path: ".", Why: cause(err)}}}
 	}
 	defer func() { _ = ws.Close() }()
 	prefix, err := topPrefix(ctx, root)
 	if err != nil {
-		return 0, []Stays{noPrefix}, nil
+		return Tidied{Stays: []Stays{noPrefix}}
 	}
 	for _, r := range renames {
 		k := kindOf(r)
 		from, to := k.Path(r.Old), k.Path(r.New)
 		ignored := untracked(ctx, root, prefix+from, "--ignored")
-		n, s := tidyOne(ctx, ws, root, prefix, k, from, to)
-		moved += n
-		stays = append(stays, s...)
-		if n == 0 || len(ignored) == 0 {
+		files, s := tidyOne(ctx, ws, root, prefix, k, from, to, keepProjects)
+		for _, p := range files {
+			t.Moved = append(t.Moved, Moved{From: from + "/" + p, To: to + "/" + p})
+		}
+		t.Stays = append(t.Stays, s...)
+		if len(files) == 0 || len(ignored) == 0 {
 			continue
 		}
 		was := map[string]bool{}
@@ -54,75 +97,76 @@ func Tidy(ctx context.Context, root string, renames []session.Rename) (moved int
 		}
 		for _, p := range untracked(ctx, root, prefix+to) {
 			if was[strings.TrimPrefix(p, to)] {
-				unignored = append(unignored, p)
+				t.Unignored = append(t.Unignored, p)
 			}
 		}
 	}
-	return moved, stays, unignored
+	return t
 }
 
-func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.Kind, from, to string) (int, []Stays) {
+func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.Kind, from, to string, keepProjects bool) (moved []string, stays []Stays) {
 	if strings.ContainsRune(path.Base(from), filepath.Separator) {
-		return 0, nil // on Windows no entry has this name, and it would be read as a path
+		return nil, nil // on Windows no entry has this name, and it would be read as a path
 	}
 	failed := func(err error) []Stays { return []Stays{{Path: from, Why: cause(err)}} }
 	// Everything goes through this handle and those opened from it, so what was
 	// checked is what is used, also when an entry is replaced.
 	folder, _, err := keptfiles.OpenFolder(ws, path.Dir(from))
 	if err != nil {
-		return 0, nil // none, or a link: what is in it isn't the workspace's
+		return nil, nil // none, or a link: what is in it isn't the workspace's
 	}
 	defer func() { _ = folder.Close() }()
 	old, renamed := path.Base(from), path.Base(to)
 	a, err := folder.Lstat(old)
 	if err != nil {
-		return 0, nil
+		return nil, nil
 	}
 	b, err := folder.Lstat(renamed)
 	if err != nil {
-		return 0, nil // not checked out here
+		return nil, nil // not checked out here
 	}
 	if os.SameFile(a, b) {
 		if !strings.EqualFold(old, renamed) { // a hard link, or a name stored in another form
-			return 0, nil
+			return nil, nil
 		}
 		names, err := listDir(folder)
 		if err != nil {
-			return 0, failed(err)
+			return nil, failed(err)
 		}
 		if slices.Contains(names, old) && !slices.Contains(names, renamed) {
 			if err := folder.Rename(old, renamed); err != nil {
-				return 0, failed(err)
+				return nil, failed(err)
 			}
 		}
-		return 0, nil
+		return nil, nil
 	}
 	if k != namecheck.Project || !a.IsDir() || !b.IsDir() {
-		return 0, nil
+		return nil, nil
 	}
 	src, a, err := keptfiles.OpenFolder(folder, old)
 	if err != nil {
-		return 0, failed(err)
+		return nil, failed(err)
 	}
 	dst, _, err := keptfiles.OpenFolder(folder, renamed)
 	if err != nil {
 		_ = src.Close()
-		return 0, failed(err)
+		return nil, failed(err)
 	}
 	tracked, err := gitx.RunRaw(ctx, root, "ls-files", "-z", "--", ":(top,literal)"+prefix+from+"/")
-	var moved int
-	var stays []Stays
+	_, readme := src.Lstat("README.md")
 	switch {
 	case err != nil: // git's error has the command, and that has the old name
 		stays = []Stays{{Path: from, Why: "git can't tell whether it tracks files in it"}}
 	case len(tracked) > 0:
 		stays = []Stays{{Path: from, Why: "it has files that git tracks, so it is in use again"}}
+	case keepProjects && readme == nil:
+		stays = []Stays{{Path: from, Why: "it has a README.md that git doesn't track, so it is a new project; give it a name of its own"}}
 	default:
 		moved, stays = moveFiles(src, dst, from)
 	}
 	_ = src.Close() // Windows removes no folder that is open
 	_ = dst.Close()
-	if now, err := folder.Lstat(old); err == nil && os.SameFile(a, now) && len(tracked) == 0 {
+	if now, err := folder.Lstat(old); err == nil && os.SameFile(a, now) && len(tracked) == 0 && len(stays) == 0 {
 		_ = keptfiles.RemoveDir(folder, old) // fails when something is left in it
 	}
 	return moved, stays
@@ -160,7 +204,7 @@ func listDir(dir *os.Root) ([]string, error) {
 
 // moveFiles moves what is in the folder src to the folder dst, and removes the
 // folders in src that are empty then. from is src's path, for messages.
-func moveFiles(src, dst *os.Root, from string) (moved int, stays []Stays) {
+func moveFiles(src, dst *os.Root, from string) (moved []string, stays []Stays) {
 	stay := func(p, why string) { stays = append(stays, Stays{Path: path.Join(from, p), Why: why}) }
 	var folders []string
 	err := fs.WalkDir(src.FS(), ".", func(p string, d fs.DirEntry, err error) error {
@@ -187,7 +231,7 @@ func moveFiles(src, dst *os.Root, from string) (moved int, stays []Stays) {
 			stay(p, cause(err))
 			return nil
 		}
-		moved++
+		moved = append(moved, p)
 		return nil
 	})
 	if err != nil {

@@ -203,22 +203,23 @@ type reapplyResult struct {
 	Skills    extension.SkillReport
 }
 
-// applyOptionsFor builds the options reapply applies m with. report may be
-// nil.
-func applyOptionsFor(root string, m *extension.Manifest, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
+// applyOptionsFor builds the options reapply applies m, read from manifestDir,
+// with. others are the files the workspace's extensions record. report may be nil.
+func applyOptionsFor(root, manifestDir string, m *extension.Manifest, others map[string]extension.InstallPaths, prevSource string, prevCertain, force bool, run skillRun, report *extension.SkillReport) (extension.ApplyOptions, error) {
 	old, err := extension.LoadLedger(root, m.Name)
 	if err != nil {
 		return extension.ApplyOptions{}, fmt.Errorf("reading ledger for %q: %w", m.Name, err)
 	}
 	opts := extension.ApplyOptions{
-		Old: old, Force: force, NotesIndex: notesIndexRel(root),
+		Old: old, Others: others, Force: force, NotesIndex: notesIndexRel(root),
 		SkillTargets: run.targets, SkillMode: run.mode, Context: run.ctx,
 		ExtensionName: m.Name, Repo: run.repo, SkillReport: report,
 	}
-	if old != nil && !old.HasContentIDs() && prevSource != "" {
+	if old != nil && !old.HasContentIDs() {
 		opts.LegacyBases = extension.LegacyBases(prevSource)
 		opts.LegacyCertain = prevCertain
 	}
+	extension.SettleRenames(root, manifestDir, m, &opts)
 	return opts, nil
 }
 
@@ -234,11 +235,10 @@ func applyOptionsFor(root string, m *extension.Manifest, prevSource string, prev
 // entries: a dropped file another of them has is kept.
 func reapply(root, manifestDir string, m *extension.Manifest, installed []workspace.ExtensionRef, prevSource string, prevCertain, force bool, run skillRun) (reapplyResult, error) {
 	var res reapplyResult
-	opts, err := applyOptionsFor(root, m, prevSource, prevCertain, force, run, &res.Skills)
+	opts, err := applyOptionsFor(root, manifestDir, m, extension.RecordedPaths(root, installed), prevSource, prevCertain, force, run, &res.Skills)
 	if err != nil {
 		return res, err
 	}
-	opts.Others = extension.RecordedPaths(root, installed)
 	old := opts.Old
 	// A broken block in the old index would fail its reversal after the new
 	// files are written; refuse while nothing has changed.
@@ -256,7 +256,7 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 		res.KeptUnknown = old.Files == nil
 	}
 	res.KeptFiles = res.Skills.KeptFiles
-	if orphan := extension.OrphanLedger(old, ledger); orphan != nil {
+	if orphan := extension.OrphanLedger(root, old, ledger); orphan != nil {
 		orphan, keptFiles := extension.KeepOthersFiles(root, orphan, opts.Others)
 		res.KeptFiles = append(res.KeptFiles, keptFiles...)
 		kept, rerr := extension.Reverse(root, orphan)
@@ -357,6 +357,9 @@ func ensureGitHooks(ctx context.Context, dir string) []string {
 		} else {
 			msgs = append(msgs, fmt.Sprintf("git-hook scripts that will not run, because they do not match an extension installed on this machine: %s; cg extension install or update for the extension that ships them approves them", session.Neutralise(strings.Join(res.Unapproved, ", "))))
 		}
+	}
+	if len(res.BadNames) > 0 {
+		msgs = append(msgs, fmt.Sprintf("git-hook scripts that are not approved and will not run, because their name has a control character: %s; the extension's author has to rename them", session.Neutralise(strings.Join(res.BadNames, ", "))))
 	}
 	return msgs
 }
