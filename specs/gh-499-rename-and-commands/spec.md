@@ -21,17 +21,18 @@ at `7a50b05`.
 - **C4** WHEN the workspace isn't in a git repository, or git isn't installed, THEN the command runs without the lock and
   says nothing: cg can't rename there. WHEN the lock can't be taken for a reason other than C3 (a git folder that can't
   be written, a repository git refuses to use), THEN the command warns on stderr that it isn't protected against a rename
-  at the same time, and runs as today.
+  or another cg command at the same time, and runs as today.
 - **C5** `cg init` first checks for an existing workspace without the lock, so where it only says that there is one, it
   waits for nothing. Otherwise it takes the lock, with `--wizard` after the questions are answered, and then reads
   `.cg.json` and checks again. A wizard that is left open blocks nobody.
 - **C6** The pull at session start tries the lock once, without waiting, before it looks at the checkout, and keeps it
   until the pull is done. WHEN another process has it, THEN nothing is fetched or moved, and the session start says that
-  the pull was skipped because another cg command is working in the workspace, and that the next session start tries again. WHEN
-  the lock can't be taken for another reason, THEN it pulls as today.
+  the pull was skipped because another cg command is working in the workspace, and that the next session start tries
+  again. WHEN the lock can't be taken for another reason, THEN it pulls as today.
 - **C7** While cg holds this lock or the lock of a landing (`cg-land.lock`), the processes it starts, git hooks for
   example, carry a mark in their environment. A command of C1 with the mark tries the lock once: it takes it when it is
-  free, and goes on without it, instead of waiting, when it is not. The mark changes nothing for a rename or for the pull.
+  free. When it is not, it doesn't wait: it gives the warning of C4 on stderr and goes on without the lock. The mark
+  changes nothing for a rename or for the pull.
 - **C8** A rename at session start that can't get the lock in time says nothing and is tried at the next session start,
   as already for two renames.
 - **C9** The docs say it: exit code 4 in `docs/cg-subcommands.md`; the extension commands in `docs/extensions.md`; in
@@ -61,5 +62,5 @@ A1 and A2 fail without the fix.
   at once; the next one pulls.
 - **A8 — a git hook.** A `post-merge` hook that runs a command of C1 finishes without waiting: under a rename, under the
   pull at session start, and under a local landing while a rename waits for that landing. A command with the mark still
-  takes the lock when it is free.
+  takes the lock when it is free, and warns when it goes on without it.
 - **A9** The existing tests pass on Linux, macOS and Windows. None is removed or weakened.

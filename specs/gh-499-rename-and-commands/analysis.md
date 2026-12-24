@@ -52,7 +52,8 @@ Code ends the hook after 30 seconds and the fetch alone can take 25.
 **A git hook** can run one of these commands while cg moves the checkout: git runs `post-merge` hooks then, and
 extensions can ship them. That command would wait for the cg that is waiting for it. A landing has the same
 problem when a rename waits for it. So cg marks the processes it starts while it holds one of the two locks. A command
-with the mark tries the lock once, and goes on without it when it is taken.
+with the mark tries the lock once. When it is taken, the command warns and goes on without it. It then has no more
+protection than today, also against an extension command that someone runs at that moment. Waiting could block both.
 
 **What it costs:**
 
