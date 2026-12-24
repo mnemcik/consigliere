@@ -568,7 +568,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	if err := session.WriteContext(root, id, session.Claim{Area: setContextArea, Project: setContextProject}); err != nil {
 		return err
 	}
-	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}) {
+	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}, wsRoot) {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), w)
 	}
 	// Right after the claim, before the hand-over steps that may fail.
@@ -648,6 +648,9 @@ func printResumeNotice(out io.Writer, project string, resumes []session.Resume, 
 			}
 		}
 		_, _ = fmt.Fprintf(out, "  - read its pickup context: %s\n", shellQuote(n(r.File)))
+		if r.Folder != r.Project {
+			_, _ = fmt.Fprintf(out, "  - %s\n", session.OldFolderNote(&r))
+		}
 	}
 	_, _ = fmt.Fprintln(out, "  - once the user confirms work has resumed, delete each pickup file listed above in the\n"+
 		"    checkout that holds it and commit only that deletion; cg worktree land refuses to land it:")

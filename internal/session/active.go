@@ -67,7 +67,8 @@ type ActiveOptions struct {
 // such as a session resuming it, are treated as live. A paused
 // project with no badge left, and no live session resuming it, is listed from
 // its resume.md. Badges without a project, and badges outside their window,
-// are skipped unless opts.All is set. Results are sorted by project, then
+// are skipped unless opts.All is set. A renamed project is one project, listed
+// under its new name, also where a badge or a folder has the old one. Results are sorted by project, then
 // state, then session ID.
 //
 //nolint:gocritic // by value on purpose: one call per command, and the caller's options are never changed
@@ -76,7 +77,7 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	checkouts := Checkouts(opts.WorkspaceRoot) // one worktree scan for every badge
+	l := newLookup(Checkouts(opts.WorkspaceRoot)) // one worktree scan for every badge
 	var out []ActiveSession
 	covered := map[string]bool{} // projects already reported by a badge
 	for _, f := range matches {
@@ -93,18 +94,18 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 			continue
 		}
 		s := ActiveSession{
-			Project: c.Project, Area: c.Area, Dirty: c.Dirty,
+			Project: l.names.project(c.Project), Area: c.Area, Dirty: c.Dirty,
 			MTime: mtime, SessionID: sid, State: StateLive,
 			Worktree: c.Worktree, RepoWorktrees: c.RepoWorktrees,
 		}
 		if c.Project != "" {
-			paused, perr := pausedIn(checkouts, c.Project)
+			paused, perr := l.isPaused(c.Project)
 			if perr != nil {
 				return nil, perr
 			}
 			if paused && c.Paused {
 				s.State = StatePaused
-				covered[c.Project] = true
+				covered[s.Project] = true
 				out = append(out, s)
 				continue
 			}
@@ -117,11 +118,11 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 			continue
 		}
 		if c.Project != "" {
-			covered[c.Project] = true
+			covered[s.Project] = true
 		}
 		out = append(out, s)
 	}
-	out = append(out, pausedWithoutBadge(checkouts, covered)...)
+	out = append(out, pausedWithoutBadge(l, covered)...)
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Project != out[j].Project {
 			return out[i].Project < out[j].Project
@@ -138,9 +139,9 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 // worktree of the workspace, see Checkouts) that no badge already reported,
 // as paused or as a live resuming session. A project paused in two worktrees
 // is listed once.
-func pausedWithoutBadge(cs []Checkout, seen map[string]bool) []ActiveSession {
+func pausedWithoutBadge(l *lookup, seen map[string]bool) []ActiveSession {
 	var out []ActiveSession
-	for _, r := range pausedProjectsIn(cs) {
+	for _, r := range l.paused() {
 		if seen[r.Project] {
 			continue
 		}

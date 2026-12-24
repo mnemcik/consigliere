@@ -20,7 +20,7 @@ func TestPrintResumeNotice(t *testing.T) {
 	// to re-enter the worktree must use the session slug.
 	var out bytes.Buffer
 	printResumeNotice(&out, "p", []session.Resume{{
-		Project:  "p",
+		Project: "p", Folder: "p",
 		File:     "/ws--p-fix/projects/p/resume.md",
 		Checkout: session.Checkout{Dir: "/ws--p-fix", Branch: "session/p-fix"},
 	}}, "session/")
@@ -41,8 +41,8 @@ func TestPrintResumeNotice(t *testing.T) {
 	// outside the session prefix gets the directory, not a create command.
 	out.Reset()
 	printResumeNotice(&out, "p", []session.Resume{
-		{Project: "p", File: "/ws/projects/p/resume.md", Checkout: session.Checkout{Dir: "/ws", Branch: "main", Own: true}},
-		{Project: "p", File: "/other/projects/p/resume.md", Checkout: session.Checkout{Dir: "/other", Branch: "feature"}},
+		{Project: "p", Folder: "p", File: "/ws/projects/p/resume.md", Checkout: session.Checkout{Dir: "/ws", Branch: "main", Own: true}},
+		{Project: "p", Folder: "p", File: "/other/projects/p/resume.md", Checkout: session.Checkout{Dir: "/other", Branch: "feature"}},
 	}, "session/")
 	got = out.String()
 	if strings.Contains(got, "cg worktree create") {
@@ -59,7 +59,7 @@ func TestPrintResumeNotice(t *testing.T) {
 	}
 	// A path with a space stays one argument.
 	out.Reset()
-	printResumeNotice(&out, "p", []session.Resume{{Project: "p", File: "/my ws/projects/p/resume.md",
+	printResumeNotice(&out, "p", []session.Resume{{Project: "p", Folder: "p", File: "/my ws/projects/p/resume.md",
 		Checkout: session.Checkout{Dir: "/my ws", Own: true}}}, "session/")
 	if !strings.Contains(out.String(), `rm -f -- '/my ws/projects/p/resume.md'`) {
 		t.Errorf("path with a space must be quoted:\n%s", out.String())
@@ -86,7 +86,7 @@ func TestResumeNoticeReEnterOnlyForValidSlug(t *testing.T) {
 		"session/",
 	} {
 		var out bytes.Buffer
-		printResumeNotice(&out, "p", []session.Resume{{Project: "p", File: "/ws--x/projects/p/resume.md",
+		printResumeNotice(&out, "p", []session.Resume{{Project: "p", Folder: "p", File: "/ws--x/projects/p/resume.md",
 			Checkout: session.Checkout{Dir: "/ws--x", Branch: branch}}}, "session/")
 		got := out.String()
 		if strings.Contains(got, "cg worktree create") {
@@ -98,7 +98,7 @@ func TestResumeNoticeReEnterOnlyForValidSlug(t *testing.T) {
 	}
 	for _, slug := range []string{"p-fix", "a.b_c", "0x"} {
 		var out bytes.Buffer
-		printResumeNotice(&out, "p", []session.Resume{{Project: "p", File: "/ws--x/projects/p/resume.md",
+		printResumeNotice(&out, "p", []session.Resume{{Project: "p", Folder: "p", File: "/ws--x/projects/p/resume.md",
 			Checkout: session.Checkout{Dir: "/ws--x", Branch: "session/" + slug}}}, "session/")
 		if want := "  - re-enter its worktree: cg worktree create " + slug + "\n"; !strings.Contains(out.String(), want) {
 			t.Errorf("valid slug %q: notice lacks %q:\n%s", slug, want, out.String())

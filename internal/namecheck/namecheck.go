@@ -515,25 +515,11 @@ func isProject(dir string) (bool, error) {
 	return false, nil
 }
 
-var notNameRe = regexp.MustCompile(`[^a-z0-9._-]+`)
-
-// Propose returns the name cg proposes for s: lower case, each run of
-// characters a name can't hold replaced with "-", cut to a name's length, and
-// without leading characters that aren't a letter or digit or trailing "."
-// and "-". The result may not be a name (it can be empty or a device name).
-func Propose(s string) string {
-	s = notNameRe.ReplaceAllString(strings.ToLower(s), "-")
-	if len(s) > session.MaxNameLen {
-		s = s[:session.MaxNameLen]
-	}
-	return strings.TrimRight(strings.TrimLeft(s, "._-"), ".-")
-}
-
 // taken is what a checkout holds of one kind, for looking proposals up.
 type taken struct {
 	entries map[string]bool
 	folded  map[string][]string // entries by foldKey
-	gets    map[string]int      // how many items Propose gives each name
+	gets    map[string]int      // how many items get each name
 }
 
 // foldKey returns a key that two strings share exactly when they differ at
@@ -554,7 +540,7 @@ func foldKey(s string) string {
 func propose(items []*Item, checkouts []*checkout) {
 	proposals := make(map[*Item]string, len(items))
 	for _, it := range items {
-		proposals[it] = Propose(it.Name)
+		proposals[it] = session.ProposeName(it.Name)
 	}
 	held := map[Kind][]taken{}
 	for _, k := range []Kind{Project, Area} {

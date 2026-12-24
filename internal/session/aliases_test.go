@@ -1,0 +1,210 @@
+package session
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestProposeName(t *testing.T) {
+	for in, want := range map[string]string{
+		"My Project":                    "my-project",
+		"Ops":                           "ops",
+		"Foo  &  Bar!":                  "foo-bar",
+		"_archive":                      "archive",
+		"--x.-.":                        "x",
+		"a_b.c":                         "a_b.c",
+		"Café":                          "caf",
+		"###":                           "",
+		"CON":                           "con",
+		strings.Repeat("a", 63) + " bc": strings.Repeat("a", 63),
+		strings.Repeat("A", 70):         strings.Repeat("a", 64),
+	} {
+		if got := ProposeName(in); got != want {
+			t.Errorf("ProposeName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// renamedPause is pausedWorktreeRepo with the paused folder called old. With a
+// record, the main checkout says that it was renamed to new.
+func renamedPause(t *testing.T, old, renamed string) (mainWS, linkedWS string) {
+	t.Helper()
+	mainWS, linkedWS = pausedWorktreeRepo(t, "")
+	if err := os.WriteFile(filepath.Join(mainWS, ".cg.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(linkedWS, "projects", "p"), filepath.Join(linkedWS, "projects", old)); err != nil {
+		t.Fatal(err)
+	}
+	if renamed != "" {
+		record(t, mainWS, Rename{RenameProject, old, renamed})
+		mkProject(t, mainWS, renamed)
+	}
+	return mainWS, linkedWS
+}
+
+func record(t *testing.T, ws string, entries ...Rename) {
+	t.Helper()
+	data, err := (&Renames{Entries: entries}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(ws, filepath.FromSlash(RenamesFile))
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mkProject(t *testing.T, ws, name string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(ws, "projects", name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// B12, B13, B15: under both names it is the one paused project, wherever the
+// caller is, and nothing is found twice where case doesn't count.
+func TestPausedUnderBothNames(t *testing.T) {
+	for name, c := range map[string]struct {
+		old, renamed string
+	}{
+		"in the record":        {"Old One", "new-one"},
+		"only the case":        {"Old-One", "old-one"},
+		"only in its worktree": {"Old One", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mainWS, linkedWS := renamedPause(t, c.old, c.renamed)
+			is := c.renamed
+			if is == "" {
+				is = "old-one"
+			}
+			for _, ws := range []string{mainWS, linkedWS} {
+				for _, ask := range []string{c.old, is} {
+					got, err := FindResume(ws, ask)
+					if err != nil || len(got) != 1 || got[0].File != ResumeFile(linkedWS, c.old) || got[0].Project != is ||
+						got[0].Folder != c.old || got[0].Recorded != (c.renamed != "") {
+						t.Errorf("FindResume(%q) from %s = (%+v, %v)", ask, ws, got, err)
+					}
+				}
+				if got := PausedProjects(ws); len(got) != 1 || got[0].Project != is || got[0].Folder != c.old {
+					t.Errorf("PausedProjects from %s = %+v", ws, got)
+				}
+			}
+			text, _ := Gate(context.Background(), mainWS, &GateInput{Prompt: "carry on", SessionID: "s", CWD: mainWS, WorkspaceRoot: mainWS}, "", 0)
+			if !strings.Contains(text, "\n  - "+is+": "+ResumeFile(linkedWS, c.old)) || !strings.Contains(text, "still has the old name "+Quote(c.old)) {
+				t.Errorf("gate:\n%s", text)
+			}
+
+			// The pausing session has the old name, and keeps its claim until the
+			// project is resumed under the new one.
+			claim(t, mainWS, "pauser", c.old)
+			if ok, err := MarkPaused(mainWS, "pauser", time.Now()); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+			if released, err := EndSession(mainWS, mainWS, "pauser"); released || err != nil {
+				t.Errorf("EndSession released the paused claim: %v, %v", released, err)
+			}
+			opts := ActiveOptions{WorkspaceRoot: mainWS, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour}
+			if got, err := ActiveProjects(mainWS, opts); err != nil || len(got) != 1 || got[0].Project != is || got[0].State != StatePaused {
+				t.Errorf("paused: %+v, %v", got, err)
+			}
+			claim(t, mainWS, "resumer", is)
+			retired, err := HandOver(mainWS, mainWS, "resumer", is)
+			if err != nil || !reflect.DeepEqual(retired, []string{"pauser"}) {
+				t.Errorf("HandOver = %v, %v", retired, err)
+			}
+			if got, err := ActiveProjects(mainWS, opts); err != nil || len(got) != 1 || got[0].Project != is || got[0].State != StateLive {
+				t.Errorf("resumed: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func claim(t *testing.T, ws, id, project string) {
+	t.Helper()
+	if err := WriteContext(ws, id, Claim{Area: "a", Project: project}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A paused folder that isn't clearly the project with the proposed name stays a
+// project of its own.
+func TestNotTheProposedName(t *testing.T) {
+	for name, prepare := range map[string]func(t *testing.T, mainWS, linkedWS string){
+		"also in the main checkout":   func(t *testing.T, mainWS, _ string) { mkProject(t, mainWS, "Old One") },
+		"the name is taken there":     func(t *testing.T, _, linkedWS string) { mkProject(t, linkedWS, "old-one") },
+		"another would get it too":    func(t *testing.T, _, linkedWS string) { mkProject(t, linkedWS, "Old  One") },
+		"not paused, but in progress": func(t *testing.T, _, linkedWS string) { _ = os.Remove(ResumeFile(linkedWS, "Old One")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			mainWS, linkedWS := renamedPause(t, "Old One", "")
+			prepare(t, mainWS, linkedWS)
+			if got, err := FindResume(mainWS, "old-one"); err != nil || len(got) != 0 {
+				t.Errorf("FindResume = %+v, %v", got, err)
+			}
+			if got := aliasesOf(Checkouts(mainWS)).project("Old One"); got != "Old One" {
+				t.Errorf("it goes by %q", got)
+			}
+			for _, r := range PausedProjects(mainWS) {
+				if r.Project != "Old One" {
+					t.Errorf("listed as %q", r.Project)
+				}
+			}
+		})
+	}
+}
+
+// The main checkout's record counts before that of another checkout, also when
+// the caller is in the other one.
+func TestAliasesMainRecordFirst(t *testing.T) {
+	mainWS, linkedWS := renamedPause(t, "Old One", "new-one")
+	record(t, linkedWS, Rename{RenameProject, "Old One", "other"}, Rename{RenameProject, "Older", "older-one"})
+	a := aliasesOf(Checkouts(linkedWS))
+	if got := a.project("Old One"); got != "new-one" {
+		t.Errorf("Old One is %q", got)
+	}
+	if got := a.project("Older"); got != "older-one" {
+		t.Errorf("a record in only one checkout: Older is %q", got)
+	}
+	// A record that can't be used changes nothing.
+	if err := os.WriteFile(filepath.Join(mainWS, filepath.FromSlash(RenamesFile)), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := aliasesOf(Checkouts(mainWS)).project("Old One"); got != "other" {
+		t.Errorf("with a broken record in main: %q", got)
+	}
+}
+
+// B16.
+func TestClaimWarningsGiveTheNewName(t *testing.T) {
+	ws := t.TempDir()
+	record(t, ws, Rename{RenameProject, "Old One", "new-one"}, Rename{RenameArea, "Ops", "operations"})
+	got := ClaimWarnings(Claim{Project: "Old One", Area: "Ops, Old One"}, ws)
+	if len(got) != 3 || !strings.Contains(got[0], "this project was renamed to new-one") ||
+		!strings.Contains(got[1], "this area was renamed to operations") || strings.Contains(got[2], "was renamed") {
+		t.Errorf("%q", got)
+	}
+}
+
+// One checkout where the proposed name is taken rules it out for all of them.
+func TestProposedNameTakenInOneCheckout(t *testing.T) {
+	cs := []Checkout{{Dir: t.TempDir(), Main: true, Own: true}, {Dir: t.TempDir()}, {Dir: t.TempDir()}}
+	for _, c := range cs[1:] {
+		writeResume(t, c.Dir, "Old One", time.Now())
+	}
+	if got := aliasesOf(cs).project("Old One"); got != "old-one" {
+		t.Errorf("not taken: %q", got)
+	}
+	mkProject(t, cs[1].Dir, "old-one")
+	if got := aliasesOf(cs).project("Old One"); got != "Old One" {
+		t.Errorf("taken: %q", got)
+	}
+}

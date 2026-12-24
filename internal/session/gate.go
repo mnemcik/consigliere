@@ -245,7 +245,10 @@ func pausedNotice(paused []Resume) string {
 		// The directory name can hold any character: neutralise the line,
 		// name and path.
 		b.WriteString("\n  - " + Neutralise(r.Project+": "+r.File))
-		if !ValidName(r.Project) {
+		switch {
+		case r.Project != r.Folder:
+			b.WriteString("\n    (" + OldFolderNote(&r) + ")")
+		case !ValidName(r.Project):
 			b.WriteString("\n    (not a valid name: the next major version of cg refuses it; cg migrate names --apply renames it once it is on the landing branch, and lands that commit, by a push or pull request where the workspace does; by hand: " + RenameDocs + ")")
 		}
 	}

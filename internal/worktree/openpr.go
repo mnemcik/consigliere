@@ -18,7 +18,8 @@ const maxParents = 10
 // openPR says why an open pull request, or one that gh can't rule out, keeps the
 // branch as it is. gh is asked for the repository it chooses itself, for each that
 // a push goes to, and for those they are forks of: a fork's pull requests can be
-// there, and gh doesn't look there by itself.
+// there, and gh doesn't look there by itself. One that is open in another fork of
+// the same repository isn't seen.
 func (r *redoer) openPR(ctx context.Context) string {
 	const unknown = "gh can't tell whether it has an open pull request"
 	urls, err := gitx.PushURLs(ctx, r.dir, "origin")
@@ -64,6 +65,7 @@ func (r *redoer) openPR(ctx context.Context) string {
 // parentRepo is the repository that repo is a fork of, "" when it is none.
 func (r *redoer) parentRepo(ctx context.Context, repo string) (string, error) {
 	var view struct {
+		IsFork *bool `json:"isFork"`
 		Parent *struct {
 			Name  string `json:"name"`
 			Owner struct {
@@ -71,11 +73,14 @@ func (r *redoer) parentRepo(ctx context.Context, repo string) (string, error) {
 			} `json:"owner"`
 		} `json:"parent"`
 	}
-	if err := r.gh(ctx, &view, "repo", "view", "--json=parent", "--", repo); err != nil || view.Parent == nil {
+	if err := r.gh(ctx, &view, "repo", "view", "--json=isFork,parent", "--", repo); err != nil {
 		return "", err
 	}
-	if view.Parent.Name == "" || view.Parent.Owner.Login == "" {
-		return "", errors.New("gh doesn't name the parent")
+	if view.IsFork != nil && !*view.IsFork {
+		return "", nil
+	}
+	if view.IsFork == nil || view.Parent == nil || view.Parent.Name == "" || view.Parent.Owner.Login == "" {
+		return "", errors.New("gh doesn't say what it is a fork of")
 	}
 	host, _, _ := strings.Cut(repo, "/")
 	return host + "/" + view.Parent.Owner.Login + "/" + view.Parent.Name, nil
