@@ -10,15 +10,16 @@ import (
 
 // Start runs this program with args in dir ("" for the current folder) and with
 // env added to the environment. It has no terminal, reads nothing and its output
-// goes nowhere. Nothing waits for it.
-func Start(dir string, env []string, args ...string) error {
+// goes nowhere. The channel is closed when it has ended, if this process is still
+// there then.
+func Start(dir string, env []string, args ...string) (<-chan struct{}, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = devNull.Close() }() // child keeps its own fd post-exec
 
@@ -30,8 +31,12 @@ func Start(dir string, env []string, args ...string) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devNull, devNull, devNull
 	cmd.SysProcAttr = sysProcAttr()
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
-	// Release so we don't keep a zombie/handle; the child runs on its own.
-	return cmd.Process.Release()
+	done := make(chan struct{})
+	go func() { // it runs on its own; this only collects it
+		_ = cmd.Wait()
+		close(done)
+	}()
+	return done, nil
 }

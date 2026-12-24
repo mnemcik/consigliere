@@ -20,6 +20,7 @@ import (
 type Stays struct {
 	Path string // from the workspace, with "/"
 	Why  string
+	to   string // where it belongs, when a later try can move it there
 }
 
 // Tidy finishes renames in a checkout at root that has them: git leaves the
@@ -126,17 +127,10 @@ func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.
 		return nil, nil // not checked out here
 	}
 	if os.SameFile(a, b) {
-		if !strings.EqualFold(old, renamed) { // a hard link, or a name stored in another form
-			return nil, nil
-		}
-		names, err := listDir(folder)
-		if err != nil {
-			return nil, failed(err)
-		}
-		if slices.Contains(names, old) && !slices.Contains(names, renamed) {
-			if err := folder.Rename(old, renamed); err != nil {
-				return nil, failed(err)
-			}
+		if err := respell(folder, old, renamed); err != nil {
+			s := failed(err)
+			s[0].to = to
+			return nil, s
 		}
 		return nil, nil
 	}
@@ -162,7 +156,7 @@ func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.
 	case keepProjects && readme == nil:
 		stays = []Stays{{Path: from, Why: "it has a README.md that git doesn't track, so it is a new project; give it a name of its own"}}
 	default:
-		moved, stays = moveFiles(src, dst, from)
+		moved, stays = moveFiles(src, dst, from, to)
 	}
 	_ = src.Close() // Windows removes no folder that is open
 	_ = dst.Close()
@@ -170,6 +164,21 @@ func tidyOne(ctx context.Context, ws *os.Root, root, prefix string, k namecheck.
 		_ = keptfiles.RemoveDir(folder, old) // fails when something is left in it
 	}
 	return moved, stays
+}
+
+// respell gives the entry old of folder the name renamed when only upper and
+// lower case differ and both lead to it.
+func respell(folder *os.Root, old, renamed string) error {
+	a, aerr := folder.Lstat(old)
+	b, berr := folder.Lstat(renamed)
+	if aerr != nil || berr != nil || !os.SameFile(a, b) || !strings.EqualFold(old, renamed) { // a hard link, or a name stored in another form
+		return nil
+	}
+	names, err := listDir(folder)
+	if err != nil || !slices.Contains(names, old) || slices.Contains(names, renamed) {
+		return err
+	}
+	return folder.Rename(old, renamed)
 }
 
 // untracked lists the files under the folder at p, from the top of the checkout,
@@ -203,9 +212,12 @@ func listDir(dir *os.Root) ([]string, error) {
 }
 
 // moveFiles moves what is in the folder src to the folder dst, and removes the
-// folders in src that are empty then. from is src's path, for messages.
-func moveFiles(src, dst *os.Root, from string) (moved []string, stays []Stays) {
+// folders in src that are empty then. from and to are their paths.
+func moveFiles(src, dst *os.Root, from, to string) (moved []string, stays []Stays) {
 	stay := func(p, why string) { stays = append(stays, Stays{Path: path.Join(from, p), Why: why}) }
+	stayFile := func(p, why string) {
+		stays = append(stays, Stays{Path: path.Join(from, p), Why: why, to: path.Join(to, p)})
+	}
 	var folders []string
 	err := fs.WalkDir(src.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -224,11 +236,11 @@ func moveFiles(src, dst *os.Root, from string) (moved []string, stays []Stays) {
 			return nil
 		}
 		if why := occupied(dst, p); why != "" {
-			stay(p, why)
+			stayFile(p, why)
 			return nil
 		}
 		if err := keptfiles.Move(src, dst, p); err != nil {
-			stay(p, cause(err))
+			stayFile(p, cause(err))
 			return nil
 		}
 		moved = append(moved, p)

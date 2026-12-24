@@ -27,5 +27,5 @@ func Bootstrap(disabled bool) {
 		return
 	}
 
-	_ = detach.Start("", []string{workerEnvFlag + "=1"})
+	_, _ = detach.Start("", []string{workerEnvFlag + "=1"})
 }

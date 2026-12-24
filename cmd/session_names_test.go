@@ -1,0 +1,386 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mnemcik/consigliere/internal/rename"
+	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
+)
+
+// startSession runs the session-start hook in repo, and returns what it says to
+// the user and to Claude. The run it starts is a process of its own.
+func startSession(t *testing.T, repo string) (user, claude string) {
+	t.Helper()
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	if os.Getenv(envTestAsCg) == "" {
+		t.Setenv(envTestAsCg, "0s")
+	}
+	out, err := runSession(t, repo, "{}", "pull-latest")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return hookTexts(t, out)
+}
+
+func hookTexts(t *testing.T, out string) (user, claude string) {
+	t.Helper()
+	if out == "" {
+		return "", ""
+	}
+	var got struct {
+		SystemMessage      string
+		HookSpecificOutput struct{ AdditionalContext string }
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("not one JSON object: %v\n%s", err, out)
+	}
+	return got.SystemMessage, got.HookSpecificOutput.AdditionalContext
+}
+
+const renamedLine = "cg: Renamed 1 project and 1 area to the new name rule. The record: .cg/renames.json."
+
+func silent(t *testing.T, repo string) {
+	t.Helper()
+	if user, claude := startSession(t, repo); user != "" || claude != "" {
+		t.Errorf("it says %q, and to Claude %q", user, claude)
+	}
+}
+
+// C1, C10, C11: it renames by itself, says so once and is silent after that.
+func TestSessionStartRenames(t *testing.T) {
+	for _, strategy := range []string{"", workspace.StrategyDirectToMain} {
+		t.Run("strategy "+strategy, func(t *testing.T) {
+			repo, origin := applyWorkspace(t, strategy)
+			writeFile(t, repo, "projects/My Project/local.txt", "x")
+			writeFile(t, repo, ".git/info/exclude", "local.txt\n")
+			user, claude := startSession(t, repo)
+			want := renamedLine + " Files git doesn't track, moved to the new folders of renamed projects: 1."
+			if user != want || claude != want {
+				t.Errorf("user %q, Claude %q", user, claude)
+			}
+			wantRenamed(t, repo, "HEAD")
+			if origin != "" {
+				wantRenamed(t, origin, "main")
+			}
+			if _, err := os.Stat(filepath.Join(repo, "projects", "my-project", "local.txt")); err != nil {
+				t.Error(err)
+			}
+			silent(t, repo)
+			if got := gitOut(t, repo, "status", "--porcelain"); got != "" {
+				t.Errorf("status:\n%s", got)
+			}
+		})
+	}
+}
+
+// C10: valid names start nothing.
+func TestSessionStartWithNothingToRename(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	mustGit(t, context.Background(), repo, "rm", "-rq", "projects/My Project", "areas/Ops.md")
+	commitAll(t, repo)
+	stubNamesRun(t, func(string) { t.Error("a run was started") })
+	silent(t, repo)
+}
+
+// stubNamesRun puts run in place of the process that renames.
+func stubNamesRun(t *testing.T, run func(root string)) {
+	t.Helper()
+	was := startNamesRun
+	t.Cleanup(func() { startNamesRun = was })
+	startNamesRun = func(root string) (<-chan struct{}, error) {
+		done := make(chan struct{})
+		defer close(done)
+		run(root)
+		return done, nil
+	}
+}
+
+// C2: a main checkout that is only behind the rename starts nothing.
+func TestSessionStartBehindTheRename(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+	other := filepath.Join(t.TempDir(), "other")
+	mustGit(t, ctx, "", "clone", "--quiet", origin, other)
+	mustGit(t, ctx, other, "config", "user.name", "o")
+	mustGit(t, ctx, other, "config", "user.email", "o@example.com")
+	mustGit(t, ctx, other, "config", "commit.gpgsign", "false")
+	if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, repo, "fetch", "--quiet")
+	writeFile(t, repo, "ideas/i.md", "changed") // no pull into a tree with changes
+	stubNamesRun(t, func(string) { t.Error("a run was started") })
+	silent(t, repo)
+	if _, err := os.Stat(filepath.Join(repo, "projects", "My Project")); err != nil {
+		t.Error(err)
+	}
+}
+
+// C3: the hook doesn't wait for a slow run, which goes on and is reported at the
+// next start.
+func TestSessionStartLeavesASlowRun(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	t.Setenv(envTestAsCg, "9s")
+	before := time.Now()
+	if user, claude := startSession(t, repo); user != "" || claude != "" {
+		t.Errorf("it says %q, %q", user, claude)
+	}
+	if took := time.Since(before); took < namesWait || took > namesWait+3*time.Second {
+		t.Errorf("the hook took %v", took)
+	}
+	for deadline := time.Now().Add(time.Minute); len(rename.ReadAuto(context.Background(), repo).Done) == 0; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the run left no result")
+		}
+	}
+	wantRenamed(t, repo, "HEAD")
+	if user, _ := startSession(t, repo); user != renamedLine {
+		t.Errorf("the next start says %q", user)
+	}
+	silent(t, repo)
+}
+
+// C4: two starts together make one rename and one line.
+func TestTwoSessionStartsTogether(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	before := gitOut(t, repo, "rev-list", "--count", "HEAD")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	t.Setenv(envTestAsCg, "0s")
+	t.Setenv("CONSIGLIERE_AUTO_UPDATE", "0")
+	outs := make([]strings.Builder, 2)
+	cmds := make([]*exec.Cmd, 2)
+	for i := range cmds {
+		cmds[i] = exec.Command(exe, "session", "pull-latest") //nolint:gosec,noctx // this test's own program
+		cmds[i].Dir, cmds[i].Stdout, cmds[i].Stderr = repo, &outs[i], &outs[i]
+		if err := cmds[i].Start(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range cmds {
+		if err := cmds[i].Wait(); err != nil {
+			t.Errorf("%v\n%s", err, outs[i].String())
+		}
+	}
+	// One hook says it to the user and to Claude. On a slow machine neither does,
+	// and the next start does.
+	said := outs[0].String() + outs[1].String()
+	want := 2
+	if user, _ := startSession(t, repo); user != "" {
+		said, want = said+user, 1
+	}
+	if n := strings.Count(said, "Renamed 1 project"); n != want {
+		t.Errorf("said %d times, want %d:\n%s", n, want, said)
+	}
+	if after := gitOut(t, repo, "rev-list", "--count", "HEAD"); before != "2" || after != "3" {
+		t.Errorf("commits: %s before, %s after", before, after)
+	}
+}
+
+// C5: a failure is said once, and tried again at every start.
+func TestSessionStartRenameFails(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, ".cg/renames.json", "{") // it would lose entries
+	commitAll(t, repo)
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	runs := 0
+	was := startNamesRun
+	t.Cleanup(func() { startNamesRun = was })
+	startNamesRun = func(root string) (<-chan struct{}, error) { runs++; return was(root) }
+
+	user, claude := startSession(t, repo)
+	if !strings.Contains(user, "couldn't rename") || !strings.Contains(user, migrateNamesCommand) || claude != user ||
+		strings.Contains(user, "renames.json") || strings.Contains(user, "My Project") {
+		t.Errorf("user %q, Claude %q", user, claude)
+	}
+	silent(t, repo)
+	if runs != 2 || gitOut(t, repo, "rev-parse", "HEAD") != head {
+		t.Errorf("%d runs", runs)
+	}
+	// Another reason is said, and then the rename once nothing is in the way.
+	writeFile(t, repo, ".cg/renames.json", strings.Repeat(" ", session.MaxRenamesBytes+1))
+	commitAll(t, repo)
+	if user, _ := startSession(t, repo); !strings.Contains(user, "couldn't rename") {
+		t.Errorf("another reason: %q", user)
+	}
+	mustGit(t, context.Background(), repo, "rm", "-q", ".cg/renames.json")
+	commitAll(t, repo)
+	if user, _ := startSession(t, repo); user != renamedLine {
+		t.Errorf("after that: %q", user)
+	}
+	if got := rename.ReadAuto(context.Background(), repo); got.Said != "" || got.Run != nil {
+		t.Errorf("remembered: %+v", got)
+	}
+}
+
+// C6.
+func TestSessionStartWithUnpushedCommits(t *testing.T) {
+	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+	writeFile(t, repo, "ideas/j.md", "x")
+	commitAll(t, repo)
+	user, claude := startSession(t, repo)
+	if !strings.Contains(user, "has commits that origin doesn't have, so nothing was renamed") || claude != user {
+		t.Errorf("user %q, Claude %q", user, claude)
+	}
+	silent(t, repo)
+	mustGit(t, context.Background(), repo, "push", "--quiet", "origin", "main")
+	if user, _ := startSession(t, repo); user != renamedLine {
+		t.Errorf("after the push: %q", user)
+	}
+	if got := gitOut(t, origin, "ls-tree", "-r", "--name-only", "main"); !strings.Contains(got, "projects/my-project/README.md") {
+		t.Errorf("origin has\n%s", got)
+	}
+}
+
+// C7: cg asks Claude to offer it, unless an earlier run's branch exists or
+// origin doesn't answer.
+func TestSessionStartThroughPullRequests(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, "pr")
+	stubNamesRun(t, func(string) { t.Error("a run was started") })
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	for range 2 {
+		user, claude := startSession(t, repo)
+		if user != "" || !strings.Contains(claude, "Offer the user to run `"+migrateNamesCommand+"`") {
+			t.Errorf("user %q, Claude %q", user, claude)
+		}
+	}
+	mustGit(t, ctx, repo, "branch", "session/cg-rename-names")
+	silent(t, repo)
+	mustGit(t, ctx, repo, "push", "--quiet", "origin", "session/cg-rename-names")
+	mustGit(t, ctx, repo, "branch", "-D", "session/cg-rename-names")
+	silent(t, repo)
+	mustGit(t, ctx, repo, "push", "--quiet", "origin", ":session/cg-rename-names")
+	if _, claude := startSession(t, repo); claude == "" {
+		t.Error("not offered after the branch was deleted")
+	}
+	if err := os.Rename(origin, origin+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, claude := startSession(t, repo); claude != "" {
+		t.Errorf("origin doesn't answer, and it says %q", claude)
+	}
+	if gitOut(t, repo, "rev-parse", "HEAD") != head {
+		t.Error("something was committed")
+	}
+}
+
+// C8, C11.
+func TestSessionStartAsksForNames(t *testing.T) {
+	repo, _ := applyWorkspace(t, "")
+	writeFile(t, repo, "projects/???/README.md", "x")
+	if err := os.Symlink("my-target", filepath.Join(repo, "projects", "A Link")); err != nil {
+		t.Skip(err)
+	}
+	commitAll(t, repo)
+	user, claude := startSession(t, repo)
+	wantLines(t, user, renamedLine, "1 with an old name can't be renamed by cg, because it is a link")
+	wantLines(t, claude, renamedLine, "ask the user", migrateNamesCommand+" --name <ID>=<new name>", "\nIDs: p-")
+	if strings.Contains(user+claude, "???") || strings.Contains(user+claude, "A Link") || strings.Contains(user, "p-") {
+		t.Errorf("a name:\n%s\n%s", user, claude)
+	}
+	user, claude = startSession(t, repo)
+	if user != "" || !strings.Contains(claude, "\nIDs: p-") || strings.Contains(claude, "link") {
+		t.Errorf("the next start: %q, %q", user, claude)
+	}
+	// An old name that comes back can be what an older branch left.
+	if strings.Contains(claude, "leftover") {
+		t.Errorf("not renamed before: %q", claude)
+	}
+	id := claude[strings.Index(claude, "IDs: ")+len("IDs: "):]
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply", "--name", id+"=asked"); err != nil {
+		t.Fatal(err)
+	}
+	silent(t, repo)
+}
+
+// C9: a rename that a pull brings is finished here. What is left is tried again
+// by its exact path only.
+func TestSessionStartFinishesAPulledRename(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+	other := filepath.Join(t.TempDir(), "other")
+	mustGit(t, ctx, "", "clone", "--quiet", origin, other)
+	mustGit(t, ctx, other, "config", "user.name", "o")
+	mustGit(t, ctx, other, "config", "user.email", "o@example.com")
+	mustGit(t, ctx, other, "config", "commit.gpgsign", "false")
+	// The new folder comes with a file where this checkout has an ignored one.
+	writeFile(t, repo, ".git/info/exclude", "*.local\n")
+	writeFile(t, repo, "projects/My Project/a.local", "mine")
+	writeFile(t, repo, "projects/My Project/sub/b.local", "mine")
+	if _, _, err := runCgSplit(t, other, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, other, "projects/my-project/a.local", "theirs")
+	commitAll(t, other)
+	mustGit(t, ctx, other, "push", "--quiet", "origin", "HEAD:main")
+
+	user, _ := startSession(t, repo)
+	wantLines(t, user, "Pulled origin/main", "moved to the new folders of renamed projects: 1.", "Left in the old folders of renamed projects, to move or delete by hand: 1.")
+	read := func(p string) string {
+		b, _ := os.ReadFile(filepath.Join(repo, filepath.FromSlash(p))) //nolint:gosec // a path of this test
+		return string(b)
+	}
+	if read("projects/my-project/sub/b.local") != "mine" || read("projects/my-project/a.local") != "theirs" || read("projects/My Project/a.local") != "mine" {
+		t.Error("the files aren't where they belong")
+	}
+	silent(t, repo)
+	// A new file in the old folder isn't one that was left.
+	writeFile(t, repo, "projects/My Project/new.local", "x")
+	if err := os.Remove(filepath.Join(repo, "projects", "my-project", "a.local")); err != nil {
+		t.Fatal(err)
+	}
+	if user, _ := startSession(t, repo); !strings.Contains(user, "renamed projects: 1.") {
+		t.Errorf("tried again: %q", user)
+	}
+	if read("projects/my-project/a.local") != "mine" || read("projects/My Project/new.local") != "x" {
+		t.Error("the wrong file was moved")
+	}
+	silent(t, repo)
+}
+
+// C12: a file that can't be read counts as empty. A run that was cut off after
+// it landed is finished and reported.
+func TestSessionStartAfterACutOffRun(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := applyWorkspace(t, "")
+	head := gitOut(t, repo, "rev-parse", "HEAD")
+	if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, repo, ".git/cg-rename.json", "{")
+	silent(t, repo)
+	writeFile(t, repo, "projects/My Project/left.txt", "x")
+	writeFile(t, repo, ".git/info/exclude", "left.txt\n")
+	if err := (&rename.Auto{Run: &rename.AutoRun{Tip: head, Main: head}}).Write(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := startSession(t, repo)
+	wantLines(t, user, renamedLine, "moved to the new folders of renamed projects: 1.")
+	silent(t, repo)
+	if got := gitOut(t, repo, "status", "--porcelain"); got != "" {
+		t.Errorf("status:\n%s", got)
+	}
+}
+
+func TestFailureTexts(t *testing.T) {
+	for _, k := range []rename.FailureKind{rename.FailedTimeout, rename.FailedBusy, rename.FailedUnsure, rename.FailedBlocked, rename.FailedRemote, rename.FailedOther} {
+		if got := failureText(k); !strings.HasPrefix(got, "cg: ") || strings.Contains(got, "nothing") {
+			t.Errorf("%s: %q", k, got)
+		}
+	}
+	if got := askNames(&rename.Open{NoName: make([]string, 30), Leftovers: 2}); !strings.Contains(got, " and 10 more") || !strings.Contains(got, "For 2 of them") {
+		t.Errorf("%q", got)
+	}
+}
