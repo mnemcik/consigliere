@@ -86,7 +86,10 @@ extension (C6).
 - **C6** When an install, an update, a rename or a restore by `cg init` fails before it is recorded in `.cg.json`, every
   file of that extension is as it was before, and the old version keeps working. In a run over several extensions, those
   already finished stay as they are and are recorded in `.cg.json`, also in `cg init`. *(S2: this covers every
-  extension, not only a rename.)*
+  extension, not only a rename.)* Exception: when an extension of the run fails, and its entry records a source that
+  this run fetched, cg removes that source again, also when another extension of the run was already applied from it.
+  That one stays recorded, but its commands don't run until the failure is fixed and `cg init --force` has run; after an
+  update, the error says so.
 - **C7** When a rename is cut off (the machine stops, the process is killed) before `.cg.json` has the new name, running
   `cg extension update` or the same install again finishes it, with the result of C2 to C4, as long as the source has no
   newer version by then. Once `.cg.json` has the new
