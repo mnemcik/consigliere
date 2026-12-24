@@ -65,7 +65,7 @@ these. Defined in `internal/cgerr`:
 | 1 | `ExitUsage` | argument / usage error |
 | 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read the session's branch or a local landing branch, or `remove --check-ignored` would delete something unclear |
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
-| 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries |
+| 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries. Also when another cg command kept a lock for over 60 seconds: `cg extension install`, `update`, `remove` and `resolve`, `cg init`, `cg sync --apply`, `cg migrate --apply` and `cg migrate names --apply` [take turns](extensions.md#one-command-at-a-time). Nothing was changed then: run it again |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
 | 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress). `cg migrate names --apply`, with any strategy: also files in the way of the rename |
 | 7 | `ExitRemote` | a fetch or push against `origin` failed because the remote could not be reached or did not accept the credentials (`cg worktree create`, `remove`, `land`). From `land` the push was never accepted or git reported it as failed: usually nothing landed, but a connection that drops mid-push can leave the remote updated, and re-running is safe either way |
@@ -324,7 +324,9 @@ Under `local`:
   exit 6 instead of reporting success over a stale checkout. Lands are
   serialised by an OS file lock on `cg-land.lock` in the shared git dir, which
   the OS releases when the holding process exits, however it exits; a land
-  gives up after waiting 60 seconds.
+  gives up after waiting 60 seconds. When that file is a link, a special file or
+  has a second hard link, the land stops with the reason: delete it while no
+  land runs, and the next one makes a new file.
 - `cg session pull-latest` pulls nothing: the land already moved the main
   worktree. It still renames old names (below).
 - `pr` is unavailable (it needs a remote).

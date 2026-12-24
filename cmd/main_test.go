@@ -1,13 +1,19 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
 // envTestAsCg makes the test binary run as cg, after the time it holds.
 const envTestAsCg = "CG_TEST_AS_CG"
+
+// envTestLockWait is how long that cg waits for a lock.
+const envTestLockWait = "CG_TEST_LOCK_WAIT"
 
 // TestMain clears the variables a session started with `cg` (or an agent)
 // sets, so tests run from inside such a session don't consult the developer's
@@ -21,7 +27,16 @@ func TestMain(m *testing.M) {
 		if d, err := time.ParseDuration(os.Getenv(envTestAsCg)); err == nil {
 			time.Sleep(d)
 		}
-		if Execute() != nil {
+		if d, err := time.ParseDuration(os.Getenv(envTestLockWait)); err == nil {
+			worktree.LockWait = d
+		}
+		// As main does.
+		err := Execute()
+		var coded interface{ ExitCode() int }
+		switch {
+		case errors.As(err, &coded):
+			os.Exit(coded.ExitCode())
+		case err != nil:
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -31,7 +46,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	keptFilesRoot = func() (string, error) { return kept, nil }
-	for _, k := range []string{envWorkspace, envCommand, envExtensionWorkspace, envSessionWorktree, "CG_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"} {
+	for _, k := range []string{envWorkspace, envCommand, envExtensionWorkspace, envSessionWorktree, "CG_LOCK_HELD", "CG_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"} {
 		_ = os.Unsetenv(k)
 	}
 	code := m.Run()
