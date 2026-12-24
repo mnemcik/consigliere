@@ -1008,5 +1008,15 @@ func TestOldMirrorIsOnlyRead(t *testing.T) {
 		if got := TreeDir(repo, commit); got != tree {
 			t.Errorf("TreeDir = %s, want the old %s", got, tree)
 		}
+
+		// Both reasons are named when the old mirror can't provide the tree either.
+		if err := os.RemoveAll(tree); err != nil {
+			t.Fatal(err)
+		}
+		empty(t, old, commit+":f")
+		_, err := FetchTree(ctx, repo, commit)
+		if err == nil || !strings.Contains(err.Error(), "git fetch") || !strings.Contains(err.Error(), "checkout-index") {
+			t.Errorf("FetchTree = %v, want an error that names the fetch and the export", err)
+		}
 	})
 }

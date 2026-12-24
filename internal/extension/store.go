@@ -26,8 +26,8 @@ import (
 //
 // <key> is derived from the repo URL (see repoKey) and long enough to belong to
 // that URL alone. An older cg used a shorter one (oldRepoKey); such an entry is
-// used only after cg has checked which repo it belongs to. MirrorDir and TreeDir
-// make that choice, so every use of the store goes through it.
+// used only after mirrorOf has checked which repo it belongs to, in MirrorDir,
+// TreeDir and BlobContent.
 //
 // A workspace records the commit it installed in .cg.json (ExtensionRef.Commit)
 // and reads the extension from <tree>/<path>. Entries without a commit predate
@@ -368,7 +368,8 @@ func ExportTree(ctx context.Context, repo gitx.Repo, mirror, commit string) (dir
 }
 
 // FetchTree returns the tree of repo at commit, creating the mirror and
-// fetching only when the commit is not available locally.
+// fetching only when the commit is not available locally, or can't be exported
+// from an older cg's mirror.
 func FetchTree(ctx context.Context, repo gitx.Repo, commit string) (string, error) {
 	if !ValidCommit(commit) {
 		return "", fmt.Errorf("invalid commit %q", commit)
@@ -380,14 +381,19 @@ func FetchTree(ctx context.Context, repo gitx.Repo, commit string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	var oldErr error
 	if HasCommit(ctx, mirror, commit) && Reachable(ctx, mirror, commit) {
 		tree, err := EnsureTree(ctx, repo, mirror, commit)
 		if err == nil || mirror == mirrorPath(repoKey(repo.Raw())) {
 			return tree, err
 		}
-		// An older cg's mirror with damaged files: get them from the remote.
+		// Most likely a damaged file in an older cg's mirror: get it from the remote.
+		oldErr = err
 	}
 	if mirror, err = EnsureMirror(ctx, repo, true); err != nil { // may be another one
+		if oldErr != nil {
+			err = repo.RedactErr(fmt.Errorf("%w (needed because the copy on this machine can't be used: %w)", err, oldErr))
+		}
 		return "", err
 	}
 	if !HasCommit(ctx, mirror, commit) || !Reachable(ctx, mirror, commit) {
