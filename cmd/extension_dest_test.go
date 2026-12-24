@@ -369,6 +369,41 @@ func TestUpdateRenamesASharedDeletedNote(t *testing.T) {
 	}
 }
 
+// #472: a dropped skill file that is a hard link to a note two extensions share is
+// named as left, whether one or both are updated: the other never had the file.
+func TestUpdateNamesALeftLinkToASharedNote(t *testing.T) {
+	requireGit(t)
+	const file, manifest = ".claude/skills/digest/extra.md", `{ "manifest": 2, "name": "a", "version": %q, "description": "d", "contributes": {
+  "notes": [{ "src": "n.md", "dest": "notes/x.md" }], "skills": [{ "src": "skills/digest" }] } }`
+	for name, args := range map[string][]string{"both": {"update"}, "one": {"update", "a"}} {
+		t.Run(name, func(t *testing.T) {
+			cfgHome, ws := t.TempDir(), newWorkspace(t)
+			a := makeExtRepo(t, skillsManifest("a", "1.0.0", "digest"))
+			commitFile(t, a, "skills/digest/extra.md", "# Same\n")
+			commitFile(t, a, "n.md", "# Same\n")
+			updateExtRepo(t, a, fmt.Sprintf(manifest, "1.0.1"), "")
+			mustRunExt(t, cfgHome, ws, "install", a)
+			back := hideExt(t, ws, "a")
+			mustRunExt(t, cfgHome, ws, "install", notesRepo(t, "b", "# Same\n", "notes/x.md"))
+			back()
+			if err := os.Remove(filepath.Join(ws, filepath.FromSlash(file))); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(filepath.Join(ws, "notes", "x.md"), filepath.Join(ws, filepath.FromSlash(file))); err != nil {
+				t.Skipf("no hard links here: %v", err)
+			}
+			if err := os.Remove(filepath.Join(a, "skills", "digest", "extra.md")); err != nil {
+				t.Fatal(err)
+			}
+			updateExtRepo(t, a, fmt.Sprintf(manifest, "1.1.0"), "")
+			out := mustRunExt(t, cfgHome, ws, args...)
+			if strings.Count(out, file) != 1 || !strings.Contains(out, "left "+file+": it was one file with notes/x.md") {
+				t.Errorf("output:\n%s", out)
+			}
+		})
+	}
+}
+
 // cg init restores nothing when a hook's destination is a link, and does once
 // the link is gone.
 func TestInitRefusesALinkedHookDestination(t *testing.T) {

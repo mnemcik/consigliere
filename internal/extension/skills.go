@@ -691,10 +691,17 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	// leave says that dest, no longer recorded, stays because it is one file with
 	// f. Where dest is only another way to the directory entry of a file the new
 	// version has, nothing is left; to one already reported, nothing is new.
+	// Another extension has dest only when it records that entry: one that has f
+	// doesn't manage a link to it.
 	next := slices.Concat(copies, order)
 	leave := func(dest, f string) {
-		if !onDisk(root, dest) || hasEntry(root, next, dest) || hasEntry(root, plan.kept, dest) || keep(dest) {
+		if !onDisk(root, dest) || hasEntry(root, next, dest) || hasEntry(root, plan.kept, dest) {
 			return
+		}
+		for name, h := range opts.Others {
+			if name != opts.ExtensionName && (h.Unreadable || hasEntry(root, slices.Concat(h.paths, h.copies, h.skills), dest)) && keep(dest) {
+				return
+			}
 		}
 		plan.kept = append(plan.kept, dest)
 		report.notice("left %s: it was one file with %s, which the extension still has, so cg didn't delete it and no longer manages it", dest, f)

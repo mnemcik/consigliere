@@ -701,13 +701,16 @@ func TestLeftSkillFileNamedOnce(t *testing.T) {
 		linked    bool   // .claude/skills links to .agents/skills
 		onDisk    string // the file's name on disk
 		dropSkill bool
-		other     bool // another extension records the file
+		other     string // a file another extension records
+		kept      bool   // reported as that extension's, not as left
 	}{
-		{"linked targets", true, "x.md", false, false},
-		{"linked targets, whole skill dropped", true, "x.md", true, false},
-		{"another case on disk", false, "X.md", true, false},
-		{"another extension's too", false, "x.md", false, true},
-		{"another extension's too, whole skill dropped", false, "x.md", true, true},
+		{"linked targets", true, "x.md", false, "", false},
+		{"linked targets, whole skill dropped", true, "x.md", true, "", false},
+		{"another case on disk", false, "X.md", true, "", false},
+		{"another extension's too", false, "x.md", false, ".claude/skills/s/x.md", true},
+		{"another extension's too, whole skill dropped", false, "x.md", true, ".claude/skills/s/x.md", true},
+		{"another extension has only the template", false, "x.md", false, tmpl, false},
+		{"another extension has only the template, whole skill dropped", false, "x.md", true, tmpl, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root, targets, dir := t.TempDir(), []string{"claude"}, ".claude/skills/s"
@@ -744,8 +747,10 @@ func TestLeftSkillFileNamedOnce(t *testing.T) {
 			report := &SkillReport{}
 			opts := &ApplyOptions{Old: l, SkillTargets: targets, SkillReport: report}
 			notices, kept := 1, 0
-			if tt.other {
-				opts.Others = map[string]InstallPaths{"b": {name: "b", copies: []string{dir + "/x.md"}}}
+			if tt.other != "" {
+				opts.Others = map[string]InstallPaths{"b": {name: "b", copies: []string{tt.other}}}
+			}
+			if tt.kept {
 				notices, kept = 0, 1
 			}
 			updateFrom(t, root, clone, m, opts)
