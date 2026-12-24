@@ -16,6 +16,9 @@ import (
 // listIgnored is gitx.WorktreeIgnored; a test makes it fail.
 var listIgnored = gitx.WorktreeIgnored
 
+// hiddenEdits is gitx.HiddenEdits; a test makes it fail.
+var hiddenEdits = gitx.HiddenEdits
+
 // IgnoredReport is what `cg worktree ignored` tells about one worktree.
 type IgnoredReport struct {
 	Worktree string
@@ -24,6 +27,9 @@ type IgnoredReport struct {
 	// with CheckIgnored refuses.
 	Locked    bool
 	Submodule string
+	// Hidden names the changed files git was told not to report. Any unforced
+	// removal refuses for them.
+	Hidden []string
 }
 
 // Ignored lists and sorts the ignored files of the worktree for slug. It changes
@@ -52,6 +58,10 @@ func ignoredReport(ctx context.Context, slug string, opt *Options) (IgnoredRepor
 	var files gitx.IgnoredFiles
 	r.Paths, files, err = sortIgnored(ctx, r.Worktree, main)
 	r.Submodule = files.Submodule
+	if err != nil {
+		return r, err
+	}
+	r.Hidden, err = hiddenEdits(ctx, r.Worktree)
 	return r, err
 }
 
@@ -88,6 +98,15 @@ func ignoredLines(paths []ignored.Path) textLines {
 	lines := make([]string, len(paths))
 	for i := range paths {
 		lines[i] = paths[i].Line()
+	}
+	return textLines(strings.Join(lines, "\n"))
+}
+
+// nameLines is one line per name, whatever characters a name has.
+func nameLines(names []string) textLines {
+	lines := make([]string, len(names))
+	for i, n := range names {
+		lines[i] = session.Neutralise(n)
 	}
 	return textLines(strings.Join(lines, "\n"))
 }
@@ -135,11 +154,7 @@ func (o *RemoveOptions) checkIgnored(ctx context.Context, path string, logf func
 		// Checked before, but a file that appeared since is in no list of
 		// ignored files either.
 		if len(files.Uncommitted) > 0 && !o.Force {
-			names := make([]string, len(files.Uncommitted))
-			for i, n := range files.Uncommitted {
-				names[i] = session.Neutralise(n)
-			}
-			logf("worktree %s has uncommitted changes:\n%s\n", path, textLines(strings.Join(names, "\n")))
+			logf("worktree %s has uncommitted changes:\n%s\n", path, nameLines(files.Uncommitted))
 			return nil, cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", path)
 		}
 		if files.Submodule != "" {

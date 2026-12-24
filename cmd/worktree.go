@@ -471,7 +471,9 @@ Refuses (exit 2) in two independent cases, both of which --force overrides:
   * unlanded commits — the branch has commits not on the landing branch;
     --force discards them.
   * a dirty working tree — the worktree contains modified, staged or
-    untracked files; --force deletes them.
+    untracked files; --force deletes them. A modified file counts too when
+    git was told not to report it (git update-index --skip-worktree or
+    --assume-unchanged, or git's setting core.ignoreStat).
 
 Both list what they found before exiting. It also refuses when git can't read
 the branch, and when the branch changes during the removal. It never removes the
@@ -781,7 +783,9 @@ Names such as build, dist or tmp decide nothing.
 
 cg worktree remove --check-ignored refuses to delete an undecided path unless
 --discard names it. It also refuses a locked worktree and one with a submodule;
-notes on stderr say when that is so.
+notes on stderr say when that is so. Another note names the changed files that
+git was told not to report (skip-worktree, assume-unchanged): any removal
+without --force refuses for those.
 
 Exits 1 when there is no worktree for <slug>.`,
 	Args: cobra.ExactArgs(1),
@@ -817,6 +821,15 @@ func runWorktreeIgnored(cmd *cobra.Command, args []string) error {
 	if report.Submodule != "" {
 		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: git doesn't list ignored files in submodules, so cg worktree remove --check-ignored refuses the worktree: %s\n",
 			session.Neutralise(report.Submodule)); err != nil {
+			return err
+		}
+	}
+	if len(report.Hidden) > 0 {
+		note := "note: git was told not to report changes in these changed files, so cg worktree remove refuses the worktree:\n"
+		for _, name := range report.Hidden {
+			note += "  " + session.Neutralise(name) + "\n"
+		}
+		if _, err := fmt.Fprint(cmd.ErrOrStderr(), note); err != nil {
 			return err
 		}
 	}

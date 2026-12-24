@@ -18,7 +18,8 @@ var worktreeRemove = gitx.WorktreeRemove
 // (judgeLanded, which also recognises a squash merge) unless opt.Force. It
 // will not run from inside the worktree being removed.
 //
-// A dirty working tree (modified, staged or untracked files) is a second,
+// A dirty working tree (modified, staged or untracked files, also a modified one
+// that git was told not to report: gitx.HiddenEdits) is a second,
 // independent refusal, also ExitDirty and also overridden by opt.Force — which
 // then deletes those files along with the worktree. Callers should treat an
 // unforced success as evidence that the worktree was both landed and clean,
@@ -218,8 +219,21 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			if err != nil {
 				return err
 			}
+			// The changes git status keeps quiet about, because it was told to.
+			hidden, err := hiddenEdits(ctx, worktreePath)
+			if err != nil {
+				return err
+			}
 			if dirty != "" {
 				logf("worktree %s has uncommitted changes:\n%s\n", worktreePath, textLines(dirty))
+			}
+			if len(hidden) > 0 {
+				logf("worktree %s has changed files that git was told not to report:\n%s\n", worktreePath, nameLines(hidden))
+				logf("to make git report them again, run both of these in the worktree:\n" +
+					"  git update-index --no-skip-worktree -- <path>\n" +
+					"  git update-index --no-assume-unchanged -- <path>\n")
+			}
+			if dirty != "" || len(hidden) > 0 {
 				logf("commit or discard them, or re-run with --force to delete them\n")
 				return cgerr.New(cgerr.ExitDirty, "uncommitted changes in worktree %s", worktreePath)
 			}

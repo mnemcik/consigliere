@@ -152,7 +152,14 @@ cg never removes the landing branch itself, also not with `--force` (exit **2**)
 Nor does it remove anything while it can't read a local landing branch.
 
 None of this skips the check for uncommitted and untracked files; only
-`--force` does. When the branch changes while the removal runs, for example
+`--force` does. The check also finds a changed file that git was told not to
+report, with `git update-index --skip-worktree` or `--assume-unchanged`, or
+through git's setting `core.ignoreStat`, which marks every file git checks out.
+cg names these files and says how to make git report them again. A marked file
+without a change doesn't count, nor does one that isn't on disk, as in a sparse
+checkout. cg only reads the marks.
+
+When the branch changes while the removal runs, for example
 through a commit from another session, cg stops, keeps the branch and exits
 **2** too. The message says when the worktree is already gone.
 
@@ -205,6 +212,10 @@ from any directory. A folder that holds only ignored files is one path. A `.git`
 below the worktree's root is listed too, because git never reports one; an untracked
 folder that is a repository of its own is listed as a whole. When cg
 can't read a folder that isn't in the list, the command fails.
+
+Notes on stderr say what else makes a removal refuse: a lock or a submodule (with
+`--check-ignored`), and, for any removal without `--force`, changed files that git was
+told not to report ([above](#when-a-branch-has-landed-remove)), each on its own line.
 
 | Class | Rule |
 |---|---|

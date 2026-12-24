@@ -1,0 +1,245 @@
+package gitx
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+)
+
+// hiddenRepo is a repository whose files, all with the content "1", are committed.
+func hiddenRepo(t *testing.T, names ...string) (ctx context.Context, dir string) {
+	t.Helper()
+	if !Available() {
+		t.Skip("git not available on PATH")
+	}
+	ctx, dir = context.Background(), t.TempDir()
+	hiddenGit(t, ctx, dir, "init", "--quiet")
+	for _, n := range names {
+		writeFile(t, dir, n, "1\n")
+	}
+	hiddenGit(t, ctx, dir, "add", ".")
+	hiddenGit(t, ctx, dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "--no-gpg-sign", "-m", "init")
+	return ctx, dir
+}
+
+func hiddenGit(t *testing.T, ctx context.Context, dir string, args ...string) string {
+	t.Helper()
+	out, err := RunClean(ctx, dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func wantHidden(t *testing.T, ctx context.Context, dir string, want ...string) {
+	t.Helper()
+	got, err := HiddenEdits(ctx, dir)
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("hidden edits %q, %v; want %q", got, err, want)
+	}
+}
+
+// gitFiles is the content of every file in the repository's .git folder.
+func gitFiles(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	err := filepath.WalkDir(filepath.Join(dir, ".git"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		files[p], err = os.ReadFile(p) //nolint:gosec // the test's own repository
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// A1, A2, A5: edits in marked files are found by name, files without one aren't, and
+// neither the repository, its marks, the files nor the temporary folder change.
+func TestHiddenEdits(t *testing.T) {
+	names := []string{"skip", "assume", "both", "clean", "touched", "plain", "sub/dir/two words", "sub/žltý"}
+	if runtime.GOOS != "windows" {
+		names = append(names, `sub/"quoted"`)
+	}
+	ctx, dir := hiddenRepo(t, names...)
+	wantHidden(t, ctx, dir)
+	hiddenGit(t, ctx, dir, append([]string{"update-index", "--skip-worktree", "skip", "both", "clean"}, names[6:]...)...)
+	hiddenGit(t, ctx, dir, "update-index", "--assume-unchanged", "assume", "both", "touched")
+	want := append([]string{"assume", "both", "skip"}, names[6:]...)
+	for _, n := range append([]string{"plain"}, want...) {
+		writeFile(t, dir, n, "2\n")
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "touched"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if got := hiddenGit(t, ctx, dir, "status", "--porcelain"); got != "M plain" {
+		t.Fatalf("git status reports %q", got)
+	}
+
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
+	before := gitFiles(t, dir)
+	slices.Sort(want)
+	wantHidden(t, ctx, dir, want...)
+	if after := gitFiles(t, dir); len(after) != len(before) {
+		t.Errorf("the .git folder had %d files, now %d", len(before), len(after))
+	} else {
+		for p, content := range before {
+			if !bytes.Equal(after[p], content) {
+				t.Errorf("%s changed", p)
+			}
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "skip")); err != nil || string(got) != "2\n" { //nolint:gosec // the test's own file
+		t.Errorf("the edit is now %q, %v", got, err)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) > 0 {
+		t.Errorf("left in the temporary folder: %v, %v", left, err)
+	}
+}
+
+// A3: a marked file that isn't on disk has nothing to lose, whatever took its place
+// above it.
+func TestHiddenEditsNotOnDisk(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "gone", "folder/file", "kept")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "gone")
+	hiddenGit(t, ctx, dir, "update-index", "--assume-unchanged", "folder/file")
+	if err := os.Remove(filepath.Join(dir, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "folder", "a file now")
+	wantHidden(t, ctx, dir)
+}
+
+// A3: a sparse checkout marks what it leaves out. When such a file is on disk after
+// all, its edit is reported by git or, where git is told to expect it there, found.
+func TestHiddenEditsSparse(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "in/a", "out/b", "out/c")
+	hiddenGit(t, ctx, dir, "sparse-checkout", "set", "--cone", "in")
+	if _, err := os.Stat(filepath.Join(dir, "out", "b")); !os.IsNotExist(err) {
+		t.Fatalf("out/b is still there: %v", err)
+	}
+	wantHidden(t, ctx, dir)
+	writeFile(t, dir, "out/b", "2\n")
+	writeFile(t, dir, "out/c", "1\n")
+	hiddenGit(t, ctx, dir, "config", "sparse.expectFilesOutsideOfPatterns", "true")
+	if got := hiddenGit(t, ctx, dir, "status", "--porcelain"); got != "" {
+		t.Skipf("this git reports it: %q", got)
+	}
+	wantHidden(t, ctx, dir, "out/b")
+}
+
+// A4: another kind of file, or another mode, is an edit.
+func TestHiddenEditsKindAndMode(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "folder", "link", "mode")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "folder", "link", "mode")
+	if err := os.Remove(filepath.Join(dir, "folder")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "folder/inside", "2\n")
+	wantHidden(t, ctx, dir, "folder")
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege, and there is no executable bit, on Windows")
+	}
+	if err := os.Remove(filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "mode"), 0o700); err != nil { //nolint:gosec // the change under test
+		t.Fatal(err)
+	}
+	wantHidden(t, ctx, dir, "folder", "link", "mode")
+}
+
+// Line endings that git converts are no edit.
+func TestHiddenEditsLineEndings(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "crlf", "edited")
+	hiddenGit(t, ctx, dir, "config", "core.autocrlf", "true")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "crlf", "edited")
+	writeFile(t, dir, "crlf", "1\r\n")
+	writeFile(t, dir, "edited", "2\r\n")
+	wantHidden(t, ctx, dir, "edited")
+}
+
+// The user's settings for an index neither hide an edit nor start a program.
+func TestHiddenEditsSettings(t *testing.T) {
+	ctx, dir := hiddenRepo(t, "a", "b")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "a", "b")
+	writeFile(t, dir, "a", "2\n")
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "b"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	if runtime.GOOS != "windows" { // needs a shell script
+		script := []byte("#!/bin/sh\n: >'" + ran + "'\nexit 1\n")
+		hooks := t.TempDir()
+		for _, p := range []string{filepath.Join(hooks, "post-index-change"), filepath.Join(hooks, "monitor")} {
+			if err := os.WriteFile(p, script, 0o700); err != nil { //nolint:gosec // a script
+				t.Fatal(err)
+			}
+		}
+		hiddenGit(t, ctx, dir, "config", "core.hooksPath", hooks)
+		hiddenGit(t, ctx, dir, "config", "core.fsmonitor", filepath.Join(hooks, "monitor"))
+		hiddenGit(t, ctx, dir, "config", "diff.external", filepath.Join(hooks, "monitor"))
+	}
+	for _, kv := range [][2]string{{"core.ignoreStat", "true"}, {"core.splitIndex", "true"}, {"diff.autoRefreshIndex", "false"}, {"diff.relative", "true"}} {
+		hiddenGit(t, ctx, dir, "config", kv[0], kv[1])
+	}
+	_ = os.Remove(ran)
+	before := len(gitFiles(t, dir))
+	wantHidden(t, ctx, dir, "a")
+	if after := len(gitFiles(t, dir)); after != before {
+		t.Errorf("the .git folder had %d files, now %d", before, after)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("it started a hook or a program from the settings")
+	}
+}
+
+// Variables that name another repository or index don't lead it away.
+func TestHiddenEditsOtherRepository(t *testing.T) {
+	_, other := hiddenRepo(t, "x")
+	ctx, dir := hiddenRepo(t, "a")
+	hiddenGit(t, ctx, dir, "update-index", "--assume-unchanged", "a")
+	writeFile(t, dir, "a", "2\n")
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
+	wantHidden(t, ctx, dir, "a")
+}
+
+func TestHiddenEditsFails(t *testing.T) {
+	if !Available() {
+		t.Skip("git not available on PATH")
+	}
+	if got, err := HiddenEdits(context.Background(), t.TempDir()); err == nil {
+		t.Errorf("no repository: %q, want an error", got)
+	}
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("permissions don't stop reading here")
+	}
+	ctx, dir := hiddenRepo(t, "shut/a")
+	hiddenGit(t, ctx, dir, "update-index", "--skip-worktree", "shut/a")
+	shut := filepath.Join(dir, "shut")
+	if err := os.Chmod(shut, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shut, 0o700) }) //nolint:gosec // a folder needs x to be deleted
+	if got, err := HiddenEdits(ctx, dir); err == nil {
+		t.Errorf("a folder it can't look into: %q, want an error", got)
+	}
+}
