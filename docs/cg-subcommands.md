@@ -76,7 +76,7 @@ commits (unless `--force`). A paused worktree or branch, one that carries a
 reused instead: its WIP commits are the pause and stay unlanded.
 `cg worktree land` exits **2** while HEAD carries such a cursor: on the landing
 branch it would mark the project paused from every checkout. The resuming
-session deletes it with `git rm -f` (the pause edits it after its WIP commit) and commits the deletion first.
+session deletes it and commits the deletion first, with the command that `cg session set-context` prints for it.
 It also exits **2** when it has to [give the branch new names](#landing-a-branch-made-before-a-rename) and the
 worktree has uncommitted changes, or a file git doesn't track where a renamed one goes.
 
@@ -325,8 +325,8 @@ Under `local`:
   serialised by an OS file lock on `cg-land.lock` in the shared git dir, which
   the OS releases when the holding process exits, however it exits; a land
   gives up after waiting 60 seconds.
-- `cg session pull-latest` does nothing: the land already moved the main
-  worktree.
+- `cg session pull-latest` pulls nothing: the land already moved the main
+  worktree. It still renames old names (below).
 - `pr` is unavailable (it needs a remote).
 
 ## Repositories outside a workspace
@@ -817,6 +817,25 @@ names. Without this, the branch would conflict with the rename or bring the old 
   named. An old folder with a `README.md` is a new project: it stays, and the output says so.
 - **Time.** It grows with the number of commits: about 0.1 seconds each in a workspace with 5000 files on a Mac.
 
+### At session start
+
+`cg session pull-latest` does the same by itself, after its pull, unless the workspace lands through pull requests:
+
+- It looks at the landing branch as git has it here, so a main checkout that is only behind a rename starts nothing.
+- The run is a process of its own (`cg session rename-names`, internal). The hook waits for it at most 5 seconds, and
+  never beyond 27 seconds after its own start. The run ends after 10 minutes and asks for nothing on a terminal.
+- A result is reported once, now or at the next session start, to the user and to Claude. So is a failure, until a run
+  succeeds or fails for another reason; every start tries again.
+- With commits on the landing branch that `origin` doesn't have, nothing is renamed, and it says so once. In a workspace
+  that lands through pull requests, Claude is asked to offer `cg migrate names --apply`, unless the branch of an earlier
+  run exists or `origin` doesn't answer within 3 seconds.
+- For names without a proposed one, Claude is asked at each start to suggest a name and ask the user.
+- When the pull brings a rename, files that git left in the old folder of the main checkout are moved. Those that can't
+  be moved are tried again at later starts, each by its exact path.
+
+The texts have no folder names, only counts and IDs. What cg remembers between two starts is in `cg-rename.json` in the
+repository's git folder; it is never committed, and when it is missing or damaged it counts as empty.
+
 Two other places point to `cg migrate names`. `cg session set-context` still writes the badge for such a name, and prints a warning on
 stderr for each value that isn't a valid name (also for an empty element in the `--area` list). For an old name in
 `.cg/renames.json`, the warning gives the new one instead. The session-start gate marks a paused project whose folder
@@ -1004,9 +1023,13 @@ it doesn't count either when the new name is in use already: a checkout has a
 folder with it and that checkout's own record doesn't have the rename, or a
 paused project in another folder has it. In these rare states one project can be
 listed under both names until its branch lands. Known limit: when a branch has
-the rename in its record and also an unrelated project with the new name, that
-looks exactly like a rename that hasn't landed, so cg takes the two projects for
-one. The record of a checkout that is reached through a link, whose `projects`
+the rename in its record and also an unrelated project with the new name, cg
+takes the two projects for one, because a rename that hasn't landed can look the
+same. Two more effects: a session that claims the new name before any folder has
+it takes over the paused project's claim, also when a separate project was
+meant. And when the renamed project is paused under its new name while the main
+checkout still has the old folder, the old name doesn't find that pause. The
+record of a checkout that is reached through a link, whose `projects`
 is a link, or that isn't where git lists it, isn't read; its project names still
 count as in use.
 

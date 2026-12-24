@@ -353,7 +353,8 @@ when .cg.json sets no strategy and the repository has no origin remote.
 Refuses (exit 2) while HEAD carries a /wrap pause cursor (a
 projects/*/resume.md that is not on the landing branch): landing it would mark
 the project paused from every checkout. The session that resumed the project
-deletes it and commits the deletion (git rm -f) before landing.
+deletes it and commits the deletion before landing, with the command that
+cg session set-context prints for it.
 
 When projects or areas were renamed on the landing branch (cg migrate names
 --apply) and this branch is from before that, its commits get the new names as

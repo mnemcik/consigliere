@@ -2,14 +2,38 @@
 
 cg is getting a rule for project and area names. The version you have still accepts any name and warns about the ones
 that break the rule. **The next major version refuses them:** a session can't claim such a project or area, or resume
-it when it is paused, until it is renamed. cg never installs a major version by itself, so you choose when to do this.
+it when it is paused, until it is renamed. **In most workspaces cg renames them by itself** when a Claude Code session
+starts. You can also do it yourself:
 
 ```bash
 cg migrate names          # lists the names to change; changes nothing
 cg migrate names --apply  # renames them
 ```
 
-This page describes what `--apply` does and what it leaves to you, then how to rename by hand.
+This page describes what happens by itself, what a rename changes and what it leaves to you, then how to rename by hand.
+
+## What happens at session start
+
+When a session starts in a workspace that has the session-start hook, cg looks at the landing branch, after its pull:
+
+| What it finds | What it does |
+|---|---|
+| Names with a proposed new one; the workspace lands locally or by pushing | Renames them, as [`cg migrate names --apply`](#rename-with-cg-migrate-names---apply) does, and says so in one line |
+| The same, but the landing branch here has commits that `origin` doesn't have | Changes nothing and says so. Push them, and a later start renames |
+| The same, but the workspace lands through pull requests | Changes nothing. Claude offers you to run the command, which opens the pull request. It isn't offered while the branch of an earlier run exists |
+| A name without a proposed one | Claude suggests a name and asks you |
+| A link, a submodule, or a project with a submodule in it | Says that you have to rename it by hand |
+| A pull that brought a rename from another machine | Moves the files git doesn't track to the new folders |
+
+The rename is a process of its own. The session waits for it for at most 5 seconds; what happens after that is said at
+the next session start. When it fails, the reason is said once and each later start tries again.
+`cg migrate names --apply` shows the full reason. The run ends after 10 minutes, for example when nobody answers a
+window that asks for a password.
+
+There is no setting to turn this off. A workspace without the hook is left alone: use the command there. What a rename
+does to [branches](#rename-with-cg-migrate-names---apply) and [paused projects](#paused-projects) is described below. To
+take a rename back, `git log -- .cg/renames.json` shows its commit for `git revert`; the next session start renames
+again.
 
 ## The rule
 
@@ -71,7 +95,7 @@ doesn't track where a new folder goes: move it away, or choose another name.
 - files git doesn't track, when they can't be moved to the new folder, also because a folder has an access list. When the main checkout doesn't have the rename
   yet, as with a pull request, the output only says so: once it has it, look in the old folders and move them yourself.
 
-**Take it back** with `git revert` and the commit from the output. The next run renames again.
+**Take it back** with `git revert` and the commit from the output. The next run or session start renames again.
 
 **Branches made before the rename** get the new names when you land them with `cg worktree land`: cg rebases the
 branch, with the new names in each of its commits. You don't have to do anything first. When you and someone else
