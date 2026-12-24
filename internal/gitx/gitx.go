@@ -109,7 +109,9 @@ func RunBare(ctx context.Context, dir string, env []string, args ...string) (str
 	if err != nil {
 		return "", err
 	}
-	own := append([]string{"GIT_DIR=."}, env...) // relative to dir, where git runs
+	// GIT_DIR is relative to dir, where git runs. GIT_NAMESPACE isn't among the
+	// variables git lists, and would choose other refs of a local remote.
+	own := append([]string{"GIT_DIR=.", "GIT_NAMESPACE="}, env...)
 	return runEnv(ctx, dir, func() []string { return base }, own, readsRemote(args), args)
 }
 

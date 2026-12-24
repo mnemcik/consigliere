@@ -1,7 +1,6 @@
 package extension
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -595,13 +594,34 @@ func TestStoreIgnoresTheEnvironmentsRepository(t *testing.T) {
 	if _, err := gitx.Run(ctx, otherDir, "tag", "v9.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	index := filepath.Join(otherDir, ".git", "index")
-	before, err := os.ReadFile(index) //nolint:gosec // test temp dir
-	if err != nil {
+	// The state of the environment's repository: its settings, index and refs.
+	otherState := func() string {
+		t.Helper()
+		refs, err := gitx.RunClean(ctx, otherDir, "for-each-ref")
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := refs
+		for _, f := range []string{"config", "index", "HEAD"} {
+			b, err := os.ReadFile(filepath.Join(otherDir, ".git", f)) //nolint:gosec // test temp dir
+			if err != nil {
+				t.Fatal(err)
+			}
+			state += "\n" + f + ":\n" + string(b)
+		}
+		return state
+	}
+	before := otherState()
+	// A namespace of the repo itself, whose main is another commit.
+	side := commitOnBranch(t, dir, "side")
+	if _, err := gitx.Run(ctx, dir, "update-ref", "refs/namespaces/ns/refs/heads/main", side); err != nil {
 		t.Fatal(err)
 	}
+	objects := t.TempDir()
 	t.Setenv("GIT_DIR", filepath.Join(otherDir, ".git"))
-	t.Setenv("GIT_INDEX_FILE", index)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(otherDir, ".git", "index"))
+	t.Setenv("GIT_OBJECT_DIRECTORY", objects)
+	t.Setenv("GIT_NAMESPACE", "ns")
 
 	repo := gitx.NewRepo(dir)
 	if commit := stored(t, repo); commit != own {
@@ -613,8 +633,11 @@ func TestStoreIgnoresTheEnvironmentsRepository(t *testing.T) {
 	if got := gitx.LatestTag(ctx, MirrorDir(repo)); got != "" {
 		t.Errorf("LatestTag = %q, from the environment's repository", got)
 	}
-	if after, err := os.ReadFile(index); err != nil || !bytes.Equal(after, before) { //nolint:gosec // test temp dir
-		t.Errorf("the environment's index changed (err %v)", err)
+	if after := otherState(); after != before {
+		t.Errorf("the environment's repository changed from\n%q\nto\n%q", before, after)
+	}
+	if left, err := os.ReadDir(objects); err != nil || len(left) > 0 {
+		t.Errorf("objects written to the environment's folder: %v (err %v)", left, err)
 	}
 
 	// A damaged mirror inside another repository doesn't stand for that one.
