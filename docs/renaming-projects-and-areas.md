@@ -219,7 +219,23 @@ mv projects/ops-tmp projects/ops
 ## Paused projects
 
 A project paused with `/wrap pause` has its `resume.md` in its own worktree, on a branch that hasn't landed.
-`cg migrate names` marks that worktree with "paused there". Rename the project there as well, before you resume it:
+`cg migrate names` marks that worktree with "paused there". There the folder keeps its old name while the project is
+paused.
+
+**With `cg migrate names --apply` there is nothing more to do.** Resume the project under its new name, as usual.
+`cg session set-context` finds the paused worktree, releases the claim of the session that paused it, and says that the
+folder there still has the old name. Work in that folder, and don't create one with the new name: `cg worktree land`
+usually renames it, with the references in the branch's commits. If the branch lands with the old name,
+`cg migrate names` lists it again. You can pause and resume the project again before that.
+
+**When the paused worktree is the only place that has the folder,** `--apply` can't rename it yet. You can resume it
+under the name `cg migrate names` proposes, if nothing else has that name. The branch lands with the old name, and
+`--apply` renames it after that.
+
+### Rename a paused project by hand
+
+A rename by hand isn't in the record, so cg doesn't know that the two names are one project. Rename the project in the
+paused worktree as well, before you resume it:
 
 **The project's folder is in the main checkout too** (the list names it as well):
 
@@ -263,8 +279,8 @@ git commit -a -m 'Rename project My Project to my-project'
 In both cases, don't land the paused branch itself: it still holds paused work. Then resume the project under its new
 name, as usual.
 
-The session that paused the project keeps its claim on the old name, because resuming under the new name doesn't release
-it. `cg active` can go on listing it for a while. To remove it, take the session's ID from `cg active --json` and run
+The session that paused the project keeps its claim on the old name, because resuming after a rename by hand doesn't
+release it. `cg active` can go on listing it for a while. To remove it, take the session's ID from `cg active --json` and run
 `cg session release --session-id '<id>'`.
 
 ## Data kept by extensions

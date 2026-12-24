@@ -807,8 +807,8 @@ names. Without this, the branch would conflict with the rename or bring the old 
   the same old one, or removes an entry of the record that this version of cg doesn't know; when one has a file under
   both names with different content; or when cg can't make the copies or can't read the record that a commit changed.
   The branch then lands as before.
-- **With pull requests** also not done when the branch has an open pull request or `gh` can't tell, when it has a merge
-  of its own, or when its copy on `origin` can't be replaced. cg replaces that copy only when it has old names too, all
+- **With pull requests** also not done when the branch has an open pull request or `gh` can't tell (one that is open in
+  another fork of the same repository isn't seen), when it has a merge of its own, or when its copy on `origin` can't be replaced. cg replaces that copy only when it has old names too, all
   its commits were in this branch (by its reflog), and it doesn't change before the push. A commit you dropped from the
   branch is then dropped there too; the output gives the last commit that was replaced.
   cg asks `gh` only about hosts it is known to be used for: github.com, the host in `GH_HOST`, and the host of the
@@ -818,8 +818,9 @@ names. Without this, the branch would conflict with the rename or bring the old 
 - **Time.** It grows with the number of commits: about 0.1 seconds each in a workspace with 5000 files on a Mac.
 
 Two other places point to `cg migrate names`. `cg session set-context` still writes the badge for such a name, and prints a warning on
-stderr for each value that isn't a valid name (also for an empty element in the `--area` list). The session-start
-gate marks a paused project whose folder name isn't valid.
+stderr for each value that isn't a valid name (also for an empty element in the `--area` list). For an old name in
+`.cg/renames.json`, the warning gives the new one instead. The session-start gate marks a paused project whose folder
+name isn't valid, or still is the old one.
 
 ## Session badge file
 
@@ -973,7 +974,7 @@ use the session's workspace.
 
 | Step | Command | Effect |
 |------|---------|--------|
-| Claim | `cg session set-context` | Creates or updates the badge and clears its pause marker. If the project is paused (`projects/<slug>/resume.md` exists in any worktree of the workspace), the pausing session's badge is deleted: this session is resuming it, and the `cg worktree create <session-slug>` command for the worktree that holds the paused work is printed with the path of each `resume.md` (the command only when the slug taken from that worktree's branch, under the session branch prefix, is one `cg worktree create` accepts; for a branch under the prefix whose slug it doesn't accept, the notice says no command is given; the worktree's directory is always named). |
+| Claim | `cg session set-context` | Creates or updates the badge and clears its pause marker. If the project is paused (`projects/<slug>/resume.md` exists in any worktree of the workspace), the pausing session's badge is deleted: this session is resuming it, and the `cg worktree create <session-slug>` command for the worktree that holds the paused work is printed with the path of each `resume.md` (the command only when the slug taken from that worktree's branch, under the session branch prefix, is one `cg worktree create` accepts; for a branch under the prefix whose slug it doesn't accept, the notice says no command is given; the worktree's directory is always named). A renamed project is found under both names; the notice says so when its folder there still has the old one. |
 | Work | `cg session mark-dirty` (PostToolUse hook) | Sets `dirty` on the first file edit. |
 | End | `cg session release` (end-mode wrap) | Deletes the badge. |
 | Session closes | `cg session end` (Claude Code `SessionEnd` hook: exit, `/clear`, `/resume`, logout) | Deletes the badge if it is clean and the session did not pause its project. A dirty badge stays, because the worktree may hold unlanded work. |
@@ -986,6 +987,28 @@ session started in the main checkout finds it there. The session-start gate
 lists every paused project with the path of its `resume.md`, whatever gate
 template the workspace uses. An unreadable directory in another worktree is
 skipped; only an error in the caller's own checkout is reported.
+
+A renamed project is one project under both names, for `cg session set-context`,
+`cg session end`, `cg active` and the gate; `cg active` and the gate show the
+new one. Two names belong together when `.cg/renames.json` in any checkout says
+so (where two records differ, the main checkout's counts). They also do when one
+is a paused folder that the main checkout doesn't have, and the other is the
+name `cg migrate names` would propose for it, unless another folder in any
+checkout has that name or would get it too. Nothing is renamed by this: the
+folder keeps its old name until its branch lands. An old name in the record
+doesn't count where its folder is a project of its own again (in the main
+checkout it has a `README.md`, next to the folder with the new name), or where
+several old names have the same new one and more than one of them has a folder
+in any checkout. As long as the main checkout's record doesn't have the rename,
+it doesn't count either when the new name is in use already: a checkout has a
+folder with it and that checkout's own record doesn't have the rename, or a
+paused project in another folder has it. In these rare states one project can be
+listed under both names until its branch lands. Known limit: when a branch has
+the rename in its record and also an unrelated project with the new name, that
+looks exactly like a rename that hasn't landed, so cg takes the two projects for
+one. The record of a checkout that is reached through a link, whose `projects`
+is a link, or that isn't where git lists it, isn't read; its project names still
+count as in use.
 
 `cg active` never lists the caller's own session (except with `--all`, below).
 It lists the pausing session's badge as `paused` while its project has a

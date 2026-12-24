@@ -114,7 +114,7 @@ func TestSetContextNeutralisesEcho(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set-context: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "by hand") || strings.Count(out, "git -C ") != 2 {
+	if strings.Contains(out, "by hand") || strings.Count(out, "git --literal-pathspecs -C ") != 2 {
 		t.Errorf("plain resume notice changed: %q", out)
 	}
 }
@@ -190,8 +190,8 @@ func TestResumeNoticeNewlineInPath(t *testing.T) {
 func TestResumeNoticeNewlineInCheckoutDir(t *testing.T) {
 	var out bytes.Buffer
 	printResumeNotice(&out, "p", []session.Resume{
-		{Project: "p", File: "/a\nb/projects/p/resume.md", Checkout: session.Checkout{Dir: "/a\nb", Branch: "session/p\x1bfix"}},
-		{Project: "p", File: "/c\nd/projects/p/resume.md", Checkout: session.Checkout{Dir: "/c\nd", Branch: "session/q"}},
+		{Project: "p", Folder: "p", File: "/a\nb/projects/p/resume.md", Checkout: session.Checkout{Dir: "/a\nb", Branch: "session/p\x1bfix"}},
+		{Project: "p", Folder: "p", File: "/c\nd/projects/p/resume.md", Checkout: session.Checkout{Dir: "/c\nd", Branch: "session/q"}},
 	}, "session/")
 	got := out.String()
 	for _, want := range []string{

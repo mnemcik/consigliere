@@ -279,7 +279,7 @@ func TestLandRefusalCommandWorksFromSubdir(t *testing.T) {
 
 	_, err = Land(ctx, localLandOpts(sub), &log)
 	wantExit(t, err, cgerr.ExitDirty, &log)
-	spec := `:/projects/p/resume.md`
+	spec := `:(top,literal)projects/p/resume.md`
 	if !strings.Contains(err.Error(), "-- "+session.ShellWord(spec)+" ") {
 		t.Fatalf("refusal lacks the top-level pathspec: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestLandRefusalCursorNames(t *testing.T) {
 		if strings.Contains(msg, name) != printable || !strings.Contains(msg, session.Neutralise(name)) {
 			t.Errorf("%q: cursor name not neutralised:\n%q", proj, msg)
 		}
-		cmd := "git rm -f -- " + session.ShellWord(":/"+name) + " "
+		cmd := "git rm -f -- " + session.ShellWord(":(top,literal)"+name) + " "
 		if strings.Contains(msg, cmd) != printable {
 			t.Errorf("%q: command %q present=%v, want %v:\n%s", proj, cmd, !printable, printable, msg)
 		}
