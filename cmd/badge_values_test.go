@@ -114,7 +114,7 @@ func TestSetContextNeutralisesEcho(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set-context: %v\n%s", err, out)
 	}
-	if strings.Contains(out, "by hand") || strings.Count(out, "git -C ") != 2 {
+	if strings.Contains(out, "by hand") || strings.Count(out, "git --literal-pathspecs -C ") != 2 {
 		t.Errorf("plain resume notice changed: %q", out)
 	}
 }
