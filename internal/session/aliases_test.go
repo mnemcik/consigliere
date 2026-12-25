@@ -122,7 +122,7 @@ func TestPausedUnderBothNames(t *testing.T) {
 				t.Errorf("paused: %+v, %v", got, err)
 			}
 			claim(t, mainWS, "resumer", is)
-			retired, err := HandOver(mainWS, lookUp(mainWS), "resumer", is)
+			retired, err := handOver(mainWS, mainWS, "resumer", is)
 			if err != nil || !reflect.DeepEqual(retired, []string{"pauser"}) {
 				t.Errorf("HandOver = %v, %v", retired, err)
 			}
@@ -165,7 +165,7 @@ func TestClaimsOfProjectsKeptApart(t *testing.T) {
 				t.Fatal(ok, err)
 			}
 			claim(t, mainWS, "worker", other)
-			if retired, err := HandOver(mainWS, lookUp(ws), "worker", other); err != nil || len(retired) != 0 {
+			if retired, err := handOver(mainWS, ws, "worker", other); err != nil || len(retired) != 0 {
 				t.Errorf("HandOver = %v, %v", retired, err)
 			}
 			opts := ActiveOptions{WorkspaceRoot: mainWS, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour}

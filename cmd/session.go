@@ -606,7 +606,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	retired, err := session.HandOver(root, lookup, id, setContextProject)
+	retired, err := session.HandOver(root, lookup, paused, id, setContextProject)
 	if err != nil {
 		return err
 	}

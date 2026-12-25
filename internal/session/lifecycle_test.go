@@ -58,7 +58,7 @@ func TestHandOver(t *testing.T) {
 	writeCtx(t, root, "bystander", `{"area":"a","project":"q","dirty":true,"paused":true}`)
 
 	// Not paused: nothing is retired, not even a marked badge.
-	got, err := HandOver(root, lookUp(ws), "me", "p")
+	got, err := handOver(root, ws, "me", "p")
 	if err != nil || got != nil {
 		t.Fatalf("HandOver on a fresh project = (%v, %v), want (nil, nil)", got, err)
 	}
@@ -66,7 +66,7 @@ func TestHandOver(t *testing.T) {
 	// Paused: only the badge carrying the pause marker is retired; a session
 	// that already resumed the project keeps its claim.
 	writeResume(t, ws, "p", time.Now())
-	got, err = HandOver(root, lookUp(ws), "me", "p")
+	got, err = handOver(root, ws, "me", "p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestPauseMarkerIdentifiesThePausingSession(t *testing.T) {
 	if err := WriteContext(root, "C", Claim{Area: "a", Project: "p"}); err != nil {
 		t.Fatal(err)
 	}
-	retired, err := HandOver(root, lookUp(ws), "C", "p")
+	retired, err := handOver(root, ws, "C", "p")
 	if err != nil || !reflect.DeepEqual(retired, []string{"B"}) {
 		t.Errorf("HandOver retired %v (%v), want [B]", retired, err)
 	}

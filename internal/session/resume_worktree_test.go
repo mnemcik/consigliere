@@ -158,7 +158,7 @@ func TestPauseSeenFromMainCheckout(t *testing.T) {
 
 	writeCtx(t, root, "pauser", `{"area":"a","project":"p","dirty":false,"paused":true}`)
 	writeCtx(t, root, "me", `{"area":"a","project":"p","dirty":false}`)
-	retired, err := HandOver(root, lookUp(mainWS), "me", "p")
+	retired, err := handOver(root, mainWS, "me", "p")
 	if err != nil || !reflect.DeepEqual(retired, []string{"pauser"}) {
 		t.Errorf("HandOver from main = (%v, %v), want [pauser]", retired, err)
 	}

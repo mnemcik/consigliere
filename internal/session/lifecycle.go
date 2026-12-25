@@ -219,11 +219,11 @@ func Release(root, sessionID string) error {
 // parallel session that never paused, are kept. It returns the retired session IDs,
 // sorted. It does nothing when no pause was found, so two sessions that
 // claim the same fresh project both stay listed, and a claim isn't taken over
-// on a lookup that couldn't tell.
-func HandOver(root string, l *Lookup, callerID, project string) ([]string, error) {
-	found, err := l.Find(project)
-	if err != nil || len(found.Resumes) == 0 {
-		return nil, err
+// on a lookup that couldn't tell. found is what l.Find gave for project: the
+// caller tells the user about the same pauses, so they are looked up only once.
+func HandOver(root string, l *Lookup, found Found, callerID, project string) ([]string, error) {
+	if len(found.Resumes) == 0 {
+		return nil, nil
 	}
 	matches, err := filepath.Glob(filepath.Join(ContextDir(root), "*.json"))
 	if err != nil {

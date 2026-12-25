@@ -12,7 +12,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
-// lookUp is LookUp with the hooks' limit. The four functions below it are for
+// lookUp is LookUp with the hooks' limit. The functions below it are for
 // tests that don't ask whether the lookup was complete; cg's own code has to.
 func lookUp(ws string) *Lookup { return LookUp(context.Background(), ws, resumeLookupTimeout) }
 
@@ -26,6 +26,16 @@ func FindResume(ws, project string) ([]Resume, error) {
 func IsPaused(ws, project string) (bool, error) {
 	found, err := lookUp(ws).Find(project)
 	return len(found.Resumes) > 0, err
+}
+
+// handOver looks project up and hands it over, as set-context does.
+func handOver(root, ws, callerID, project string) ([]string, error) {
+	l := lookUp(ws)
+	found, err := l.Find(project)
+	if err != nil {
+		return nil, err
+	}
+	return HandOver(root, l, found, callerID, project)
 }
 
 func PausedProjects(ws string) []Resume { return lookUp(ws).Paused().Resumes }
@@ -246,7 +256,7 @@ func TestPauseMarkerDecidesWhenUnknown(t *testing.T) {
 			if got := states(); got != "worker live, pauser paused, incomplete" {
 				t.Errorf("active: %s", got)
 			}
-			if retired, err := HandOver(root, lookUp(mainWS), "me", "p"); err != nil || len(retired) != 0 {
+			if retired, err := handOver(root, mainWS, "me", "p"); err != nil || len(retired) != 0 {
 				t.Errorf("HandOver = %v, %v; want none", retired, err)
 			}
 			if released, err := EndSession(root, mainWS, "pauser"); err != nil || released {
@@ -266,6 +276,24 @@ func TestPauseMarkerDecidesWhenUnknown(t *testing.T) {
 				t.Errorf("EndSession(done) = %v, %v; want released", released, err)
 			}
 		})
+	}
+}
+
+// The hand-over goes by the answer the caller has, not by a second look.
+func TestHandOverGoesByTheAnswerGiven(t *testing.T) {
+	root, ws := t.TempDir(), t.TempDir()
+	writeCtx(t, root, "pauser", `{"area":"a","project":"p","dirty":false,"paused":true}`)
+	l := lookUp(ws)
+	before, err := l.Find("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeResume(t, ws, "p", time.Now()) // paused right after that
+	if retired, err := HandOver(root, l, before, "me", "p"); err != nil || len(retired) != 0 {
+		t.Errorf("HandOver = %v, %v; want none", retired, err)
+	}
+	if retired, err := handOver(root, ws, "me", "p"); err != nil || len(retired) != 1 {
+		t.Errorf("looked up again: %v, %v; want the pauser", retired, err)
 	}
 }
 
