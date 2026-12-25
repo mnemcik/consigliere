@@ -138,15 +138,15 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 		strategy = workspace.DefaultLandingStrategy
 	}
 
-	// A detached HEAD gets a branch below: check before that what the strategy needs.
-	if gitx.IsDetached(ctx, dir) {
+	// A detached HEAD gets a branch below, once nothing speaks against the land.
+	detached := gitx.IsDetached(ctx, dir)
+	if detached {
 		if err := checkStrategy(ctx, dir, strategy, landingBranch); err != nil {
 			return LandResult{}, err
 		}
 	}
 
-	// Resolve the current branch, lazy-converting a detached HEAD.
-	branch, err := ensureSessionBranch(ctx, dir, branchPrefix, landingBranch, opt.AnyBranch, logf)
+	branch, err := sessionBranch(ctx, dir, branchPrefix, landingBranch, detached, opt.AnyBranch)
 	if err != nil {
 		return LandResult{}, err
 	}
@@ -223,6 +223,13 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 			names, fix)
 	}
 
+	if detached {
+		logf("detached HEAD detected; creating %s at HEAD\n", branch)
+		if err := gitx.CheckoutNewBranch(ctx, dir, branch); err != nil {
+			return LandResult{}, err
+		}
+	}
+
 	retries := opt.MaxRetries
 	if retries <= 0 {
 		retries = defaultMaxRetries
@@ -264,7 +271,7 @@ func checkStrategy(ctx context.Context, dir, strategy, landingBranch string) err
 			return err
 		}
 		if strategy == workspace.StrategyPR {
-			return nil // it needs no copy of the landing branch
+			return requireGH() // it needs no copy of the landing branch
 		}
 		return fetchCopy(ctx, dir, landingBranch)
 	case workspace.StrategyLocal:
@@ -276,22 +283,26 @@ func checkStrategy(ctx context.Context, dir, strategy, landingBranch string) err
 	return unknownStrategy(strategy)
 }
 
-// ensureSessionBranch returns the current branch, converting a detached HEAD to
+func requireGH() error {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return cgerr.New(cgerr.ExitUsage,
+			"pr landing strategy requires the GitHub CLI (gh) on PATH: %v", err)
+	}
+	return nil
+}
+
+// sessionBranch returns the current branch, or for a detached HEAD the one to make,
 // "<branchPrefix><slug>" (slug derived from the worktree dir name), and refuses
 // to land from a non-session branch. With anyBranch, a branch without the
 // prefix is a session branch too when dir is a linked worktree at
 // "<repo>--<slug>" and the branch is not landingBranch.
-func ensureSessionBranch(ctx context.Context, dir, branchPrefix, landingBranch string, anyBranch bool, logf func(string, ...any)) (string, error) {
-	if gitx.IsDetached(ctx, dir) {
+func sessionBranch(ctx context.Context, dir, branchPrefix, landingBranch string, detached, anyBranch bool) (string, error) {
+	if detached {
 		slug := slugFromWorktree(ctx, dir)
 		branch := branchPrefix + slug
 		if branch == landingBranch {
 			return "", cgerr.New(cgerr.ExitUsage,
 				"HEAD is detached in a worktree whose session branch would be %q, the landing branch — refusing", branch)
-		}
-		logf("detached HEAD detected; creating %s at HEAD\n", branch)
-		if err := gitx.CheckoutNewBranch(ctx, dir, branch); err != nil {
-			return "", err
 		}
 		return branch, nil
 	}
@@ -845,9 +856,8 @@ func short(sha string) string {
 }
 
 func landPR(ctx context.Context, dir, branch, landingBranch string, names *redoer, logf func(string, ...any)) (LandResult, error) {
-	if _, err := exec.LookPath("gh"); err != nil {
-		return LandResult{}, cgerr.New(cgerr.ExitUsage,
-			"pr landing strategy requires the GitHub CLI (gh) on PATH: %v", err)
+	if err := requireGH(); err != nil {
+		return LandResult{}, err
 	}
 	replace, err := names.beforePR(ctx, landingBranch)
 	if err != nil {

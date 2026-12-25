@@ -335,6 +335,48 @@ func TestRefusedLandMakesNoBranch(t *testing.T) {
 	}
 }
 
+// The same for what speaks against the land itself.
+func TestStoppedLandMakesNoBranch(t *testing.T) {
+	for name, says := range map[string]string{
+		"commit": "neither a commit reachable from HEAD",
+		"pause":  "pause cursor",
+		"no gh":  "requires the GitHub CLI",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRenamed(t, workspace.StrategyPR)
+			if name == "pause" {
+				r.commit(r.wt, "WIP", map[string]string{"projects/Old One/resume.md": "here\n"})
+			}
+			r.git(r.wt, "switch", "--quiet", "--detach")
+			r.git(r.root, "branch", "-D", "session/s")
+			opt := landOpts(r.wt)
+			opt.Strategy = workspace.StrategyPR
+			if name == "commit" {
+				opt.TargetSHA = "nope"
+			}
+			if name == "no gh" {
+				git, err := exec.LookPath("git")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := exec.LookPath(filepath.Join(filepath.Dir(git), "gh")); err == nil {
+					t.Skip("gh is next to git")
+				}
+				t.Setenv("PATH", filepath.Dir(git))
+			} else {
+				ghList(t, noPR)
+			}
+			_, err := Land(r.ctx, opt, &r.log)
+			if err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("err = %v, want %q", err, says)
+			}
+			if gitx.RefExists(r.ctx, r.root, "refs/heads/session/s") {
+				t.Error("a stopped land made the branch")
+			}
+		})
+	}
+}
+
 // Sessions landing at the same moment: the land lock runs them one at a time,
 // each rebasing onto the landings before it, so every landing ends up on main
 // and the main checkout is left clean.
