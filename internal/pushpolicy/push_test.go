@@ -61,6 +61,8 @@ func newPushFixture(t *testing.T) *pushFixture {
 	f.git(f.pr, "branch", "other")
 	f.git(f.pr, "update-ref", "refs/remotes/origin/other", "other")
 	f.git(f.pr, "tag", "v1")
+	f.git(f.pr, "update-ref", "refs/tags/heads/odd", "other")
+	f.git(f.pr, "update-ref", "refs/tags/refs/heads/odd", "other")
 	f.git(f.pr, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
 	gitRepo(t, filepath.Join(base, "direct"), "org/direct-repo")
 	two := gitRepo(t, filepath.Join(base, "pr2"), "org/pr-two")
@@ -156,7 +158,7 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			"git push origin feat$?", "(git push origin feat)", "git push &", "if true; then git push; fi", "A=b git push", "git push # x", "=git push", "git push origin ~/feat",
 			`bash -c "git push"`, "git push origin 'feat", "git push origin fe\x01at", "git push &&", "git push ;;", "git push origin feat\r\n",
 			// Targets that aren't clearly another branch.
-			"git push origin v1", "git push origin tag v1", "git push origin v1:other", "git push origin tags/v1:other", "git push origin refs/tags/v1:other", "git push -f origin v1:other", "git push origin refs/tags/v1", "git push --tags", "git push --follow-tags", "git push origin HEAD:tags/x",
+			"git push origin v1", "git push origin tag v1", "git push origin v1:other", "git push origin tags/v1:other", "git push origin refs/tags/v1:other", "git push origin heads/odd:other", "git push origin refs/heads/odd:other", "git push -f origin v1:other", "git push origin refs/tags/v1", "git push --tags", "git push --follow-tags", "git push origin HEAD:tags/x",
 			"git push origin v1:new", "git push origin tags/v1:new", "git push origin refs/tags/v1:new", "git push origin HEAD~1:new", "git push origin 2>/dev/nullx",
 			"git push origin 12>/dev/null", "git push origin HEAD:alias", "git push origin MAIN", "git push origin HEAD:Main", "git push origin feat:HEAD", "git push origin refs/for/x", "git push origin HEAD:",
 			// A name this clone doesn't know: git may take it for a tag to delete.
@@ -403,15 +405,21 @@ func TestPushOddFolders(t *testing.T) {
 	f.git(f.pr, "switch", "--quiet", "main")
 	gitRepo(t, filepath.Join(f.pr, "+1"), "org/direct-repo")
 	f.check(f.pr, map[string][]string{"deny": {"cd +1; git push"}, "": {"cd +1; git push origin feat"}})
+	gitRepo(t, filepath.Join(f.base, "direct", "+1"), "org/pr-two")
+	f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd +1 && git push origin main"}})
 	locked := filepath.Join(f.pr, "locked")
 	if err := os.Mkdir(locked, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(locked, "x", "y")); os.IsPermission(err) { // not on Windows, or as root
 		f.check(f.pr, map[string][]string{"deny": {"cd locked; git push", "cd locked; git push origin main"}})
+		f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd ../pr/locked/..; git push", "cd ../pr/locked/.. && git push origin main"}})
 	}
 	if err := os.Symlink(filepath.Join(f.pr, "+1"), filepath.Join(f.base, "link")); err == nil {
-		f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd ../pr; cd -P ../link/..; git push"}})
+		f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {
+			"cd -P ../link/..; git push", "cd -P ../link/.. && git push origin main", "cd -P ../link; cd ..; git push", "cd -P " + slashed(f.base) + "/link/..; git push",
+		}})
+		f.check(f.pr, map[string][]string{"": {"cd -P ../direct && git push", "cd -P ../direct && git push origin main"}})
 	}
 }
 
@@ -611,7 +619,7 @@ func TestPushShellPath(t *testing.T) {
 		"allow": {"cd '" + posix(f.pr) + "' && git push"},
 		"deny":  {"cd '" + posix(f.pr) + "' && make test && git push origin main"},
 	})
-	f.check(filepath.Join(f.base, "pr2"), map[string][]string{"": {"cd /tmp && git push"}})
+	f.check(filepath.Join(f.base, "pr2"), map[string][]string{"": {"cd /tmp && git push", "cd /tmp && make test && git push"}, "deny": {"cd /tmp; git push"}})
 }
 
 func TestReadCommands(t *testing.T) {

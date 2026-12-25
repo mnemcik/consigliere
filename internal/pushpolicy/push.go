@@ -170,6 +170,8 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 			if !certain || i+1 < len(cmds) && cmds[i+1].after == "|" { // in a pipe, in a shell of its own
 				add(st.dir, true)
 				add(st.dir, false)
+			} else if slices.ContainsFunc(to, unknownRoot) {
+				add(st.dir, false)
 			}
 		}
 		if len(seen) > maxPushFolders {
@@ -219,7 +221,7 @@ func entersFolder(words []shellWord, base string, seen []string) (dirs []string,
 	default:
 		return nil, false
 	}
-	physical := false // `..` is read through links
+	physical := false // the shell goes by the folders that links lead to
 	for len(args) > 0 && (args[0].text == "--" || args[0].text == "-P" || args[0].text == "-L") {
 		physical = physical || args[0].text == "-P"
 		args = args[1:]
@@ -232,21 +234,44 @@ func entersFolder(words []shellWord, base string, seen []string) (dirs []string,
 	switch {
 	case p == "":
 		return nil, false
-	case len(args) > 1 || w.status || unknownRoot(p) || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "+"):
+	case strings.HasPrefix(p, "+") && canEnter(filepath.Join(base, p)): // a folder in bash
+		return append([]string{filepath.Join(base, p)}, seen...), false
+	case len(args) > 1 || w.status || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "+"):
 		return seen, false // `cd -`, or what shells read differently
+	case unknownRoot(p):
+		return []string{p}, true // no folder cg knows
 	}
 	dir, found := folderFrom(w, base)
+	if physical && !w.home {
+		dir, found = physicalFolder(base, p)
+	}
 	if found {
 		dirs = append(dirs, dir)
 	}
 	if !w.home {
 		for _, d := range cdPath(p, base) {
-			if dir := filepath.Join(d, p); isDir(dir) {
+			if dir := filepath.Join(d, p); canEnter(dir) {
 				dirs = append(dirs, dir)
 			}
 		}
 	}
-	return dirs, len(dirs) > 0 && (!physical || !strings.Contains(p, ".."))
+	return dirs, len(dirs) > 0
+}
+
+// physicalFolder is the folder `cd -P p` goes to from base: each link is
+// followed before the next part of the path is read.
+func physicalFolder(base, p string) (string, bool) {
+	if filepath.IsAbs(p) {
+		vol := filepath.VolumeName(p)
+		base, p = vol+string(filepath.Separator), p[len(vol):]
+	}
+	at, err := filepath.EvalSymlinks(base)
+	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
+		if err == nil {
+			at, err = filepath.EvalSymlinks(filepath.Join(at, part))
+		}
+	}
+	return at, err == nil && canEnter(at)
 }
 
 // planPush reads the whole command: the folder it runs in and the arguments
@@ -320,8 +345,13 @@ func drivePath(p string) string {
 // on Windows, `/tmp` is a folder of Git Bash's own.
 func unknownRoot(p string) bool { return strings.HasPrefix(p, "/") && !filepath.IsAbs(p) }
 
-// isDir reports whether path is a folder the shell can enter.
 func isDir(path string) bool {
+	fi, err := os.Stat(path) //nolint:gosec // only looks, on the way to the folder the shell would enter
+	return err == nil && fi.IsDir()
+}
+
+// canEnter reports whether path is a folder the shell can enter.
+func canEnter(path string) bool {
 	if path == "" {
 		return false
 	}
@@ -355,7 +385,7 @@ func folderFrom(w shellWord, base string) (string, bool) {
 			}
 		}
 		p = strings.TrimPrefix(p, "~/")
-		if !enters(p, home) {
+		if !filepath.IsAbs(home) || !enters(p, home) {
 			return "", false
 		}
 		p = filepath.Join(home, p)
@@ -363,7 +393,7 @@ func folderFrom(w shellWord, base string) (string, bool) {
 		p = filepath.Join(base, p)
 	}
 	p = filepath.Clean(p) // `..` as the shell reads it: by name, not through a link
-	return p, isDir(p)
+	return p, canEnter(p)
 }
 
 // cdPath returns the folders where the shell looks for p before base, or
@@ -960,12 +990,8 @@ func (r *pushRepo) pushesBranch(ctx context.Context, source string) bool {
 // name git then pushes a tag, unless origin has a branch of that name, and the
 // clone's copy of that branch may be out of date.
 func (r *pushRepo) mayBeTag(ctx context.Context, source string) bool {
-	if strings.HasPrefix(source, gitx.BranchRef("")) || strings.ContainsAny(source, "~^") || strings.Contains(source, "@{") {
-		return false // a branch, or an expression for a commit
-	}
-	name := strings.TrimPrefix(source, "heads/")
-	return strings.HasPrefix(name, "tags/") || strings.HasPrefix(name, "refs/tags/") ||
-		!branchNameRe.MatchString(name) && name != "@" || r.leadsTo(ctx, name) == ""
+	commit := source == headName || source == "@" || strings.ContainsAny(source, "~^") || strings.Contains(source, "@{")
+	return !commit && !r.pushesBranch(ctx, source)
 }
 
 // atOrigin reports whether this clone has a copy of origin's branch name.

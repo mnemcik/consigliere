@@ -108,18 +108,18 @@ func TestPushGateSessionWorkspace(t *testing.T) {
 	}
 	t.Setenv("CLAUDE_PROJECT_DIR", ws)
 	for cmd, want := range map[string]string{
-		"git push origin HEAD:main":                   "deny",
-		"git push origin feature":                     "allow",
-		"cg worktree land --strategy direct-to-main":  "deny",
-		"cg worktree land":                            "",
-		"cd " + ext + " && git push origin HEAD:main": "deny",
+		"git push origin HEAD:main":                                     "deny",
+		"git push origin feature":                                       "allow",
+		"cg worktree land --strategy direct-to-main":                    "deny",
+		"cg worktree land":                                              "",
+		"cd " + filepath.ToSlash(ext) + " && git push origin HEAD:main": "deny",
 	} {
 		if got := decision(pushGate(t, "", ext, cmd)); got != want {
 			t.Errorf("%q with CLAUDE_PROJECT_DIR: got %q, want %q", cmd, got, want)
 		}
 	}
 	// A cwd inside another workspace: the session's tables still win (Q15).
-	if got := decision(pushGate(t, "", direct, "cd "+ext+" && git push origin HEAD:main")); got != "deny" {
+	if got := decision(pushGate(t, "", direct, "cd "+filepath.ToSlash(ext)+" && git push origin HEAD:main")); got != "deny" {
 		t.Errorf("cwd in another workspace: got %q, want deny", got)
 	}
 	// CG_WORKSPACE takes precedence over CLAUDE_PROJECT_DIR.
@@ -139,7 +139,7 @@ func TestPushGateSessionWorkspace(t *testing.T) {
 	// Without CLAUDE_PROJECT_DIR, the cwd's workspace (one a clone could
 	// plant) doesn't stand in for it: its allow is not given.
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
-	if got := decision(pushGate(t, "", direct, "cd "+ext+" && git push origin HEAD:main")); got == "allow" {
+	if got := decision(pushGate(t, "", direct, "cd "+filepath.ToSlash(ext)+" && git push origin HEAD:main")); got == "allow" {
 		t.Errorf("broken CG_WORKSPACE, cwd in another workspace: got the cwd workspace's allow")
 	}
 }
