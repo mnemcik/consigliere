@@ -1,10 +1,13 @@
 package pushpolicy
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 func writeArea(t *testing.T, dir, name, content string) {
@@ -95,6 +98,36 @@ func TestPermissionJSON(t *testing.T) {
 	for _, want := range []string{`"hookEventName":"PreToolUse"`, `"permissionDecision":"deny"`, `"permissionDecisionReason":"nope"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("permission JSON missing %q: %s", want, out)
+		}
+	}
+}
+
+// The gate knows the current and the default branch by their own names. The
+// command is only text that it reads: nothing is pushed.
+func TestGateBranchNames(t *testing.T) {
+	areas := t.TempDir()
+	writeArea(t, areas, "a.md", "# A\n\n## External Repos\n\n| Repo | Local path | Push policy |\n|---|---|---|\n| `acme/app` | `x` | pr |\n")
+	for _, tag := range []string{"", "main", "origin/main"} {
+		dir := t.TempDir()
+		git := func(args ...string) {
+			t.Helper()
+			if _, err := gitx.Run(context.Background(), dir, append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("init", "--quiet", "--initial-branch=main")
+		git("commit", "--quiet", "--allow-empty", "-m", "a")
+		git("remote", "add", "origin", filepath.ToSlash(filepath.Join(t.TempDir(), "acme", "app.git")))
+		git("update-ref", "refs/remotes/origin/main", "refs/heads/main")
+		git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+		if tag != "" {
+			git("tag", tag)
+		}
+		for _, command := range []string{"git push", "git push origin", "git push origin main"} {
+			got, ok := Gate(context.Background(), areas, GateInput{ToolName: "Bash", Command: command, SessionCWD: dir})
+			if !ok || !strings.Contains(got, `"deny"`) {
+				t.Errorf("tag %q, %q: %v %s", tag, command, ok, got)
+			}
 		}
 	}
 }

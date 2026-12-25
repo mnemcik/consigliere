@@ -36,9 +36,8 @@ type Options struct {
 	Prefix string
 	// BranchPrefix prepends the slug to form the branch name (e.g. "session/").
 	BranchPrefix string
-	// LandingBranch is the branch sessions land onto (e.g. "main"). The remote
-	// tracking ref "origin/<LandingBranch>" is the "is it landed?" reference,
-	// or the local branch itself under the local strategy.
+	// LandingBranch is the branch sessions land onto (e.g. "main"). landingRef
+	// is the "is it landed?" reference.
 	LandingBranch string
 	// Local is set when the effective landing strategy (see EffectiveStrategy)
 	// is StrategyLocal: no fetch, and the local landing branch is the
@@ -66,11 +65,40 @@ func (o Options) worktreePath(slug string) string {
 
 func (o Options) branch(slug string) string { return o.BranchPrefix + slug }
 
-func (o Options) landingRef() string {
-	if o.Local {
-		return "refs/heads/" + o.LandingBranch
+// landingRef is the full name of the ref that has the landing branch here: the
+// branch itself under the local strategy, else this clone's copy of origin's.
+func (o Options) landingRef() string { return landingRef(o.LandingBranch, o.Local) }
+
+func landingRef(branch string, local bool) string {
+	if local {
+		return gitx.BranchRef(branch)
 	}
-	return "origin/" + o.LandingBranch
+	return gitx.OriginRef(branch)
+}
+
+// landingLabel is how a message names landingRef.
+func (o Options) landingLabel() string {
+	if o.Local {
+		return o.landingRef()
+	}
+	return originLabel(o.LandingBranch)
+}
+
+// originLabel is how a message names this clone's copy of origin's branch.
+func originLabel(branch string) string { return "origin/" + branch }
+
+// noLanding is the error of a command that needs the landing branch where landingRef
+// doesn't exist. Another fetch wouldn't help: git keeps a copy only of the branches
+// the clone is set up for (git clone --single-branch).
+func noLanding(root, branch string, local bool) error {
+	if local {
+		return cgerr.New(cgerr.ExitUsage, "landing branch %s does not exist", branch)
+	}
+	fix := "add it with git remote set-branches --add origin and the branch's name"
+	if session.CommandArg(branch) {
+		fix = gitFix(root, "remote set-branches --add origin "+session.ShellWord(branch), "add it")
+	}
+	return cgerr.New(cgerr.ExitUsage, "this clone has no copy of the landing branch %s from origin — %s, then re-run", branch, fix)
 }
 
 // fetchLanding refreshes origin/<landing> before a landed-check. Under the
@@ -84,7 +112,7 @@ func (o Options) fetchLanding(ctx context.Context) error {
 	if err := requireOrigin(ctx, o.Root, "a remote strategy"); err != nil {
 		return err
 	}
-	return remoteFailure(gitx.Fetch(ctx, o.Root, "origin", o.LandingBranch))
+	return remoteFailure(gitx.Fetch(ctx, o.Root, "origin", gitx.BranchRef(o.LandingBranch)))
 }
 
 // landingCommit returns the last commit of the landing branch, for a check that
@@ -114,13 +142,11 @@ func (o Options) landingCommit(ctx context.Context, localRef string) (string, er
 // its name says when it is an alias (a symbolic ref, as after a rename). An alias
 // of anything but a branch is an error.
 func (o Options) localLandingRef(ctx context.Context) (string, error) {
-	ref := "refs/heads/" + o.LandingBranch
-	// Raw: Run trims, and a name can end with a Unicode space.
-	out, err := gitx.RunRaw(ctx, o.Root, "symbolic-ref", "--quiet", ref)
-	if err != nil {
-		return ref, nil // no alias, or no such ref: reading it tells
+	ref := gitx.BranchRef(o.LandingBranch)
+	to, err := gitx.RefTarget(ctx, o.Root, ref)
+	if err != nil || to == ref {
+		return to, err
 	}
-	to := strings.TrimSuffix(string(out), "\n")
 	if name, ok := strings.CutPrefix(to, "refs/heads/"); !ok || !plainBranchName(ctx, o.Root, name) {
 		return "", fmt.Errorf("%s is an alias of %q, which is not a branch", ref, to)
 	}
@@ -233,12 +259,15 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	if !named {
 		branch = opt.branch(slug)
 	}
-	landing := opt.landingRef()
 	// The branch carries worktree.branchPrefix from .cg.json, and the landing
 	// branch comes from there too: messages print both neutralised.
-	shownBranch, shownLanding := session.Neutralise(branch), session.Neutralise(landing)
+	shownBranch, shownLanding := session.Neutralise(branch), session.Neutralise(opt.landingLabel())
 
 	if err := opt.fetchLanding(ctx); err != nil {
+		return "", err
+	}
+	landing, err := gitx.RefTip(ctx, opt.Root, opt.landingRef())
+	if err != nil {
 		return "", err
 	}
 
@@ -251,7 +280,7 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 		// A --branch naming another branch than the existing worktree's must
 		// not be dropped silently: the user would believe they are on it.
 		if named {
-			cur, cerr := gitx.SymbolicRefShort(ctx, worktreePath)
+			cur, cerr := gitx.HeadBranch(ctx, worktreePath)
 			switch _, serr := os.Stat(worktreePath); {
 			case serr != nil:
 				return "", fmt.Errorf("worktree %s is registered but can't be read (run `git worktree prune` if it was deleted): %w", shown, serr)
@@ -266,6 +295,9 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				return "", cgerr.New(cgerr.ExitUsage,
 					"a worktree already exists at %s on %s, not %s — remove it first, or create it without --branch", shown, session.Neutralise(cur), shownBranch)
 			}
+		}
+		if landing == "" {
+			return "", noLanding(opt.Root, opt.LandingBranch, opt.Local)
 		}
 		// A failed rev-walk must not be misread as "clean" — that would bypass
 		// the unlanded-commit guard. Surface the error instead.
@@ -290,9 +322,9 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	}
 
 	// Scenario 3: orphan branch without a worktree.
-	branchRef := "refs/heads/" + branch
+	branchRef := gitx.BranchRef(branch)
 	if gitx.RefExists(ctx, opt.Root, branchRef) {
-		if !gitx.IsAncestor(ctx, opt.Root, branchRef, landing) {
+		if landing == "" || !gitx.IsAncestor(ctx, opt.Root, branchRef, landing) {
 			switch cursors := pause.OnRev(ctx, opt.Root, branchRef, landing); {
 			case opt.Force:
 				logf("attaching worktree to branch %s, which is ahead of %s (--force)\n", shownBranch, shownLanding)
@@ -301,6 +333,8 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				// The cursor paths come from tree entries on the branch, which
 				// can name any directory.
 				logf("pickup context: %s\n", session.Neutralise(strings.Join(cursors, ", ")))
+			case landing == "":
+				return "", noLanding(opt.Root, opt.LandingBranch, opt.Local)
 			default:
 				unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+branchRef)
 				if err != nil {
@@ -328,8 +362,12 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 	}
 
 	// Scenario 4: fresh.
+	if landing == "" {
+		return "", noLanding(opt.Root, opt.LandingBranch, opt.Local)
+	}
 	logf("creating fresh worktree + branch %s at %s\n", shownBranch, shown)
-	if err := gitx.WorktreeAddNew(ctx, opt.Root, worktreePath, branch, landing); err != nil {
+	// By its name, not the commit: git then sets the new branch to track it.
+	if err := gitx.WorktreeAddNew(ctx, opt.Root, worktreePath, branch, opt.landingRef()); err != nil {
 		return "", err
 	}
 	return worktreePath, nil

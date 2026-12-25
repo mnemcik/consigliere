@@ -303,7 +303,7 @@ func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, 
 		_, _ = fmt.Fprintln(errw, "note: the worktree is not recorded for the session: no session workspace (CG_WORKSPACE, or run from the workspace with --repo)")
 		return
 	}
-	branch, _ := gitx.SymbolicRefShort(ctx, path) // "" when detached
+	branch, _ := gitx.HeadBranch(ctx, path) // "" when detached
 	if err := session.AddRepoWorktree(badge, id, session.RepoWorktree{Repo: repo, Path: recordPath(path), Branch: branch}); err != nil {
 		_, _ = fmt.Fprintf(errw, "warning: could not record the worktree for session %s: %v\n", id, err)
 	}

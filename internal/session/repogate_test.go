@@ -499,6 +499,8 @@ func TestShellWord(t *testing.T) {
 		"/home/me/my repo":  "'/home/me/my repo'",
 		"/x/it's":           `'/x/it'\''s'`,
 		"/x/$(y)":           "'/x/$(y)'",
+		"=ls":               "'=ls'",
+		"a=b":               "a=b",
 	} {
 		if got := ShellWord(in); got != want {
 			t.Errorf("ShellWord(%q) = %q, want %q", in, got, want)

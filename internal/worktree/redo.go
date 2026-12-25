@@ -193,7 +193,7 @@ func (r *redoer) start(ctx context.Context, redo *rename.Redone, tip, label stri
 	// git gives its own list to the editor, which puts this one in its place. It
 	// runs in a shell, on Windows too, with the path of git's list added.
 	editor := "GIT_SEQUENCE_EDITOR=cp '" + strings.ReplaceAll(filepath.ToSlash(file), "'", `'\''`) + "'"
-	_, err = gitx.RunEnv(ctx, r.dir, []string{editor, englishGit[0]}, "-c", "rebase.autoStash=false", "-c", "rebase.autoSquash=false",
+	_, err = gitx.HistoryEnv(ctx, r.dir, []string{editor, englishGit[0]}, "-c", "rebase.autoStash=false", "-c", "rebase.autoSquash=false",
 		"-c", "rebase.updateRefs=false", "-c", "rebase.rebaseMerges=false",
 		"rebase", "--interactive", "--empty=drop", "--onto", tip, "HEAD")
 	if err == nil {
@@ -238,16 +238,16 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 	if r.opt == nil {
 		return "", nil
 	}
-	if err := gitx.Fetch(ctx, r.dir, "origin", landingBranch); err != nil {
+	if err := gitx.Fetch(ctx, r.dir, "origin", gitx.BranchRef(landingBranch)); err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		r.say("note: %s couldn't be fetched, so cg can't tell whether projects or areas were renamed there: %s\n", landingBranch, gitSaid(err))
 		return "", nil
 	}
-	ref := "refs/remotes/origin/" + landingBranch
-	tip, err := gitx.RevParse(ctx, r.dir, ref)
-	if err != nil {
+	ref := gitx.OriginRef(landingBranch)
+	tip, err := gitx.RefTip(ctx, r.dir, ref)
+	if err != nil || tip == "" {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -274,7 +274,7 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 		replace = at
 		return ""
 	}
-	done, err := r.rebase(ctx, ref, "origin/"+landingBranch)
+	done, err := r.rebase(ctx, ref, originLabel(landingBranch))
 	if err != nil {
 		return "", err
 	}
@@ -290,7 +290,7 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 	if err != nil || gitx.IsAncestor(ctx, r.dir, at, "HEAD") {
 		return "", nil //nolint:nilerr // an ordinary push, which says what is wrong
 	}
-	from, err := gitx.Run(ctx, r.dir, "merge-base", tip, "HEAD")
+	from, err := gitx.History(ctx, r.dir, "merge-base", tip, "HEAD")
 	if err != nil || !r.replaceable(ctx, from, at) || r.openPR(ctx) != "" {
 		return "", nil //nolint:nilerr // as above
 	}
@@ -309,7 +309,7 @@ func (r *redoer) replaceable(ctx context.Context, tip, at string) bool {
 		return false
 	}
 	in := at + "\n^" + strings.Join(strings.Fields(log), "\n^") + "\n"
-	left, err := gitx.RunInput(ctx, r.dir, strings.NewReader(in), "rev-list", "--ignore-missing", "--max-count=1", "--stdin")
+	left, err := gitx.HistoryInput(ctx, r.dir, strings.NewReader(in), "rev-list", "--ignore-missing", "--max-count=1", "--stdin")
 	if err != nil || len(left) > 0 || gitx.IsAncestor(ctx, r.dir, tip, at) {
 		return false
 	}

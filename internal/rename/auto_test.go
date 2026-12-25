@@ -271,3 +271,21 @@ func TestMainCheckoutWithoutACommit(t *testing.T) {
 		t.Errorf("%q, %v, %v", dir, behind, err)
 	}
 }
+
+// What the main checkout has goes by the history the commits record.
+func TestMainCheckoutByRecordedHistory(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	commit := r.git("commit-tree", "-m", "elsewhere", "main^{tree}")
+	info := filepath.Join(r.dir, ".git", "info")
+	if err := os.MkdirAll(info, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := r.git("rev-parse", "main") + " " + commit + "\n"
+	if err := os.WriteFile(filepath.Join(info, "grafts"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dir, behind, err := mainCheckout(r.ctx, r.dir, commit); dir != "" || !behind || err != nil {
+		t.Errorf("%q, %v, %v", dir, behind, err)
+	}
+}
