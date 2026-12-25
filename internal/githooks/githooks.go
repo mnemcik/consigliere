@@ -259,7 +259,7 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	if filepath.Clean(common) == filepath.Clean(trees[0].Path) {
-		top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
+		top, err := revParsePath(ctx, dir, "--show-toplevel")
 		if err != nil {
 			// Because there is no work tree, or because git failed?
 			if inside, ierr := gitx.Run(ctx, dir, "rev-parse", "--is-inside-work-tree"); ierr == nil && inside == "false" {
@@ -273,7 +273,14 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 }
 
 func commonDir(ctx context.Context, dir string) (string, error) {
-	return gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return revParsePath(ctx, dir, "--path-format=absolute", "--git-common-dir")
+}
+
+// revParsePath asks git for a path. Only git's line ending is removed: a folder's
+// name can end in a space.
+func revParsePath(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := gitx.RunRaw(ctx, dir, append([]string{"rev-parse"}, args...)...)
+	return strings.TrimSuffix(string(out), "\n"), err
 }
 
 // hooksPathSet reports whether core.hooksPath is set for the repository at root.
