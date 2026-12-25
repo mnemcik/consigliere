@@ -2,6 +2,8 @@ module github.com/mnemcik/consigliere
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/charmbracelet/huh v1.0.1
 	github.com/minio/selfupdate v0.6.0
