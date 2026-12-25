@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,47 +18,9 @@ import (
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
-// envTestAsGit makes the test binary run as the git at the path it holds, except
-// that one call fails: the one with the number in envTestGitFail, or each with the
-// arguments in it. It writes each call to
-// the file in envTestGitLog.
-const (
-	envTestAsGit   = "CG_TEST_AS_GIT"
-	envTestGitFail = "CG_TEST_GIT_FAIL"
-	envTestGitLog  = "CG_TEST_GIT_LOG"
-)
-
-func asGit(git string) int {
-	log := os.Getenv(envTestGitLog)
-	f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the test's own file
-	if err != nil {
-		return 70
-	}
-	_, werr := fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
-	calls, rerr := os.ReadFile(log) //nolint:gosec // the test's own file
-	if errors.Join(werr, f.Close(), rerr) != nil {
-		return 70
-	}
-	if fail := os.Getenv(envTestGitFail); fail == strconv.Itoa(strings.Count(string(calls), "\n")) || fail == strings.Join(os.Args[1:], " ") {
-		_, _ = fmt.Fprintln(os.Stderr, "git was made to fail")
-		return 66
-	}
-	_ = os.Unsetenv(envTestAsGit)
-	cmd := exec.CommandContext(context.Background(), git, os.Args[1:]...) //nolint:gosec // the real git
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err = cmd.Run()
-	var exit *exec.ExitError
-	switch {
-	case errors.As(err, &exit):
-		return exit.ExitCode()
-	case err != nil:
-		return 70
-	}
-	return 0
-}
-
-// failingGit puts a git first in PATH that fails as envTestGitFail says, and returns a function
-// that takes it away again and gives the calls it got.
+// failingGit puts the git in bin first in PATH, which fails as fail says (see
+// testdata/failinggit), and returns a function that takes it away again and gives
+// the calls it got.
 func failingGit(t *testing.T, bin, fail string) (calls func() []string) {
 	t.Helper()
 	git, err := exec.LookPath("git")
@@ -67,9 +28,9 @@ func failingGit(t *testing.T, bin, fail string) (calls func() []string) {
 		t.Fatal(err)
 	}
 	log, path := filepath.Join(t.TempDir(), "log"), os.Getenv("PATH")
-	t.Setenv(envTestAsGit, git)
-	t.Setenv(envTestGitFail, fail)
-	t.Setenv(envTestGitLog, log)
+	t.Setenv("CG_TEST_GIT", git)
+	t.Setenv("CG_TEST_GIT_FAIL", fail)
+	t.Setenv("CG_TEST_GIT_LOG", log)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
 	return func() []string {
 		t.Setenv("PATH", path)
@@ -81,30 +42,17 @@ func failingGit(t *testing.T, bin, fail string) (calls func() []string) {
 	}
 }
 
-// testBinaryAsGit is a folder with the test binary under git's name.
-func testBinaryAsGit(t *testing.T) string {
+// buildFailingGit is a folder with testdata/failinggit under git's name.
+func buildFailingGit(t *testing.T) string {
 	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	bin := t.TempDir()
 	name := "git"
 	if runtime.GOOS == "windows" {
 		name = "git.exe"
 	}
-	in, err := os.Open(self) //nolint:gosec // the test binary
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(filepath.Join(bin, name), os.O_CREATE|os.O_WRONLY, 0o700) //nolint:gosec // it has to run
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = io.Copy(out, in)
-	if err := errors.Join(err, out.Close()); err != nil {
-		t.Fatal(err)
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", filepath.Join(bin, name), "./testdata/failinggit") //nolint:gosec // fixed arguments
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the failing git: %v\n%s", err, out)
 	}
 	return bin
 }
@@ -154,7 +102,7 @@ func TestFailedGitCallLeavesHooksAlone(t *testing.T) {
 	if !gitx.Available() {
 		t.Skip("git not available")
 	}
-	bin := testBinaryAsGit(t)
+	bin := buildFailingGit(t)
 	for _, separate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("separate git folder %v", separate), func(t *testing.T) {
 			ctx := context.Background()
@@ -213,7 +161,7 @@ func TestFailedHooksPathCallKeepsNoEndedApproval(t *testing.T) {
 	if !gitx.Available() {
 		t.Skip("git not available")
 	}
-	ctx, bin := context.Background(), testBinaryAsGit(t)
+	ctx, bin := context.Background(), buildFailingGit(t)
 	ws, gitDir := hookWorkspaceFixture(t, false)
 	mustGit(t, ctx, ws, "config", "user.name", "t") // git config has something to read
 	if msgs := ensureGitHooks(ctx, ws); len(msgs) > 0 {
