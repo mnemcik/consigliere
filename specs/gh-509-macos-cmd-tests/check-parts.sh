@@ -60,7 +60,7 @@ check "a test of a split package fails" 1 'fail_test big Test2' \
 check "a test of the rest fails" 1 'fail_test small Test1' \
   "::error::part rest failed" "  --- FAIL: Test1" "Part big-1: exit 0" "Part internal_mid-2: exit 0"
 # shellcheck disable=SC2034 # used by the edit below
-leave_child='func Test3(t *testing.T) { c := exec.Command("sh", "-c", "sleep 40; touch ../../child-ended"); c.Stdout = os.Stdout; c.Start(); t.Fatal("made to fail") }'
+leave_child='func Test3(t *testing.T) { c := exec.Command("sh", "-c", "sleep 120; touch ../../child-ended"); c.Stdout = os.Stdout; c.Start(); t.Fatal("made to fail") }'
 check "a failed test leaves a process running" 1 \
   'edit big/a_test.go "s/^import .*/import (\"os\"; \"os\/exec\"; \"testing\")/"; edit big/a_test.go "/^func Test3(/d"; echo "$leave_child" >>big/a_test.go' \
   "::error::part big-3 failed" "made to fail"
