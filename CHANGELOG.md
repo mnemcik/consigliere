@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.2](https://github.com/mnemcik/consigliere/compare/v2.12.1...v2.12.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* build and test with Go 1.26.12 ([#530](https://github.com/mnemcik/consigliere/issues/530)) ([ad2477a](https://github.com/mnemcik/consigliere/commit/ad2477a062b825af21c5da0c8d21790b569fa10c))
+* name the landing branch by its full ref name ([#523](https://github.com/mnemcik/consigliere/issues/523)) ([125f3ec](https://github.com/mnemcik/consigliere/commit/125f3ecbf250ad838ed3d66949e454f3aa59e0a9))
+* run git hook scripts without a temporary file ([#525](https://github.com/mnemcik/consigliere/issues/525)) ([16251aa](https://github.com/mnemcik/consigliere/commit/16251aa9428b73abe93a440b7b71ffbc308f4ca7))
+* treat linked files as separate entries when extensions are updated ([#531](https://github.com/mnemcik/consigliere/issues/531)) ([31266cc](https://github.com/mnemcik/consigliere/commit/31266cc2c6cfa492d835cece6a97d214d79fcdf8))
+
 ## [2.12.1](https://github.com/mnemcik/consigliere/compare/v2.12.0...v2.12.1) (2026-12-25)
 
 
