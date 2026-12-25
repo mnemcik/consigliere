@@ -84,7 +84,11 @@ jobs:
     name: Test
     # Linux and macOS together exercise both Unix filesystems (notably macOS's
     # /var → /private/var symlinks, which the worktree path matching has to
-    # canonicalize). Windows runs in the shards below.
+    # canonicalize). Windows runs in the shards below. On macOS the tests take
+    # several times longer than on Linux, so there they run in parts, side by
+    # side in this one job (#509): macOS runners are scarce, and a job that gets
+    # none is cancelled. When a part of cmd comes near its 10-minute limit, give
+    # cmd more parts in SPLIT_PLAN.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -118,17 +122,24 @@ jobs:
           go-version-file: go.mod
 
       - name: Run tests
-        if: steps.docs.outputs.decision != 'docs-only'
-        # bash on every OS: PowerShell splits -coverprofile=coverage.out at the dot.
+        if: steps.docs.outputs.decision != 'docs-only' && matrix.os != 'macos-latest'
         shell: bash
         run: go test -v -race -coverprofile=coverage.out ./...
+
+      - name: Run tests in parts
+        if: steps.docs.outputs.decision != 'docs-only' && matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          SPLIT_PLAN: cmd:4 internal/worktree:2
+          COVER_OUT: ${{ runner.temp }}/coverage
+        run: .github/scripts/test-shard.sh all 3 "$RUNNER_TEMP/parts"
 
       - name: Upload coverage
         if: steps.docs.outputs.decision != 'docs-only'
         uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.os }}
-          path: coverage.out
+          path: ${{ matrix.os == 'macos-latest' && format('{0}/coverage', runner.temp) || 'coverage.out' }}
 
   # Windows is a supported platform, so its tests run like the others': they
   # exercise drive-letter paths, CRLF checkouts (core.autocrlf is on by default
@@ -208,9 +219,9 @@ jobs:
           COVER_OUT: ${{ runner.temp }}/coverage.out
         run: |
           if [ "$DIR" = rest ]; then
-            .github/scripts/windows-test-shard.sh rest "$OUT"
+            .github/scripts/test-shard.sh rest "$OUT"
           else
-            .github/scripts/windows-test-shard.sh split "$DIR" "$INDEX" "$COUNT" "$OUT"
+            .github/scripts/test-shard.sh split "$DIR" "$INDEX" "$COUNT" "$OUT"
           fi
 
       # Docs-only: the shard's artifact holds a marker with the diff it read instead of lists, and
