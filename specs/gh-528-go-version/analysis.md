@@ -25,6 +25,7 @@ Three choices in it:
    [supports a version until two newer ones are out](https://go.dev/doc/devel/release#policy). Once 1.28 is out, 1.26 gets
    no more fix releases, so a rule for fix releases alone would go silent just when the version is out of date. The pull
    request shows whether CI passes, and whether to merge it stays a decision of its own.
+   [Decided on the issue](https://github.com/mnemcik/consigliere/issues/528#issuecomment-8071605481).
 3. **The commits are `fix:`,** as in #530, because releases are built with this version. Merging one makes a new patch
    release of cg due. With `ci:` or `chore:`, Go's fix would wait for the next release that happens for another reason.
 
