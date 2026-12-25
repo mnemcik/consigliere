@@ -191,15 +191,15 @@ func TestLeadsToAsTheSystemDoes(t *testing.T) {
 	}
 }
 
-// A hook of one line runs, also when the shell takes errexit from the environment:
+// A hook that ends in its second line, without a line end, runs, also when the shell takes errexit from the environment:
 // looking for a dispatcher's second line must not end the search.
-func TestOneLineHookWithErrexit(t *testing.T) {
+func TestShortHookWithErrexit(t *testing.T) {
 	ctx, root := repo(t)
 	own := hookPath(t, ctx, root, "pre-commit")
 	writeHook(t, own, userHook)
 	script(t, root, "pre-commit", "a", filepath.Join(t.TempDir(), "log"))
 	ensure(t, ctx, root)
-	writeHook(t, own+preSuffix, "echo mine; exit 3") // no line end
+	writeHook(t, own+preSuffix, "#!/bin/sh\necho mine; exit 3")
 	cmd := exec.CommandContext(ctx, "sh", "-e", own) //nolint:gosec // test repository
 	cmd.Dir = root
 	out, _ := cmd.CombinedOutput()
