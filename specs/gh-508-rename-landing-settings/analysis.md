@@ -24,10 +24,12 @@ The same goes for a changed landing branch, for index paths in `.cg.json`, and f
 **Take the lock first, then read and check everything once.** `beginNames` takes the lock and reads the config, the
 worktrees and the landing settings itself. Its callers no longer pass them in, so there is nothing older left to use.
 
-Only one check stays before the lock: that the workspace is in git, because without git there is no lock.
+Before the lock, a rename only finds the workspace, checks its own arguments and makes sure that the workspace is in git,
+because without git there is no lock.
 
-What the user can notice: a rename that is refused for another reason, for example because the main checkout can't be
-confirmed, says so only after the wait when another command is running.
+What the user can notice: when another command is running, a rename that is refused anyway, for example because the main
+checkout can't be confirmed, says so only after the wait. If the wait runs out, it says that instead (exit code 4), and
+gives the real reason the next time.
 
 ## Alternative
 
