@@ -74,6 +74,12 @@ check "a test runs in two parts" 1 'edit ../shard.sh "s/(NR - 1) % k == i - 1/NR
   "big: the tests that ran don't match its test list"
 check "a package runs in no part" 1 'edit ../shard.sh "s/all.txt\" - >/all.txt\" - | grep -v small >/"' \
   "the packages don't match go list ./..."
+check "two parts have the same name" 1 \
+  'tests internal_mid 2; fail_test internal/mid Test1; export SPLIT_PLAN="internal/mid:1 internal_mid:1"' \
+  "two parts have the same name: internal_mid-1"
+check "a TestMain hides a test in the list" 1 \
+  'edit big/a_test.go "s/^import .*/import (\"fmt\"; \"os\"; \"testing\")/"; echo "func TestMain(m *testing.M) { fmt.Print(\"text\"); os.Exit(m.Run()) }" >>big/a_test.go' \
+  "the test list of big holds a line that isn't a test or a benchmark"
 wait
 for ((i = 1; i <= n; i++)); do cat "$t/result-$i"; done | tee "$t/results"
 [ "$(grep -c '^ok ' "$t/results")" -eq "$n" ]

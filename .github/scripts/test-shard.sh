@@ -57,6 +57,10 @@ split() {
   grep -E '^(Test|Fuzz|Example)[^[:space:]]*$' "$tmp/list.raw" | sort -u >"$out/full.txt" || true
   if grep -vE '^(Test|Fuzz|Example)[^[:space:]]*$' "$tmp/list.raw" >"$tmp/dropped.txt"; then
     echo "Dropped from the test list:"; cat "$tmp/dropped.txt"
+    # Text that a TestMain printed without a line break hides the name of the test after it.
+    if grep -qvE '^Benchmark[^[:space:]]*$' "$tmp/dropped.txt"; then
+      die "the test list of $dir holds a line that isn't a test or a benchmark"
+    fi
   fi
   awk -v i="$index" -v k="$count" '(NR - 1) % k == i - 1' "$out/full.txt" >"$out/slice.txt"
   [ -s "$out/slice.txt" ] || die "empty slice $index/$count of $dir ($(wc -l <"$out/full.txt") tests)"
@@ -149,6 +153,9 @@ all() {
     for ((i = 1; i <= count; i++)); do echo "split $dir $i $count"; done
   done >"$tmp/parts"
   echo rest >>"$tmp/parts"
+  # Two parts with one name would share a folder, and one result would hide the other.
+  while read -r -a words; do part_key "${words[@]}"; done <"$tmp/parts" | sort | uniq -d >"$tmp/twice"
+  [ ! -s "$tmp/twice" ] || die "two parts have the same name: $(tr '\n' ' ' <"$tmp/twice")"
 
   # Compile once, so that the parts don't all compile the same packages at the same time.
   go test -c ${build_flags[@]+"${build_flags[@]}"} -o /dev/null ./... || die "the tests don't build"
