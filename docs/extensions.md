@@ -459,6 +459,10 @@ start. So in a workspace that is a git repository, they take turns:
 - A command that finds another one at work says that it waits. After 60 seconds it ends with exit code 4 and has changed
   nothing: run it again later. The lock ends with the command that has it, also when that is killed, so there is never
   a file to delete.
+- `cg worktree land` takes part while it moves the main checkout. A land onto the local landing branch waits like the
+  commands, and after 60 seconds nothing has landed. A land that pushes waits only after the push, for up to 10 seconds.
+  Then it leaves the checkout as it is, says how to bring it up to date, and has succeeded. A land through a pull request
+  never waits.
 - The pull at session start doesn't wait. It is skipped, says so, and the next session start tries again.
 - When the lock can't be taken, for example because the `.git` folder isn't writable, the command warns that it isn't
   protected and does its work. So does a command in a git hook that another cg command set off, when that one has the
