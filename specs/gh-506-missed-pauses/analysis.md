@@ -26,12 +26,16 @@ The lookup depends on four things: git's list of worktrees, where the main check
 folder, and each checkout's record of renames. #502 made a failure of git, and an unreadable folder in *another*
 worktree, count. The rest is still dropped:
 
-- An unusable record is read as an empty one (cases 1).
+- An unusable record is read as an empty one (case 1).
 - cg knows that the main checkout isn't where git lists it (`NoWorkspace`), but only `cg migrate names` uses that (case 2).
 - The error of the caller's own folder is kept apart, and only the list of all paused projects gives it (case 4).
 - Cases 3 and 5 start one step earlier. cg reads git's list line by line, but a path can have line breaks in it, so
   cg can take a part of a path for something git says about the worktree. In case 5 the list even looks valid, with
   two worktrees that don't exist. No check in the lookup can notice that.
+
+The review of this analysis found one more input of the same kind: a project folder in another worktree that can't be
+entered. When its name was never renamed on record, cg doesn't connect it with the name it would propose, and asked for
+that name it says "not paused".
 
 ## Recommendation
 
@@ -43,8 +47,8 @@ confused with anything. git has it since 2.36 (April 2022). With it cg looks int
 in cases 3 and 5 it finds the pause, or names the folder it can't read. An older git falls back to the list by line, and
 there an unclear path always makes the result incomplete.
 
-A trial of this, not committed, gives the right result in every case above. It adds about 95 lines in three files and
-removes about 53. In `internal/session` and `cmd`, the tests that failed are those that expect today's result for such
+A trial of this, not committed, gives the right result in the five cases above. It didn't have the points the review
+added: the sixth input, and telling the kinds of main checkout apart. In `internal/session` and `cmd`, the tests that failed are those that expect today's result for such
 paths, and one whose test workspace has no `.cg.json`. The tests of `internal/gitx`, `internal/namecheck`,
 `internal/rename` and `internal/githooks` pass. `internal/worktree` wasn't run, nor was the part of `cmd` that has
 nothing to do with sessions or renames.
@@ -58,18 +62,23 @@ nothing to do with sessions or renames.
   read the same list in two ways, and the other commands keep acting on cut paths.
 - **Find the main checkout in case 2** instead of saying that it can't be found. For a submodule git's settings name it.
   With `--separate-git-dir` nothing does. It would help landing too, so it belongs to #459, which is about this setup.
+- **Say it whenever the main checkout has no workspace where git lists it.** One check less, but then a main checkout on a
+  branch without the workspace, and with git before 2.49 some bare repositories, would show the notice on every prompt
+  although nothing was missed. A notice that is usually wrong gets ignored.
 
 ## Consequences
 
 - **A record that can't be used shows in every session** until it is repaired: `cg active` and `set-context` warn, and
   the gate adds its notice. That is intended.
-- **In the setups of case 2, the notice comes each time** from another worktree than the main checkout. The same goes
-  for a main checkout that has no `.cg.json`, for example because it is on a branch from before the workspace. cg can't
-  tell that from the other two.
+- **In the setups of case 2, the notice comes each time** from another worktree than the main checkout. cg can't look
+  there, and a pause there is possible.
 - **`cg migrate names` now looks into worktrees with such paths** instead of reporting that it can't. `--apply` still
   refuses when a worktree's path has a line break.
-- **The other commands that read the list get the whole path** where they got a cut one: `cg worktree`, the landing, and
-  the git hooks. For ordinary paths nothing changes.
+- **The other commands that read the list get the whole path** where they got a cut one: `cg worktree` with its `land`,
+  the rename and the git hooks. This repairs something: in a workspace whose folder name ends in a space,
+  `cg worktree land` fails today with "its directory is missing". With the trial it lands, and `cg worktree remove`
+  cleans up. With a line break in the name, `cg worktree create` refuses, and that stays. For ordinary paths the output
+  of create, list, land and remove was the same before and after.
 
 ## Related issues
 
