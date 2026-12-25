@@ -733,6 +733,7 @@ func TestLandRenamePullRequests(t *testing.T) {
 		r := start(t, noPR)
 		r.git(r.root, "config", "remote.origin.fetch", "+refs/heads/dev:refs/remotes/origin/dev")
 		r.git(r.root, "update-ref", "-d", "refs/remotes/origin/main")
+		r.git(r.root, "tag", "refs/remotes/origin/main", "main") // not the copy
 		r.mustLand()
 		r.said("this clone doesn't keep origin's main")
 		if got := r.git(r.root, "ls-remote", "origin", "refs/heads/session/s"); !strings.HasPrefix(got, r.git(r.wt, "rev-parse", "HEAD")) {

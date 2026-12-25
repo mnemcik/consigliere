@@ -34,6 +34,8 @@ func IsCursorPath(name string) bool {
 // as paused, so it cannot switch the unlanded-commit guard off for every
 // branch. A new pause over such a file changes its content, so it still
 // counts. Errors read as "no cursor", which keeps the guard.
+//
+// landing is a ref or a commit, or "" when there is none: every cursor counts then.
 func OnRev(ctx context.Context, dir, rev, landing string) []string {
 	out, err := gitx.Run(ctx, dir, "ls-tree", "-r", "-z", "--full-tree", "--name-only", rev)
 	if err != nil {
@@ -96,6 +98,9 @@ func blobAt(ctx context.Context, dir, rev, name string) (string, bool) {
 
 // sameOn reports whether name exists on ref with the object id blob.
 func sameOn(ctx context.Context, dir, ref, name, blob string) bool {
+	if ref == "" { // git would look in the index
+		return false
+	}
 	onRef, ok := blobAt(ctx, dir, ref, name)
 	return ok && onRef == blob
 }

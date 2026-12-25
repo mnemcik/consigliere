@@ -215,6 +215,61 @@ func TestPublishReportsChangesAndRemovals(t *testing.T) {
 	}
 }
 
+// A tag in the share repo that is named like the branch's copy changes nothing.
+func TestPublishBesideATag(t *testing.T) {
+	f := newPublishFixture(t)
+	f.publish(t, f.exports(t))
+	for _, tag := range []string{"origin/main", "refs/remotes/origin/main"} {
+		git(t, f.ctx, f.bare, "tag", tag, "refs/heads/main")
+	}
+	for _, text := range []string{"# second\n", "# third\n"} {
+		before := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main"))
+		write(t, f.root, "projects/pilot/README.md", text)
+		git(t, f.ctx, f.root, "commit", "--quiet", "-am", "edit")
+		if plan := f.publish(t, f.exports(t)); !plan.Changed {
+			t.Fatal("nothing published")
+		}
+		if parent := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main^")); parent != before {
+			t.Errorf("published on top of %s, want %s", parent, before)
+		}
+	}
+}
+
+// Publish pushes the commit it made, by its ID.
+func TestPublishPushesTheCommitByItsID(t *testing.T) {
+	f := newPublishFixture(t)
+	exports := f.exports(t)
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	f.publish(t, exports)
+	t.Setenv("GIT_TRACE2_EVENT", "")
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main")) + "^{commit}:refs/heads/main"
+	pushes := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var e struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Event != "start" || !slices.Contains(e.Argv, "push") {
+			continue
+		}
+		pushes++
+		if !slices.Contains(e.Argv, want) {
+			t.Errorf("pushed with %q, want %s", e.Argv, want)
+		}
+	}
+	if pushes != 1 {
+		t.Errorf("%d pushes, want 1", pushes)
+	}
+}
+
 func TestPublishRefusesForeignCommits(t *testing.T) {
 	f := newPublishFixture(t)
 	f.publish(t, f.exports(t))
