@@ -383,6 +383,15 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      does the others.
    - A hook file that existed before cg is moved to `<hook>.pre-cg`, runs
      first, and is restored when the last approved script for that hook goes.
+     A hook that is a symbolic link to another hook keeps running your code,
+     whichever of the two cg takes over. Like every kept hook, it is started
+     under the name of the file it is kept as: a script that two hooks share
+     through a link and that looks at its own name can see `pre-commit.pre-cg`
+     when git started `pre-push`. Use a copy of the script instead of a link
+     then. If such a script starts itself again and again, cg stops it after 10
+     nested runs with a message and exit code 1 (it counts in the environment
+     variable `CG_LINKED_HOOKS`). A kept link that leads back to its own hook holds no code, so cg
+     deletes it instead of restoring it.
    - When `core.hooksPath` is set, cg installs and approves nothing and warns,
      rather than write into a directory that may be versioned or shared. It
      still takes scripts whose approval ended off the approved list, also when
@@ -459,10 +468,14 @@ start. So in a workspace that is a git repository, they take turns:
 - A command that finds another one at work says that it waits. After 60 seconds it ends with exit code 4 and has changed
   nothing: run it again later. The lock ends with the command that has it, also when that is killed, so there is never
   a file to delete.
+- `cg worktree land` takes part while it moves the main checkout. A land onto the local landing branch waits like the
+  commands, and after 60 seconds nothing has landed. A land that pushes waits only after the push, for up to 10 seconds.
+  Then it leaves the checkout as it is, says how to bring it up to date, and has succeeded. A land through a pull request
+  never waits.
 - The pull at session start doesn't wait. It is skipped, says so, and the next session start tries again.
 - When the lock can't be taken, for example because the `.git` folder isn't writable, the command warns that it isn't
   protected and does its work. So does a command in a git hook that another cg command set off, when that one has the
-  lock: it would wait for a command that waits for the hook.
+  lock: it would wait for a command that waits for the hook. A land that pushes leaves the checkout as it is there.
 
 Commands that only read, such as `cg extension list`, never wait.
 
