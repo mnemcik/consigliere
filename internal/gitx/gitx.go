@@ -706,8 +706,8 @@ type Worktree struct {
 	Prunable bool // git finds no worktree there: usually deleted, but it can also be out of reach
 	Locked   bool // it can be on a drive that isn't mounted
 	// Misread is set when Path isn't all of the worktree's path, and so can be
-	// another folder's: git prints a path as it is, and this one has a line
-	// break or ends in a space.
+	// another folder's: git before 2.36 can only list the paths by line, and
+	// this one has a line break or ends in a space.
 	Misread bool
 }
 

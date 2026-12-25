@@ -258,6 +258,9 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if trees[0].Misread { // git before 2.36: the list has the path without the space at its end
+		common = strings.TrimSpace(common)
+	}
 	if filepath.Clean(common) == filepath.Clean(trees[0].Path) {
 		top, err := revParsePath(ctx, dir, "--show-toplevel")
 		if err != nil {
