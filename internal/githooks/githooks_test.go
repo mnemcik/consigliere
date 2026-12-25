@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -105,10 +104,15 @@ func trustAll(t *testing.T, ctx context.Context, root string) map[string]string 
 	return trusted
 }
 
+// trusting is a Trust that always gives the same answer.
+func trusting(ids map[string]string) Trust {
+	return func(context.Context, string) (map[string]string, error) { return ids, nil }
+}
+
 // ensure runs Ensure trusting every current script and fails on error.
 func ensure(t *testing.T, ctx context.Context, root string) Result {
 	t.Helper()
-	res, err := Ensure(ctx, root, trustAll(t, ctx, root))
+	res, err := Ensure(ctx, root, time.Minute, trusting(trustAll(t, ctx, root)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,11 +215,11 @@ func TestDispatcherPropagatesFailure(t *testing.T) {
 func TestEnsureRefusesWithHooksPath(t *testing.T) {
 	ctx, root := repo(t)
 	git(t, ctx, root, "config", "core.hooksPath", filepath.Join(root, "myhooks"))
-	if _, err := Ensure(ctx, root, nil); err != nil {
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
 		t.Errorf("no scripts: want nil, got %v", err)
 	}
 	script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
-	if _, err := Ensure(ctx, root, trustAll(t, ctx, root)); !errors.Is(err, ErrHooksPath) {
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trustAll(t, ctx, root))); !errors.Is(err, ErrHooksPath) {
 		t.Errorf("want ErrHooksPath, got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "myhooks")); !errors.Is(err, os.ErrNotExist) {
@@ -230,7 +234,7 @@ func TestEnsurePrunesApprovalsWithHooksPath(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "log")
 	allow := filepath.Join(root, ".git", AllowFile)
 	git(t, ctx, root, "config", "core.hooksPath", filepath.Join(root, ".git", "hooks"))
-	if _, err := Ensure(ctx, root, nil); err != nil {
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(allow); !errors.Is(err, os.ErrNotExist) {
@@ -245,7 +249,7 @@ func TestEnsurePrunesApprovalsWithHooksPath(t *testing.T) {
 	script(t, root, "post-commit", "c", log)
 	trusted := trustAll(t, ctx, root)
 	delete(trusted, DirRel+"/post-commit.d/a")
-	res, err := Ensure(ctx, root, trusted)
+	res, err := Ensure(ctx, root, time.Minute, trusting(trusted))
 	if !errors.Is(err, ErrHooksPath) || len(res.Unapproved) != 1 {
 		t.Errorf("res = %+v, err = %v", res, err)
 	}
@@ -253,7 +257,7 @@ func TestEnsurePrunesApprovalsWithHooksPath(t *testing.T) {
 	if strings.Contains(got, "post-commit.d/a\n") || !strings.Contains(got, "post-commit.d/b\n") || strings.Contains(got, "post-commit.d/c\n") || !strings.HasPrefix(got, "root ") {
 		t.Errorf("allow file:\n%s", got)
 	}
-	if _, err := Ensure(ctx, root, nil); err != nil {
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
 		t.Fatal(err)
 	}
 	git(t, ctx, root, "commit", "--allow-empty", "-m", "x")
@@ -270,7 +274,7 @@ func TestUnapprovedScriptsDoNotRun(t *testing.T) {
 	ctx, root := repo(t)
 	log := filepath.Join(t.TempDir(), "log")
 	script(t, root, "post-merge", "evil", log)
-	res, err := Ensure(ctx, root, nil)
+	res, err := Ensure(ctx, root, time.Minute, trusting(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,31 +304,26 @@ func TestUnapprovedScriptsDoNotRun(t *testing.T) {
 }
 
 // Several sessions starting at once run Ensure concurrently; a user's own
-// hook must survive every interleaving.
+// hook must survive every interleaving, and none of them may fail (#185).
 func TestConcurrentEnsureKeepsForeignHook(t *testing.T) {
-	ctx, root := repo(t)
-	own := hookPath(t, ctx, root, "post-commit")
-	body := "#!/bin/sh\necho mine\n"
-	if err := os.WriteFile(own, []byte(body), 0o755); err != nil { //nolint:gosec // test hook
-		t.Fatal(err)
-	}
-	script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
-	trusted := trustAll(t, ctx, root)
-	for round := 0; round < 25; round++ {
-		var wg sync.WaitGroup
-		for i := 0; i < 4; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				_, _ = Ensure(ctx, root, trusted)
-			}()
-		}
-		wg.Wait()
-		if read(t, own+preSuffix) != body {
-			t.Fatalf("round %d: user hook lost; %s holds %q", round, preSuffix, read(t, own+preSuffix))
-		}
-		if !isDispatcher(own) {
-			t.Fatalf("round %d: no dispatcher installed", round)
+	// The first round in a repository is the one that moves the hook.
+	for n, rounds := range []int{15, 2, 2, 2, 2, 2} {
+		ctx, root := repo(t)
+		own := hookPath(t, ctx, root, "post-commit")
+		writeHook(t, own, userHook)
+		script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
+		trusted := trustAll(t, ctx, root)
+		for round := 0; round < rounds; round++ {
+			together(t, 4, func(int) error {
+				_, err := Ensure(ctx, root, time.Minute, trusting(trusted))
+				return err
+			})
+			if got := mustRead(t, own+preSuffix); got != userHook {
+				t.Fatalf("repository %d, round %d: user hook lost; %s holds %q", n, round, preSuffix, got)
+			}
+			if got := mustRead(t, own); got != dispatcher {
+				t.Fatalf("repository %d, round %d: no dispatcher installed: %q", n, round, got)
+			}
 		}
 	}
 }
@@ -337,7 +336,7 @@ func TestEnsureFromWorktreeUsesMain(t *testing.T) {
 	trusted := trustAll(t, ctx, root)
 	wt := filepath.Join(filepath.Dir(root), "ws--y")
 	git(t, ctx, root, "worktree", "add", "--quiet", "-b", "session/y", wt)
-	if _, err := Ensure(ctx, wt, trusted); err != nil {
+	if _, err := Ensure(ctx, wt, time.Minute, trusting(trusted)); err != nil {
 		t.Fatal(err)
 	}
 	if !isDispatcher(hookPath(t, ctx, root, "post-commit")) {
@@ -401,7 +400,7 @@ func TestSeparateGitDir(t *testing.T) {
 	git(t, ctx, root, "config", "commit.gpgsign", "false")
 	log := filepath.Join(base, "log")
 	script(t, root, "post-commit", "a", log)
-	if _, err := Ensure(ctx, root, trustAll(t, ctx, root)); err != nil {
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trustAll(t, ctx, root))); err != nil {
 		t.Fatal(err)
 	}
 	git(t, ctx, root, "commit", "--quiet", "--allow-empty", "-m", "x")

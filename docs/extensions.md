@@ -366,6 +366,17 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      install|update|remove`, `cg init`, `cg sync --apply` and every session
      start (`cg session pull-latest`, which reports problems as a session
      message).
+     One cg run at a time does this. Another one waits up to 5 seconds for its
+     turn; if it doesn't get it, it leaves the hooks as they are and says so,
+     and the next session start checks them again. Where cg can't use its lock
+     (`cg-hooks.lock` in the git dir), it goes on without one, and warns when
+     it changed something: two cg runs at the same moment can then still lose
+     a hook of your own.
+     When cg can't find out what it needs, because a `git` command or a read
+     fails, it installs and removes no hook and warns with the error: a script
+     that couldn't be checked is not taken for one that isn't approved. When
+     only the hook file itself can't be read, cg leaves that hook alone and
+     does the others.
    - A hook file that existed before cg is moved to `<hook>.pre-cg`, runs
      first, and is restored when the last approved script for that hook goes.
    - When `core.hooksPath` is set, cg installs and approves nothing and warns,
@@ -647,10 +658,10 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   from one extension to another in one update; if its content changes with the
   move, or it was a skill file, first update the extension that drops it. Two
   extensions that already share a note or template, from an older cg, can still
-  be updated and re-installed. When one of two that share any file is removed or
-  drops it, cg keeps the file for the other and says so. When another
-  extension's ledger can't be read, a file already at the destination counts as
-  possibly its own.
+  be updated and re-installed, together or one after the other. When one of two
+  that share any file is removed or drops it, cg keeps the file for the other and
+  says so. When another extension's ledger can't be read, a file already at the
+  destination counts as possibly its own.
 
 `cg extension update` and `cg extension remove` refuse in the same way, before
 changing anything, when a file they would edit or delete leads outside the
@@ -660,8 +671,13 @@ skill's `SKILL.local.md`. A hook file that an older cg put in `.git/` can still
 be removed.
 `cg extension resolve --merge` and `--take` make the checks for
 reserved places and for links too; `--keep` leaves the file as it is.
+
 All three refuse when the ledger, which they update, leads outside or into
 `.git/`.
+
+A skill file that an update drops stays when a hard link or a symbolic link makes
+it one file with a file the extension still has. cg names both files and no longer
+manages the dropped one.
 
 ### Renamed files
 

@@ -484,7 +484,7 @@ func TestGitHookTrustIgnoresRequirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	Version = "2.0.0"
-	if got := extension.TrustedGitHookScripts(context.Background(), ws, cfg.Extensions); len(got) != 1 {
+	if got, err := extension.TrustedGitHookScripts(context.Background(), ws, cfg.Extensions); err != nil || len(got) != 1 {
 		t.Errorf("trusted = %v, want the extension's one script", got)
 	}
 }

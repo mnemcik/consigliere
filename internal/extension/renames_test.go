@@ -1,6 +1,7 @@
 package extension
 
 import (
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -433,7 +434,7 @@ func TestSkillFileToTemplateWithLinkedTargets(t *testing.T) {
 			if got := names(t, root, ".agents/skills/s"); !reflect.DeepEqual(got, []string{base}) {
 				t.Errorf("left: %v", got)
 			}
-			if strings.Contains(joined(report), "isn't the extension's") {
+			if strings.Contains(joined(report), "left ") { // #472: nor as a file left behind
 				t.Errorf("the template is reported as the user's: %v", report.Notices)
 			}
 		})
@@ -468,16 +469,31 @@ func TestRenameHintLeavesOtherFilesOut(t *testing.T) {
 }
 
 // #414 A3: a shared note from an older cg can be renamed by case also after the
-// user deleted it, but not to a name only the other extension has.
+// user deleted it. #472: also when the other extension already has the new name,
+// but not when a file has that name.
 func TestCheckFilesOwnRenameOfADeletedNote(t *testing.T) {
 	for _, tt := range []struct {
 		theirs []string
+		file   bool // notes/x.md exists
 		want   int
-	}{{[]string{"notes/X.md"}, 0}, {[]string{"notes/x.md"}, 1}, {[]string{"notes/X.md", "notes/x.md"}, 1}} {
+	}{
+		{[]string{"notes/X.md"}, false, 0},
+		{[]string{"notes/x.md"}, false, 0},
+		{[]string{"notes/x.md"}, true, 1},
+		{[]string{"notes/X.md", "notes/x.md"}, false, 1},
+		{[]string{"notes/y.md"}, false, 0},
+	} {
 		root := t.TempDir()
+		want := tt.want
+		if tt.file {
+			putFile(t, root, "notes/x.md", "theirs")
+			if ignoresCase(t, root) {
+				want = 0 // it is a's own file too
+			}
+		}
 		recorded := map[string]InstallPaths{"a": {name: "a", copies: []string{"notes/X.md"}}, "b": {name: "b", copies: tt.theirs}}
-		if got := CheckFiles(root, recorded, []*Manifest{noteManifest("a", "notes/x.md")}, nil, nil); len(got) != tt.want {
-			t.Errorf("b has %v: got %+v", tt.theirs, got)
+		if got := CheckFiles(root, recorded, []*Manifest{noteManifest("a", "notes/x.md")}, nil, nil); len(got) != want {
+			t.Errorf("b has %v, on disk %v: got %+v", tt.theirs, tt.file, got)
 		}
 	}
 }
@@ -603,5 +619,284 @@ func TestFoldNameOfLettersWithMarks(t *testing.T) {
 	}
 	if foldName("\u03b1") == foldName("\u1fb3") {
 		t.Error("a letter and the same with a mark are one")
+	}
+}
+
+// #472: a dropped skill file that is one file with another the extension still has,
+// through a link of its own, stays, and cg says so once.
+func TestDroppedSkillFileLinkedToAKeptFile(t *testing.T) {
+	const file, tmpl, other = ".claude/skills/s/x.md", "docs/t.md", ".claude/skills/s/SKILL.md"
+	for _, tt := range []struct {
+		name      string
+		link, to  string // link becomes a link to to
+		symbolic  bool
+		body      string // the template's new version
+		dropSkill bool   // the new version ships no skill
+	}{
+		{"hard link to a template", file, tmpl, false, "v1", false},
+		{"hard link to a template with new content", file, tmpl, false, "v2", false},
+		{"hard link, whole skill dropped", file, tmpl, false, "v2", true},
+		{"hard link to another skill file", file, other, false, "v1", false},
+		{"symbolic link to a template", file, tmpl, true, "v1", false},
+		{"symbolic link, whole skill dropped", file, tmpl, true, "v2", true},
+		{"template is a symbolic link to it", tmpl, file, true, "v1", true}, // refused while the skill stays
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			clone := skillClone(t, "s", map[string]string{"x.md": "v1"})
+			writeTree(t, clone, map[string]string{"t.md": "v1"})
+			m := oneSkill("s")
+			m.Contributes.Templates = []CopyContribution{{Src: "t.md", Dest: tmpl}}
+			l, err := Apply(root, clone, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			link, to := filepath.Join(root, filepath.FromSlash(tt.link)), filepath.Join(root, filepath.FromSlash(tt.to))
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			if tt.symbolic {
+				rel, err := filepath.Rel(filepath.Dir(link), to)
+				if err != nil {
+					t.Fatal(err)
+				}
+				putLink(t, rel, root, tt.link)
+			} else if err := os.Link(to, link); err != nil {
+				t.Skipf("no hard links here: %v", err)
+			}
+			if err := os.Remove(filepath.Join(clone, "skills", "s", "x.md")); err != nil {
+				t.Fatal(err)
+			}
+			writeTree(t, clone, map[string]string{"t.md": tt.body})
+			if tt.dropSkill {
+				m.Contributes.Skills = nil
+			}
+			report := &SkillReport{}
+			next := updateFrom(t, root, clone, m, &ApplyOptions{Old: l, SkillReport: report})
+			if !exists(filepath.Join(root, filepath.FromSlash(file))) {
+				t.Error("the file was deleted")
+			}
+			if got := readText(t, filepath.Join(root, filepath.FromSlash(tmpl))); got != tt.body {
+				t.Errorf("the template holds %q", got)
+			}
+			if containsDest(next.files(), file) {
+				t.Error("the file is still recorded")
+			}
+			with := tt.to
+			if with == file {
+				with = tt.link
+			}
+			if len(report.Notices) != 1 || !strings.HasPrefix(report.Notices[0], "left "+file+": it was one file with "+with+",") {
+				t.Errorf("notices: %q", report.Notices)
+			}
+		})
+	}
+}
+
+// #472: a file that is left is named once also when it has two paths, or another
+// name on disk, and not as unmanaged when another extension has it too.
+func TestLeftSkillFileNamedOnce(t *testing.T) {
+	const tmpl, unreadable = "docs/t.md", "?"
+	for _, tt := range []struct {
+		name      string
+		linked    bool   // .claude/skills links to .agents/skills
+		onDisk    string // the file's name on disk
+		dropSkill bool
+		other     string // a file another extension records
+		kept      bool   // reported as that extension's, not as left
+	}{
+		{"linked targets", true, "x.md", false, "", false},
+		{"linked targets, whole skill dropped", true, "x.md", true, "", false},
+		{"another case on disk", false, "X.md", true, "", false},
+		{"another extension's too", false, "x.md", false, ".claude/skills/s/x.md", true},
+		{"another extension's too, whole skill dropped", false, "x.md", true, ".claude/skills/s/x.md", true},
+		{"another extension has only the template", false, "x.md", false, tmpl, false},
+		{"another extension has only the template, whole skill dropped", false, "x.md", true, tmpl, false},
+		{"another extension's ledger can't be read", false, "x.md", false, unreadable, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, targets, dir := t.TempDir(), []string{"claude"}, ".claude/skills/s"
+			if tt.onDisk != "x.md" && !ignoresCase(t, root) {
+				t.Skip("case-sensitive file system: another name is another file")
+			}
+			if tt.linked {
+				putFile(t, root, ".agents/skills/keep", "")
+				putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+				targets, dir = []string{"agents", "claude"}, ".agents/skills/s"
+			}
+			clone := skillClone(t, "s", map[string]string{"x.md": "v1"})
+			writeTree(t, clone, map[string]string{"t.md": "v1"})
+			m := oneSkill("s")
+			m.Contributes.Templates = []CopyContribution{{Src: "t.md", Dest: tmpl}}
+			l, err := ApplyWith(root, clone, m, ApplyOptions{SkillTargets: targets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			folder := filepath.Join(root, filepath.FromSlash(dir))
+			if err := os.Remove(filepath.Join(folder, "x.md")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(filepath.Join(root, "docs", "t.md"), filepath.Join(folder, tt.onDisk)); err != nil {
+				t.Skipf("no hard links here: %v", err)
+			}
+			if err := os.Remove(filepath.Join(clone, "skills", "s", "x.md")); err != nil {
+				t.Fatal(err)
+			}
+			writeTree(t, clone, map[string]string{"t.md": "v2"})
+			if tt.dropSkill {
+				m.Contributes.Skills = nil
+			}
+			report := &SkillReport{}
+			opts := &ApplyOptions{Old: l, SkillTargets: targets, SkillReport: report}
+			notices, kept := 1, 0
+			if tt.other != "" {
+				opts.Others = map[string]InstallPaths{"b": {name: "b", copies: []string{tt.other}, Unreadable: tt.other == unreadable},
+					"c": {name: "c", copies: []string{tmpl}}}
+			}
+			if tt.kept { // by b alone: c has only the template
+				notices, kept = 0, 1
+			}
+			updateFrom(t, root, clone, m, opts)
+			if !exists(filepath.Join(folder, "x.md")) {
+				t.Error("the file was deleted")
+			}
+			if len(report.Notices) != notices || len(report.KeptFiles) != kept {
+				t.Errorf("notices %q, kept %+v", report.Notices, report.KeptFiles)
+			}
+			if kept == 1 && len(report.KeptFiles) == 1 && (report.KeptFiles[0].Other != "b" || report.KeptFiles[0].Unreadable != (tt.other == unreadable)) {
+				t.Errorf("kept %+v", report.KeptFiles)
+			}
+		})
+	}
+}
+
+// #472: a dropped skill file that is a hard link to a skill file whose content
+// changes doesn't make that one look edited.
+func TestDroppedLinkToAChangedSkillFile(t *testing.T) {
+	for _, tt := range []struct{ name, old, next string }{
+		{"same name", "m.md", "m.md"},
+		{"renamed by case", "M.md", "m.md"},
+	} {
+		for _, link := range []string{"a.md", "z.md"} { // before and after it in order
+			t.Run(tt.name+", "+link, func(t *testing.T) {
+				root := t.TempDir()
+				if tt.old != tt.next && !ignoresCase(t, root) {
+					t.Skip("case-sensitive file system: the two names are different files")
+				}
+				clone := skillClone(t, "s", map[string]string{tt.old: "v1", link: "other"})
+				l, err := Apply(root, clone, oneSkill("s"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir := filepath.Join(root, ".claude", "skills", "s")
+				if err := os.Remove(filepath.Join(dir, link)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Link(filepath.Join(dir, tt.old), filepath.Join(dir, link)); err != nil {
+					t.Skipf("no hard links here: %v", err)
+				}
+				next := skillClone(t, "s", map[string]string{tt.next: "v2"})
+				report := &SkillReport{}
+				updateFrom(t, root, next, oneSkill("s"), &ApplyOptions{Old: l, SkillReport: report})
+				if got := readText(t, filepath.Join(dir, tt.next)); got != "v2" {
+					t.Errorf("%s holds %q", tt.next, got)
+				}
+				if got := readText(t, filepath.Join(dir, link)); got != "v1" {
+					t.Errorf("%s holds %q", link, got)
+				}
+				if n := strings.Count(joined(report), "left "); n != 1 {
+					t.Errorf("notices: %q", report.Notices)
+				}
+			})
+		}
+	}
+}
+
+// #472: a skill file renamed only by case, on a file system where the user made the
+// other name a link: two entries, so nothing is renamed and the old one is left.
+func TestCaseRenameWithALinkOfTheOtherName(t *testing.T) {
+	for _, mode := range []SkillMode{SkillsApply, SkillsRestore} {
+		for _, symbolic := range []bool{false, true} {
+			t.Run(fmt.Sprintf("restore %v, symbolic %v", mode == SkillsRestore, symbolic), func(t *testing.T) {
+				root := t.TempDir()
+				if ignoresCase(t, root) {
+					t.Skip("case-insensitive file system: the two names are one entry")
+				}
+				l, err := Apply(root, skillClone(t, "s", map[string]string{"Foo.md": "v1"}), oneSkill("s"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir := filepath.Join(root, ".claude", "skills", "s")
+				old, now := filepath.Join(dir, "Foo.md"), filepath.Join(dir, "foo.md")
+				if symbolic {
+					if err := os.Rename(old, now); err != nil {
+						t.Fatal(err)
+					}
+					putLink(t, "foo.md", root, ".claude/skills/s/Foo.md")
+				} else if err := os.Link(old, now); err != nil {
+					t.Skipf("no hard links here: %v", err)
+				}
+				report := &SkillReport{}
+				next := updateFrom(t, root, skillClone(t, "s", map[string]string{"foo.md": "v2"}), oneSkill("s"),
+					&ApplyOptions{Old: l, SkillMode: mode, SkillReport: report})
+				if info, err := os.Lstat(now); err != nil || !info.Mode().IsRegular() || readText(t, now) != "v2" {
+					t.Errorf("foo.md isn't the new version (%v)", err)
+				}
+				if _, err := os.Lstat(old); err != nil {
+					t.Errorf("Foo.md is gone: %v", err)
+				}
+				if containsDest(next.files(), ".claude/skills/s/Foo.md") {
+					t.Error("Foo.md is still recorded")
+				}
+				if len(report.Notices) != 1 || !strings.HasPrefix(report.Notices[0], "left .claude/skills/s/Foo.md: ") {
+					t.Errorf("notices: %q", report.Notices)
+				}
+			})
+		}
+	}
+}
+
+// #472: another program makes the other name a file of its own after the plan: the
+// rename would replace it, so the run stops, and undoing the run leaves it alone.
+func TestSkillRenameStopsAtASecondEntry(t *testing.T) {
+	root := t.TempDir()
+	if ignoresCase(t, root) {
+		t.Skip("case-insensitive file system: there is no second entry")
+	}
+	putFile(t, root, ".claude/skills/s/Foo.md", "v1")
+	plan := &skillPlan{paths: []skillPathPlan{{dest: ".claude/skills/s/foo.md", op: opWrite, data: []byte("v2"), mode: 0o644, renameFrom: ".claude/skills/s/Foo.md"}}}
+	snap := newSnapshot(root)
+	if err := captureSkills(root, plan, snap); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, root, ".claude/skills/s/foo.md", "theirs")
+	err := applySkills(root, plan, &Ledger{Files: map[string]string{}}, snap, &SkillReport{})
+	wantErr(t, snap.undo(err), "changed while cg was running")
+	if got := readText(t, filepath.Join(root, ".claude", "skills", "s", "foo.md")); got != "theirs" {
+		t.Errorf("foo.md holds %q", got)
+	}
+}
+
+// #472: the notice doesn't call a template the user deleted one file with its link.
+func TestLeftLinkToADeletedTemplate(t *testing.T) {
+	root := t.TempDir()
+	clone := skillClone(t, "s", map[string]string{"x.md": "v1"})
+	writeTree(t, clone, map[string]string{"t.md": "v1"})
+	m := oneSkill("s")
+	m.Contributes.Templates = []CopyContribution{{Src: "t.md", Dest: "docs/t.md"}}
+	l, err := Apply(root, clone, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(root, ".claude", "skills", "s", "x.md"), filepath.Join(root, "docs", "t.md"), filepath.Join(clone, "skills", "s", "x.md")} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putLink(t, "../../../docs/t.md", root, ".claude/skills/s/x.md")
+	report := &SkillReport{}
+	updateFrom(t, root, clone, m, &ApplyOptions{Old: l, SkillReport: report})
+	if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], "it is a link to docs/t.md, which the extension still has but which wasn't there") {
+		t.Errorf("notices: %q", report.Notices)
 	}
 }
