@@ -50,8 +50,14 @@ And the second check on the real code, with the race detector:
 
 In the container the old limit of 5 seconds would have failed even with 8,000 words.
 
-**What gets weaker:** code that is slower by about the same factor at every length isn't noticed. The old check
-noticed it once a line took more than 5 seconds.
+**The clock on Windows** can move in steps of about 16 ms, and without the race detector 1,000 words take only about 2
+ms. So the short time counts as at least 20 ms. The slow version still fails: it takes more than 10 seconds for 8,000
+words.
+
+**What gets weaker:** the old check noticed any slowness that brought 20,000 words over 5 seconds. The new ones miss
+two kinds of it: code that is slower by about the same factor at every length, and work that grows with the square of
+the number of words but is still small next to the rest at 8,000. An example of the second, one short search per word,
+took 21 to 24 times as long, and 5 to 6 seconds for 20,000 words with the race detector.
 
 ## Alternatives
 

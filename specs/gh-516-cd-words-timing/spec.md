@@ -17,14 +17,18 @@ for those.
 **What the time shows**
 
 - **R3** 8,000 `cd` words take at most 32 times as long as 1,000, the better of two runs each. Time that grows with the
-  number of words gives about 8 times, time that grows with its square about 64. No check counts seconds.
+  number of words gives about 8 times, time that grows with its square about 64. A time under 20 ms for the 1,000 words
+  counts as 20 ms, because the clock on Windows can be too coarse for less. The limit of 5 seconds is gone.
 - **R4** Both lines of R3 are capped. So the cap can't be raised to 1,000 or more without a failing test.
 
 Not changed: the code of cg, the cap, and what every other check in this test checks, the one that compares the times of
 two chains included.
 
-**Weaker than on `main` in one way:** code that is slower by about the same factor at every length isn't noticed. The
-old check noticed it when a line took more than 5 seconds, which also depended on the machine.
+**Weaker than on `main`:** the old check noticed any slowness that brought a line with 20,000 words over 5 seconds,
+which also depended on the machine. The new ones don't notice
+
+- code that is slower by about the same factor at every length;
+- work that grows with the square of the number of words, but is still small next to the rest at 8,000 words.
 
 ## Acceptance criteria
 
