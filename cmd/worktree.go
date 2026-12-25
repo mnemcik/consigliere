@@ -347,8 +347,10 @@ request via 'gh'; prints the PR URL. Outside a workspace a worktree at
 local (no remote): rebases onto the local landing branch if needed and
 fast-forwards it to HEAD, together with the worktree that has it checked out
 (usually the main one). If that checkout cannot fast-forward — a file in the
-way, or a rebase in progress — the land fails with exit 6. This is the default
-when .cg.json sets no strategy and the repository has no origin remote.
+way, or a rebase in progress — the land fails with exit 6, and also when the
+landing branch is an alias (a symbolic ref) that doesn't lead to a branch. This
+is the default when .cg.json sets no strategy and the repository has no origin
+remote.
 
 While another cg command changes the workspace (cg extension install, cg sync
 --apply, a rename), a land doesn't move the main checkout. local waits for it,
