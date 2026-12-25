@@ -146,6 +146,16 @@ kept() (
 )
 status=0
 cg_own=$(kept)
+if [ "$cg_own" != "$0.pre-cg" ] && [ -x "$cg_own" ]; then
+	# Reached through a link, the user's hook sees the name of another hook. If it
+	# goes by its name to start this one, it would do so without end.
+	CG_LINKED_HOOKS=$((${CG_LINKED_HOOKS:-0} + 1))
+	export CG_LINKED_HOOKS
+	if [ "$CG_LINKED_HOOKS" -gt 10 ]; then
+		printf '%s\n' "cg: not running your $hook hook: it is a link to another hook and has started itself 10 times; use a copy of the script instead of the link" >&2
+		exit 1
+	fi
+fi
 if [ -x "$cg_own" ]; then
 	feed "$cg_own" "$@" || status=$?
 fi

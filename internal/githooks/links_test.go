@@ -191,8 +191,9 @@ func TestLeadsToAsTheSystemDoes(t *testing.T) {
 	}
 }
 
-// A hook that ends in its second line, without a line end, runs, also when the shell takes errexit from the environment:
-// looking for a dispatcher's second line must not end the search.
+// A hook that ends in its second line, without a line end, runs, also when the
+// shell takes errexit from the environment: looking for a dispatcher's second line
+// must not end the search.
 func TestShortHookWithErrexit(t *testing.T) {
 	ctx, root := repo(t)
 	own := hookPath(t, ctx, root, "pre-commit")
@@ -205,6 +206,39 @@ func TestShortHookWithErrexit(t *testing.T) {
 	out, _ := cmd.CombinedOutput()
 	if string(out) != "mine\n" || cmd.ProcessState.ExitCode() != 3 {
 		t.Errorf("exit code %d, output %q", cmd.ProcessState.ExitCode(), out)
+	}
+}
+
+// A script that two hooks share through a link sees one name for both. When it goes
+// by that name to start the other hook, cg stops it; a hook that isn't a link may
+// start itself as often as it likes (#511).
+func TestLinkedHookThatStartsItself(t *testing.T) {
+	ctx, root := repo(t)
+	log := filepath.Join(t.TempDir(), "log")
+	// Ends by itself after 15 runs, so that the test ends without the limit too.
+	shared := "#!/bin/sh\necho run >> \"" + filepath.ToSlash(log) + "\"\n" +
+		"[ $(wc -l < \"" + filepath.ToSlash(log) + "\") -ge 15 ] && exit 0\n" +
+		"case \"${0##*/}\" in\npre-push*) echo push checks ;;\n*) sh \"${0%/*}/$NEXT\" ;;\nesac\n"
+	writeHook(t, hookPath(t, ctx, root, "pre-commit"), shared)
+	symlink(t, "pre-commit", hookPath(t, ctx, root, "pre-push"))
+	script(t, root, "pre-commit", "a", filepath.Join(t.TempDir(), "log"))
+	ensure(t, ctx, root)
+
+	t.Setenv("NEXT", "pre-push")
+	out, code := startHook(t, ctx, root, "pre-commit", "")
+	// pre-commit itself isn't reached through a link, so it isn't counted.
+	if runs := strings.Count(read(t, log), "run"); runs != 11 || code != 1 {
+		t.Errorf("%d runs, exit code %d", runs, code)
+	}
+	if strings.Count(out, "cg: ") != 1 || !strings.Contains(out, "your pre-push hook") || !strings.Contains(out, "a copy of the script") {
+		t.Errorf("output %q", out)
+	}
+
+	_ = os.Remove(log)
+	t.Setenv("NEXT", "pre-commit")
+	out, code = startHook(t, ctx, root, "pre-commit", "")
+	if runs := strings.Count(read(t, log), "run"); runs != 15 || code != 0 || out != "" {
+		t.Errorf("not a link: %d runs, exit code %d, output %q", runs, code, out)
 	}
 }
 
