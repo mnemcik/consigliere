@@ -619,11 +619,12 @@ func TestGateWorktreeLand(t *testing.T) {
 	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main", "cd>/dev/null\ncd ext; cg worktree land --strategy direct-to-main"} {
 		wantDecision(t, gate(t, areas, undeclared, c), "deny", c)
 	}
-	// Reading a cd word goes through the rest of the line, so with more of
-	// them than the cap the check stops before it reads the first. The result
-	// shows that without a clock, which a busy machine would upset: any word
-	// that is read adds its directory. Slashes, so that each word has only
-	// one reading on Windows too.
+	// Here the cds are arguments of echo, so the line is no plain list as in
+	// the 4000-cd chain. Each such cd word that is read goes through the rest
+	// of the line, so with more of them than the cap the check stops before it
+	// reads the first. The result shows that without a clock, which a busy
+	// machine would upset: any word that is read adds its directory. Slashes,
+	// so that each word has only one reading on Windows too.
 	target := filepath.ToSlash(direct)
 	atCap := strings.Repeat("echo cd "+target+"; ", maxLandReadings)
 	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, target}) {

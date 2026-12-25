@@ -17,7 +17,9 @@ The code isn't slow: four times as many words take about four times as long.
 
 **What keeps the check fast** is a cap. Reading one `cd` word means reading the rest of the line, so reading them all
 takes time that grows with the square of their number. With more than 256 `cd` words (`maxLandReadings`),
-`landTargets` therefore stops before it reads the first one, and says that it was capped.
+`landTargets` therefore stops before it reads the first one, and says that it was capped. This is for lines it can't
+follow step by step, such as this one, where the `cd`s are arguments of `echo`. A plain chain of `cd` commands has no such
+cap.
 
 ## Recommendation
 
@@ -45,17 +47,20 @@ chain.
 
 ## Other tests that measure time
 
-I searched all tests for elapsed time. None of these changes here:
+I searched all tests for `time.Since`. None of these changes here:
 
 | Test | What it measures | Depends on the load? |
 |---|---|---|
 | `TestGateWorktreeLand`, the chain check | 16 times the `cd`s may take at most 64 times as long | Less: both lengths run on the same machine. Measured at a high load: 19 and 29 times |
 | `TestHostileFilesAreRewrittenFast` (`internal/namecheck`) | 5 s for each input | Yes, the same fault. It failed once on 2026-12-24 on a busy Mac, with 5.9 s |
 | `TestHostileContentIsFast`, `TestManyNamesAreFast` (`internal/namecheck`) | 20 s | Yes, with more room |
+| `TestBadgeLockReleasedOnClose` (`internal/session/lock_test.go`) | that a free lock is taken in less than 1 s | Yes, the same fault |
+| `TestBadgeLockFailsOpenWhenHeld` (the same file) | that cg waits its whole limit for a held lock | No, load only makes it longer |
 | Two tests in `cmd/session_names_test.go`; `internal/gitx/kill_test.go`; `TestRunUpstreamTimesOut` (`internal/session`) | that a time limit in cg is kept | Yes, but time is what they test |
 
 The three in `internal/namecheck` have no cap whose effect the result would show, so they need a different answer.
-They go into one follow-up issue.
+They go into one follow-up issue, #518, together with `TestBadgeLockReleasedOnClose`, which the review of this change
+found.
 
 ## Related issues
 
