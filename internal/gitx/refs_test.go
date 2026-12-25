@@ -84,7 +84,7 @@ func TestRefTip(t *testing.T) {
 func TestHistoryErrorIsGitsOwn(t *testing.T) {
 	ctx, dir := initRepo(t)
 	_, err := LogOneline(ctx, dir, strings.Repeat("1", 40)+"..HEAD")
-	if err == nil || strings.Contains(err.Error(), "hint:") {
+	if err == nil || strings.Contains(err.Error(), "hint:") || !strings.HasPrefix(err.Error(), "git log ") {
 		t.Errorf("error = %v", err)
 	}
 	if _, err := LogOneline(ctx, dir, "HEAD"); err != nil {

@@ -1068,11 +1068,11 @@ func Push(ctx context.Context, dir, remote, commit, branch string) error {
 // ID names that commit and nothing else.
 func PushWith(ctx context.Context, dir, remote, commit, branch string, o PushOptions) error {
 	ref := BranchRef(branch)
-	args := append(slices.Clone(o.Config), "push", "--quiet")
+	args := append(slices.Clone(o.Config), "push")
 	if o.Lease != nil {
 		args = append(args, "--force-with-lease="+ref+":"+*o.Lease)
 	}
-	_, err := HistoryEnv(ctx, dir, o.Env, append(args, remote, commit+"^{commit}:"+ref)...)
+	_, err := HistoryEnv(ctx, dir, o.Env, append(args, remote, commit+"^{commit}:"+ref, "--quiet")...)
 	return err
 }
 
