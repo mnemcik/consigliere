@@ -1,9 +1,7 @@
 package session
 
 import (
-	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -299,100 +297,25 @@ func readRenames(dir string) []byte {
 // on disk. A folder swapped for something else after its check is not caught; that
 // needs a writer racing cg, not content planted in advance.
 func projectFolders(dir string) []string {
+	out, _ := readProjects(dir)
+	return out
+}
+
+// readProjects is projectFolders with the error, also the one of a missing folder.
+func readProjects(dir string) ([]string, error) {
 	dir = filepath.Join(dir, "projects")
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() { // opening a FIFO would block
-		return nil
+		return nil, err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
 		out = append(out, e.Name())
 	}
-	return out
-}
-
-// lookup finds paused projects in a workspace's checkouts, under every name
-// they have.
-type lookup struct {
-	cs    []Checkout
-	names *aliases
-}
-
-func newLookup(cs []Checkout) *lookup { return &lookup{cs: cs, names: aliasesOf(cs)} }
-
-// find looks project's resume.md up in each checkout, under its other names
-// too. A missing file is skipped. Any other error is returned when it comes from
-// the caller's own checkout and the name asked for; from another worktree (a
-// sibling directory the caller cannot read, an odd mount) it is skipped, so one
-// bad worktree cannot break every lookup.
-//
-// A project that isn't PathSafe (a badge value such as "../x") builds no path:
-// it has no resume, so it is never paused.
-func (l *lookup) find(project string) ([]Resume, error) {
-	if !PathSafe(project) {
-		return nil, nil
-	}
-	others := l.names.others(project)
-	var found []Resume
-	for _, c := range l.cs {
-		var here []fs.FileInfo
-		for _, name := range l.spelled(c, project, others) {
-			f := ResumeFile(c.Dir, name)
-			fi, err := os.Stat(f)
-			if err != nil {
-				if errors.Is(err, fs.ErrNotExist) || !c.Own || name != project {
-					continue
-				}
-				return found, err
-			}
-			// A directory is not a cursor, as in paused. Where case doesn't count,
-			// two names can lead to one file.
-			if fi.IsDir() || slices.ContainsFunc(here, func(o fs.FileInfo) bool { return os.SameFile(o, fi) }) {
-				continue
-			}
-			here = append(here, fi)
-			found = append(found, l.resume(c, name, f))
-		}
-	}
-	return found, nil
-}
-
-// spelled returns the names to look up in c: first those that are the name of a
-// folder there exactly, so that the folder's own spelling is reported.
-func (l *lookup) spelled(c Checkout, project string, others []string) []string {
-	if len(others) == 0 {
-		return []string{project}
-	}
-	names := append([]string{project}, others...)
-	var out []string
-	for _, f := range projectFolders(c.Dir) {
-		if slices.Contains(names, f) {
-			out = append(out, f)
-		}
-	}
-	for _, n := range names {
-		// The folder of another name is listed above, unless it is spelled in
-		// another way.
-		if !slices.Contains(out, n) && (n == project || otherSpelling(n)) {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
-func (l *lookup) resume(c Checkout, folder, file string) Resume {
-	return Resume{
-		Project: l.names.project(folder), Folder: folder, File: file, Checkout: c,
-		Recorded: l.names.projects[folder] != "",
-	}
-}
-
-func (l *lookup) isPaused(project string) (bool, error) {
-	found, err := l.find(project)
-	return len(found) > 0, err
+	return out, nil
 }
 
 // OldFolderNote says that a paused project's folder still has its old name, and

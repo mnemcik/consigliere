@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -68,12 +67,11 @@ func nameRune(r rune) bool {
 // the spaces around it removed (a repeated element once). The next major
 // version of cg refuses such a claim. The values are quoted (Quote), and whether
 // a folder or file has the name isn't looked up. For an old name in the record of
-// renames of any of the workspace's checkouts, the line gives the new one.
-func ClaimWarnings(c Claim, wsRoot string) []string {
+// renames of any of the checkouts in l, the line gives the new one.
+func ClaimWarnings(c Claim, l *Lookup) []string {
 	var out []string
-	names := sync.OnceValue(func() *aliases { return aliasesOf(Checkouts(wsRoot)) })
 	warn := func(flag, kind, v string) {
-		if is := names().renamed(kind, v); is != "" {
+		if is := l.names.renamed(kind, v); is != "" {
 			out = append(out, fmt.Sprintf("warning: %s %s isn't a valid name: this %s was renamed to %s, so use that name; "+
 				"the next major version of cg refuses the old one", flag, Quote(v), kind, is))
 			return

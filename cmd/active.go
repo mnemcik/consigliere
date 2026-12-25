@@ -43,6 +43,10 @@ working on them. Resuming one (set-context on that project) releases the
 pausing session's claim; the resuming session's badge carries no marker, so it
 is live even before resume.md is deleted.
 
+If cg can't check every worktree for paused projects, for example because git
+doesn't answer within 5 seconds, a warning on stderr says that some can be
+missing. A badge that cg session pause marked then counts as paused.
+
 A claim that was never released (crash, closed terminal, no wrap) counts as
 live while its badge file was written recently: within dirtyWindow (default
 48h) when dirty, within activeWindow (default 4h) when clean. Windows come from
@@ -91,6 +95,7 @@ func runActive(cmd *cobra.Command, _ []string) error {
 
 	opts := session.ActiveOptions{
 		WorkspaceRoot: wsRoot,
+		LookupLimit:   worktreeListTimeout,
 		Now:           time.Now(),
 		ActiveWindow:  time.Duration(s.ActiveWindowMin) * time.Minute,
 		DirtyWindow:   time.Duration(s.DirtyWindowMin) * time.Minute,
@@ -103,9 +108,12 @@ func runActive(cmd *cobra.Command, _ []string) error {
 	} else {
 		opts.ExcludeSessionID = resolveSessionID(activeSessionID)
 	}
-	sessions, err := session.ActiveProjects(root, opts)
+	sessions, incomplete, err := session.ActiveProjects(root, opts)
 	if err != nil {
 		return err
+	}
+	if incomplete != "" {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: cg couldn't check every worktree for paused projects (%s), so some can be missing\n", incomplete)
 	}
 
 	out := cmd.OutOrStdout()

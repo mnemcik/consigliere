@@ -1,6 +1,9 @@
 package session
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // EndSession releases a session's claim when the agent reports that the
 // session ended (for Claude Code, the SessionEnd hook: exit, /clear, /resume,
@@ -12,7 +15,8 @@ import "fmt"
 //     worktree;
 //   - the badge carrying the pause marker is kept while its project's
 //     resume.md exists, because a pause keeps its claim until another session
-//     resumes the project.
+//     resumes the project. It is also kept when the lookup couldn't tell: a
+//     deleted badge doesn't come back.
 //
 // It reports whether the claim was released. A session without a badge file
 // is not an error.
@@ -22,7 +26,7 @@ func EndSession(root, wsRoot, sessionID string) (bool, error) {
 	}
 	// Resolve the worktrees before taking the lock: the SessionEnd budget is
 	// shared between the lock wait and the git call.
-	l := newLookup(Checkouts(wsRoot))
+	l := LookUp(context.Background(), wsRoot, resumeLookupTimeout)
 	released := false
 	err := withBadgeLock(root, sessionID, func() error {
 		c, err := ReadContext(root, sessionID)
@@ -30,8 +34,8 @@ func EndSession(root, wsRoot, sessionID string) (bool, error) {
 			return err
 		}
 		if c.Paused {
-			paused, err := l.isPaused(c.Project)
-			if err != nil || paused {
+			found, err := l.Find(c.Project)
+			if err != nil || len(found.Resumes) > 0 || found.Unknown() {
 				return err
 			}
 		}
