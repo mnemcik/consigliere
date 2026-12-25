@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# Runs one Windows test shard for ci.yml (see the comments on the shard job there).
+# Runs the tests in parts for ci.yml: on Windows one part per job (see the comments on the shard
+# job there), on macOS all parts side by side in one job.
 #
-#   windows-test-shard.sh split <dir> <index> <count> <out-dir>
+#   test-shard.sh split <dir> <index> <count> <out-dir>
 #       Builds <dir>'s test binary once, lists its tests, runs entry j of the sorted list where
 #       j mod <count> = <index> - 1, and fails unless exactly that slice ran. Writes full.txt,
 #       slice.txt and ran.txt to <out-dir>.
-#   windows-test-shard.sh rest <out-dir>
+#   test-shard.sh rest <out-dir>
 #       Runs `go test` over every package that $SPLIT_PLAN doesn't split. Writes module.txt,
 #       plan.txt, all.txt (go list ./...) and rest.txt to <out-dir>.
+#   test-shard.sh all <jobs> <out-dir>
+#       Runs every part of $SPLIT_PLAN and the rest on this machine, <jobs> at a time, each with
+#       its files and log in a folder of its own in <out-dir>. A failed part doesn't stop the others.
+#       Fails unless every part passed and every package and every test of a split package ran once.
 #
 # Environment: SPLIT_PLAN ("<dir>:<count> ..."), RACE ("true"/"false"), COVER ("true"/"false"),
-# COVER_OUT (coverage profile path, when COVER is true).
+# COVER_OUT (when COVER is true: the coverage profile's path; for "all" a folder, one profile per
+# part), REST_JOBS (how many packages "rest" builds and tests at once; default: go's own).
 set -euo pipefail
 export LC_ALL=C
 
@@ -93,12 +99,97 @@ rest() {
   local args=(-v)
   [ "$race" = true ] && args+=(-race)
   [ "$cover" = true ] && args+=("-coverprofile=$(native "${COVER_OUT:?}")")
+  [ -n "${REST_JOBS:-}" ] && args+=(-p "$REST_JOBS")
   # shellcheck disable=SC2046 # one package per word
   go test "${args[@]}" $(cat "$out/rest.txt")
+}
+
+# Runs one part for "all", with its output in a log, and records how it ended.
+part() {
+  local out=$1 key start=$SECONDS status=0
+  shift
+  key=$(part_key "$@")
+  mkdir -p "$out/$key"
+  [ "$cover" = true ] && export COVER_OUT="${COVER_OUT:?}/$key.out"
+  # The parts already share the processors, so the rest takes one package at a time.
+  REST_JOBS=1 bash "$0" "$@" "$out/$key" >"$out/$key/log.txt" 2>&1 || status=$?
+  echo "$status" >"$out/$key/exit.txt"
+  echo "Part $key: exit $status after $((SECONDS - start)) s"
+}
+
+# The folder name of a part: rest, or <dir>-<index> with / as _.
+part_key() { if [ "$1" = rest ]; then echo rest; else echo "${2//\//_}-$3"; fi; }
+
+all() {
+  local jobs=$1 out=$2 tmp entry dir count i key words bad=0
+  [[ $jobs =~ ^[1-9][0-9]*$ ]] || die "bad number of jobs: $jobs"
+  mkdir -p "$out"
+  out=$(cd "$out" && pwd)
+  [ -z "$(ls -A "$out")" ] || die "$out isn't empty"
+  tmp=$(mktemp -d)
+  if [ "$cover" = true ]; then
+    mkdir -p "${COVER_OUT:?}"
+    COVER_OUT=$(cd "$COVER_OUT" && pwd)
+    export COVER_OUT
+    build_flags+=(-cover)
+  fi
+
+  for entry in ${SPLIT_PLAN:?}; do
+    dir=${entry%%:*} count=${entry#*:}
+    [[ $count =~ ^[1-9][0-9]*$ ]] || die "bad SPLIT_PLAN entry: $entry"
+    for ((i = 1; i <= count; i++)); do echo "split $dir $i $count"; done
+  done >"$tmp/parts"
+  echo rest >>"$tmp/parts"
+
+  # Compile once, so that the parts don't all compile the same packages at the same time.
+  go test -c ${build_flags[@]+"${build_flags[@]}"} -o /dev/null ./... || die "the tests don't build"
+
+  # How a part ended is read from its exit.txt below, not from xargs.
+  xargs -P "$jobs" -L 1 bash "$0" part "$out" <"$tmp/parts" || true
+
+  while read -r -a words; do
+    key=$(part_key "${words[@]}")
+    echo "::group::Output of part $key"
+    cat "$out/$key/log.txt" || true
+    echo "::endgroup::"
+  done <"$tmp/parts"
+
+  while read -r -a words; do
+    key=$(part_key "${words[@]}")
+    if [ ! -f "$out/$key/exit.txt" ]; then
+      echo "::error::part $key didn't run to its end"; bad=1
+    elif [ "$(cat "$out/$key/exit.txt")" != 0 ]; then
+      echo "::error::part $key failed"; bad=1
+      grep -E '^[[:space:]]*--- FAIL|^FAIL|^panic:|^::error::' "$out/$key/log.txt" | sed 's/^::error:://; s/^/  /' || true
+    fi
+  done <"$tmp/parts"
+  [ "$bad" = 0 ] || exit 1
+
+  # Each split package: every test in exactly one part (a test in two parts is there twice).
+  for entry in $SPLIT_PLAN; do
+    dir=${entry%%:*} key=${entry%%:*}
+    key=${key//\//_}
+    for ((i = 1; i <= ${entry#*:}; i++)); do
+      same "$out/$key-$i/full.txt" "$out/$key-1/full.txt" || die "$dir: part $i listed different tests"
+      cat "$out/$key-$i/ran.txt"
+    done | sort >"$tmp/ran.txt"
+    same "$tmp/ran.txt" "$out/$key-1/full.txt" || {
+      comm -3 "$tmp/ran.txt" "$out/$key-1/full.txt" || true
+      die "$dir: the tests that ran don't match its test list"
+    }
+    echo "$dir: $(($(wc -l <"$tmp/ran.txt"))) tests in ${entry#*:} part(s), all ran"
+  done
+  # And every package: split, or in the rest.
+  sort "$out/rest/split.txt" "$out/rest/rest.txt" >"$tmp/packages.txt"
+  same "$tmp/packages.txt" "$out/rest/all.txt" || die "the packages don't match go list ./..."
+  echo "rest: $(($(wc -l <"$out/rest/rest.txt"))) packages"
+  rm -rf "$tmp"
 }
 
 case ${1:-} in
   split) shift; split "$@" ;;
   rest) shift; rest "$@" ;;
-  *) die "usage: $0 split <dir> <index> <count> <out-dir> | rest <out-dir>" ;;
+  all) shift; all "$@" ;;
+  part) shift; part "$@" ;; # internal, for all
+  *) die "usage: $0 split <dir> <index> <count> <out-dir> | rest <out-dir> | all <jobs> <out-dir>" ;;
 esac
