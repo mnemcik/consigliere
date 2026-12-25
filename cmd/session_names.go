@@ -73,8 +73,8 @@ func runSessionRename(cmd *cobra.Command, args []string) error {
 	if err != nil || cfg == nil {
 		return err
 	}
-	began, err := renameInBackground(ctx, root, cfg)
-	if began || err == nil {
+	began, err := renameInBackground(ctx, cmd.ErrOrStderr(), root)
+	if began || err == nil || errors.As(err, new(errNamesMoved)) { // root is another workspace now: nothing to keep there
 		return err
 	}
 	return noteUnstarted(ctx, root, err)
@@ -92,16 +92,15 @@ func noteUnstarted(ctx context.Context, root string, err error) error {
 
 // renameInBackground renames and keeps what became of it. A run that is killed
 // before that says nothing afterwards. began is false when nothing was kept.
-func renameInBackground(ctx context.Context, root string, cfg *workspace.Config) (began bool, err error) {
-	checkouts, listErr := session.CheckoutsWithin(ctx, root, worktreeListTimeout)
-	o, release, err := beginNames(ctx, io.Discard, root, cfg, checkouts, listErr)
+func renameInBackground(ctx context.Context, logw io.Writer, root string) (began bool, err error) {
+	o, release, err := beginNames(ctx, logw, root)
 	if err != nil {
 		return false, err
 	}
 	defer release()
 	l, ok := o.Lander.(*nameLander)
 	if !ok || l.Strategy == workspace.StrategyPR {
-		return false, nil // changed since the start: only the user opens a pull request
+		return false, nil // only the user opens a pull request
 	}
 	tip, err := l.LocalTip(ctx)
 	if err != nil {
