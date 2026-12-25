@@ -446,15 +446,54 @@ may create) is checked as `<repo>`. A bare `pushd`, or one with a flag or a
 stack index (`-n`, `+1`), makes the walk unsure; a bare `cd` goes home. So
 `cd ../other && git commit -m "…" && cg worktree land --strategy direct-to-main`
 run from a PR-only repository is denied; run the land as its own command.
-`git push` keeps its own rule (the first `cd <dir>` in the command).
+`git push` has its own rule, below.
+
+**How the gate decides a `git push`.** In a repository the area files declare
+`pr`, a command that holds a `git push` gets one of three answers:
+
+| Answer | When |
+|---|---|
+| allow | cg can read the whole command, every push in it goes only to branches that are clearly not the default branch, and beside the pushes it holds only the commands listed below |
+| deny | a push in it goes to the default branch, also when the rest can't be read |
+| none | anything else: the normal permission flow decides |
+
+- **What cg reads:** plain words, quoted words the shell doesn't change, and
+  commands joined by `&&`, `||`, `;` or a line break. The only redirections are
+  to `/dev/null` and between output and error.
+- **What may stand beside a push:** one `cd <folder>` at the start, to a folder
+  that exists (a relative one is read from the hook's `cwd`); `git add` and
+  `git commit`; `echo` with plain text or `$?`; `| tail`, `| head` or `| cat`
+  with only a line count. An allow covers the whole command, so another
+  command in it leaves the decision to the normal permission flow. Run the push
+  as a command of its own to keep the allow.
+- **Where a push goes** is read as git reads it, for every target: from the
+  branch name (`x`, `heads/x`, `refs/heads/x`), the current branch, and git's
+  settings (`push.default`, the upstream branch, the remote a plain push goes
+  to). A push of all branches is denied.
+- **No allow, though it isn't the default branch:** a tag, a branch that is an
+  alias of another, a detached `HEAD` without a named target, a remote other
+  than `origin`, an `origin` that pushes elsewhere than it fetches from, an
+  option cg doesn't know, and a repository whose settings map pushes to other
+  names or push tags or submodules too.
+- **The default branch** is the one the clone records for `origin`
+  (`refs/remotes/origin/HEAD`), as `git clone` does. A clone without that
+  record gets no allow, and `main` counts as its default branch. Set it once
+  with `git remote set-head origin --auto`, also after the default branch was
+  renamed on the server.
+- **A repository declared `direct`** gets an allow for the whole command, as
+  long as the command names one folder at most. With a second `cd`, a `pushd`,
+  a `git -C` or a `--git-dir`, it gets none, and a push in it to the default
+  branch of a repository declared `pr` is denied.
+- **Not covered:** `git -C <folder> push` and `git -c … push`, aliases,
+  scripts and shell functions get no answer.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of
 `$CLAUDE_PROJECT_DIR`; with neither they stay silent. They never take the
 workspace from the hook's `cwd`. So a `git push` run with the hook's `cwd` in an
 external repository gets the decisions the area files make for it (including
-their `allow` for a repository declared `direct` and for a feature branch of
-one declared `pr`), where it used to get the normal permission flow, and a
+their `allow` for a repository declared `direct` and for a readable push of a
+feature branch of one declared `pr`), where it used to get the normal permission flow, and a
 session whose `cwd` is inside another workspace keeps its own workspace's
 tables. ([Settings the hooks read](#settings-the-hooks-read) covers the other
 hooks.) The gate and `cg push-policy lookup` read the area files only from an

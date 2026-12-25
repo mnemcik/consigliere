@@ -34,6 +34,20 @@ func gitRepo(t *testing.T, dir, slug string) string {
 	return dir
 }
 
+// knowDefaultBranch gives the clone at dir what `git clone` records about
+// origin's default branch, main.
+func knowDefaultBranch(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"update-ref", "refs/remotes/origin/main", "refs/heads/main"},
+		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"},
+	} {
+		if _, err := gitx.RunClean(context.Background(), dir, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+}
+
 func landAreas(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -70,6 +84,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := gitRepo(t, filepath.Join(base, "ext"), "org/pr-repo")
+	knowDefaultBranch(t, outside)
 	direct := gitRepo(t, filepath.Join(base, "dir"), "org/direct-repo")
 	undeclared := gitRepo(t, filepath.Join(base, "und"), "org/other")
 	configured := gitRepo(t, filepath.Join(base, "cfg"), "org/pr-repo")
