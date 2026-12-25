@@ -43,7 +43,7 @@ third of the limit.
 
 ### Do the tests still notice slow code?
 
-Each slow version was tried with the old and with the new check. Both fail on all of them:
+Each slow version was tried with the old and with the new check. With both, the test fails:
 
 | Slow version | Test that fails |
 |---|---|
@@ -57,8 +57,8 @@ Each slow version was tried with the old and with the new check. Both fail on al
 | A free lock is taken for a held one | `TestBadgeLockReleasedOnClose` |
 | More than a second of computing before the lock | `TestBadgeLockReleasedOnClose` |
 
-The first four are so slow that the run was stopped after 50 s, before either check could print its time. The pull
-request adds a milder version that ends by itself (A1 in the spec).
+The first four are so slow that they were still running when `go test` stopped them after 50 s, so neither check got to
+report its time. The pull request adds a milder version that ends by itself and is over the limit (A1 in the spec).
 
 **What the new check can't see** is a wait inside the operating system: for a slow disk, a file lock another program
 holds, or another program to finish. Only the clock on the wall shows these, and it can't tell them from a busy machine.

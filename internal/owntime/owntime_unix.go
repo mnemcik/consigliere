@@ -16,5 +16,9 @@ func processorTime(t *testing.T) time.Duration {
 	if err := unix.Getrusage(unix.RUSAGE_SELF, &u); err != nil {
 		t.Fatal(err)
 	}
+	return used(&u)
+}
+
+func used(u *unix.Rusage) time.Duration {
 	return time.Duration(u.Utime.Nano() + u.Stime.Nano())
 }
