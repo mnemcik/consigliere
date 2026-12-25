@@ -78,9 +78,9 @@ func Valid(hook string) bool {
 // rather than write into a directory that may be versioned or shared.
 var ErrHooksPath = errors.New("core.hooksPath is set")
 
-// dispatcher runs <hook>.pre-cg, then every approved script in the
-// workspace's .cg/git-hooks/<hook>.d/, each with the hook's arguments and its
-// stdin (read once, since several scripts need it, and piped to each). It writes
+// dispatcher runs the user's own hook (<hook>.pre-cg, also when links to other
+// hooks lead to it, #511), then every approved script in the workspace's
+// .cg/git-hooks/<hook>.d/, each with the hook's arguments and its stdin (read once, since several scripts need it, and piped to each). It writes
 // no file and uses no here-document, for which some shells write one, so it needs
 // no writable folder (#500). The workspace root and
 // the approved scripts come from cg-hooks.allow. A script that is not listed,
@@ -110,9 +110,43 @@ feed() {
 		"$@" </dev/null
 	fi
 }
+# kept prints where the user's own hook is: beside this file, as <hook>.pre-cg.
+# This hook, or the kept one, may be a link to a hook that cg took over too; then
+# it is that one's .pre-cg. Nothing is printed when the links only lead back here.
+kept() (
+	own=$0
+	n=0
+	dispatchers=0
+	while [ "$n" -lt 40 ]; do
+		n=$((n + 1))
+		file=$own
+		while [ -L "$file" ] && [ "$n" -lt 40 ]; do
+			n=$((n + 1))
+			to=$(readlink "$file") || break
+			case "$to" in
+			/*) file=$to ;;
+			*) file=$(dirname "$file")/$to ;;
+			esac
+		done
+		if [ "$dispatchers" -gt 0 ]; then
+			first=''
+			second=''
+			if [ -f "$file" ] && [ -r "$file" ]; then
+				{ IFS= read -r first && IFS= read -r second; } <"$file" || :
+			fi
+			if [ "$first" != "#!/bin/sh" ] || [ "$second" != "` + marker + `" ]; then
+				printf '%s\n' "$own"
+				return
+			fi
+		fi
+		dispatchers=$((dispatchers + 1))
+		own=$file.pre-cg
+	done
+)
 status=0
-if [ -x "$0.pre-cg" ]; then
-	feed "$0.pre-cg" "$@" || status=$?
+own=$(kept)
+if [ -x "$own" ]; then
+	feed "$own" "$@" || status=$?
 fi
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit $status
 allow="$common/` + AllowFile + `"
@@ -542,6 +576,30 @@ func isSymlink(path string) bool {
 	return err == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
+// leadsTo reports whether the symbolic link at link leads to path, directly or
+// through other links. Nothing has to be at path.
+func leadsTo(link, path string) bool {
+	for i := 0; i < 40; i++ { // links can go round in a circle
+		to, err := os.Readlink(link)
+		if err != nil {
+			return false
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(link), to)
+		}
+		link = to
+		if filepath.Base(link) != filepath.Base(path) {
+			continue
+		}
+		a, aerr := os.Stat(filepath.Dir(link))
+		b, berr := os.Stat(filepath.Dir(path))
+		if aerr == nil && berr == nil && os.SameFile(a, b) {
+			return true
+		}
+	}
+	return false
+}
+
 // cutOff reports whether a and b are one regular file under two names, and neither
 // a symbolic link: a move of the user's hook that didn't finish. Without the lock,
 // it can be one that another run is in the middle of.
@@ -671,6 +729,9 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 	if was == noHook {
 		return false, nil // another run without the lock did it
 	}
+	// Put back, a link that leads to path would be a link to itself. It keeps no
+	// hook of the user's, only cg's dispatcher or nothing.
+	nothingKept := was == ownHook || leadsTo(pre, path)
 	switch kind {
 	case foreignHook:
 		if !locked || !cutOff(path, pre) {
@@ -679,7 +740,7 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		err = removeFile(pre)
 		return err == nil, err
 	case ownHook:
-		if was == ownHook { // no hook of the user's to restore
+		if nothingKept {
 			if err := removeFile(pre); err != nil {
 				return false, err
 			}
@@ -691,7 +752,7 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		return err == nil, err
 	case noHook: // below
 	}
-	if was == ownHook {
+	if nothingKept {
 		err = removeFile(pre)
 		return err == nil, err
 	}
