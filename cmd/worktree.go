@@ -350,6 +350,12 @@ fast-forwards it to HEAD, together with the worktree that has it checked out
 way, or a rebase in progress — the land fails with exit 6. This is the default
 when .cg.json sets no strategy and the repository has no origin remote.
 
+While another cg command changes the workspace (cg extension install, cg sync
+--apply, a rename), a land doesn't move the main checkout. local waits for it,
+and after 60 seconds exits 4 with nothing landed. direct-to-main waits only
+after the push, up to 10 seconds; then it leaves the checkout, says how to bring
+it up to date, and exits 0.
+
 Refuses (exit 2) while HEAD carries a /wrap pause cursor (a
 projects/*/resume.md that is not on the landing branch): landing it would mark
 the project paused from every checkout. The session that resumed the project
@@ -368,7 +374,7 @@ that commit is reachable from HEAD before landing. As a convenience, passing
 this worktree's own slug (or 'session/<slug>') is tolerated and lands HEAD.
 
 Exit codes: 1 usage, 2 uncommitted changes, pause cursor on HEAD or files in the
-way of new names, 3 rebase conflict, 4 push (or local move) failed after retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
+way of new names, 3 rebase conflict, 4 push (or local move) failed after retries or another cg command kept it waiting (local), 5 assertion failed, 6 landing checkout blocked (local), 7 remote
 unreachable or credentials refused.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runWorktreeLand,

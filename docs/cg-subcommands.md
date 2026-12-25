@@ -65,7 +65,7 @@ these. Defined in `internal/cgerr`:
 | 1 | `ExitUsage` | argument / usage error |
 | 2 | `ExitDirty` | unlanded or uncommitted work blocks the operation, or `remove` would remove the landing branch, or can't read the session's branch or a local landing branch, or `remove --check-ignored` would delete something unclear |
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
-| 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries. Also when another cg command kept a lock for over 60 seconds: `cg extension install`, `update`, `remove` and `resolve`, `cg init`, `cg sync --apply`, `cg migrate --apply` and `cg migrate names --apply` [take turns](extensions.md#one-command-at-a-time). Nothing was changed then: run it again |
+| 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries. Also when another cg command kept a lock for over 60 seconds: `cg extension install`, `update`, `remove` and `resolve`, `cg init`, `cg sync --apply`, `cg migrate --apply` and `cg migrate names --apply` [take turns](extensions.md#one-command-at-a-time), also with `cg worktree land` under `local`. Nothing was changed or landed then: run it again |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
 | 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress). `cg migrate names --apply`, with any strategy: also files in the way of the rename |
 | 7 | `ExitRemote` | a fetch or push against `origin` failed because the remote could not be reached or did not accept the credentials (`cg worktree create`, `remove`, `land`). From `land` the push was never accepted or git reported it as failed: usually nothing landed, but a connection that drops mid-push can leave the remote updated, and re-running is safe either way |
@@ -103,6 +103,15 @@ directory of the repository; the session worktree may be gone by then). The fetc
 the local `origin/<landingBranch>`, so `merge-base` alone passes without asking
 the remote. Any other verification failure exits **5** and also says the
 push succeeded.
+
+After the push, `cg worktree land` brings the checkout that has the landing
+branch, usually the main one, up to date. When another cg command [is at work in
+the workspace](extensions.md#one-command-at-a-time), it says that the push
+succeeded and waits up to 10 seconds for it. When it can't update the checkout,
+because the command is still at work or the checkout has uncommitted changes,
+it says how to catch up: `git pull --rebase` there, once those changes are
+committed or stashed. The land has succeeded then too, with exit code **0** and
+the same stdout.
 
 An unverified land is visible on stdout too, so a script does not have to
 read the warning: the landed SHA is still the first line, and a second line
@@ -321,7 +330,10 @@ Under `local`:
   it checked out (usually the main one), so git's `post-merge` hook runs there.
   An uncommitted change the fast-forward does not touch is kept, as with
   `git pull`. When that checkout cannot fast-forward, the land fails with
-  exit 6 instead of reporting success over a stale checkout. Lands are
+  exit 6 instead of reporting success over a stale checkout. A land [takes turns
+  with the cg commands that change the workspace](extensions.md#one-command-at-a-time):
+  while one of them is at work it waits, and after 60 seconds it ends with exit
+  4 and nothing has landed. Lands are
   serialised by an OS file lock on `cg-land.lock` in the shared git dir, which
   the OS releases when the holding process exits, however it exits; a land
   gives up after waiting 60 seconds. When that file is a link, a special file or
