@@ -138,6 +138,13 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 		strategy = workspace.DefaultLandingStrategy
 	}
 
+	// A detached HEAD gets a branch below, which a land that can't go on shouldn't leave.
+	if strategy == workspace.StrategyDirectToMain && gitx.IsDetached(ctx, dir) && gitx.HasRemote(ctx, dir, "origin") {
+		if err := fetchCopy(ctx, dir, landingBranch); err != nil {
+			return LandResult{}, err
+		}
+	}
+
 	// Resolve the current branch, lazy-converting a detached HEAD.
 	branch, err := ensureSessionBranch(ctx, dir, branchPrefix, landingBranch, opt.AnyBranch, logf)
 	if err != nil {
@@ -299,17 +306,24 @@ func slugFromWorktree(ctx context.Context, dir string) string {
 	return base
 }
 
+// fetchCopy fetches the landing branch, and fails when this clone keeps no copy of it.
+func fetchCopy(ctx context.Context, dir, landingBranch string) error {
+	if err := gitx.Fetch(ctx, dir, "origin", gitx.BranchRef(landingBranch)); err != nil {
+		return remoteFailure(err)
+	}
+	tip, err := gitx.RefTip(ctx, dir, gitx.OriginRef(landingBranch))
+	if err == nil && tip == "" {
+		err = noLanding(landingBranch, false)
+	}
+	return err
+}
+
 func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
 	landingRef, shown := gitx.OriginRef(landingBranch), originLabel(landingBranch)
 	refspec := "HEAD:" + gitx.BranchRef(landingBranch)
 
-	if err := gitx.Fetch(ctx, dir, "origin", gitx.BranchRef(landingBranch)); err != nil {
-		return LandResult{}, remoteFailure(err)
-	}
-	if tip, err := gitx.RefTip(ctx, dir, landingRef); err != nil {
+	if err := fetchCopy(ctx, dir, landingBranch); err != nil {
 		return LandResult{}, err
-	} else if tip == "" {
-		return LandResult{}, noLanding(landingBranch, false)
 	}
 
 	if _, err := names.rebase(ctx, landingRef, shown); err != nil {
@@ -539,7 +553,7 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 	if !gitx.RefExists(ctx, dir, branchRef) || !gitx.IsAncestor(ctx, dir, branchRef, landingRef) {
 		return
 	}
-	if _, err := gitx.RunEnv(ctx, dir, englishGit, "branch", "-f", "--end-of-options", landingBranch, landingRef); err != nil {
+	if _, err := gitx.RunEnv(ctx, dir, englishGit, "-c", gitx.WholeName, "branch", "-f", "--end-of-options", landingBranch, landingRef); err != nil {
 		logf("note: local %s was not moved to %s: %s\n", landingBranch, shown, gitError(err))
 		return
 	}

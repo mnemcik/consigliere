@@ -2,6 +2,7 @@ package gitx
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -66,10 +67,21 @@ func TestRefTip(t *testing.T) {
 			t.Errorf("RefExists(%s) = %v", ref, got)
 		}
 	}
-	if got := RefTarget(ctx, dir, "refs/heads/alias"); got != "refs/heads/main" {
+	if got, err := RefTarget(ctx, dir, "refs/heads/alias"); err != nil || got != "refs/heads/main" {
 		t.Errorf("RefTarget = %q", got)
 	}
 	if _, err := RefTip(context.Background(), dir, "refs/heads/a\nb"); err == nil {
 		t.Error("a name with a line break was accepted")
+	}
+}
+
+func TestHistoryErrorIsGitsOwn(t *testing.T) {
+	ctx, dir := initRepo(t)
+	_, err := LogOneline(ctx, dir, "nothing..HEAD")
+	if err == nil || strings.Contains(err.Error(), "hint:") {
+		t.Errorf("error = %v", err)
+	}
+	if _, err := LogOneline(ctx, dir, "HEAD"); err != nil {
+		t.Error(err)
 	}
 }

@@ -125,8 +125,16 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			return cgerr.Wrap(cgerr.ExitDirty, err)
 		}
 	}
-	for _, own := range []string{branchRef, gitx.RefTarget(ctx, opt.Root, branchRef)} {
-		for _, ref := range []string{landingRef, named, gitx.RefTarget(ctx, opt.Root, named)} {
+	target, err := gitx.RefTarget(ctx, opt.Root, branchRef)
+	if err != nil {
+		return cgerr.Wrap(cgerr.ExitDirty, err)
+	}
+	namedTarget, err := gitx.RefTarget(ctx, opt.Root, named)
+	if err != nil {
+		return cgerr.Wrap(cgerr.ExitDirty, err)
+	}
+	for _, own := range []string{branchRef, target} {
+		for _, ref := range []string{landingRef, named, namedTarget} {
 			same, err := gitx.SameRef(ctx, opt.Root, own, ref)
 			if err != nil {
 				return err

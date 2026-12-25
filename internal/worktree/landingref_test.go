@@ -192,6 +192,13 @@ func TestWithoutACopyOfTheLandingBranch(t *testing.T) {
 	wantExitMsg(t, err, cgerr.ExitUsage, says)
 	_, err = Land(ctx, landOpts(opt.Path("land")), &log)
 	wantExitMsg(t, err, cgerr.ExitUsage, says)
+	mustGit(t, ctx, opt.Path("land"), "switch", "--quiet", "--detach")
+	mustGit(t, ctx, root, "branch", "-D", "session/land")
+	_, err = Land(ctx, landOpts(opt.Path("land")), &log)
+	wantExitMsg(t, err, cgerr.ExitUsage, says)
+	if gitx.RefExists(ctx, root, "refs/heads/session/land") {
+		t.Error("a refused land made the branch")
+	}
 	if at := onOrigin(t, ctx, root, "refs/heads/main"); at != before {
 		t.Error("a refused land pushed")
 	}
@@ -215,13 +222,17 @@ func TestWithoutACopyOfTheLandingBranch(t *testing.T) {
 	}
 
 	// What the error says to run helps.
-	mustGit(t, ctx, root, "tag", "--delete", "refs/remotes/origin/main")
 	mustGit(t, ctx, root, "remote", "set-branches", "--add", "origin", "main")
 	if _, err := Create(ctx, "new", opt, &log); err != nil {
 		t.Errorf("after the fix the error names: %v", err)
 	}
-	if _, err := Land(ctx, landOpts(opt.Path("land")), &log); err != nil {
-		t.Errorf("after the fix the error names: %v", err)
+	mustGit(t, ctx, root, "switch", "--quiet", "-c", "elsewhere")
+	res, err := Land(ctx, landOpts(opt.Path("land")), &log)
+	if err != nil {
+		t.Fatalf("after the fix the error names: %v", err)
+	}
+	if at := tip(t, ctx, root, "refs/heads/main"); at != res.SHA {
+		t.Errorf("the local main is at %s, want %s", at, res.SHA)
 	}
 }
 
@@ -238,11 +249,29 @@ func TestRemoveKeepsAliasesOfTheLandingBranch(t *testing.T) {
 				err := Remove(ctx, "a", opt, &bytes.Buffer{})
 				wantExitMsg(t, err, cgerr.ExitDirty, "is the landing branch")
 				for _, ref := range []string{"refs/heads/session/a", "refs/heads/top"} {
-					if got := gitx.RefTarget(ctx, root, ref); got != "refs/heads/main" {
+					if got, err := gitx.RefTarget(ctx, root, ref); err != nil || got != "refs/heads/main" {
 						t.Errorf("landing %s, local %v, force %v: %s leads to %s", landing, local, force, ref, got)
 					}
 				}
 			}
+		}
+	}
+}
+
+// An alias that git can't follow to its end stays, whatever it leads to.
+func TestRemoveKeepsAnAliasGitCannotFollow(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		ctx, root := setupWorkspace(t)
+		to := "refs/heads/main"
+		for _, name := range []string{"1", "2", "3", "4", "5", "6", "session/a"} {
+			mustGit(t, ctx, root, "symbolic-ref", "refs/heads/"+name, to)
+			to = "refs/heads/" + name
+		}
+		opt := defaultOpts(root)
+		opt.Force = force
+		wantExitMsg(t, Remove(ctx, "a", opt, &bytes.Buffer{}), cgerr.ExitDirty, "can't tell which ref refs/heads/session/a leads to")
+		if got, err := gitx.Run(ctx, root, "symbolic-ref", "--no-recurse", "refs/heads/session/a"); err != nil || got != "refs/heads/6" {
+			t.Errorf("force %v: session/a leads to %q, %v", force, got, err)
 		}
 	}
 }

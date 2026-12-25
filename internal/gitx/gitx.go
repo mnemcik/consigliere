@@ -886,9 +886,10 @@ func WorktreeAdd(ctx context.Context, dir, path, branch string) error {
 	return err
 }
 
-// WorktreeAddNew creates a new branch off startPoint and a worktree at path.
+// WorktreeAddNew creates a new branch off startPoint, a commit or a full ref name,
+// and a worktree at path.
 func WorktreeAddNew(ctx context.Context, dir, path, branch, startPoint string) error {
-	_, err := Run(ctx, dir, "worktree", "add", "-b", branch, path, startPoint)
+	_, err := Run(ctx, dir, "-c", WholeName, "worktree", "add", "-b", branch, path, startPoint)
 	return err
 }
 
@@ -1029,6 +1030,17 @@ func CommitishExists(ctx context.Context, dir, rev string) bool {
 // code 1 too.
 func Ask(ctx context.Context, dir string, args ...string) (yes bool, err error) {
 	_, err = Run(ctx, dir, args...)
+	return answer(ctx, err)
+}
+
+// AskHistory is Ask by the history the commits themselves record.
+func AskHistory(ctx context.Context, dir string, args ...string) (yes bool, err error) {
+	_, err = History(ctx, dir, args...)
+	return answer(ctx, err)
+}
+
+// answer is what Ask makes of the error of a git command.
+func answer(ctx context.Context, err error) (yes bool, _ error) {
 	var no *exec.ExitError
 	switch {
 	case ctx.Err() != nil:

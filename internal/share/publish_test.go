@@ -219,7 +219,9 @@ func TestPublishReportsChangesAndRemovals(t *testing.T) {
 func TestPublishBesideATag(t *testing.T) {
 	f := newPublishFixture(t)
 	f.publish(t, f.exports(t))
-	git(t, f.ctx, f.bare, "tag", "origin/main", "refs/heads/main")
+	for _, tag := range []string{"origin/main", "refs/remotes/origin/main"} {
+		git(t, f.ctx, f.bare, "tag", tag, "refs/heads/main")
+	}
 	for _, text := range []string{"# second\n", "# third\n"} {
 		before := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main"))
 		write(t, f.root, "projects/pilot/README.md", text)

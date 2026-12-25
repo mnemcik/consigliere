@@ -143,9 +143,9 @@ func (o Options) landingCommit(ctx context.Context, localRef string) (string, er
 // of anything but a branch is an error.
 func (o Options) localLandingRef(ctx context.Context) (string, error) {
 	ref := gitx.BranchRef(o.LandingBranch)
-	to := gitx.RefTarget(ctx, o.Root, ref)
-	if to == ref {
-		return ref, nil
+	to, err := gitx.RefTarget(ctx, o.Root, ref)
+	if err != nil || to == ref {
+		return to, err
 	}
 	if name, ok := strings.CutPrefix(to, "refs/heads/"); !ok || !plainBranchName(ctx, o.Root, name) {
 		return "", fmt.Errorf("%s is an alias of %q, which is not a branch", ref, to)
