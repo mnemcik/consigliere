@@ -1051,9 +1051,13 @@ func answer(ctx context.Context, err error) (yes bool, _ error) {
 	return err == nil, err
 }
 
+// PushSpec is the refspec that pushes commit, given by its ID, to branch. With
+// ^{commit}, the ID names the commit and nothing else.
+func PushSpec(commit, branch string) string { return commit + "^{commit}:" + BranchRef(branch) }
+
 // Push pushes commit, given by its ID, to the branch of remote.
 func Push(ctx context.Context, dir, remote, commit, branch string) error {
-	_, err := Run(ctx, dir, "push", remote, commit+":"+BranchRef(branch), "--quiet")
+	_, err := Run(ctx, dir, "push", remote, PushSpec(commit, branch), "--quiet")
 	return err
 }
 
@@ -1061,7 +1065,7 @@ func Push(ctx context.Context, dir, remote, commit, branch string) error {
 // branch is still at the commit old.
 func PushReplacing(ctx context.Context, dir, remote, commit, branch, old string) error {
 	ref := BranchRef(branch)
-	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+old, remote, commit+":"+ref)
+	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+old, remote, PushSpec(commit, branch))
 	return err
 }
 

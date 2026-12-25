@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -150,8 +151,8 @@ func TestHasNextStepWithoutAnAnswer(t *testing.T) {
 	}
 }
 
-// ReadCommits gives the commits as they are recorded.
-func TestReadCommitsAsRecorded(t *testing.T) {
+// Commits and their trees are read as they are recorded.
+func TestCommitsAsRecorded(t *testing.T) {
 	ctx, dir := initRepo(t)
 	git := func(args ...string) string {
 		t.Helper()
@@ -161,10 +162,34 @@ func TestReadCommitsAsRecorded(t *testing.T) {
 		}
 		return out
 	}
-	id := git("commit-tree", "-m", "recorded", "HEAD^{tree}")
-	git("replace", id, git("commit-tree", "-m", "shown", "HEAD^{tree}"))
+	if err := os.WriteFile(filepath.Join(dir, "recorded.txt"), []byte("r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := git("commit-tree", "-m", "shown", git("hash-object", "-t", "tree", "-w", "--stdin"))
+	git("add", "recorded.txt")
+	id := git("commit-tree", "-m", "recorded", git("write-tree"))
+	git("replace", id, empty)
 	got, err := ReadCommits(ctx, dir, []string{id})
 	if err != nil || !strings.HasSuffix(string(got[id]), "\n\nrecorded\n") {
 		t.Errorf("ReadCommits = %q, %v", got, err)
+	}
+	has := func(list []TreeEntry) bool {
+		return slices.ContainsFunc(list, func(e TreeEntry) bool { return e.Path == "recorded.txt" })
+	}
+	list, err := ListTree(ctx, dir, id)
+	if err != nil || !has(list) {
+		t.Errorf("ListTree = %v, %v", list, err)
+	}
+	added, err := AddedFiles(ctx, dir, []string{id})
+	if err != nil || !has(added) {
+		t.Errorf("AddedFiles = %v, %v", added, err)
+	}
+	index := &TreeIndex{Dir: dir, File: filepath.Join(t.TempDir(), "index")}
+	if err := index.Read(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := index.Edit(ctx, nil, nil)
+	if list, lerr := ListTree(ctx, dir, tree); err != nil || lerr != nil || !has(list) {
+		t.Errorf("TreeIndex = %v, %v, %v", list, err, lerr)
 	}
 }

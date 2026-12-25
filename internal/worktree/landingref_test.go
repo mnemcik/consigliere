@@ -434,7 +434,7 @@ func TestPushesTheCommitByItsID(t *testing.T) {
 				t.Fatal(err)
 			}
 			// What was given to git, the commit, the ref there, and what it was at.
-			if f := strings.Fields(string(data)); len(f) != 4 || f[0] != f[1] || f[2] != ref || onOrigin(t, ctx, root, ref) != f[1] {
+			if f := strings.Fields(string(data)); len(f) != 4 || f[0] != f[1]+"^{commit}" || f[2] != ref || onOrigin(t, ctx, root, ref) != f[1] {
 				t.Errorf("pushed %q", data)
 			}
 		}
@@ -510,6 +510,17 @@ func TestLandKeepsCommitsByRecordedHistory(t *testing.T) {
 		alone(r, "refs/heads/main^")
 		r.mustLand()
 		r.git(r.root, "replace", "-d", r.git(r.root, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/replace"))
+		r.has("projects/new-one/a.md", "a\n")
+		r.has("notes/n.md", "a\nb\nC\n")
+	})
+	t.Run("the commit where the branch starts", func(t *testing.T) {
+		r := newRenamed(t, workspace.StrategyLocal)
+		start := r.git(r.root, "rev-parse", "refs/heads/main")
+		r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+		r.commit(r.root, "later", map[string]string{"notes/n.md": "a\nb\nC\n"})
+		r.git(r.root, "replace", start, r.git(r.root, "commit-tree", "-m", "shown", "refs/heads/main^{tree}"))
+		r.rename(oldProject)
+		r.mustLand()
 		r.has("projects/new-one/a.md", "a\n")
 		r.has("notes/n.md", "a\nb\nC\n")
 	})

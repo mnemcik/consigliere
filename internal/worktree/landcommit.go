@@ -199,7 +199,7 @@ func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, lo
 func (l *CommitLander) landPR(ctx context.Context, commit, title, body string) (LandResult, error) {
 	ref := "refs/heads/" + l.Branch
 	// An empty lease: the push fails when the branch has come to exist.
-	if _, err := gitx.Run(ctx, l.Dir, "push", "--quiet", "--force-with-lease="+ref+":", "origin", commit+":"+ref); err != nil {
+	if _, err := gitx.Run(ctx, l.Dir, "push", "--quiet", "--force-with-lease="+ref+":", "origin", gitx.PushSpec(commit, l.Branch)); err != nil {
 		if gitx.IsRemote(err) {
 			return LandResult{}, remoteFailure(fmt.Errorf("pushing %s: %w", l.Branch, err))
 		}

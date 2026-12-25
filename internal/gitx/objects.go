@@ -26,14 +26,14 @@ type TreeEntry struct {
 func (e *TreeEntry) Regular() bool { return strings.HasPrefix(e.Mode, "100") }
 
 // ListTree returns every file, link and submodule in rev's tree, by its path
-// from the top of the repository.
+// from the top of the repository. It is the tree the commit records.
 func ListTree(ctx context.Context, dir, rev string) ([]TreeEntry, error) {
-	out, err := RunRaw(ctx, dir, "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev)
+	out, err := History(ctx, dir, "ls-tree", "-r", "-z", "--full-tree", "--end-of-options", rev)
 	if err != nil {
 		return nil, err
 	}
 	var list []TreeEntry
-	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
 		if line == "" {
 			continue
 		}
@@ -205,11 +205,12 @@ func (x *TreeIndex) run(ctx context.Context, in string, args ...string) (string,
 	// check out; none is checked out here. The last one turns off the hooks in
 	// the hooks folder; git 2.54 and later also run those that the user's
 	// configuration names.
-	all := append([]string{"-c", "core.ignoreCase=false", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
+	all := append(slices.Clone(recorded), "-c", "core.ignoreCase=false", "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
 		"-c", "core.untrackedCache=false", "-c", "index.sparse=false", "-c", "core.sparseCheckout=false",
 		"-c", "core.protectNTFS=false", "-c", "core.protectHFS=false",
-		"-c", "core.hooksPath=" + filepath.Join(filepath.Dir(x.File), "no-hooks")}, args...)
-	cmd := newCommand(ctx, x.Dir, append(os.Environ(), "GIT_INDEX_FILE="+x.File), false, all)
+		"-c", "core.hooksPath="+filepath.Join(filepath.Dir(x.File), "no-hooks"))
+	all = append(all, args...)
+	cmd := newCommand(ctx, x.Dir, append(append(os.Environ(), historyEnv...), "GIT_INDEX_FILE="+x.File), false, all)
 	cmd.Stdin = strings.NewReader(in)
 	out, err := runRaw(cmd, all)
 	var exit *exec.ExitError
@@ -240,7 +241,7 @@ func AddedFiles(ctx context.Context, dir string, commits []string) ([]TreeEntry,
 	if len(commits) == 0 {
 		return nil, nil
 	}
-	out, err := RunInput(ctx, dir, strings.NewReader(strings.Join(commits, "\n")+"\n"),
+	out, err := HistoryInput(ctx, dir, strings.NewReader(strings.Join(commits, "\n")+"\n"),
 		"diff-tree", "--stdin", "--raw", "-r", "-z", "-m", "--root", "--no-renames", "--no-commit-id", "--no-abbrev")
 	if err != nil {
 		return nil, err

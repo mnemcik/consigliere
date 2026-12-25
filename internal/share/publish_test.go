@@ -247,7 +247,7 @@ func TestPublishPushesTheCommitByItsID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main")) + ":refs/heads/main"
+	want := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main")) + "^{commit}:refs/heads/main"
 	pushes := 0
 	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		var e struct {
