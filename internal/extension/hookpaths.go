@@ -241,8 +241,8 @@ type KeptFile struct {
 // OrphanLedger's included. l itself isn't changed.
 func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths, report *SkillReport) *Ledger {
 	stay := &staying{at: newPlaces(root), name: l.Name, next: l.next, others: recorded, report: report}
-	for _, p := range l.linked {
-		stay.keep(p, containsStr(l.GitHooks, p) || l.keepFiles[p])
+	for _, f := range l.linked {
+		stay.keep(f)
 	}
 	stay.next = nil // what l still lists is no file of the new version
 	// exact reports whether the registration of hook wrapper p may be another
@@ -258,13 +258,13 @@ func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths, r
 	// others leaves out of copies (notes or templates) the files another
 	// extension has, a hook path included: an older cg installed a note there.
 	others := func(copies []string) []string {
-		return slices.DeleteFunc(slices.Clone(copies), func(p string) bool { return stay.keep(p, false) })
+		return slices.DeleteFunc(slices.Clone(copies), func(p string) bool { return stay.keep(linkedFile{path: p}) })
 	}
 	out := *l
 	out.Notes, out.Templates = others(l.Notes), others(l.Templates)
 	out.Hooks, out.GitHooks, out.keepFiles = nil, nil, maps.Clone(l.keepFiles)
 	for _, h := range l.Hooks {
-		same := stay.keep(h.Wrapper, true)
+		same := stay.keep(linkedFile{path: h.Wrapper, hook: true})
 		if exact(h.Wrapper) {
 			continue
 		}
@@ -279,7 +279,7 @@ func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths, r
 		out.Hooks = append(out.Hooks, h)
 	}
 	for _, g := range l.GitHooks {
-		if !stay.keep(g, true) {
+		if !stay.keep(linkedFile{path: g, hook: true}) {
 			out.GitHooks = append(out.GitHooks, g)
 		}
 	}

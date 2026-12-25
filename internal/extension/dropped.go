@@ -28,11 +28,21 @@ type staying struct {
 	report *SkillReport
 }
 
-// keep reports whether dest stays, and adds what there is to say about that to
-// the report, once for each entry. hook says that dest is a hook file: of an
-// extension whose ledger can't be read, only a path an install would give it
-// counts for one.
-func (s *staying) keep(dest string, hook bool) bool {
+// linkedFile is a dropped file that may be one with a file somebody still has.
+type linkedFile struct {
+	path string
+	// hook says it is a hook file: of an extension whose ledger can't be read,
+	// only a path an install would give it counts for one.
+	hook bool
+	// with is the file it was one with before the new version was written, for a
+	// file that stays whether or not writing separated the two.
+	with string
+}
+
+// keep reports whether f stays, and adds what there is to say about that to the
+// report, once for each entry.
+func (s *staying) keep(f linkedFile) bool {
+	dest := f.path
 	root, there := s.at.root, onDisk(s.at.root, dest)
 	with, by := "", "" // the file dest is one file with, and the other extension that has it
 	if n := slices.IndexFunc(s.next, func(f string) bool { return s.at.one(f, dest) }); n >= 0 {
@@ -40,6 +50,11 @@ func (s *staying) keep(dest string, hook bool) bool {
 			return true
 		}
 		with = s.next[n]
+	} else if f.with != "" {
+		if !there {
+			return true
+		}
+		with = f.with
 	}
 	var theirs []KeptFile
 	for _, other := range slices.Sorted(maps.Keys(s.others)) {
@@ -50,7 +65,7 @@ func (s *staying) keep(dest string, hook bool) bool {
 		files := slices.Concat(h.paths, h.copies, h.skills)
 		n := slices.IndexFunc(files, func(f string) bool { return s.at.one(f, dest) })
 		switch {
-		case h.mayHaveForm(dest), h.Unreadable && there && !hook, n >= 0 && (!there || hasEntry(root, files, dest)):
+		case h.mayHaveForm(dest), h.Unreadable && there && !f.hook, n >= 0 && (!there || hasEntry(root, files, dest)):
 			theirs = append(theirs, KeptFile{Path: dest, Other: other, Unreadable: h.Unreadable})
 		case n >= 0 && with == "":
 			with, by = files[n], other

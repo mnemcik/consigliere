@@ -1,6 +1,7 @@
 package extension
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -35,19 +36,21 @@ func mustApply(t *testing.T, root, clone string, m *Manifest, targets ...string)
 	return l
 }
 
+// bothHooks is a manifest with each file as a hook wrapper and a git-hook script.
+func bothHooks(names ...string) *Manifest {
+	m := &Manifest{Manifest: 1, Name: "demo", Version: "1", Description: "d"}
+	for _, n := range names {
+		m.Contributes.Hooks = append(m.Contributes.Hooks, HookContribution{Event: "Stop", Wrapper: n})
+		m.Contributes.GitHooks = append(m.Contributes.GitHooks, GitHookContribution{Hook: "pre-push", Script: n})
+	}
+	return m
+}
+
 // #504 R1: a dropped note or hook file that is a link to a file the extension
 // still has stays, and cg says so once.
 func TestDroppedFileLinkedToAKeptFile(t *testing.T) {
 	hook := func(name string) string { return hooksDirRel + "/demo-" + name }
 	git := func(name string) string { return ".cg/git-hooks/pre-push.d/demo-" + name }
-	hooks := func(names ...string) *Manifest {
-		m := &Manifest{Manifest: 1, Name: "demo", Version: "1", Description: "d"}
-		for _, n := range names {
-			m.Contributes.Hooks = append(m.Contributes.Hooks, HookContribution{Event: "Stop", Wrapper: n})
-			m.Contributes.GitHooks = append(m.Contributes.GitHooks, GitHookContribution{Hook: "pre-push", Script: n})
-		}
-		return m
-	}
 	for _, tt := range []struct {
 		name          string
 		symbolic      bool
@@ -56,7 +59,7 @@ func TestDroppedFileLinkedToAKeptFile(t *testing.T) {
 	}{
 		{"note, hard link", false, noteManifest("demo", "notes/x.md", "notes/y.md"), noteManifest("demo", "notes/y.md"), []string{"notes/x.md"}, []string{"notes/y.md"}},
 		{"note, symbolic link", true, noteManifest("demo", "notes/x.md", "notes/y.md"), noteManifest("demo", "notes/y.md"), []string{"notes/x.md"}, []string{"notes/y.md"}},
-		{"hooks, symbolic link", true, hooks("x.sh", "y.sh"), hooks("y.sh"), []string{hook("x.sh"), git("x.sh")}, []string{hook("y.sh"), git("y.sh")}},
+		{"hooks, symbolic link", true, bothHooks("x.sh", "y.sh"), bothHooks("y.sh"), []string{hook("x.sh"), git("x.sh")}, []string{hook("y.sh"), git("y.sh")}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root, clone := t.TempDir(), copiesClone(t, tt.old, "v1")
@@ -66,7 +69,11 @@ func TestDroppedFileLinkedToAKeptFile(t *testing.T) {
 				linkFile(t, root, tt.kept[i], tt.dropped[i], tt.symbolic)
 			}
 			report := &SkillReport{}
-			next := updateFrom(t, root, clone, tt.next, &ApplyOptions{Old: l, SkillReport: report})
+			var others map[string]InstallPaths
+			if len(tt.next.Contributes.Hooks) > 0 { // it can't have hook files named after demo
+				others = map[string]InstallPaths{"zed": {name: "zed", Unreadable: true}}
+			}
+			next := updateFrom(t, root, clone, tt.next, &ApplyOptions{Old: l, Others: others, SkillReport: report})
 			if len(report.Notices) != len(tt.dropped) || len(report.KeptFiles) != 0 {
 				t.Fatalf("notices %q, kept %+v", report.Notices, report.KeptFiles)
 			}
@@ -297,5 +304,114 @@ func TestLinkedTargetAddedLater(t *testing.T) {
 		&ApplyOptions{Old: l, SkillTargets: []string{"agents", "claude"}})
 	if got := readText(t, filepath.Join(root, ".agents", "skills", "s", "x.md")); got != "v2" || len(next.files()) != 4 {
 		t.Errorf("x.md holds %q, recorded %v", got, next.files())
+	}
+}
+
+// #504 R1: hook files that are renamed by letter case, where the user made the new
+// name a link to the old one: writing the new ones separates them, and the old
+// ones, which cg never deleted here, stay and are named.
+func TestCaseRenameOfLinkedHooks(t *testing.T) {
+	root := t.TempDir()
+	if ignoresCase(t, root) {
+		t.Skip("case-insensitive file system: the two names are one entry")
+	}
+	m := bothHooks("Foo.sh")
+	clone := t.TempDir()
+	writeTree(t, clone, map[string]string{"Foo.sh": "v1", "foo.sh": "v2"})
+	l := mustApply(t, root, clone, m)
+	wrapper, script := hooksDirRel+"/demo-", ".cg/git-hooks/pre-push.d/demo-"
+	linkFile(t, root, wrapper+"Foo.sh", wrapper+"foo.sh", false)
+	linkFile(t, root, script+"Foo.sh", script+"foo.sh", false)
+	report := &SkillReport{}
+	next := updateFrom(t, root, clone, bothHooks("foo.sh"), &ApplyOptions{Old: l, SkillReport: report})
+	for _, p := range []string{wrapper, script} {
+		if readText(t, filepath.Join(root, p+"Foo.sh")) != "v1" || readText(t, filepath.Join(root, p+"foo.sh")) != "v2" {
+			t.Errorf("%s: wrong content", p)
+		}
+		if strings.Count(joined(report), "left "+p+"Foo.sh: ") != 1 {
+			t.Errorf("notices: %q", report.Notices)
+		}
+	}
+	if !reflect.DeepEqual(next.files(), []string{script + "foo.sh", wrapper + "foo.sh"}) || !reflect.DeepEqual(registered(t, root, "Stop"), []string{wrapper + "foo.sh"}) {
+		t.Errorf("recorded %v, registered %v", next.files(), registered(t, root, "Stop"))
+	}
+}
+
+func linkedTargets(t *testing.T) (root string, orders [][]string) {
+	t.Helper()
+	root = t.TempDir()
+	putFile(t, root, ".agents/skills/keep", "")
+	putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+	return root, [][]string{{"claude", "agents"}, {"agents", "claude"}}
+}
+
+// #504 R4: a failed update puts a dropped file back whose place became a folder,
+// whichever path the plan has for it.
+func TestLinkedTargetsUndo(t *testing.T) {
+	for i := range 2 {
+		root, orders := linkedTargets(t)
+		targets := orders[i]
+		l := mustApply(t, root, skillClone(t, "s", map[string]string{"x": "v1"}), oneSkill("s"), targets...)
+		before := tree(t, filepath.Join(root, ".agents"))
+		skillWriteHook = func(dest string) error {
+			if strings.HasSuffix(dest, "/z.md") {
+				return errors.New("disk full")
+			}
+			return nil
+		}
+		t.Cleanup(func() { skillWriteHook = nil })
+		m := oneSkill("s")
+		_, err := ApplyWith(root, skillClone(t, "s", map[string]string{"x/sub/y.md": "v2", "z.md": "v2"}), m, ApplyOptions{Old: l, SkillTargets: targets})
+		skillWriteHook = nil
+		wantErr(t, err, "disk full")
+		if strings.Contains(err.Error(), "couldn't be put back") {
+			t.Errorf("%v: %v", targets, err)
+		}
+		if after := tree(t, filepath.Join(root, ".agents")); !reflect.DeepEqual(after, before) {
+			t.Errorf("%v: %v, was %v", targets, after, before)
+		}
+	}
+}
+
+// #504 R4: a note under one target's folder that becomes a file of a skill for both
+// has its record under either path.
+func TestLinkedTargetsNoteToSkillFile(t *testing.T) {
+	for i := range 2 {
+		root, orders := linkedTargets(t)
+		m := noteManifest("demo", ".agents/skills/s/x.md")
+		l := mustApply(t, root, copiesClone(t, m, "v1"), m)
+		updateFrom(t, root, skillClone(t, "s", map[string]string{"x.md": "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillTargets: orders[i]})
+		if got := readText(t, filepath.Join(root, ".agents", "skills", "s", "x.md")); got != "v2" {
+			t.Errorf("%v: %q", orders[i], got)
+		}
+	}
+}
+
+// #504 R5: removing a skill names the workspace's own file in it once.
+func TestLinkedTargetsRemoveNamesAFileOnce(t *testing.T) {
+	root, orders := linkedTargets(t)
+	l := mustApply(t, root, skillClone(t, "s", nil), oneSkill("s"), orders[0]...)
+	putFile(t, root, ".agents/skills/s/"+SkillLocalFile, "mine")
+	report := &SkillReport{}
+	if err := RemoveSkills(root, l, &ApplyOptions{ExtensionName: "demo"}, report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Notices) != 1 {
+		t.Errorf("notices: %q", report.Notices)
+	}
+}
+
+// #504 R4: two target folders of their own stay two, also when a file in one is a
+// hard link to the other's and becomes a folder.
+func TestHardLinkedSkillFilesAreTwo(t *testing.T) {
+	root := t.TempDir()
+	targets := []string{"claude", "agents"}
+	l := mustApply(t, root, skillClone(t, "s", map[string]string{"x": "v1"}), oneSkill("s"), targets...)
+	linkFile(t, root, ".claude/skills/s/x", ".agents/skills/s/x", false)
+	updateFrom(t, root, skillClone(t, "s", map[string]string{"x/y.md": "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillTargets: targets})
+	for _, d := range []string{".claude", ".agents"} {
+		if got := readText(t, filepath.Join(root, d, "skills", "s", "x", "y.md")); got != "v2" {
+			t.Errorf("%s: %q", d, got)
+		}
 	}
 }

@@ -79,7 +79,7 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 	}
 	settle(hooks, oldHooks, func(from, to string, both bool) {
 		if both {
-			return // cg writes a hook file whatever is there, so the old one is only dropped
+			s.old.linked = append(s.old.linked, linkedFile{path: from, hook: true, with: to})
 		}
 		for i := range s.old.Hooks {
 			if s.old.Hooks[i].Wrapper == from {
@@ -89,9 +89,10 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 		opts.renamedHooks = append(opts.renamedHooks, from)
 	})
 	settle(gitHooks, s.old.GitHooks, func(from, to string, both bool) {
-		if !both {
-			replaceDest(s.old.GitHooks, from, to)
+		if both {
+			s.old.linked = append(s.old.linked, linkedFile{path: from, hook: true, with: to})
 		}
+		replaceDest(s.old.GitHooks, from, to)
 	})
 
 	copies := slices.Concat(s.old.Notes, s.old.Templates)

@@ -102,14 +102,14 @@ func SameSkillTargetDir(root, a, b string) bool {
 }
 
 // existingPart follows p's links and returns what os.Stat reports for the
-// longest existing part of where it leads, and the slash path below that part.
+// longest part of where it leads that is a folder, and the slash path below it.
 func existingPart(p string) (info os.FileInfo, rest string, ok bool) {
 	at, err := resolvePath(p)
 	if err != nil {
 		return nil, "", false
 	}
 	for {
-		if info, err := os.Stat(at); err == nil {
+		if info, err := os.Stat(at); err == nil && info.IsDir() { // a file there has a folder of its own
 			return info, rest, true
 		}
 		parent := filepath.Dir(at)
@@ -417,7 +417,7 @@ type SkillReport struct {
 	// KeptFiles are files the run would have deleted, but another extension
 	// has them too.
 	KeptFiles []KeptFile
-	// stayed are the dropped files that the two above already name.
+	// stayed are the files left on disk that the two above already name.
 	stayed []string
 }
 
@@ -493,12 +493,15 @@ type skillPathPlan struct {
 	// removed (once emptied) before the file is written.
 	clearDir bool
 	// also are other paths to the same file, by a target directory that links to
-	// another: the file is written once, and recorded under each.
+	// another: the file is handled once, and recorded under each.
 	also []string
 	// seen is the content id the plan found on disk ("" when absent); a
 	// replace checks it again right before writing.
 	seen string
 }
+
+// all are the paths of the file.
+func (p *skillPathPlan) all() []string { return append([]string{p.dest}, p.also...) }
 
 // skillPlan is every decision for an extension's skills, made before anything
 // is written.
@@ -685,7 +688,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 				renamed[w] = dest
 			}
 		}
-		if !stay.keep(dest, false) {
+		if !stay.keep(linkedFile{path: dest}) {
 			dropped = append(dropped, dest)
 		}
 	}
@@ -716,7 +719,10 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 	}
 
-	inOld := func(dest string) bool { _, ok := oldFiles[dest]; return ok }
+	inOld := func(dest string) bool {
+		_, ok := oldFiles[dest]
+		return ok || containsDest(old.Notes, dest) || containsDest(old.Templates, dest)
+	}
 	base := func(dest string) (id string, tracked bool) {
 		if old == nil {
 			return "", false
@@ -724,13 +730,12 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		if from, ok := renamed[dest]; ok {
 			dest = from
 		}
-		if _, tracked = oldFiles[dest]; !tracked {
+		// Old notes and templates may be spelled ./… in the ledger.
+		if tracked = inOld(dest); !tracked {
 			if twin := skillTwin(root, dest, inOld); twin != "" {
 				dest, tracked = twin, true
 			}
 		}
-		// Old notes and templates may be spelled ./… in the ledger.
-		tracked = tracked || containsDest(old.Notes, dest) || containsDest(old.Templates, dest)
 		if old.HasContentIDs() {
 			return lookupDest(old.Files, dest), tracked
 		}
@@ -742,12 +747,23 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	droppedSet := make(map[string]bool, len(dropped))
 	// Dropped paths first: deleting them can clear the way for a wanted path
 	// (a managed directory replaced by a file, or the reverse).
+	planned := map[string]int{} // index in plan.paths, -1 for a blocked one
+	// other reports whether dest is planned already, by its path under another target.
+	other := func(dest string) bool {
+		twin := skillTwin(root, dest, func(p string) bool { _, ok := planned[p]; return ok })
+		if twin == "" {
+			planned[dest] = -1
+			return false
+		}
+		if n := planned[twin]; n >= 0 {
+			plan.paths[n].also = append(plan.paths[n].also, dest)
+		}
+		return true
+	}
 	for _, dest := range dropped {
-		if twin := skillTwin(root, dest, func(p string) bool { _, ok := droppedSet[p]; return ok }); twin != "" {
-			droppedSet[dest] = droppedSet[twin] // planned already, by its other path
+		if other(dest) {
 			continue
 		}
-		droppedSet[dest] = false
 		if isLink(filepath.Join(root, filepath.FromSlash(dest))) {
 			blocked = append(blocked, fmt.Sprintf("%s is a symbolic link, and cg manages only regular files there", dest))
 			continue
@@ -769,18 +785,18 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			edited = append(edited, dest)
 			p.op = opDeleteEdited
 		}
-		droppedSet[dest] = p.op != opLeave
+		planned[dest] = len(plan.paths)
 		plan.paths = append(plan.paths, p)
 	}
-	planned := map[string]int{} // index in plan.paths, -1 for a blocked one
+	for i := range plan.paths {
+		for _, dest := range plan.paths[i].all() {
+			droppedSet[dest] = plan.paths[i].op != opLeave
+		}
+	}
 	for _, dest := range order {
-		if twin := skillTwin(root, dest, func(p string) bool { _, ok := planned[p]; return ok }); twin != "" {
-			if n := planned[twin]; n >= 0 {
-				plan.paths[n].also = append(plan.paths[n].also, dest)
-			}
+		if other(dest) {
 			continue
 		}
-		planned[dest] = -1
 		w := wanted[dest]
 		abs := filepath.Join(root, filepath.FromSlash(dest))
 		if isLink(abs) {
@@ -1332,8 +1348,14 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 		}
 		at, copies := newPlaces(root), slices.Collect(maps.Keys(plan.shipped))
 		for _, f := range left {
-			if at.has(copies, d.dir+"/"+f) || (report != nil && hasEntry(root, report.stayed, d.dir+"/"+f)) {
+			if at.has(copies, d.dir+"/"+f) {
 				continue
+			}
+			if report != nil {
+				if hasEntry(root, report.stayed, d.dir+"/"+f) {
+					continue
+				}
+				report.stayed = append(report.stayed, d.dir+"/"+f)
 			}
 			where := ""
 			if now, ok := plan.now[d.name]; ok && now != d.dir {
@@ -1401,7 +1423,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		}
 	}
 	record := func() {
-		for _, dest := range append([]string{p.dest}, p.also...) {
+		for _, dest := range p.all() {
 			l.Files[dest] = p.next
 		}
 	}
