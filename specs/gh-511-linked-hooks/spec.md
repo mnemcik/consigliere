@@ -6,9 +6,10 @@ See [analysis.md](analysis.md). Size **S**, one pull request, no plan. Written a
 
 ## The change
 
-- **R1 Follow the links.** The dispatcher looks for the user's hook beside the file it really is, after following the links
-  from the name it was started by. WHEN the hook kept there is, or leads to, another dispatcher of cg's, THEN it goes on to the
-  hook kept beside that one, and so on.
+- **R1 Follow the links.** WHEN there is a `<hook>.pre-cg` for the name the dispatcher was started by, THEN that is the user's
+  hook, as before, also when `<hook>` is a link. Otherwise the dispatcher looks for the user's hook beside the file it
+  really is, after following the links from that name. WHEN the hook found is, or leads to, another dispatcher of cg's,
+  THEN it goes on to the hook kept beside that one, and so on.
 - **R2 Always ends.** WHEN the links go round in a circle or lead only back to a dispatcher, THEN there is no user's
   hook: the dispatcher prints nothing about it and goes on with the approved scripts.
 - **R3 The rest as today.** The user's hook runs once, first, with the hook's arguments and input, and its exit code
@@ -36,6 +37,8 @@ A1 and A3 fail without the fix.
   absolute, through a folder, and through a second hook that is a link. Whichever of the hooks cg took over, one or all,
   starting `pre-commit` or `pre-push` runs the user's code exactly once with the arguments and input, and exits 3. Only
   the scripts of the hook that was started run.
+  WHEN `pre-push` is a link to a dispatcher and also has its own `pre-push.pre-cg`, starting `pre-push` runs that one only,
+  both when a hook is kept beside the target and when none is.
 - **A2 Put back.** When the scripts are gone, every link and the user's file of A1 are as they were.
 - **A3 A link that leads back,** directly and through another link, with a dispatcher installed and with no hook at all:
   after a check that removes, neither name exists, and the next check that installs works.
