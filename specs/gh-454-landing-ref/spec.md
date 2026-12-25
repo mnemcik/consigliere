@@ -11,8 +11,10 @@ See [analysis.md](analysis.md). Size **S**, one pull request, no plan. Written a
   `cg worktree create`, `list` and `land`, in the update of the main checkout at session start, and when it lands
   renames. A tag or another branch with a similar name is never taken for it. One shared place makes these names.
   `cg share` does the same for the branch it publishes to.
-- **R2** WHEN this clone has no copy of the landing branch, THEN `create` and `land` stop with an error that says so,
-  before they change a branch or push, and `list` shows the number of commits ahead as unknown, as today.
+- **R2** WHEN this clone has no copy of the landing branch, THEN `create` and `land` stop with an error that says so
+  where they need it, before they create a branch or push. That replaces the error they stop with today. What works
+  without the copy today still works: attaching a paused branch, attaching a branch with `--force`, and landing through a
+  pull request. `list` shows the number of commits ahead as unknown, as today.
 - **R3** Messages still say `origin/<branch>`. A git command that cg prints for the user to run has the full name.
 - **R4** A new session branch still tracks the landing branch at origin, as today.
 - **R5** cg reads the name of a branch from git by its full ref name, and exactly as git prints it.
@@ -35,8 +37,9 @@ A1 to A3 fail without the change; that is shown by a run on the old code.
   work is on the landing branch at origin afterwards, on top of what was there, and the main checkout has it.
 - **A3** origin has a tag with the landing branch's own name, at an older commit. `create` starts at the branch's last
   commit, and `land` lands. The tag doesn't move.
-- **A4** This clone has no copy of the landing branch, and a tag has the copy's whole name. `create` and `land` stop
-  with the error of R2, and nothing was created or pushed.
+- **A4** This clone has no copy of the landing branch, and a tag has the copy's whole name. A new session with `create`,
+  and `land` with a push to the landing branch, stop with the error of R2, and nothing was created or pushed. Attaching a
+  paused branch, attaching a branch with `--force`, and `land` through a pull request work.
 - **A5** After `create`, the new branch tracks the landing branch at origin.
 - **A6** Tests cover R5, R6 and R7.
 - **A7** With a tag `origin/<branch>` in the share repository, `cg share` publishes on top of the branch.
