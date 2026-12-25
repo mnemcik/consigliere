@@ -13,7 +13,9 @@ command stays as agreed there (R4–R9).
   or a space at its end, and is never `Misread`. Only when git doesn't know `-z` (exit code 129; git before 2.36) does cg
   read the list by line, as today. Any other failure is returned. `gitx.WorktreePaths` takes its paths from
   `WorktreeList`, so there is one reading of the list in `internal/gitx`. `sessionWorktree` in `cmd/external.go`, which
-  avoids `-z` on purpose and compares against one known path, stays as it is.
+  avoids `-z` on purpose and compares against one known path, stays as it is. `gitx.ShowToplevel` removes only git's line
+  ending, no longer a space that belongs to the folder's name: otherwise the lookup takes such a workspace for one outside
+  its own repository.
 - **R3** A `Misread` path makes the lookup incomplete, also when git's list seems to call the worktree prunable. This can
   only happen with git before 2.36.
 - **R4** A record of renames that exists but can't be read or used makes the lookup incomplete. That covers no permission,
@@ -23,21 +25,23 @@ command stays as agreed there (R4–R9).
   and no reason. A single entry that cg doesn't understand is skipped, as today.
 - **R5** When the main checkout isn't in the folder git lists for it, the lookup is incomplete, and the reason says so with
   that path. That is so when there is no workspace in the folder (`NoWorkspace`), no `.git` either, and git, asked there,
-  doesn't call the repository bare. A failure of that question counts as "isn't there". With a `.git` in the folder it is
+  doesn't call the repository bare. The question is asked with `-c safe.bareRepository=all`, so that a user's setting
+  doesn't stop it; any other failure of it counts as "isn't there". With a `.git` in the folder it is
   the main checkout, only without the workspace, and the lookup stays complete. From inside the main checkout nothing
   changes: there cg knows it.
 - **R6** When the caller's own `projects` folder can't be listed, the lookup is incomplete for every question, no longer
   only for the list of all paused projects. An error for the `resume.md` that was asked for, in the caller's own checkout,
   is still returned as an error.
-- **R7** When the `resume.md` of any project folder, in any checkout, can't be looked for, the lookup is incomplete for every
-  question: that folder can be the project's under another name. cg looks once, when the lookup is made, and the answers
-  use that. Where the caller's own folder is asked for by name, R6's last sentence applies.
+- **R7** cg connects a paused folder whose name is in no record with the name it would propose for it. A folder whose
+  `resume.md` can't be looked for counts as paused for this. The lookup for the proposed name then meets that folder, and is
+  incomplete with the file as the reason. For any other project such a folder changes nothing, as today.
 - **R8** `docs/cg-subcommands.md` says this where it describes when cg can't look everywhere, and what
   `cg migrate names` doesn't search.
 
 **Changes for other commands, by R2 alone:** `cg migrate names` looks into a worktree whose path ends in a space or has a
-line break, and lists what it finds, instead of reporting the worktree as not searched. `--apply`, and the rename at
-session start, no longer refuse when the main checkout's path, or one of the landing branch, ends in a space.
+line break, and lists what it finds, instead of reporting the worktree as not searched. `--apply`, run
+from another worktree, no longer refuses because the path of the main checkout, or of one of the landing branch, ends in a
+space. Run in such a main checkout, it still refuses and changes nothing, like the rename at session start.
 `cg worktree list`, `land` and `remove`, and the git hooks, get the whole path where they got a cut one: in a workspace
 whose folder name ends in a space, `cg worktree land` works instead of failing. For ordinary paths they behave as today.
 
@@ -66,7 +70,9 @@ the latter also for root, with a reason.
   and releases no badge, and `cg session end` keeps the badge.
 - **A3** WHEN the repository has a separate git folder, or is a submodule, THEN the lookup from another worktree is
   incomplete, and the one from the main checkout is complete and finds a pause there. WHEN the repository is bare, or the
-  main checkout is on a branch without the workspace, THEN the lookup from another worktree is complete.
+  main checkout is on a branch without the workspace, THEN the lookup from another worktree is complete. The question
+  whether a folder is a bare repository has a test of its own, on a bare one, a separate git folder and a submodule's: a
+  current git already marks the bare one in its list, so the lookup alone wouldn't show that the question works.
 - **A4** WHEN a worktree's path ends in a space or has a line break, THEN a pause in it is found, with a complete lookup.
   WHEN that worktree's folder can't be entered, THEN the lookup is incomplete and names it. WHEN it is deleted, THEN the
   lookup is complete.
@@ -74,13 +80,14 @@ the latter also for root, with a reason.
 - **A6** WHEN the caller's own `projects` folder can be entered but not listed, and a renamed project is paused there under
   its old name, THEN asking for the new name gives *unknown*. A pause under the name asked for is still found. WHEN a
   paused project's folder in another worktree can't be entered, and its name breaks the name rule but is in no record,
-  THEN asking for the name cg would propose gives *unknown*.
+  THEN asking for the name cg would propose gives *unknown*, and asking for another project is complete.
 - **A7** `gitx.WorktreeList` gives branch, head, and the bare, detached, locked and prunable marks as today. The
   reading by line has tests of its own, with git's output as text, for the paths of A4 and A5. A `Misread` checkout makes
   the lookup incomplete, with and without the prunable mark.
 - **A8** In a workspace whose folder name ends in a space, `cg worktree create`, `list`, `land` and `remove` work, the
   landing updates the main checkout, and `list` prints the whole path. In one with a line break, `list` prints it with the
-  break replaced, and `create` refuses as today. The existing tests of `internal/worktree` and `internal/githooks` pass
+  break replaced, and `create` refuses as today. In both, a lookup from the main checkout is complete and finds a pause in
+  another worktree. The existing tests of `internal/worktree` and `internal/githooks` pass
   unchanged.
 - **A9** By hand, with the built `cg`: `cg active --all`, `set-context`, `start-gate` and `session end` give the result
   named here.

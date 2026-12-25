@@ -47,8 +47,8 @@ confused with anything. git has it since 2.36 (April 2022). With it cg looks int
 in cases 3 and 5 it finds the pause, or names the folder it can't read. An older git falls back to the list by line, and
 there an unclear path always makes the result incomplete.
 
-A trial of this, not committed, gives the right result in the five cases above. It didn't have the points the review
-added: the sixth input, and telling the kinds of main checkout apart. In `internal/session` and `cmd`, the tests that failed are those that expect today's result for such
+A trial of this, not committed, gives the right result in the five cases above. With the sixth input added it reported
+that one too, only for the project it concerns. It didn't have the check that tells the kinds of main checkout apart. In `internal/session` and `cmd`, the tests that failed are those that expect today's result for such
 paths, and one whose test workspace has no `.cg.json`. The tests of `internal/gitx`, `internal/namecheck`,
 `internal/rename` and `internal/githooks` pass. `internal/worktree` wasn't run, nor was the part of `cmd` that has
 nothing to do with sessions or renames.
