@@ -266,15 +266,17 @@ func beginNames(ctx context.Context, logw io.Writer, root string) (o *rename.App
 			"The steps to rename by hand: %s", session.RenameDocs)
 	}
 	at := realPath(root)
-	if release, err = worktree.AcquireRenameLock(ctx, at, logw); err != nil {
-		return nil, nil, ownCode(err)
-	}
-	if realPath(root) != at { // a link that changed: the lock isn't this folder's
-		err = errNamesMoved{movedError(root)}
-	} else {
-		o, err = lockedNames(ctx, logw, root)
+	release, err = worktree.AcquireRenameLock(ctx, at, logw)
+	if realPath(root) != at { // a link that changed, also when there is no lock: root is another folder now
+		if err == nil {
+			release()
+		}
+		return nil, nil, errNamesMoved{movedError(root)}
 	}
 	if err != nil {
+		return nil, nil, ownCode(err)
+	}
+	if o, err = lockedNames(ctx, logw, root); err != nil {
 		release()
 		return nil, nil, err
 	}

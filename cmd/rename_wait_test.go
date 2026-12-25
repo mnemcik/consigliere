@@ -16,7 +16,8 @@ import (
 // workspace is like after the wait.
 
 // changeDuringWait runs cg while another process has the lock of the workspace at
-// ws, calls change once cg waits, and lets it go on. The lock is free afterwards.
+// ws, calls change once cg waits, and lets it go on. The lock is free afterwards,
+// unless change moved the workspace away.
 func changeDuringWait(t *testing.T, ws string, args []string, change func()) (string, error) {
 	t.Helper()
 	release := holdLock(t, ws)
@@ -30,7 +31,9 @@ func changeDuringWait(t *testing.T, ws string, args []string, change func()) (st
 	if !waits {
 		t.Fatalf("it didn't wait: %v\n%s", err, out)
 	}
-	holdLock(t, ws)()
+	if _, gone := os.Stat(ws); gone == nil {
+		holdLock(t, ws)()
+	}
 	return out, err
 }
 
@@ -127,33 +130,50 @@ func TestBackgroundRenameThroughAChangedLink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symbolic links need a privilege on Windows, and a junction can't be replaced safely while cg runs")
 	}
-	for _, hasConfig := range []bool{true, false} {
-		first, _ := applyWorkspace(t, "")
-		second, _ := applyWorkspace(t, "")
-		if !hasConfig {
-			if err := os.Remove(filepath.Join(second, ".cg.json")); err != nil {
-				t.Fatal(err)
+	for name, c := range map[string]struct {
+		noConfig bool // the second has none
+		away     bool // the first is moved away too, so that its lock can't be taken
+	}{
+		"to a workspace":      {},
+		"to another folder":   {noConfig: true},
+		"and the lock failed": {away: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			first, _ := applyWorkspace(t, "")
+			second, _ := applyWorkspace(t, "")
+			if c.noConfig {
+				if err := os.Remove(filepath.Join(second, ".cg.json")); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		link := filepath.Join(t.TempDir(), "link")
-		makeLink(t, first, link)
-		tips := []string{gitOut(t, first, "rev-parse", "main"), gitOut(t, second, "rev-parse", "main")}
-		out, err := changeDuringWait(t, first, []string{"session", "rename-names", link}, func() {
-			if err := os.Remove(link); err != nil {
-				t.Fatal(err)
+			link := filepath.Join(t.TempDir(), "link")
+			makeLink(t, first, link)
+			tips := []string{gitOut(t, first, "rev-parse", "main"), gitOut(t, second, "rev-parse", "main")}
+			out, err := changeDuringWait(t, first, []string{"session", "rename-names", link}, func() {
+				if err := os.Remove(link); err != nil {
+					t.Fatal(err)
+				}
+				makeLink(t, second, link)
+				if c.away {
+					if err := os.Rename(first, first+"-away"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			if c.away {
+				first += "-away"
 			}
-			makeLink(t, second, link)
+			if err == nil || !strings.Contains(out, "was moved") {
+				t.Errorf("%v\n%s", err, out)
+			}
+			for i, ws := range []string{first, second} {
+				if gitOut(t, ws, "rev-parse", "main") != tips[i] {
+					t.Errorf("%s was renamed", ws)
+				}
+				if got := rename.ReadAuto(context.Background(), ws).Done; len(got) != 0 {
+					t.Errorf("%s remembers %+v", ws, got)
+				}
+			}
 		})
-		if err == nil || !strings.Contains(out, "was moved") {
-			t.Errorf("%v\n%s", err, out)
-		}
-		for i, ws := range []string{first, second} {
-			if gitOut(t, ws, "rev-parse", "main") != tips[i] {
-				t.Errorf("%s was renamed", ws)
-			}
-			if got := rename.ReadAuto(context.Background(), ws).Done; len(got) != 0 {
-				t.Errorf("%s remembers %+v", ws, got)
-			}
-		}
 	}
 }
