@@ -869,6 +869,9 @@ func TestSkillCaseOnlyRename(t *testing.T) {
 	if !strings.Contains(joined(r), "`git mv --force \".claude/skills/s/Foo.md\" \".claude/skills/s/foo.md\"` from the workspace root") {
 		t.Errorf("no git mv hint: %v", r.Notices)
 	}
+	if strings.Contains(joined(r), "left ") { // #472
+		t.Errorf("the renamed file is reported as left behind: %v", r.Notices)
+	}
 	entries, err := os.ReadDir(filepath.Join(root, ".claude", "skills", "s"))
 	if err != nil {
 		t.Fatal(err)

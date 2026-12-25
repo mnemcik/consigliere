@@ -121,7 +121,8 @@ func (o *ApplyOptions) addDiskRename(root, dest string) {
 }
 
 // hasEntry reports whether dest is the directory entry of one of rels. A link to
-// one of them, or another hard link, is an entry of its own, maybe the user's.
+// one of them, or another hard link, is an entry of its own, maybe the user's,
+// also when the two names differ only by letter case.
 func hasEntry(root string, rels []string, dest string) bool {
 	entry := func(rel string) (file, dir fs.FileInfo, err error) {
 		abs := filepath.Join(root, filepath.FromSlash(CleanDest(rel)))
@@ -139,8 +140,25 @@ func hasEntry(root string, rels []string, dest string) bool {
 			return false
 		}
 		f, d, err := entry(rel)
-		return err == nil && os.SameFile(file, f) && os.SameFile(dir, d)
+		return err == nil && os.SameFile(file, f) && os.SameFile(dir, d) && !separateNames(root, rel, dest)
 	})
+}
+
+// separateNames reports whether the folder that a and b are both in, by whatever
+// path, has an entry for each of their names, or can't be listed.
+func separateNames(root, a, b string) bool {
+	a, b = CleanDest(a), CleanDest(b)
+	if path.Base(a) == path.Base(b) {
+		return false
+	}
+	entries, err := os.ReadDir(filepath.Dir(filepath.Join(root, filepath.FromSlash(b))))
+	if err != nil {
+		return true
+	}
+	has := func(name string) bool {
+		return slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name })
+	}
+	return has(path.Base(a)) && has(path.Base(b))
 }
 
 type settler struct {
