@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,18 +20,17 @@ func symlink(t *testing.T, to, link string) {
 }
 
 // blockingHook is a user's hook that prints its arguments and input, and fails.
-const blockingHook = "#!/bin/sh\necho \"mine $*\"\ncat\nexit 3\n"
+const blockingHook = "#!/bin/sh\necho \"mine $* $own\"\ncat\nexit 3\n"
 
-// startHook starts a hook the way git does, with input and one argument.
+// startHook starts a hook as git does, with input and one argument.
 func startHook(t *testing.T, ctx context.Context, root, hook, input string) (out string, code int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	in := filepath.Join(t.TempDir(), "in")
-	if err := os.WriteFile(in, []byte(input), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(ctx, "git", "-C", root, "hook", "run", "--to-stdin="+in, hook, "--", "arg") //nolint:gosec // test repository
+	cmd := exec.CommandContext(ctx, "sh", hookPath(t, ctx, root, hook), "arg") //nolint:gosec // test repository
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader(input)
+	cmd.Env = append(os.Environ(), "own=theirs")
 	b, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("%s didn't end:\n%s", hook, b)
@@ -73,7 +73,7 @@ func TestLinkedHookRunsUsersCode(t *testing.T) {
 			for _, hook := range []string{"pre-commit", "pre-push"} {
 				_ = os.Remove(log)
 				out, code := startHook(t, ctx, root, hook, "line\n")
-				if out != "mine arg\nline\n" || code != 3 {
+				if out != "mine arg theirs\nline\n" || code != 3 {
 					t.Errorf("%s: exit code %d, output %q", hook, code, out)
 				}
 				want := ""
@@ -138,6 +138,55 @@ func TestKeptLinkThatLeadsBack(t *testing.T) {
 					t.Error("not installed afterwards")
 				}
 			})
+		}
+	}
+}
+
+// Only a link that really leads back is deleted, and also one that does so by other
+// letter case where the disk ignores that.
+func TestLeadsToAsTheSystemDoes(t *testing.T) {
+	for _, installed := range []bool{false, true} {
+		ctx, root := repo(t)
+		own := hookPath(t, ctx, root, "post-commit")
+		team := filepath.Join(t.TempDir(), "team")
+		if err := os.MkdirAll(filepath.Join(team, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeHook(t, filepath.Join(team, "post-commit"), userHook)
+		symlink(t, filepath.Join(team, "sub"), filepath.Join(filepath.Dir(own), "shared"))
+		// Not this post-commit, though it is once "shared/.." is dropped.
+		to := filepath.FromSlash("shared/../post-commit")
+		symlink(t, to, own+preSuffix)
+		if runtime.GOOS != "windows" && mustRead(t, own+preSuffix) != userHook {
+			t.Fatal("the link doesn't lead to the user's hook")
+		}
+		script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
+		if installed {
+			ensure(t, ctx, root)
+		}
+		ensureNone(t, ctx, root)
+		if runtime.GOOS != "windows" { // Windows drops "shared/.." itself
+			if got, err := os.Readlink(own); err != nil || got != to {
+				t.Errorf("dispatcher %v: link to %q, %v", installed, got, err)
+			}
+		}
+
+		ctx, root = repo(t)
+		own = hookPath(t, ctx, root, "post-commit")
+		writeHook(t, own, userHook)
+		upper := filepath.Join(filepath.Dir(own), "Post-Commit")
+		ignored := exists(upper)
+		if err := os.Remove(own); err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, "Post-Commit", own+preSuffix)
+		script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
+		if installed {
+			ensure(t, ctx, root)
+		}
+		ensureNone(t, ctx, root)
+		if exists(own) == ignored || exists(own+preSuffix) {
+			t.Errorf("dispatcher %v, letter case ignored %v:\n%s", installed, ignored, hookFiles(t, root))
 		}
 	}
 }

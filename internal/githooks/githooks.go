@@ -18,7 +18,8 @@
 // only scripts listed there with matching content and warns about any other.
 //
 // A hook file that was there before cg is kept as <hook>.pre-cg; the
-// dispatcher runs it first, and Ensure puts it back when the dispatcher goes.
+// dispatcher runs it first, and Ensure puts it back when the dispatcher goes. A
+// kept link that only leads back to the hook is deleted instead.
 package githooks
 
 import (
@@ -144,9 +145,9 @@ kept() (
 	done
 )
 status=0
-own=$(kept)
-if [ -x "$own" ]; then
-	feed "$own" "$@" || status=$?
+cg_own=$(kept)
+if [ -x "$cg_own" ]; then
+	feed "$cg_own" "$@" || status=$?
 fi
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit $status
 allow="$common/` + AllowFile + `"
@@ -576,24 +577,26 @@ func isSymlink(path string) bool {
 	return err == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
-// leadsTo reports whether the symbolic link at link leads to path, directly or
-// through other links. Nothing has to be at path.
+// leadsTo reports whether the symbolic link at link leads to what is at path,
+// directly or through other links; path itself can be a link. The system looks each
+// step up, so letter case and linked folders count as they do for git.
 func leadsTo(link, path string) bool {
+	end, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
 	for i := 0; i < 40; i++ { // links can go round in a circle
 		to, err := os.Readlink(link)
-		if err != nil {
+		if err != nil || to == "" {
 			return false
 		}
-		if !filepath.IsAbs(to) {
-			to = filepath.Join(filepath.Dir(link), to)
+		if !filepath.IsAbs(to) && !os.IsPathSeparator(to[0]) {
+			// Not filepath.Join: it drops "x/..", also when x is a link.
+			dir, _ := filepath.Split(link)
+			to = dir + to
 		}
 		link = to
-		if filepath.Base(link) != filepath.Base(path) {
-			continue
-		}
-		a, aerr := os.Stat(filepath.Dir(link))
-		b, berr := os.Stat(filepath.Dir(path))
-		if aerr == nil && berr == nil && os.SameFile(a, b) {
+		if at, err := os.Lstat(link); err == nil && os.SameFile(at, end) {
 			return true
 		}
 	}
@@ -729,9 +732,6 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 	if was == noHook {
 		return false, nil // another run without the lock did it
 	}
-	// Put back, a link that leads to path would be a link to itself. It keeps no
-	// hook of the user's, only cg's dispatcher or nothing.
-	nothingKept := was == ownHook || leadsTo(pre, path)
 	switch kind {
 	case foreignHook:
 		if !locked || !cutOff(path, pre) {
@@ -740,7 +740,9 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		err = removeFile(pre)
 		return err == nil, err
 	case ownHook:
-		if nothingKept {
+		// No hook of the user's to restore. Put back, a link that leads here would be
+		// one to itself.
+		if was == ownHook || leadsTo(pre, path) {
 			if err := removeFile(pre); err != nil {
 				return false, err
 			}
@@ -752,13 +754,18 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		return err == nil, err
 	case noHook: // below
 	}
-	if nothingKept {
+	if was == ownHook {
 		err = removeFile(pre)
 		return err == nil, err
 	}
 	if isSymlink(pre) {
-		err = renameFile(pre, path)
-		return err == nil, err
+		if err := renameFile(pre, path); err != nil {
+			return false, err
+		}
+		if leadsTo(path, path) { // it led here, so it kept no hook
+			return true, removeFile(path)
+		}
+		return true, nil
 	}
 	// Link, not rename: never overwrite a hook another run just wrote.
 	if err = os.Link(pre, path); err != nil {
