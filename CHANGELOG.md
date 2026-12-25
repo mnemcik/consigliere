@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.0](https://github.com/mnemcik/consigliere/compare/v2.11.0...v2.12.0) (2026-12-25)
+
+
+### Features
+
+* rename cg's own extensions in place, and undo a failed update completely ([#495](https://github.com/mnemcik/consigliere/issues/495)) ([2c2dd69](https://github.com/mnemcik/consigliere/commit/2c2dd69a3d8a93bafe16b75ca716aa15f39f0511))
+* rename old project and area names at session start ([#491](https://github.com/mnemcik/consigliere/issues/491)) ([a0edb8d](https://github.com/mnemcik/consigliere/commit/a0edb8dd26a2eb5c297e661b0357d1f375686380))
+* reserve cg- names for cg's own extensions, and one source for each name ([#490](https://github.com/mnemcik/consigliere/issues/490)) ([cdf9279](https://github.com/mnemcik/consigliere/commit/cdf927969516329472c7333e3f416daf098b22f4))
+
+
+### Bug Fixes
+
+* a rename goes by the landing settings as they are after its wait ([#514](https://github.com/mnemcik/consigliere/issues/514)) ([527cffb](https://github.com/mnemcik/consigliere/commit/527cffb14232389604930b6760a3618f3175ec3c))
+* check which repository an extension store entry belongs to ([#496](https://github.com/mnemcik/consigliere/issues/496)) ([c55ad9b](https://github.com/mnemcik/consigliere/commit/c55ad9b22b248fbf60185d8fc074a8841ca670a8))
+* make extension commands and the automatic rename take turns ([#503](https://github.com/mnemcik/consigliere/issues/503)) ([40bb2ec](https://github.com/mnemcik/consigliere/commit/40bb2ec2f8718de6f8102be08d2ac655a83f83db))
+
 ## [2.11.0](https://github.com/mnemcik/consigliere/compare/v2.10.0...v2.11.0) (2026-12-24)
 
 

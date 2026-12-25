@@ -130,8 +130,8 @@ func TestFindResumeUnsafeProject(t *testing.T) {
 	plantEscapes(t, ws)
 	cs := []Checkout{{Dir: ws, Own: true}}
 	for _, p := range []string{"../x", "a/b", ".."} {
-		found, err := newLookup(cs).find(p)
-		if err != nil || len(found) != 0 {
+		found, err := newLookup(cs).Find(p)
+		if err != nil || len(found.Resumes) != 0 {
 			t.Errorf("find(%q) = %+v, %v; want none", p, found, err)
 		}
 		if paused, err := IsPaused(ws, p); err != nil || paused {
@@ -151,7 +151,7 @@ func TestUnsafeProjectBadge(t *testing.T) {
 	writeCtx(t, root, "esc", content)
 	touch(t, ContextFile(root, "esc"), now.Add(-time.Hour))
 
-	got, err := ActiveProjects(root, ActiveOptions{WorkspaceRoot: ws, Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour})
+	got, _, err := ActiveProjects(root, ActiveOptions{WorkspaceRoot: ws, Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestNonNameProjectUnchanged(t *testing.T) {
 	writeCtx(t, root, "s", `{"area":"a","project":"MyProject","dirty":false,"paused":true}`)
 	touch(t, ContextFile(root, "s"), now.Add(-2*time.Hour))
 
-	got, err := ActiveProjects(root, ActiveOptions{WorkspaceRoot: root, Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour})
+	got, _, err := ActiveProjects(root, ActiveOptions{WorkspaceRoot: root, Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
