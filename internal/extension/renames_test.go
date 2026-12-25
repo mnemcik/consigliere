@@ -857,17 +857,21 @@ func TestCaseRenameWithALinkOfTheOtherName(t *testing.T) {
 }
 
 // #472: another program makes the other name a file of its own after the plan: the
-// rename would replace it, so the run stops.
+// rename would replace it, so the run stops, and undoing the run leaves it alone.
 func TestSkillRenameStopsAtASecondEntry(t *testing.T) {
 	root := t.TempDir()
-	putFile(t, root, ".claude/skills/s/Foo.md", "v1")
-	putFile(t, root, ".claude/skills/s/foo.md", "theirs")
 	if ignoresCase(t, root) {
 		t.Skip("case-insensitive file system: there is no second entry")
 	}
-	p := skillPathPlan{dest: ".claude/skills/s/foo.md", op: opAdopt, renameFrom: ".claude/skills/s/Foo.md"}
-	err := applySkillPath(root, &p, &Ledger{Files: map[string]string{}}, newSnapshot(root), &SkillReport{})
-	wantErr(t, err, "changed while cg was running")
+	putFile(t, root, ".claude/skills/s/Foo.md", "v1")
+	plan := &skillPlan{paths: []skillPathPlan{{dest: ".claude/skills/s/foo.md", op: opWrite, data: []byte("v2"), mode: 0o644, renameFrom: ".claude/skills/s/Foo.md"}}}
+	snap := newSnapshot(root)
+	if err := captureSkills(root, plan, snap); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, root, ".claude/skills/s/foo.md", "theirs")
+	err := applySkills(root, plan, &Ledger{Files: map[string]string{}}, snap, &SkillReport{})
+	wantErr(t, snap.undo(err), "changed while cg was running")
 	if got := readText(t, filepath.Join(root, ".claude", "skills", "s", "foo.md")); got != "theirs" {
 		t.Errorf("foo.md holds %q", got)
 	}
@@ -892,7 +896,7 @@ func TestLeftLinkToADeletedTemplate(t *testing.T) {
 	putLink(t, "../../../docs/t.md", root, ".claude/skills/s/x.md")
 	report := &SkillReport{}
 	updateFrom(t, root, clone, m, &ApplyOptions{Old: l, SkillReport: report})
-	if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], "it is a link to docs/t.md, which the extension still has but which isn't there") {
+	if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], "it is a link to docs/t.md, which the extension still has but which wasn't there") {
 		t.Errorf("notices: %q", report.Notices)
 	}
 }

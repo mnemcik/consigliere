@@ -713,7 +713,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			return
 		}
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(f))); err != nil {
-			report.notice("left %s: it is a link to %s, which the extension still has but which isn't there, so cg didn't delete it and no longer manages it", dest, f)
+			report.notice("left %s: it is a link to %s, which the extension still has but which wasn't there, so cg didn't delete it and no longer manages it", dest, f)
 			return
 		}
 		report.notice("left %s: it was one file with %s, which the extension still has, so cg didn't delete it and no longer manages it", dest, f)
@@ -1387,16 +1387,17 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 			return fmt.Errorf("%s changed while cg was running; run the command again", session.Neutralise(p.dest))
 		}
 	}
+	if p.renameFrom != "" && !hasEntry(root, []string{p.renameFrom}, p.dest) {
+		// With an entry for each name by now, the rename would replace a file.
+		// Nothing is touched yet, so the rollback leaves that file alone too.
+		return fmt.Errorf("%s changed while cg was running; run the command again", session.Neutralise(p.dest))
+	}
 	switch p.op {
 	case opWrite, opMode, opDelete, opDeleteEdited, opReplace:
 		snap.touch(abs)
 	case opAdopt, opKeep, opForget, opLeave:
 	}
 	if p.renameFrom != "" {
-		// With an entry for each name by now, the rename would replace a file.
-		if !hasEntry(root, []string{p.renameFrom}, p.dest) {
-			return fmt.Errorf("%s changed while cg was running; run the command again", session.Neutralise(p.dest))
-		}
 		snap.touch(abs)
 		snap.touch(filepath.Join(root, filepath.FromSlash(p.renameFrom)))
 		// The same file on disk under another case: give it the new name.
