@@ -1,13 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate updates only the golangci-lint version pinned in CI. Dependabot (.github/dependabot.yml) keeps Go modules and action tags.",
-  "enabledManagers": ["github-actions"],
+  "description": "Renovate updates only the golangci-lint version pinned in CI and the Go version in go.mod. Dependabot (.github/dependabot.yml) keeps Go modules and action tags.",
+  "enabledManagers": ["github-actions", "gomod"],
   "dependencyDashboard": true,
   "semanticCommits": "enabled",
   "packageRules": [
     {
-      "description": "Disable everything the github-actions manager finds; action tags stay with Dependabot.",
-      "matchManagers": ["github-actions"],
+      "description": "Disable everything both managers find; action tags and Go modules stay with Dependabot. The go line in go.mod stays as it is: it says what cg's code needs at least.",
+      "matchManagers": ["github-actions", "gomod"],
       "enabled": false
     },
     {
@@ -19,6 +19,16 @@
       "semanticCommitType": "ci",
       "semanticCommitScope": "lint",
       "commitMessageTopic": "golangci-lint"
+    },
+    {
+      "description": "The toolchain line in go.mod: the Go version that CI and releases use. separateMinorPatch, because otherwise only the newest version is proposed, and fix releases of the version in use are missed once a new minor version is out. Type fix, because releases are built with it.",
+      "matchManagers": ["gomod"],
+      "matchDepTypes": ["toolchain"],
+      "enabled": true,
+      "separateMinorPatch": true,
+      "semanticCommitType": "fix",
+      "semanticCommitScope": null,
+      "commitMessageTopic": "Go"
     }
   ]
 }
