@@ -154,7 +154,9 @@ func TestKeepOthersFiles(t *testing.T) {
 		"a":   {name: "a", paths: []string{shared, own, git}},
 		"a-b": {name: "a-b", paths: []string{shared, git}},
 	}
-	got, kept := KeepOthersFiles(t.TempDir(), l, recorded)
+	report := &SkillReport{}
+	got := KeepOthersFiles(t.TempDir(), l, recorded, report)
+	kept := report.KeptFiles
 	if !reflect.DeepEqual(got.Hooks, []LedgerHook{{"Stop", own}}) || len(got.GitHooks) != 0 {
 		t.Errorf("left to reverse: %+v, %v", got.Hooks, got.GitHooks)
 	}
@@ -181,7 +183,9 @@ func TestKeepOthersFilesOtherSpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := &Ledger{Name: "a", Hooks: []LedgerHook{{"Stop", mine}}}
-	rest, kept := KeepOthersFiles(root, l, map[string]InstallPaths{"a-b": {name: "a-b", paths: []string{theirs}}})
+	report := &SkillReport{}
+	rest := KeepOthersFiles(root, l, map[string]InstallPaths{"a-b": {name: "a-b", paths: []string{theirs}}}, report)
+	kept := report.KeptFiles
 	if (len(kept) == 1) != oneFile || l.keepFiles != nil {
 		t.Errorf("kept = %+v, one file %v, original keepFiles = %v", kept, oneFile, l.keepFiles)
 	}
@@ -264,7 +268,8 @@ func TestCheckHooksIgnoresWhatDestKeyIgnores(t *testing.T) {
 		t.Errorf("against an unreadable ledger: %+v", got)
 	}
 	l := &Ledger{Name: "a", Hooks: []LedgerHook{{"Stop", hooksDirRel + "/a-B-x.sh"}}}
-	if rest, kept := KeepOthersFiles(t.TempDir(), l, recorded); len(kept) != 1 || len(rest.Hooks) != 0 {
+	report := &SkillReport{}
+	if rest, kept := KeepOthersFiles(t.TempDir(), l, recorded, report), report.KeptFiles; len(kept) != 1 || len(rest.Hooks) != 0 {
 		t.Errorf("kept %+v, left to reverse %+v", kept, rest.Hooks)
 	}
 }

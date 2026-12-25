@@ -65,6 +65,11 @@ type Ledger struct {
 	// version has (set by OrphanLedger) or another extension's file (#415, set
 	// by KeepOthersFiles).
 	keepFiles map[string]bool
+	// linked are, in OrphanLedger's result, the dropped files that aren't
+	// deleted because they are one file with one of next, the new version's; and
+	// in a ledger SettleRenames settled, hook files it found to be such a link.
+	linked []linkedFile
+	next   []string
 
 	// was is the name the workspace still has the extension under while a run
 	// renames it (EntryLedger), and "" otherwise.

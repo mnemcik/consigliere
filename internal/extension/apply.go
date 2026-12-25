@@ -443,14 +443,24 @@ func OrphanLedger(root string, old, next *Ledger) *Ledger {
 	// Compared in their clean form ("./x" is "x"); the orphan keeps the old
 	// spelling, the key of its base in Files.
 	at, files := newPlaces(root), next.files()
-	shipped := func(p string) bool { return containsDest(files, p) || at.has(files, p) }
+	orphan.next, orphan.linked = files, slices.Clone(old.linked)
+	shipped := func(p string, hook bool) bool {
+		if containsDest(files, p) {
+			return true
+		}
+		if !at.has(files, p) {
+			return false
+		}
+		orphan.linked = append(orphan.linked, linkedFile{path: p, hook: hook})
+		return true
+	}
 	for _, p := range old.Notes {
-		if !shipped(p) {
+		if !shipped(p, false) {
 			orphan.Notes = append(orphan.Notes, p)
 		}
 	}
 	for _, p := range old.Templates {
-		if !shipped(p) {
+		if !shipped(p, false) {
 			orphan.Templates = append(orphan.Templates, p)
 		}
 	}
@@ -461,7 +471,7 @@ func OrphanLedger(root string, old, next *Ledger) *Ledger {
 		// The old registration goes either way; the file stays when the new
 		// version has it under another name.
 		orphan.Hooks = append(orphan.Hooks, h)
-		if shipped(h.Wrapper) {
+		if shipped(h.Wrapper, true) {
 			if orphan.keepFiles == nil {
 				orphan.keepFiles = map[string]bool{}
 			}
@@ -469,7 +479,7 @@ func OrphanLedger(root string, old, next *Ledger) *Ledger {
 		}
 	}
 	for _, p := range old.GitHooks {
-		if !shipped(p) {
+		if !shipped(p, true) {
 			orphan.GitHooks = append(orphan.GitHooks, p)
 		}
 	}
@@ -487,7 +497,7 @@ func OrphanLedger(root string, old, next *Ledger) *Ledger {
 	}
 	if len(orphan.ClaudeMDSections) == 0 && len(orphan.Notes) == 0 &&
 		len(orphan.Templates) == 0 && len(orphan.Hooks) == 0 && len(orphan.GitHooks) == 0 &&
-		len(orphan.Gitignore) == 0 && len(orphan.IndexRows) == 0 {
+		len(orphan.Gitignore) == 0 && len(orphan.IndexRows) == 0 && len(orphan.linked) == 0 {
 		return nil
 	}
 	return orphan
@@ -678,7 +688,8 @@ type snapshot struct {
 	seen  map[string]int // the index in files of each path given
 	// touched are the paths the run changed, for ifTouched entries.
 	touched map[string]bool
-	// dirs are directories the run created, removed again on restore.
+	// dirs are directories the run created, by where they lead (one can be
+	// reached by several paths), removed again on restore.
 	dirs []string
 	// renames are files the run gave another name on disk (renameOnDisk).
 	renames []diskRename
@@ -835,7 +846,11 @@ func (s *snapshot) captureDirs(root, path string) error {
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-		missing = append(missing, dir)
+		at, err := resolvePath(dir)
+		if err != nil {
+			return err
+		}
+		missing = append(missing, at)
 	}
 	s.dirs = append(s.dirs, missing...) // deepest first within each call
 	return nil
@@ -931,8 +946,12 @@ func (s *snapshot) restore() (left []string) {
 				// restored (removed) above. Remove the directories it created
 				// under it, deepest first, then the directory itself.
 				var under []string
+				at, err := resolvePath(f.path)
+				if err != nil {
+					at = f.path
+				}
 				for _, d := range s.dirs {
-					if d == f.path || strings.HasPrefix(d, f.path+string(filepath.Separator)) {
+					if withinDir(at, d) {
 						under = append(under, d)
 					}
 				}
