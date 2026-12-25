@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -119,5 +121,26 @@ func TestHasNextStep(t *testing.T) {
 	cancel()
 	if _, err := RefTarget(ended, dir, "refs/heads/main"); !errors.Is(err, context.Canceled) {
 		t.Errorf("RefTarget after the end = %v", err)
+	}
+}
+
+// An answer that isn't one of git's own tells nothing.
+func TestHasNextStepWithoutAnAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in for git is a shell script")
+	}
+	ctx, dir := initRepo(t)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = --no-recurse ] && exit 2; done\nexec '" + git + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := hasNextStep(ctx, dir, "refs/heads/main"); err == nil {
+		t.Error("want an error")
 	}
 }
