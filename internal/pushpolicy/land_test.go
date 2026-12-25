@@ -642,7 +642,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	// is added. Slashes, so that each word has only one reading on Windows too.
 	target := filepath.ToSlash(direct)
 	atCap := strings.Repeat("echo cd "+target+"; ", maxLandReadings)
-	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, target}) {
+	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, filepath.Clean(target)}) {
 		t.Errorf("%d cd words: capped = %v, directories = %q; want them read", maxLandReadings, capped, out)
 	}
 	if out, capped := landTargets(atCap+"echo cd "+target+"; ", GateInput{SessionCWD: base}); !capped || !slices.Equal(out, []string{base}) {

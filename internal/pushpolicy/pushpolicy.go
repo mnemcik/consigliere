@@ -979,13 +979,15 @@ func resolveTargetCwd(in GateInput) string {
 	if m == nil {
 		return base
 	}
-	p := m[1]
+	p := shellPath(m[1])
 	if strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
-			p = filepath.Join(home, p[2:])
+			p = home + "/" + p[2:]
 		}
 	}
-	p = shellPath(p)
+	if !enters(p, base) {
+		return base // the shell refuses this `cd` and stays
+	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
