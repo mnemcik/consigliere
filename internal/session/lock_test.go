@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mnemcik/consigliere/internal/owntime"
 )
 
 // TestBadgeLockSerialisesReadModifyWrite runs many concurrent increments of a
@@ -94,12 +96,12 @@ func TestBadgeLockReleasedOnClose(t *testing.T) {
 	// Closing (as the OS does when the holder exits) releases the lock, so
 	// the next writer gets it at once. There is no stale lock to wait out.
 	unlockFile(held)
-	start := time.Now()
-	if err := MarkDirty(root, "s1"); err != nil {
+	d := owntime.Of(t, func() { err = MarkDirty(root, "s1") })
+	if err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(start) >= lockWait {
-		t.Errorf("a released lock should be taken at once (took %v)", time.Since(start))
+	if d >= lockWait {
+		t.Errorf("a released lock should be taken at once (took %v)", d)
 	}
 	assertLockFree(t, root, "s1")
 }
