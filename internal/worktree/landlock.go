@@ -108,7 +108,7 @@ func LockWorkspace(ctx context.Context, dir string, logw io.Writer) (func(), err
 
 // waitForWorkspace is TryLockWorkspace that waits for the lock at path.
 func waitForWorkspace(ctx context.Context, path string, logf func(string, ...any)) (func(), error) {
-	release, err := pollLock(ctx, path, func() { logf("%v; waiting for it to end\n", ErrBusy) })
+	release, err := pollLock(ctx, path, LockWait, func() { logf("%v; waiting for it to end\n", ErrBusy) })
 	if errors.Is(err, ErrBusy) {
 		return nil, cgerr.New(cgerr.ExitPushFail, "%w: waited %s for it, and nothing was changed. "+
 			"Run this again once it has ended: its lock ends with it, and there is no file to delete", err, LockWait)
@@ -166,7 +166,7 @@ func workspaceLockFile(ctx context.Context, dir string) (string, error) {
 
 // acquireLock takes the lock at path. what is what holds it, for messages.
 func acquireLock(ctx context.Context, path, what string, logf func(string, ...any)) (func(), error) {
-	release, err := pollLock(ctx, path, func() { logf("waiting for another session's %s to finish\n", what) })
+	release, err := pollLock(ctx, path, LockWait, func() { logf("waiting for another session's %s to finish\n", what) })
 	if errors.Is(err, ErrBusy) {
 		return nil, cgerr.New(cgerr.ExitPushFail,
 			"another %s has held %s for over %s", what, session.Neutralise(path), LockWait)
@@ -174,10 +174,10 @@ func acquireLock(ctx context.Context, path, what string, logf func(string, ...an
 	return release, err
 }
 
-// pollLock takes the lock at path. It calls waiting once when it has to wait, and
-// fails with ErrBusy after LockWait.
-func pollLock(ctx context.Context, path string, waiting func()) (func(), error) {
-	deadline := time.Now().Add(LockWait)
+// pollLock takes the lock at path. It calls waiting, if there is one, once when it
+// has to wait, and fails with ErrBusy after wait.
+func pollLock(ctx context.Context, path string, wait time.Duration, waiting func()) (func(), error) {
+	deadline := time.Now().Add(wait)
 	for {
 		release, err := tryLock(path)
 		if !errors.Is(err, ErrBusy) || time.Now().After(deadline) {
