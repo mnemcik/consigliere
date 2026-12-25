@@ -698,12 +698,24 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		if !onDisk(root, dest) || hasEntry(root, next, dest) || hasEntry(root, plan.kept, dest) {
 			return
 		}
-		for name, h := range opts.Others {
-			if name != opts.ExtensionName && (h.Unreadable || hasEntry(root, slices.Concat(h.paths, h.copies, h.skills), dest)) && keep(dest) {
-				return
+		plan.kept = append(plan.kept, dest)
+		var theirs []KeptFile
+		for _, name := range slices.Sorted(maps.Keys(opts.Others)) {
+			h := opts.Others[name]
+			if name != opts.ExtensionName && (h.Unreadable || hasEntry(root, slices.Concat(h.paths, h.copies, h.skills), dest)) {
+				theirs = append(theirs, KeptFile{Path: dest, Other: name, Unreadable: h.Unreadable})
 			}
 		}
-		plan.kept = append(plan.kept, dest)
+		if len(theirs) > 0 {
+			if report != nil {
+				report.KeptFiles = append(report.KeptFiles, theirs...)
+			}
+			return
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(f))); err != nil {
+			report.notice("left %s: it is a link to %s, which the extension still has but which isn't there, so cg didn't delete it and no longer manages it", dest, f)
+			return
+		}
 		report.notice("left %s: it was one file with %s, which the extension still has, so cg didn't delete it and no longer manages it", dest, f)
 	}
 	var dropped []string
@@ -827,7 +839,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 		p.missing = disk == ""
 		p.seen = disk
-		if from := renamed[dest]; from != "" && strings.EqualFold(from, dest) {
+		if from := renamed[dest]; from != "" && strings.EqualFold(from, dest) && hasEntry(root, []string{from}, dest) {
 			p.renameFrom = from // a case-only rename: give the file the new name
 		}
 		b, tracked := base(dest)
@@ -1381,6 +1393,10 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 	case opAdopt, opKeep, opForget, opLeave:
 	}
 	if p.renameFrom != "" {
+		// With an entry for each name by now, the rename would replace a file.
+		if !hasEntry(root, []string{p.renameFrom}, p.dest) {
+			return fmt.Errorf("%s changed while cg was running; run the command again", session.Neutralise(p.dest))
+		}
 		snap.touch(abs)
 		snap.touch(filepath.Join(root, filepath.FromSlash(p.renameFrom)))
 		// The same file on disk under another case: give it the new name.
