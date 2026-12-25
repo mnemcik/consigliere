@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.1](https://github.com/mnemcik/consigliere/compare/v2.12.0...v2.12.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* let one cg run at a time install or remove git hooks ([#510](https://github.com/mnemcik/consigliere/issues/510)) ([d6fde06](https://github.com/mnemcik/consigliere/commit/d6fde06cf6e83c3b9d4b07a80dd2a05e1b15f439))
+* name a linked skill file an update leaves, and rename a shared deleted note in either order ([#505](https://github.com/mnemcik/consigliere/issues/505)) ([8fb4613](https://github.com/mnemcik/consigliere/commit/8fb46137efe8af7c8ae5760c86d05a9abbf728f4))
+* say when paused projects couldn't be looked up ([#507](https://github.com/mnemcik/consigliere/issues/507)) ([570ffa0](https://github.com/mnemcik/consigliere/commit/570ffa02990aa9d07799aed74ecb82180fdfc675))
+
 ## [2.12.0](https://github.com/mnemcik/consigliere/compare/v2.11.0...v2.12.0) (2026-12-25)
 
 
