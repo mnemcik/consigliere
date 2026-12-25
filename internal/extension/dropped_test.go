@@ -341,8 +341,31 @@ func linkedTargets(t *testing.T) (root string, orders [][]string) {
 	t.Helper()
 	root = t.TempDir()
 	putFile(t, root, ".agents/skills/keep", "")
-	putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+	folder := ".agents"
+	if ignoresCase(t, root) {
+		folder = ".Agents" // a link can spell the folder in another way
+	}
+	putLink(t, filepath.Join("..", folder, "skills"), root, ".claude/skills")
 	return root, [][]string{{"claude", "agents"}, {"agents", "claude"}}
+}
+
+// #504 R4: a skill that moves from one target to the other, where both are one
+// folder, gets a file the user deleted back: it isn't only recorded.
+func TestLinkedTargetsMoveOfADeletedFile(t *testing.T) {
+	root, _ := linkedTargets(t)
+	l := mustApply(t, root, skillClone(t, "s", map[string]string{"x.md": "v1"}), oneSkill("s"), "claude")
+	file := filepath.Join(root, ".agents", "skills", "s", "x.md")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	git(t, root, "init", "-q") // a deleted file is asked about
+	git(t, root, "config", "user.name", "t")
+	git(t, root, "config", "user.email", "t@example.com")
+	commitAll(t, root)
+	next := updateFrom(t, root, skillClone(t, "s", map[string]string{"x.md": "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillTargets: []string{"agents"}})
+	if got := readText(t, file); got != "v2" || next.Files[".agents/skills/s/x.md"] == "" {
+		t.Errorf("x.md holds %q, recorded %v", got, next.Files)
+	}
 }
 
 // #504 R4: a failed update puts a dropped file back whose place became a folder,

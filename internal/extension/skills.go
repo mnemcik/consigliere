@@ -793,6 +793,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			droppedSet[dest] = plan.paths[i].op != opLeave
 		}
 	}
+	clear(planned) // a path to write is never handled by one to drop
 	for _, dest := range order {
 		if other(dest) {
 			continue

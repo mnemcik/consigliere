@@ -951,7 +951,7 @@ func (s *snapshot) restore() (left []string) {
 					at = f.path
 				}
 				for _, d := range s.dirs {
-					if d == at || strings.HasPrefix(d, at+string(filepath.Separator)) {
+					if withinDir(at, d) {
 						under = append(under, d)
 					}
 				}
