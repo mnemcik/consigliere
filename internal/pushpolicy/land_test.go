@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -618,14 +619,18 @@ func TestGateWorktreeLand(t *testing.T) {
 	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main", "cd>/dev/null\ncd ext; cg worktree land --strategy direct-to-main"} {
 		wantDecision(t, gate(t, areas, undeclared, c), "deny", c)
 	}
-	// Many cd words on one line stay fast and count toward the cap.
-	long := "echo" + strings.Repeat(" cd /tmp", 20000)
-	start := time.Now()
-	if _, capped := landTargets(long+"; ", GateInput{SessionCWD: base}); !capped {
-		t.Error("20000 cd words not capped")
+	// Reading a cd word goes through the rest of the line, so with more of
+	// them than the cap the check stops before it reads the first. The result
+	// shows that without a clock, which a busy machine would upset: any word
+	// that is read adds its directory. Slashes, so that each word has only
+	// one reading on Windows too.
+	target := filepath.ToSlash(direct)
+	atCap := strings.Repeat("echo cd "+target+"; ", maxLandReadings)
+	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, target}) {
+		t.Errorf("%d cd words: capped = %v, directories = %q; want them read", maxLandReadings, capped, out)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("20000 cd words took %v", d)
+	if out, capped := landTargets(atCap+"echo cd "+target+"; ", GateInput{SessionCWD: base}); !capped || !slices.Equal(out, []string{base}) {
+		t.Errorf("%d cd words: capped = %v, directories = %q; want a stop before any is read", maxLandReadings+1, capped, out)
 	}
 	// A capped land's deny says why.
 	if d := gate(t, areas, undeclared, capCmd); !strings.Contains(d, "more ways than this check follows") || !strings.Contains(d, "--strategy pr") {
