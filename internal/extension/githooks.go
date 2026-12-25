@@ -2,6 +2,8 @@ package extension
 
 import (
 	"context"
+	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/mnemcik/consigliere/internal/githooks"
@@ -17,7 +19,10 @@ import (
 // unapproved until `cg init` or `cg extension install` restores it.
 // Every ledger still says which paths are its extension's own, so none of those
 // is approved as another extension's older path. root is the workspace root.
-func TrustedGitHookScripts(ctx context.Context, root string, refs []workspace.ExtensionRef) map[string]string {
+//
+// It fails when git fails on a script that can be read: that says nothing about
+// whether the script is approved.
+func TrustedGitHookScripts(ctx context.Context, root string, refs []workspace.ExtensionRef) (map[string]string, error) {
 	var srcs []gitHookSource
 	for i := range refs {
 		ref := &refs[i]
@@ -33,13 +38,32 @@ func TrustedGitHookScripts(ctx context.Context, root string, refs []workspace.Ex
 		}
 		oids := make([]string, len(m.Contributes.GitHooks))
 		for i, g := range m.Contributes.GitHooks {
-			if oid, err := githooks.BlobID(ctx, root, filepath.Join(manifestDir, filepath.FromSlash(g.Script))); err == nil {
+			file := filepath.Join(manifestDir, filepath.FromSlash(g.Script))
+			oid, err := githooks.BlobID(ctx, root, file)
+			if err != nil && readable(file) {
+				return nil, err
+			}
+			if err == nil {
 				oids[i] = oid
 			}
 		}
 		srcs = append(srcs, gitHookSource{name: m.Name, scripts: m.Contributes.GitHooks, oids: oids})
 	}
-	return gitHookTrustKeys(root, srcs, RecordedPaths(root, refs))
+	return gitHookTrustKeys(root, srcs, RecordedPaths(root, refs)), nil
+}
+
+// readable reports whether path leads to a regular file that can be read.
+func readable(path string) bool {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(path) //nolint:gosec // a script in the extension's source
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	_, err = io.Copy(io.Discard, f)
+	return err == nil
 }
 
 // gitHookSource is one installed extension's git-hook scripts, with the pinned

@@ -238,7 +238,7 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		// session start, so reconcile here and say so only when something is
 		// wrong. It runs after the pull, so it approves the scripts the pull
 		// brought in, and so does the pending-files check below.
-		if msgs := ensureGitHooks(cmd.Context(), cwd); len(msgs) > 0 {
+		if msgs := ensureGitHooksWithin(cmd.Context(), cwd, gitHooksWaitAtStart(started)); len(msgs) > 0 {
 			notices = append(notices, "cg: "+strings.Join(msgs, "; "))
 		}
 		if user, claude := pendingFilesNotice(cmd.Context(), cwd); user != "" {

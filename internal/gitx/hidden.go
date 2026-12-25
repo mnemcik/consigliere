@@ -168,17 +168,24 @@ func HiddenEdits(ctx context.Context, dir string) ([]string, error) {
 	return edited, nil
 }
 
-// hasContent reports whether the file at p has exactly the bytes of the blob id. One it
-// can't read has not.
+// hasContent is HasContent for a caller to whom a file it can't read has not that
+// content.
 func hasContent(p, id string) bool {
+	same, err := HasContent(p, id)
+	return same && err == nil
+}
+
+// HasContent reports whether the regular file at p has exactly the bytes of the
+// blob id. It starts no git process.
+func HasContent(p, id string) (bool, error) {
 	f, err := nofollow.Open(p)
 	if err != nil {
-		return false
+		return false, err
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return false
+		return false, err
 	}
 	sum := sha1.New() //nolint:gosec // git's own name for the content
 	if len(id) == sha256.Size*2 {
@@ -186,9 +193,9 @@ func hasContent(p, id string) bool {
 	}
 	_, _ = fmt.Fprintf(sum, "blob %d\x00", info.Size())
 	if _, err := io.Copy(sum, f); err != nil {
-		return false
+		return false, err
 	}
-	return hex.EncodeToString(sum.Sum(nil)) == id
+	return hex.EncodeToString(sum.Sum(nil)) == id, nil
 }
 
 // onDisk reports whether something is at p. A name the disk can't have is not there.
