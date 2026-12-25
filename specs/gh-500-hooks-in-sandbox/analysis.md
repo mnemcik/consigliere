@@ -9,6 +9,7 @@ them may read what git sends the hook, so it first saves that input in a tempora
 `input=$(mktemp) || exit 1`. When `mktemp` fails, nothing runs, the user's own hook included:
 
 - a `pre-…` hook, `commit-msg` and `prepare-commit-msg` stop the git command;
+- with `post-checkout`, the checkout is done but `git checkout` or `git switch` reports a failure;
 - after a hook such as `post-commit` the commit is there, and the scripts just didn't run. All there is to see is
   `mktemp`'s own error, which doesn't name cg or the scripts.
 
@@ -17,8 +18,8 @@ writable, plain `mktemp` fails with `Operation not permitted`, because on macOS 
 `$TMPDIR`. That is the case of the Claude Code sandbox, found in check T17 of
 [the trial of #456](../gh-456-session-identity/trial.md).
 
-**The cause is wider than this sandbox.** A full disk, a read-only temporary folder or a `$TMPDIR` that doesn't exist has
-the same effect on any system. The input is usually empty or a few lines: of the hooks cg supports, git sends input to `pre-push`
+**The cause is wider than this sandbox.** A full disk or a read-only temporary folder has the same effect on any
+system, and on Linux and Windows so does a `$TMPDIR` that doesn't exist. The input is usually empty or a few lines: of the hooks cg supports, git sends input to `pre-push`
 and `post-rewrite`.
 
 ## Recommendation
@@ -37,10 +38,13 @@ Mac took 2 to 4 seconds per script.
 
 ## Dispatchers that are already installed
 
-Nobody has to do anything. cg compares the installed dispatcher with its own text and replaces it when they differ: at
+Normally nobody has to do anything. cg compares the installed dispatcher with its own text and replaces it when they differ: at
 the next session start with the new cg, or with `cg init`, `cg sync --apply` or an extension command. The first two
 lines, by which every cg version recognises its dispatcher, stay the same. Until then the old one works as it does today.
 An older cg on the same machine puts its own text back at its next check, as with every change of the dispatcher.
+
+**One exception:** while `core.hooksPath` is set, cg installs nothing. If that setting names the folder the dispatcher is
+in, the old one keeps running until the setting is removed.
 
 ## Alternatives
 
@@ -54,7 +58,9 @@ An older cg on the same machine puts its own text back at its next check, as wit
 
 - Scripts read their input from a pipe instead of a file, as they would from git itself. A script can no longer jump
   back in it. None of cg's own extensions does: their two git-hook scripts don't read it.
-- The shell drops zero bytes, and blank lines at the end. Git sends neither.
+- The shell drops zero bytes. Git sends none.
+- A script that leaves a background process holding an unread input of more than about 64 KB makes the dispatcher wait
+  for that process. Git itself would wait there too.
 - A hook script that needs a temporary folder of its own still has to find one.
 - When `git` itself fails inside the dispatcher (finding the git folder, computing a script's id), the script doesn't run
   and only git's own error is shown. That has nothing to do with the temporary folder and stays as it is.
