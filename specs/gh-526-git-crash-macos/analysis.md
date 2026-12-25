@@ -24,13 +24,14 @@ over, up to four at a time. Nearly all starts were of `/usr/bin/true`, a program
 | Go 1.26.0 | 71,779, and one run that hung before it could print its count | 2 | 1 |
 | Go 1.26.12 | 113,736 | 0 | 0 |
 
-Both crashes were starts of `/usr/bin/true`, reported as `signal: segmentation fault`. macOS's crash reports say `crashed on child side of fork pre-exec`, with
-`__tsan::TraceSwitchPartImpl` called from `syscall.rawSyscall` and `syscall.forkAndExecInChild`. These are the functions
-that Go's fix names. The process that hung was in `TraceSwitchPartImpl` too, called from `forkAndExecInChild`.
+Both crashes were starts of `/usr/bin/true`, reported as `signal: segmentation fault`. macOS's crash reports say
+`crashed on child side of fork pre-exec`, with `__tsan::TraceSwitchPartImpl` called from `syscall.rawSyscall` and
+`syscall.forkAndExecInChild`. These are the functions that Go's fix names. The process that hung was in
+`TraceSwitchPartImpl` too, called from `forkAndExecInChild`.
 
-**In our CI.** I read the logs of all 128 macOS jobs that ran to an end from 2026-11-25 to 2026-12-25; 37 failed. Eight of
-those show this fault, in three forms. Go's issue describes the first and the last; the second is a check inside `TraceSwitchPart`, the same part
-of the race detector:
+**In our CI.** I read the logs of all 128 macOS jobs that ran to an end from 2026-11-25 to 2026-12-25; 37 failed.
+Eight of those show this fault, in three forms. Go's issue describes the first and the last; the second is a check
+inside `TraceSwitchPart`, the same part of the race detector:
 
 | What the log shows | Jobs |
 |---|---|
@@ -54,7 +55,7 @@ builds.
   fails the test.
 - **It also covers local runs.** With Go's default settings, an older Go downloads 1.26.12 by itself for this repository.
 - **Releases are built with 1.26.12 too,** since the release job reads the same file. They then include Go's fixes since
-  1.26.0. This is the only effect outside CI.
+  1.26.0. For users of cg this is the only effect.
 - The lowest Go version that cg's code needs stays 1.26.0.
 
 ## Alternatives
