@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -618,14 +619,33 @@ func TestGateWorktreeLand(t *testing.T) {
 	for _, c := range []string{"cd;cd ext; cg worktree land --strategy direct-to-main", "cd&&cd ext&& cg worktree land --strategy direct-to-main", "cd>/dev/null\ncd ext; cg worktree land --strategy direct-to-main"} {
 		wantDecision(t, gate(t, areas, undeclared, c), "deny", c)
 	}
-	// Many cd words on one line stay fast and count toward the cap.
-	long := "echo" + strings.Repeat(" cd /tmp", 20000)
-	start := time.Now()
-	if _, capped := landTargets(long+"; ", GateInput{SessionCWD: base}); !capped {
-		t.Error("20000 cd words not capped")
+	// Here the cds are arguments of echo, so the line is no plain list as in
+	// the 4000-cd chain. Each such cd word that is read goes through the rest
+	// of the line, so with more of them than the cap the check stops before it
+	// reads any. The result shows whether one was read and used: its directory
+	// is added. Slashes, so that each word has only one reading on Windows too.
+	target := filepath.ToSlash(direct)
+	atCap := strings.Repeat("echo cd "+target+"; ", maxLandReadings)
+	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, target}) {
+		t.Errorf("%d cd words: capped = %v, directories = %q; want them read", maxLandReadings, capped, out)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("20000 cd words took %v", d)
+	if out, capped := landTargets(atCap+"echo cd "+target+"; ", GateInput{SessionCWD: base}); !capped || !slices.Equal(out, []string{base}) {
+		t.Errorf("%d cd words: capped = %v, directories = %q; want a stop before any is read", maxLandReadings+1, capped, out)
+	}
+	// Reading them and dropping the result shows only in the memory, because
+	// reading copies the rest of the line: 18 GB here, and 1.5 MB without it
+	// (15 MB with the race detector). Not in the time, which a busy machine
+	// changes. The line is capped, so maxLandReadings stays below 8000.
+	many := "echo" + strings.Repeat(" cd /tmp", 8000) + "; "
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, capped := landTargets(many, GateInput{SessionCWD: base})
+	runtime.ReadMemStats(&after)
+	if !capped {
+		t.Error("8000 cd words not capped")
+	}
+	if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 64 {
+		t.Errorf("8000 cd words took %d MB of memory, want 64 at most", mb)
 	}
 	// A capped land's deny says why.
 	if d := gate(t, areas, undeclared, capCmd); !strings.Contains(d, "more ways than this check follows") || !strings.Contains(d, "--strategy pr") {
