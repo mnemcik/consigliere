@@ -30,16 +30,17 @@ func TestPushReplacing(t *testing.T) {
 	theirs := commit()
 	git("push", "--quiet", "--force", "origin", theirs+":refs/heads/s")
 	git("commit", "--quiet", "--allow-empty", "--amend", "-m", "b")
-	if err := PushReplacing(ctx, dir, "origin", "s", first); err == nil {
+	mine := git("rev-parse", "HEAD")
+	if err := PushReplacing(ctx, dir, "origin", mine, "s", first); err == nil {
 		t.Error("replaced a commit that came later")
 	}
 	if at, err := RemoteBranchCommit(ctx, dir, "origin", "s"); err != nil || at != theirs {
 		t.Errorf("at %s, %v", at, err)
 	}
-	if err := PushReplacing(ctx, dir, "origin", "s", theirs); err != nil {
+	if err := PushReplacing(ctx, dir, "origin", mine, "s", theirs); err != nil {
 		t.Error(err)
 	}
-	if at, err := RemoteBranchCommit(ctx, dir, "origin", "s"); err != nil || at != git("rev-parse", "HEAD") {
+	if at, err := RemoteBranchCommit(ctx, dir, "origin", "s"); err != nil || at != mine {
 		t.Errorf("at %s, %v", at, err)
 	}
 }

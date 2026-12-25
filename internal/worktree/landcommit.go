@@ -178,7 +178,7 @@ func (l *CommitLander) landLocal(ctx context.Context, commit, parent string, log
 }
 
 func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, logf func(string, ...any)) (LandResult, error) {
-	err := gitx.Push(ctx, l.Dir, "origin", commit+":"+gitx.BranchRef(l.LandingBranch))
+	err := gitx.Push(ctx, l.Dir, "origin", commit, l.LandingBranch)
 	if err != nil {
 		if gitx.IsRemote(err) {
 			return LandResult{}, remoteFailure(fmt.Errorf("push to origin/%s failed: %w", l.LandingBranch, err))

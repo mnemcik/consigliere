@@ -114,6 +114,11 @@ func TestHasNextStep(t *testing.T) {
 			t.Errorf("hasNextStep(%s) = %v, %v, want %v", ref, got, err, want)
 		}
 	}
+	if err := os.Symlink("main", filepath.Join(dir, ".git", "refs", "heads", "linked")); err != nil {
+		t.Logf("no links here: %v", err)
+	} else if got, err := aliasFile(ctx, dir, "refs/heads/linked"); err != nil || !got {
+		t.Errorf("aliasFile of a link = %v, %v", got, err)
+	}
 	if got, err := RefTarget(ctx, dir, "refs/heads/damaged"); err != nil || got != "refs/heads/damaged" {
 		t.Errorf("RefTarget of a damaged ref = %q, %v", got, err)
 	}
@@ -142,5 +147,24 @@ func TestHasNextStepWithoutAnAnswer(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if _, err := hasNextStep(ctx, dir, "refs/heads/main"); err == nil {
 		t.Error("want an error")
+	}
+}
+
+// ReadCommits gives the commits as they are recorded.
+func TestReadCommitsAsRecorded(t *testing.T) {
+	ctx, dir := initRepo(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := Run(ctx, dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	id := git("commit-tree", "-m", "recorded", "HEAD^{tree}")
+	git("replace", id, git("commit-tree", "-m", "shown", "HEAD^{tree}"))
+	got, err := ReadCommits(ctx, dir, []string{id})
+	if err != nil || !strings.HasSuffix(string(got[id]), "\n\nrecorded\n") {
+		t.Errorf("ReadCommits = %q, %v", got, err)
 	}
 }

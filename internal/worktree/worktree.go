@@ -90,13 +90,13 @@ func originLabel(branch string) string { return "origin/" + branch }
 // noLanding is the error of a command that needs the landing branch where landingRef
 // doesn't exist. Another fetch wouldn't help: git keeps a copy only of the branches
 // the clone is set up for (git clone --single-branch).
-func noLanding(branch string, local bool) error {
+func noLanding(root, branch string, local bool) error {
 	if local {
 		return cgerr.New(cgerr.ExitUsage, "landing branch %s does not exist", branch)
 	}
 	fix := "add it with git remote set-branches --add origin and the branch's name"
 	if session.CommandArg(branch) {
-		fix = "run `git remote set-branches --add origin " + session.ShellWord(branch) + "`"
+		fix = gitFix(root, "remote set-branches --add origin "+session.ShellWord(branch), "add it")
 	}
 	return cgerr.New(cgerr.ExitUsage, "this clone has no copy of the landing branch %s from origin — %s, then re-run", branch, fix)
 }
@@ -297,7 +297,7 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 			}
 		}
 		if landing == "" {
-			return "", noLanding(opt.LandingBranch, opt.Local)
+			return "", noLanding(opt.Root, opt.LandingBranch, opt.Local)
 		}
 		// A failed rev-walk must not be misread as "clean" — that would bypass
 		// the unlanded-commit guard. Surface the error instead.
@@ -334,7 +334,7 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 				// can name any directory.
 				logf("pickup context: %s\n", session.Neutralise(strings.Join(cursors, ", ")))
 			case landing == "":
-				return "", noLanding(opt.LandingBranch, opt.Local)
+				return "", noLanding(opt.Root, opt.LandingBranch, opt.Local)
 			default:
 				unlanded, err := gitx.LogOneline(ctx, opt.Root, landing+".."+branchRef)
 				if err != nil {
@@ -363,7 +363,7 @@ func createOn(ctx context.Context, slug, branch string, opt Options, logw io.Wri
 
 	// Scenario 4: fresh.
 	if landing == "" {
-		return "", noLanding(opt.LandingBranch, opt.Local)
+		return "", noLanding(opt.Root, opt.LandingBranch, opt.Local)
 	}
 	logf("creating fresh worktree + branch %s at %s\n", shownBranch, shown)
 	// By its name, not the commit: git then sets the new branch to track it.

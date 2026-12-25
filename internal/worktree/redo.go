@@ -193,7 +193,7 @@ func (r *redoer) start(ctx context.Context, redo *rename.Redone, tip, label stri
 	// git gives its own list to the editor, which puts this one in its place. It
 	// runs in a shell, on Windows too, with the path of git's list added.
 	editor := "GIT_SEQUENCE_EDITOR=cp '" + strings.ReplaceAll(filepath.ToSlash(file), "'", `'\''`) + "'"
-	_, err = gitx.RunEnv(ctx, r.dir, []string{editor, englishGit[0]}, "-c", "rebase.autoStash=false", "-c", "rebase.autoSquash=false",
+	_, err = gitx.HistoryEnv(ctx, r.dir, []string{editor, englishGit[0]}, "-c", "rebase.autoStash=false", "-c", "rebase.autoSquash=false",
 		"-c", "rebase.updateRefs=false", "-c", "rebase.rebaseMerges=false",
 		"rebase", "--interactive", "--empty=drop", "--onto", tip, "HEAD")
 	if err == nil {
@@ -290,7 +290,7 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 	if err != nil || gitx.IsAncestor(ctx, r.dir, at, "HEAD") {
 		return "", nil //nolint:nilerr // an ordinary push, which says what is wrong
 	}
-	from, err := gitx.Run(ctx, r.dir, "merge-base", tip, "HEAD")
+	from, err := gitx.History(ctx, r.dir, "merge-base", tip, "HEAD")
 	if err != nil || !r.replaceable(ctx, from, at) || r.openPR(ctx) != "" {
 		return "", nil //nolint:nilerr // as above
 	}

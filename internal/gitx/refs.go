@@ -100,10 +100,15 @@ func aliasFile(ctx context.Context, dir, ref string) (bool, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(dir, path)
 	}
-	content, err := os.ReadFile(path) // #nosec G304 -- git's own file for the ref
-	if errors.Is(err, fs.ErrNotExist) {
+	switch info, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
+	case err != nil:
+		return false, err
+	case info.Mode()&fs.ModeSymlink != 0: // how git kept an alias once
+		return true, nil
 	}
+	content, err := os.ReadFile(path) // #nosec G304 -- git's own file for the ref
 	return strings.HasPrefix(string(content), "ref:"), err
 }
 
@@ -122,8 +127,13 @@ func trimLine(s string) string { return strings.Trim(s, " \t\r\n") }
 // themselves record: git also has local ways to show other parents or other
 // commits (replacements, grafts), and none of them counts here.
 func History(ctx context.Context, dir string, args ...string) (string, error) {
+	return HistoryEnv(ctx, dir, nil, args...)
+}
+
+// HistoryEnv is History with env added to git's environment.
+func HistoryEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	args = append(slices.Clone(recorded), args...)
-	return runEnv(ctx, dir, nil, historyEnv, readsRemote(args), args)
+	return runEnv(ctx, dir, nil, append(slices.Clone(historyEnv), env...), readsRemote(args), args)
 }
 
 // HistoryInput is History with stdin as git's standard input, returning stdout

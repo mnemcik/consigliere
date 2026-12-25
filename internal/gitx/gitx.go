@@ -989,7 +989,7 @@ func HeadBranch(ctx context.Context, dir string) (string, error) {
 
 // CheckoutNewBranch creates branch at HEAD and checks it out.
 func CheckoutNewBranch(ctx context.Context, dir, branch string) error {
-	_, err := Run(ctx, dir, "checkout", "-b", branch)
+	_, err := Run(ctx, dir, "-c", WholeName, "checkout", "-b", branch)
 	return err
 }
 
@@ -1051,23 +1051,24 @@ func answer(ctx context.Context, err error) (yes bool, _ error) {
 	return err == nil, err
 }
 
-// Push runs `git push <remote> <refspec> --quiet` in dir.
-func Push(ctx context.Context, dir, remote, refspec string) error {
-	_, err := Run(ctx, dir, "push", remote, refspec, "--quiet")
+// Push pushes commit, given by its ID, to the branch of remote.
+func Push(ctx context.Context, dir, remote, commit, branch string) error {
+	_, err := Run(ctx, dir, "push", remote, commit+":"+BranchRef(branch), "--quiet")
 	return err
 }
 
-// PushReplacing pushes HEAD to the branch of remote also when that loses commits
-// there, but only while the branch is still at the commit old.
-func PushReplacing(ctx context.Context, dir, remote, branch, old string) error {
-	ref := "refs/heads/" + branch
-	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+old, remote, "HEAD:"+ref)
+// PushReplacing is Push also when that loses commits there, but only while the
+// branch is still at the commit old.
+func PushReplacing(ctx context.Context, dir, remote, commit, branch, old string) error {
+	ref := BranchRef(branch)
+	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+old, remote, commit+":"+ref)
 	return err
 }
 
-// Rebase runs `git rebase <onto>` in dir.
+// Rebase runs `git rebase <onto>` in dir. Which commits onto has already goes by
+// the history the commits themselves record.
 func Rebase(ctx context.Context, dir, onto string) error {
-	_, err := Run(ctx, dir, "rebase", onto)
+	_, err := History(ctx, dir, "rebase", onto)
 	return err
 }
 

@@ -235,6 +235,41 @@ func TestPublishBesideATag(t *testing.T) {
 	}
 }
 
+// Publish pushes the commit it made, by its ID.
+func TestPublishPushesTheCommitByItsID(t *testing.T) {
+	f := newPublishFixture(t)
+	exports := f.exports(t)
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	f.publish(t, exports)
+	t.Setenv("GIT_TRACE2_EVENT", "")
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main")) + ":refs/heads/main"
+	pushes := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var e struct {
+			Event string   `json:"event"`
+			Argv  []string `json:"argv"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Event != "start" || !slices.Contains(e.Argv, "push") {
+			continue
+		}
+		pushes++
+		if !slices.Contains(e.Argv, want) {
+			t.Errorf("pushed with %q, want %s", e.Argv, want)
+		}
+	}
+	if pushes != 1 {
+		t.Errorf("%d pushes, want 1", pushes)
+	}
+}
+
 func TestPublishRefusesForeignCommits(t *testing.T) {
 	f := newPublishFixture(t)
 	f.publish(t, f.exports(t))

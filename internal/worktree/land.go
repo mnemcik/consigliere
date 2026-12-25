@@ -138,12 +138,9 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 		strategy = workspace.DefaultLandingStrategy
 	}
 
-	// A detached HEAD gets a branch below: check before that what a push needs.
-	if strategy == workspace.StrategyDirectToMain && gitx.IsDetached(ctx, dir) {
-		if err := requireOrigin(ctx, dir, fmt.Sprintf("%q", strategy)); err != nil {
-			return LandResult{}, err
-		}
-		if err := fetchCopy(ctx, dir, landingBranch); err != nil {
+	// A detached HEAD gets a branch below: check before that what the strategy needs.
+	if gitx.IsDetached(ctx, dir) {
+		if err := checkStrategy(ctx, dir, strategy, landingBranch); err != nil {
 			return LandResult{}, err
 		}
 	}
@@ -249,10 +246,34 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 	case workspace.StrategyLocal:
 		return landLocal(ctx, dir, branch, landingBranch, retries, names, logf)
 	default:
-		return LandResult{}, cgerr.New(cgerr.ExitUsage,
-			"unknown landing strategy %q (want %q, %q or %q)",
-			strategy, workspace.StrategyDirectToMain, workspace.StrategyPR, workspace.StrategyLocal)
+		return LandResult{}, unknownStrategy(strategy)
 	}
+}
+
+func unknownStrategy(strategy string) error {
+	return cgerr.New(cgerr.ExitUsage,
+		"unknown landing strategy %q (want %q, %q or %q)",
+		strategy, workspace.StrategyDirectToMain, workspace.StrategyPR, workspace.StrategyLocal)
+}
+
+// checkStrategy fails when the repository lacks what the strategy lands on.
+func checkStrategy(ctx context.Context, dir, strategy, landingBranch string) error {
+	switch strategy {
+	case workspace.StrategyDirectToMain, workspace.StrategyPR:
+		if err := requireOrigin(ctx, dir, fmt.Sprintf("%q", strategy)); err != nil {
+			return err
+		}
+		if strategy == workspace.StrategyPR {
+			return nil // it needs no copy of the landing branch
+		}
+		return fetchCopy(ctx, dir, landingBranch)
+	case workspace.StrategyLocal:
+		if !gitx.RefExists(ctx, dir, gitx.BranchRef(landingBranch)) {
+			return noLanding(dir, landingBranch, true)
+		}
+		return nil
+	}
+	return unknownStrategy(strategy)
 }
 
 // ensureSessionBranch returns the current branch, converting a detached HEAD to
@@ -316,14 +337,13 @@ func fetchCopy(ctx context.Context, dir, landingBranch string) error {
 	}
 	tip, err := gitx.RefTip(ctx, dir, gitx.OriginRef(landingBranch))
 	if err == nil && tip == "" {
-		err = noLanding(landingBranch, false)
+		err = noLanding(dir, landingBranch, false)
 	}
 	return err
 }
 
 func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
 	landingRef, shown := gitx.OriginRef(landingBranch), originLabel(landingBranch)
-	refspec := "HEAD:" + gitx.BranchRef(landingBranch)
 
 	if err := fetchCopy(ctx, dir, landingBranch); err != nil {
 		return LandResult{}, err
@@ -333,10 +353,16 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		return LandResult{}, err
 	}
 
-	pushed := false
+	landed, pushed := "", false
 	for attempt := 1; attempt <= maxRetries+1; attempt++ {
+		// Read before each push, and pushed by its ID: what is checked below, and
+		// what the hints name, is the commit that was pushed.
+		var err error
+		if landed, err = resolveLanded(ctx, dir, "HEAD"); err != nil {
+			return LandResult{}, fmt.Errorf("could not read the commit to land, so it was not pushed: %w", err)
+		}
 		logf("attempt %d: pushing %s → %s\n", attempt, branch, shown)
-		err := gitx.Push(ctx, dir, "origin", refspec)
+		err = gitx.Push(ctx, dir, "origin", landed, landingBranch)
 		if err == nil {
 			logf("push succeeded\n")
 			pushed = true
@@ -368,15 +394,6 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 	}
 	if !pushed { // defensive; the loop either breaks on success or returns above
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "push did not complete")
-	}
-
-	// The commit just pushed, resolved while ctx is still live: the hints below
-	// name it rather than HEAD, because they are run later, often from another
-	// directory once the worktree is removed.
-	landed, err := resolveLanded(ctx, dir, "HEAD")
-	if err != nil {
-		return LandResult{}, cgerr.Wrap(cgerr.ExitAssertFail,
-			fmt.Errorf("push succeeded; could not read the landed commit: %w", err))
 	}
 
 	return confirmPushed(ctx, dir, landed, landingBranch, nil, logf)
@@ -419,8 +436,8 @@ func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge
 	return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed}, nil
 }
 
-// resolveLanded reads the commit a push just landed. A variable so tests can
-// make it fail after a push that succeeded.
+// resolveLanded reads the commit a push is to land. A variable so tests can
+// make it fail.
 var resolveLanded = gitx.RevParse
 
 // verifyFetch is the post-push verification fetch. A variable so tests can make
@@ -619,7 +636,7 @@ var landRetryDelay = 200 * time.Millisecond
 func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
 	branchRef := gitx.BranchRef(landingBranch)
 	if !gitx.RefExists(ctx, dir, branchRef) {
-		return LandResult{}, noLanding(landingBranch, true)
+		return LandResult{}, noLanding(dir, landingBranch, true)
 	}
 	release, err := acquireLandLock(ctx, dir, logf)
 	if err != nil {
@@ -836,13 +853,17 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, names *redoe
 	if err != nil {
 		return LandResult{}, err
 	}
+	head, err := gitx.RevParse(ctx, dir, "HEAD")
+	if err != nil {
+		return LandResult{}, err
+	}
 	// Publish the session branch so the PR has a head to track.
 	logf("pushing %s → origin/%s\n", branch, branch)
 	if replace != "" {
 		logf("replacing its earlier commits there, the last of which was %s\n", replace)
-		err = gitx.PushReplacing(ctx, dir, "origin", branch, replace)
+		err = gitx.PushReplacing(ctx, dir, "origin", head, branch, replace)
 	} else {
-		err = gitx.Push(ctx, dir, "origin", "HEAD:refs/heads/"+branch)
+		err = gitx.Push(ctx, dir, "origin", head, branch)
 	}
 	if err != nil {
 		if gitx.IsRemote(err) {

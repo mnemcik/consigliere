@@ -308,19 +308,30 @@ func TestRemoteStrategyWithoutOriginIsUsageError(t *testing.T) {
 }
 
 // Nor does a refused land of a detached HEAD leave a branch.
-func TestLandWithoutOriginMakesNoBranch(t *testing.T) {
-	ctx, root := setupLocalWorkspace(t)
-	var log bytes.Buffer
-	wt, err := Create(ctx, "loc11", localOpts(root), &log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
-	mustGit(t, ctx, root, "branch", "-D", "session/loc11")
-	_, err = Land(ctx, landOpts(wt), &log)
-	wantExit(t, err, cgerr.ExitUsage, &log)
-	if gitx.RefExists(ctx, root, "refs/heads/session/loc11") {
-		t.Error("a refused land made the branch")
+func TestRefusedLandMakesNoBranch(t *testing.T) {
+	for strategy, says := range map[string]string{
+		workspace.StrategyDirectToMain: "needs an origin remote",
+		workspace.StrategyPR:           "needs an origin remote",
+		workspace.StrategyLocal:        "landing branch gone does not exist",
+		"other":                        "unknown landing strategy",
+	} {
+		t.Run(strategy, func(t *testing.T) {
+			ctx, root := setupLocalWorkspace(t)
+			var log bytes.Buffer
+			wt, err := Create(ctx, "loc11", localOpts(root), &log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+			mustGit(t, ctx, root, "branch", "-D", "session/loc11")
+			opt := landOpts(wt)
+			opt.Strategy, opt.LandingBranch = strategy, "gone"
+			_, err = Land(ctx, opt, &log)
+			wantExitMsg(t, err, cgerr.ExitUsage, says)
+			if gitx.RefExists(ctx, root, "refs/heads/session/loc11") {
+				t.Error("a refused land made the branch")
+			}
+		})
 	}
 }
 

@@ -354,10 +354,9 @@ func TestLandPRPushRemoteFailureExitsRemote(t *testing.T) {
 	}
 }
 
-// A land that cannot read back the commit it just pushed (the land cancelled
-// right after the push) still says the push succeeded, with the assertion exit
-// code rather than a bare git error.
-func TestLandUnreadableLandedCommitNamesPush(t *testing.T) {
+// The commit is read before it is pushed, so a land that can't read it pushes
+// nothing and says so.
+func TestLandUnreadableCommitPushesNothing(t *testing.T) {
 	ctx, root := setupWorkspace(t)
 	var log bytes.Buffer
 	wt, err := Create(ctx, "verify6", defaultOpts(root), &log)
@@ -371,13 +370,13 @@ func TestLandUnreadableLandedCommitNamesPush(t *testing.T) {
 	}
 	t.Cleanup(func() { resolveLanded = saved })
 
+	before := onOrigin(t, ctx, root, "refs/heads/main")
 	_, err = Land(ctx, landOpts(wt), &log)
-	var coded *cgerr.CodedError
-	if !errors.As(err, &coded) || coded.Code != cgerr.ExitAssertFail {
-		t.Fatalf("err = %v, want ExitAssertFail", err)
+	if err == nil || !strings.Contains(err.Error(), "could not read the commit to land, so it was not pushed") {
+		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(err.Error(), "push succeeded; could not read the landed commit") {
-		t.Errorf("error does not say the push succeeded: %v", err)
+	if at := onOrigin(t, ctx, root, "refs/heads/main"); at != before {
+		t.Errorf("origin's main moved from %s to %s", before, at)
 	}
 }
 

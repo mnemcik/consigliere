@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -76,7 +77,7 @@ func readObjects(ctx context.Context, dir, kind string, ids []string, read func(
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // ends git when read fails
-	args := []string{"cat-file", "--batch"}
+	args := append(slices.Clone(recorded), "cat-file", "--batch")
 	cmd := newCommand(ctx, dir, nil, true, args) // it can fetch in a partial clone
 	cmd.Stdin = strings.NewReader(strings.Join(ids, "\n") + "\n")
 	var errb bytes.Buffer

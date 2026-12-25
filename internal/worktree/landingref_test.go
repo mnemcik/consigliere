@@ -11,6 +11,8 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // tagged is setupWorkspace with a second commit on the landing branch, and a tag at
@@ -150,7 +152,7 @@ func TestLandUsesTheLandingBranch(t *testing.T) {
 			if at := onOrigin(t, ctx, root, "refs/tags/main"); at != tag {
 				t.Errorf("the tag on origin moved from %s to %s", tag, at)
 			}
-			if !strings.Contains(log.String(), "is on origin/main") {
+			if !strings.Contains(log.String(), "is on origin/main") || strings.Contains(log.String(), "push rejected") != c.moved {
 				t.Errorf("log = %s", log.String())
 			}
 		})
@@ -185,6 +187,7 @@ func TestWithoutACopyOfTheLandingBranch(t *testing.T) {
 	const says = "no copy of the landing branch main"
 	_, err := Create(ctx, "new", opt, &log)
 	wantExitMsg(t, err, cgerr.ExitUsage, says)
+	wantExitMsg(t, err, cgerr.ExitUsage, "run `git -C "+session.ShellWord(root)+" remote set-branches --add origin main`")
 	if gitx.RefExists(ctx, root, "refs/heads/session/new") {
 		t.Error("a refused create made the branch")
 	}
@@ -327,4 +330,216 @@ func TestRemoveTakesTheBranchGitNames(t *testing.T) {
 	if !gitx.RefExists(ctx, root, "refs/heads/"+near) || gitx.RefExists(ctx, root, "refs/heads/"+exact) {
 		t.Error("want only the worktree's own branch removed")
 	}
+}
+
+// prePush makes script the hook that git runs before a push from root.
+func prePush(t *testing.T, ctx context.Context, root, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pre-push"), []byte("#!/bin/sh\n"+script), 0o755); err != nil { //nolint:gosec // a hook
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, root, "config", "core.hooksPath", filepath.ToSlash(dir))
+}
+
+// another is a commit on top of origin's main that only origin's branch "next" has.
+func another(t *testing.T, ctx context.Context, root string) string {
+	t.Helper()
+	main := onOrigin(t, ctx, root, "refs/heads/main")
+	id, err := gitx.CommitTree(ctx, root, main+"^{tree}", main, "another")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, root, "push", "--quiet", "origin", id+":refs/heads/next")
+	return id
+}
+
+func originDir(t *testing.T, ctx context.Context, root string) string {
+	t.Helper()
+	dir, err := gitx.RemoteURL(ctx, root, "origin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(dir)
+}
+
+// The landing branch moves between the first fetch and the push.
+func TestLandFetchesTheLandingBranchAgain(t *testing.T) {
+	ctx, root := tagged(t, true)
+	wt, err := Create(ctx, "l", defaultOpts(root), &bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, ctx, wt, "work.txt", "w\n", "work")
+	id, origin := another(t, ctx, root), originDir(t, ctx, root)
+	mark := filepath.ToSlash(filepath.Join(t.TempDir(), "mark"))
+	prePush(t, ctx, root, "[ -e '"+mark+"' ] || { : > '"+mark+"'; git --git-dir='"+origin+"' update-ref refs/heads/main "+id+"; }\n")
+	var fetched []string
+	saved := verifyFetch
+	verifyFetch = func(ctx context.Context, dir, remote string, refspecs ...string) error {
+		fetched = append(fetched, refspecs...)
+		return saved(ctx, dir, remote, refspecs...)
+	}
+	t.Cleanup(func() { verifyFetch = saved })
+	var log bytes.Buffer
+	res, err := Land(ctx, landOpts(wt), &log)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, log.String())
+	}
+	if at := onOrigin(t, ctx, root, "refs/heads/main"); at != res.SHA || !gitx.IsAncestor(ctx, root, id, at) {
+		t.Errorf("origin's main is at %s; landed %s on top of %s", at, res.SHA, id)
+	}
+	if n := strings.Count(log.String(), "push rejected"); n != 1 {
+		t.Errorf("%d rejected pushes, want 1:\n%s", n, log.String())
+	}
+	if len(fetched) != 1 || fetched[0] != "refs/heads/main" {
+		t.Errorf("after the push, land fetched %v", fetched)
+	}
+	if got := landingWord("main"); got != "refs/heads/main" {
+		t.Errorf("a printed command has %s", got)
+	}
+}
+
+// The first fetch of a land brings the renames on the landing branch.
+func TestLandFetchesRenames(t *testing.T) {
+	for _, strategy := range []string{workspace.StrategyDirectToMain, workspace.StrategyPR} {
+		t.Run(strategy, func(t *testing.T) {
+			if strategy == workspace.StrategyPR {
+				ghList(t, noPR)
+			}
+			r := newRenamed(t, strategy)
+			before := r.git(r.root, "rev-parse", "refs/heads/main")
+			r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+			r.rename(oldProject)
+			r.git(r.root, "push", "--quiet", "origin", before+":refs/tags/main")
+			r.git(r.root, "update-ref", "refs/remotes/origin/main", before)
+			r.mustLand()
+			r.has("projects/new-one/a.md", "a\n")
+			if strings.Contains(r.log.String(), "push rejected") {
+				t.Errorf("the first fetch didn't bring the landing branch:\n%s", r.log.String())
+			}
+		})
+	}
+}
+
+// cg pushes the commit it checked, by its ID.
+func TestPushesTheCommitByItsID(t *testing.T) {
+	pushed := func(t *testing.T, ctx context.Context, root string) (check func(ref string)) {
+		file := filepath.ToSlash(filepath.Join(t.TempDir(), "pushed"))
+		prePush(t, ctx, root, "cat > '"+file+"'\n")
+		return func(ref string) {
+			t.Helper()
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// What was given to git, the commit, the ref there, and what it was at.
+			if f := strings.Fields(string(data)); len(f) != 4 || f[0] != f[1] || f[2] != ref || onOrigin(t, ctx, root, ref) != f[1] {
+				t.Errorf("pushed %q", data)
+			}
+		}
+	}
+	t.Run("landing branch", func(t *testing.T) {
+		r := newRenamed(t, workspace.StrategyDirectToMain)
+		r.commit(r.wt, "mine", map[string]string{"notes/a.md": "a\n"})
+		check := pushed(t, r.ctx, r.root)
+		r.mustLand()
+		check("refs/heads/main")
+	})
+	t.Run("pull request", func(t *testing.T) {
+		ghList(t, noPR)
+		r := newRenamed(t, workspace.StrategyPR)
+		r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+		check := pushed(t, r.ctx, r.root)
+		r.mustLand()
+		check("refs/heads/session/s")
+		r.rename(oldProject)
+		r.mustLand()
+		r.said("replacing its earlier commits")
+		check("refs/heads/session/s")
+	})
+}
+
+// What the landing branch has already goes by the history the commits record, also
+// when the session's commits are put on top of it.
+func TestLandKeepsCommitsByRecordedHistory(t *testing.T) {
+	// withMine has git show the session's commit as part of the commit id.
+	withMine := func(t *testing.T, ctx context.Context, root, id, mine string) {
+		t.Helper()
+		other, err := gitx.Run(ctx, root, "commit-tree", "-p", id+"^", "-p", mine, "-m", "shown", id+"^{tree}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, ctx, root, "replace", id, other)
+	}
+	t.Run("rebase", func(t *testing.T) {
+		ctx, root := setupWorkspace(t)
+		wt, err := Create(ctx, "h", defaultOpts(root), &bytes.Buffer{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		commitFile(t, ctx, wt, "work.txt", "w\n", "work")
+		id := another(t, ctx, root)
+		mustGit(t, ctx, root, "--git-dir="+originDir(t, ctx, root), "update-ref", "refs/heads/main", id)
+		withMine(t, ctx, root, id, headSHA(t, ctx, wt))
+		var log bytes.Buffer
+		if _, err := Land(ctx, landOpts(wt), &log); err != nil {
+			t.Fatalf("%v\n%s", err, log.String())
+		}
+		mustGit(t, ctx, root, "cat-file", "-e", onOrigin(t, ctx, root, "refs/heads/main")+":work.txt")
+	})
+	t.Run("rename", func(t *testing.T) {
+		r := newRenamed(t, workspace.StrategyLocal)
+		r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+		r.rename(oldProject)
+		withMine(t, r.ctx, r.root, r.git(r.root, "rev-parse", "refs/heads/main"), headSHA(t, r.ctx, r.wt))
+		r.mustLand()
+		r.has("projects/new-one/a.md", "a\n")
+	})
+	// alone has git show main's last commit without parents, with the files of shown.
+	alone := func(r *renamed, shown string) {
+		r.t.Helper()
+		main := r.git(r.root, "rev-parse", "refs/heads/main")
+		r.git(r.root, "replace", main, r.git(r.root, "commit-tree", "-m", "shown", shown+"^{tree}"))
+	}
+	t.Run("rename and a later commit", func(t *testing.T) {
+		r := newRenamed(t, workspace.StrategyLocal)
+		r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+		r.rename(oldProject)
+		r.commit(r.root, "later", map[string]string{"notes/n.md": "a\nb\nC\n"})
+		alone(r, "refs/heads/main^")
+		r.mustLand()
+		r.git(r.root, "replace", "-d", r.git(r.root, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/replace"))
+		r.has("projects/new-one/a.md", "a\n")
+		r.has("notes/n.md", "a\nb\nC\n")
+	})
+	t.Run("a newer item with the old name", func(t *testing.T) {
+		r := newRenamed(t, workspace.StrategyLocal)
+		r.rename(oldProject)
+		r.commit(r.root, "newer", map[string]string{"projects/Old One/README.md": "# Newer\n"})
+		r.git(r.wt, "merge", "--quiet", "--ff-only", "refs/heads/main")
+		r.commit(r.wt, "mine", map[string]string{"projects/Old One/a.md": "a\n"})
+		r.commit(r.root, "later", map[string]string{"notes/n.md": "a\nb\nC\n"})
+		alone(r, "refs/heads/main")
+		r.mustLand()
+		r.has("projects/Old One/a.md", "a\n")
+		r.asBefore()
+	})
+	t.Run("a rebase finished by hand", func(t *testing.T) {
+		ghList(t, noPR)
+		r := newRenamed(t, workspace.StrategyPR)
+		r.commit(r.wt, "plan", map[string]string{"projects/Old One/plan.md": "MINE\n"})
+		r.mustLand()
+		r.commit(r.root, "theirs", map[string]string{"projects/Old One/plan.md": "THEIRS\n"})
+		r.rename(oldProject)
+		wantExit(t, r.land(), cgerr.ExitConflict, &r.log)
+		r.write(r.wt, map[string]string{"projects/new-one/plan.md": "BOTH\n"})
+		r.git(r.wt, "add", "projects/new-one/plan.md")
+		r.git(r.wt, "-c", "core.editor=true", "rebase", "--continue")
+		r.commit(r.root, "someone else", map[string]string{"notes/n.md": "a\nb\nC\n"})
+		r.push()
+		alone(r, "refs/heads/main")
+		r.mustLand()
+		r.has("projects/new-one/plan.md", "BOTH\n")
+	})
 }
