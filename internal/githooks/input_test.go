@@ -36,12 +36,11 @@ func runDispatcher(t *testing.T, ctx context.Context, root, hook, input string, 
 		}
 		sh = found
 	}
-	line := `exec "$0" "$@"`
+	args = append([]string{filepath.ToSlash(hookPath(t, ctx, root, hook))}, args...)
 	if ignorePipe {
-		line = `trap '' PIPE; ` + line
+		args = append([]string{"-c", `trap '' PIPE; exec "$0" "$@"`}, args...)
 	}
-	path := filepath.ToSlash(hookPath(t, ctx, root, hook))
-	cmd := exec.CommandContext(ctx, sh, append([]string{"-c", line, path}, args...)...) //nolint:gosec // test hook
+	cmd := exec.CommandContext(ctx, sh, args...) //nolint:gosec // test hook
 	cmd.Dir = root
 	cmd.Stdin = strings.NewReader(input)
 	out, err := cmd.CombinedOutput()
