@@ -186,15 +186,15 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	if filepath.Clean(common) == filepath.Clean(trees[0].Path) {
-		inside, err := gitx.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
+		top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
 		if err != nil {
+			// Because there is no work tree, or because git failed?
+			if inside, ierr := gitx.Run(ctx, dir, "rev-parse", "--is-inside-work-tree"); ierr == nil && inside == "false" {
+				return "", fmt.Errorf("%w with a work tree: %s", ErrNoRepository, dir)
+			}
 			return "", err
 		}
-		if inside == "false" {
-			return "", fmt.Errorf("%w with a work tree: %s", ErrNoRepository, dir)
-		}
-		top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
-		return gitx.OSPath(top), err
+		return gitx.OSPath(top), nil
 	}
 	return trees[0].Path, nil
 }
@@ -468,6 +468,9 @@ const (
 	foreignHook // any other, and every symbolic link: cg makes none
 )
 
+// plain takes out what an editor on Windows may have put into a dispatcher.
+var plain = strings.NewReplacer("\r", "", "\ufeff", "")
+
 // unreadableError reports a hook that is there and can't be read.
 type unreadableError struct{ err error }
 
@@ -501,7 +504,7 @@ func readHook(path string) (kind hookKind, content string, err error) {
 	if err != nil {
 		return noHook, "", &unreadableError{err}
 	}
-	if !link && strings.HasPrefix(string(b), header) {
+	if !link && strings.HasPrefix(plain.Replace(string(b)), header) {
 		return ownHook, string(b), nil
 	}
 	return foreignHook, string(b), nil
@@ -561,8 +564,7 @@ func install(path string, locked bool) (changed bool, err error) {
 		return false, os.Chmod(path, 0o755) //nolint:gosec // hooks must be executable
 	}
 	pre := path + preSuffix
-	was, _, err := readHook(pre)
-	if err != nil {
+	if _, _, err := readHook(pre); err != nil {
 		return false, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -580,7 +582,12 @@ func install(path string, locked bool) (changed bool, err error) {
 		if isSymlink(path) {
 			// A hard link to a symlink is not portable; rename, refusing
 			// to overwrite.
-			if was != noHook {
+			// Looked up again: another program may have put a file there.
+			there, lerr := present(pre)
+			if lerr != nil {
+				return false, lerr
+			}
+			if there {
 				return false, both
 			}
 			err = renameFile(path, pre)

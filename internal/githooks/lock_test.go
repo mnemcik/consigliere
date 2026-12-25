@@ -556,3 +556,74 @@ func TestHalfRemovalCountsAsChange(t *testing.T) {
 		})
 	}
 }
+
+// A dispatcher that an editor saved with Windows line ends or a byte order mark is
+// still cg's own.
+func TestEditedDispatcherIsOwn(t *testing.T) {
+	for name, body := range map[string]string{
+		"line ends":       strings.ReplaceAll(dispatcher, "\n", "\r\n"),
+		"byte order mark": "\ufeff" + dispatcher,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root, own, trusted := hookRepo(t)
+			writeHook(t, own, body)
+			if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err != nil {
+				t.Fatal(err)
+			}
+			if mustRead(t, own) != dispatcher || exists(own+preSuffix) {
+				t.Errorf("not written anew:\n%s", hookFiles(t, root))
+			}
+			writeHook(t, own, body)
+			if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if exists(own) {
+				t.Errorf("not removed:\n%s", hookFiles(t, root))
+			}
+		})
+	}
+}
+
+// With GIT_DIR and GIT_WORK_TREE set, git knows the work tree from outside it too.
+func TestWorkTreeFromOutside(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	tree, gitDir := filepath.Join(dir, "ws"), filepath.Join(dir, "elsewhere.git")
+	git(t, ctx, dir, "init", "--quiet", "--separate-git-dir", gitDir, tree)
+	t.Setenv("GIT_DIR", gitDir)
+	t.Setenv("GIT_WORK_TREE", tree)
+	root, err := MainWorktree(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err1 := os.Stat(root)
+	want, err2 := os.Stat(tree)
+	if err1 != nil || err2 != nil || !os.SameFile(got, want) {
+		t.Errorf("MainWorktree = %q, want %q", root, tree)
+	}
+}
+
+// The dispatcher is written before the user's hook moves: when that fails, the hook
+// hasn't moved.
+func TestFailedWriteLeavesLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a name that is too long fails in another way")
+	}
+	// Short enough with .pre-cg, too long as a temp file.
+	path := filepath.Join(t.TempDir(), strings.Repeat("h", 245))
+	if err := os.Symlink("mine", path); err != nil {
+		t.Fatal(err)
+	}
+	moved := false
+	orig := renameFile
+	t.Cleanup(func() { renameFile = orig })
+	renameFile = func(from, to string) error {
+		moved = true
+		return orig(from, to)
+	}
+	if changed, err := install(path, true); changed || err == nil {
+		t.Errorf("install = %v, %v", changed, err)
+	}
+	if to, err := os.Readlink(path); moved || err != nil || to != "mine" {
+		t.Errorf("moved %v, link %q, %v", moved, to, err)
+	}
+}
