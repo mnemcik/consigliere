@@ -335,7 +335,7 @@ func TestRefusedLandMakesNoBranch(t *testing.T) {
 	}
 }
 
-// The same for what speaks against the land itself.
+// Nor does a land that stops for one of these.
 func TestStoppedLandMakesNoBranch(t *testing.T) {
 	for name, says := range map[string]string{
 		"commit": "neither a commit reachable from HEAD",
@@ -359,10 +359,14 @@ func TestStoppedLandMakesNoBranch(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := exec.LookPath(filepath.Join(filepath.Dir(git), "gh")); err == nil {
-					t.Skip("gh is next to git")
+				bin := filepath.Dir(git)
+				if _, err := exec.LookPath(filepath.Join(bin, "gh")); err == nil { // so use a folder without it
+					bin = t.TempDir()
+					if err := os.Symlink(git, filepath.Join(bin, filepath.Base(git))); err != nil {
+						t.Skipf("gh is next to git, and no link can be made: %v", err)
+					}
 				}
-				t.Setenv("PATH", filepath.Dir(git))
+				t.Setenv("PATH", bin)
 			} else {
 				ghList(t, noPR)
 			}

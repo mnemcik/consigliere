@@ -138,7 +138,7 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 		strategy = workspace.DefaultLandingStrategy
 	}
 
-	// A detached HEAD gets a branch below, once nothing speaks against the land.
+	// A detached HEAD gets a branch below, once the checks up to there pass.
 	detached := gitx.IsDetached(ctx, dir)
 	if detached {
 		if err := checkStrategy(ctx, dir, strategy, landingBranch); err != nil {
