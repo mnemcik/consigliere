@@ -15,7 +15,8 @@ command stays as agreed there (R4–R9).
   `WorktreeList`, so there is one reading of the list in `internal/gitx`. `sessionWorktree` in `cmd/external.go`, which
   avoids `-z` on purpose and compares against one known path, stays as it is. `gitx.ShowToplevel` removes only git's line
   ending, no longer a space that belongs to the folder's name: otherwise the lookup takes such a workspace for one outside
-  its own repository.
+  its own repository. `internal/githooks` reads the paths it compares with the list the same way: otherwise it no longer
+  finds the main checkout when a separate git folder's name ends in a space.
 - **R3** A `Misread` path makes the lookup incomplete, also when git's list seems to call the worktree prunable. This can
   only happen with git before 2.36.
 - **R4** A record of renames that exists but can't be read or used makes the lookup incomplete. That covers no permission,
@@ -90,7 +91,8 @@ the latter also for root, with a reason.
   break replaced, and `create` refuses as today. In both, a lookup from the main checkout is complete and finds a pause in
   another worktree. When the main checkout's folder name ends in a space, `cg migrate names --apply`, run from another
   worktree, lands the rename, and the untracked files in the main checkout move to the new folder. The existing tests of `internal/worktree` and `internal/githooks` pass
-  unchanged.
+  unchanged. `githooks.MainWorktree` gives the main checkout when the name of a separate git folder, of the workspace, or
+  of both ends in a space.
 - **A9** By hand, with the built `cg`: `cg active --all`, `set-context`, `start-gate` and `session end` give the result
   named here.
 
@@ -106,5 +108,5 @@ the latter also for root, with a reason.
   | Worktree whose path imitates git's `HEAD`, `prunable` and `worktree` lines | The pause is found |
 
 - **A10** Lint and tests pass on Linux, macOS and Windows in CI. The diff touches only `internal/gitx/gitx.go`,
-  `internal/session/lookup.go`, `aliases.go` and `lifecycle.go`, a comment in `internal/rename/places.go`, tests,
+  `internal/session/lookup.go`, `aliases.go` and `lifecycle.go`, `internal/githooks/githooks.go`, a comment in `internal/rename/places.go`, tests,
   `docs/cg-subcommands.md` and `specs/gh-506-missed-pauses/`.
