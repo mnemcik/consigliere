@@ -37,14 +37,20 @@ type cgProcess struct {
 
 func startCg(t *testing.T, dir string, args ...string) *cgProcess {
 	t.Helper()
+	// The test itself can hold the lock, and is no parent that waits for this.
+	return startCgMarked(t, dir, "", args...)
+}
+
+// startCgMarked is startCg with CG_LOCK_HELD as the cg that started it would set it.
+func startCgMarked(t *testing.T, dir, mark string, args ...string) *cgProcess {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := &cgProcess{t: t, cmd: exec.Command(exe, args...), lines: make(chan string, 1000)} //nolint:gosec,noctx // this test's own program
 	p.cmd.Dir = dir
-	// The test itself can hold the lock, and is no parent that waits for this.
-	p.cmd.Env = append(os.Environ(), envTestAsCg+"=0s", "CONSIGLIERE_AUTO_UPDATE=0", "CG_LOCK_HELD=")
+	p.cmd.Env = append(os.Environ(), envTestAsCg+"=0s", "CONSIGLIERE_AUTO_UPDATE=0", "CG_LOCK_HELD="+mark)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -599,7 +605,7 @@ func TestHookOfAHolderDoesNotWait(t *testing.T) {
 		land := startCg(t, wt, "worktree", "land")
 		waitForFile(t, filepath.Join(dir, "reached"))
 		renaming := startCg(t, ws, "migrate", "names", "--apply")
-		if !renaming.says("waiting for another session's land to finish") {
+		if !renaming.says(saysWaiting) {
 			t.Error("the rename didn't wait for the landing")
 		}
 		writeFile(t, dir, "go", "")

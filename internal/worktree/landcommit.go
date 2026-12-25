@@ -20,6 +20,9 @@ var ErrMoved = errors.New("the landing branch has moved")
 
 // CommitLander lands a commit that was made without a checkout, on top of the
 // landing branch, the way the workspace lands. It never rebases or merges it.
+//
+// It moves a checkout too, so the caller holds the workspace's lock
+// (AcquireRenameLock).
 type CommitLander struct {
 	Dir           string // in the repository
 	Strategy      string
@@ -193,7 +196,7 @@ func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, lo
 		}
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "push to origin/%s failed: %w", l.LandingBranch, err)
 	}
-	return confirmPushed(ctx, l.Dir, commit, l.LandingBranch, keepIgnored, logf)
+	return confirmPushed(ctx, l.Dir, commit, l.LandingBranch, true, keepIgnored, logf)
 }
 
 func (l *CommitLander) landPR(ctx context.Context, commit, title, body string) (LandResult, error) {
