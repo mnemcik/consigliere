@@ -473,6 +473,7 @@ func updateFrom(t *testing.T, root, clone string, next *Manifest, opts *ApplyOpt
 		t.Fatalf("update: %v", err)
 	}
 	if orphan := OrphanLedger(root, opts.Old, l); orphan != nil {
+		orphan = KeepOthersFiles(root, orphan, opts.Others, opts.SkillReport)
 		if _, err := Reverse(root, orphan); err != nil {
 			t.Fatalf("reverse orphans: %v", err)
 		}

@@ -679,9 +679,23 @@ reserved places and for links too; `--keep` leaves the file as it is.
 All three refuse when the ledger, which they update, leads outside or into
 `.git/`.
 
-A skill file that an update drops stays when a hard link or a symbolic link makes
-it one file with a file the extension still has. cg names both files and no longer
-manages the dropped one.
+A file that an update drops stays when a hard link or a symbolic link makes it one
+file with a file the extension still has. This holds for notes, templates, skill
+files, hook wrappers and git-hook scripts. cg names both files and no longer manages
+the dropped one. The same goes for a file that an update or a remove leaves because
+it is one file with another extension's: cg names that file and that extension. An
+extension that records the dropped file itself still has it, so there cg says to
+update that extension.
+
+A hard link counts only while the two are still one file after the update. Writing a
+file separates it from its hard links; cg always writes hook files, and writes any
+other file when its content is new. The dropped one is then handled like any
+[file the extension no longer ships](#files-you-change). A skill file stays even then,
+and so does a hook file whose name changed only by letter case.
+
+A skill can be installed for two targets whose folders are one place, for example
+with `.claude/skills` linked to `.agents/skills`. Each of its files is then written,
+renamed, deleted and named once, and recorded under both paths.
 
 ### Renamed files
 
@@ -698,7 +712,9 @@ old name [comes back](#an-update-that-fails-or-is-cut-off).
 On Linux the two names are two files as long as the old one is there: the new one is
 installed, and the old one is handled like any
 [file the extension no longer ships](#files-you-change). A note or template whose old
-file you deleted counts as renamed on Linux too, so it stays deleted.
+file you deleted counts as renamed on Linux too, so it stays deleted. When you
+made one of the two names a link to the other, the new name takes over the record, so
+your edits are kept, and the old one is a file the extension no longer ships.
 
 ### Credentials in repo and registry URLs
 
