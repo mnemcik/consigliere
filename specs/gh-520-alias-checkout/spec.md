@@ -23,9 +23,9 @@ is one (a symbolic ref), else the branch itself.
   nothing. A `local` landing stops with exit code 6 and says why, before it rebases or makes a branch for a detached
   `HEAD`, so the session's branch is as it was.
   A `direct-to-main` landing has succeeded with its push, and says in a note that the local branch wasn't moved, and why.
-  `cg migrate names --apply` stops with exit code 1 and changes nothing, with any strategy; the automatic rename doesn't
-  start; the pull at session start does nothing. An alias of a branch that doesn't exist is treated as a landing branch
-  that doesn't exist, as today.
+  `cg migrate names --apply`, when there is something to rename, stops with exit code 1 and changes nothing, with any
+  strategy; the automatic rename doesn't start; the pull at session start does nothing. An alias of a branch that doesn't
+  exist is treated as a landing branch that doesn't exist, as today.
 - **R5** cg still fetches from and pushes to the configured name at origin. WHEN the checkout's branch has another name
   than the configured one, THEN a note that names `git pull` for catching up says what to pull: `origin` and the
   configured branch's full name. When cg moves a branch that an alias leads to, what that branch tracks stays.
