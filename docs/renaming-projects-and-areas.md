@@ -39,8 +39,9 @@ later start tries again. `cg migrate names --apply` shows the full reason. The r
 window that asks for a password.
 
 A rename and the commands that change the same files, such as `cg extension update` or `cg sync --apply`,
-[take turns](extensions.md#one-command-at-a-time). A rename at session start that finds one of them at work for over a
-minute says nothing, and a later start tries again.
+[take turns](extensions.md#one-command-at-a-time). A rename that had to wait goes by the workspace's settings as they are
+after the wait. A rename at session start that finds one of them at work for over a minute says nothing, and a later
+start tries again.
 
 **An old name that came back** in a file, for example because another program saved what it had read before the rename:
 commit and land it, then run `cg migrate names --apply`.

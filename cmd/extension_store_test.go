@@ -81,7 +81,10 @@ func TestExtUpdateInOneWorkspaceLeavesAnotherAlone(t *testing.T) {
 		}
 	}
 	before := entryFor(t, wsA)
-	trustedBefore := extension.TrustedGitHookScripts(context.Background(), wsA, []workspace.ExtensionRef{before})
+	trustedBefore, err := extension.TrustedGitHookScripts(context.Background(), wsA, []workspace.ExtensionRef{before})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	commitFile(t, repo, "hooks/x.sh", "#!/bin/sh\necho v2\n")
 	if out, err := runExtCfg(t, cfgHome, wsB, "update", "demo"); err != nil {
@@ -102,7 +105,10 @@ func TestExtUpdateInOneWorkspaceLeavesAnotherAlone(t *testing.T) {
 	if got := readFile(t, filepath.Join(extension.SourceRoot(&after), "hooks", "x.sh")); got != "#!/bin/sh\nexit 0\n" {
 		t.Errorf("A's source changed under it: %q", got)
 	}
-	trustedAfter := extension.TrustedGitHookScripts(context.Background(), wsA, []workspace.ExtensionRef{after})
+	trustedAfter, err := extension.TrustedGitHookScripts(context.Background(), wsA, []workspace.ExtensionRef{after})
+	if err != nil {
+		t.Fatal(err)
+	}
 	key := ".cg/git-hooks/post-commit.d/demo-x.sh"
 	if trustedBefore[key] == "" || trustedAfter[key] != trustedBefore[key] {
 		t.Errorf("A's approved script id changed: before %q, after %q", trustedBefore[key], trustedAfter[key])

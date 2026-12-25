@@ -105,7 +105,7 @@ type GateInput struct {
 	SessionID string
 	CWD       string
 	// WorkspaceRoot is the session's workspace (CG_WORKSPACE, else cwd's),
-	// where paused projects are looked up (in every worktree, see Checkouts).
+	// where paused projects are looked up (in every worktree, see LookUp).
 	// Empty skips the lookup.
 	WorkspaceRoot string
 }
@@ -181,8 +181,14 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	}
 	// Appended to any template, so a workspace's own gate wording (a file cg
 	// never rewrites) still tells the agent about paused projects.
-	if notice := pausedNotice(PausedProjects(in.WorkspaceRoot)); notice != "" {
+	paused := LookUp(ctx, in.WorkspaceRoot, resumeLookupTimeout).Paused()
+	if notice := pausedNotice(paused.Resumes); notice != "" {
 		body += "\n\n" + notice
+	}
+	if paused.Incomplete != "" {
+		body += "\n\n⚠️ cg couldn't check every worktree for paused projects (" + paused.Incomplete + "),\n" +
+			"so one can be missing here. Before you treat a project as not paused, run\n" +
+			"cg session set-context for it, which looks again and gives git more time."
 	}
 
 	return "<user-prompt-submit-hook>\n" + body + "\n</user-prompt-submit-hook>", true

@@ -32,7 +32,7 @@ func TestActiveProjects(t *testing.T) {
 	// no project → skipped
 	mk("s5", `{"area":"a5","dirty":false}`, 1*time.Hour)
 
-	got, err := ActiveProjects(root, ActiveOptions{Now: now, ActiveWindow: active, DirtyWindow: dirty})
+	got, _, err := ActiveProjects(root, ActiveOptions{Now: now, ActiveWindow: active, DirtyWindow: dirty})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestActiveProjectsPausedAndExcluded(t *testing.T) {
 	mk("me", `{"area":"a","project":"mine","dirty":false}`, time.Minute)
 
 	opts.ExcludeSessionID = "me"
-	got, err := ActiveProjects(root, opts)
+	got, _, err := ActiveProjects(root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestActiveProjectsAll(t *testing.T) {
 	writeResume(t, ws, "p-hidden", now.Add(-time.Hour))
 	mk("lingerer", `{"area":"a","project":"p-hidden","dirty":false}`, 10*time.Hour)
 
-	got, err := ActiveProjects(root, opts)
+	got, _, err := ActiveProjects(root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestActiveProjectsAll(t *testing.T) {
 
 	// #290 A4: the same badges without All give today's listing.
 	opts.All = false
-	got, err = ActiveProjects(root, opts)
+	got, _, err = ActiveProjects(root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestActiveProjectsReadsOnlyRegularBadges(t *testing.T) {
 	unread := map[string]bool{}
 	opts.Unreadable = func(id string, _ error) { unread[id] = true }
 
-	got, err := ActiveProjects(root, opts)
+	got, _, err := ActiveProjects(root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
