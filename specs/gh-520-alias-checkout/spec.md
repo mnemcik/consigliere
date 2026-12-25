@@ -16,30 +16,36 @@ is one (a symbolic ref), else the branch itself.
 - **R2** A landing then treats that checkout as it treats one of an ordinary landing branch: it updates branch and files
   together, or refuses or leaves it alone for the same reasons.
 - **R3** A checkout or a rebase is one of the real landing branch WHEN the names are equal, or differ only in letter case
-  or in how accented letters are encoded and git keeps both names in the same file (a disk that ignores the difference).
-  One shared function says so. Where git tells the two names apart, they stay two branches. A branch that matches today
-  still does.
+  or in how accented letters are encoded and both lead to the same file of git's (a disk that ignores the difference).
+  One shared function says so. Where the disk tells the two names apart, they stay two branches. A branch that matches
+  today still does.
 - **R4** WHEN the configured branch is an alias of something else than a branch, or git can't follow it, THEN cg moves
-  nothing. A `local` landing stops with exit code 6 and says why, before it rebases, so the session's branch is as it was.
+  nothing. A `local` landing stops with exit code 6 and says why, before it rebases or makes a branch for a detached
+  `HEAD`, so the session's branch is as it was.
   A `direct-to-main` landing has succeeded with its push, and says in a note that the local branch wasn't moved, and why.
-  `cg migrate names --apply` stops with an error and changes nothing, with any strategy; the automatic rename doesn't
-  start; the pull at session start does nothing. An alias of a branch that doesn't exist, and a `local` landing branch
-  that doesn't exist, get today's error.
-- **R5** cg still fetches from and pushes to the configured name at origin. WHEN the real landing branch has another name,
-  THEN a note that names `git pull` for catching up says what to pull: `origin` and the configured branch's full name. cg
-  doesn't change which branch the real landing branch tracks.
-- **R6** `docs/cg-subcommands.md` says it: exit code 6 also for R4, how to catch up with an alias, and that an alias
-  counts as the branch it leads to.
+  `cg migrate names --apply` stops with exit code 1 and changes nothing, with any strategy; the automatic rename doesn't
+  start; the pull at session start does nothing. An alias of a branch that doesn't exist is treated as a landing branch
+  that doesn't exist, as today.
+- **R5** cg still fetches from and pushes to the configured name at origin. WHEN the checkout's branch has another name
+  than the configured one, THEN a note that names `git pull` for catching up says what to pull: `origin` and the
+  configured branch's full name. When cg moves a branch that an alias leads to, what that branch tracks stays.
+- **R6** `docs/cg-subcommands.md` says it: exit code 6 also for a `local` landing under R4, how to catch up with an alias,
+  and that an alias counts as the branch it leads to.
 
 Not changed: which branches count as a session's, `cg worktree create` and `list`, what `remove` does, how a `pr`
 landing opens its pull request, the push check, the locks and waits of #501, the other exit codes, and stdout.
 
-**Known limit:** the automatic rename under R4 gives the reason it gives today for a branch it can't read.
+**Known limits:**
+
+- The automatic rename under R4 gives the reason it gives today for a branch it can't read.
+- On macOS, git can find a branch by another encoding of its accented letters also when the branch has no file of its own
+  (after `git gc`, for example). R3 then takes the two names for two branches, so a landing leaves the checkout stale, as
+  today. It takes a landing branch with an accent in its name, encoded differently in `.cg.json`.
 
 ## Acceptance criteria
 
 Each is a Go test, except A10. A1, A3 to A6, and the rebase in A2 fail without the change; that is shown by a run on the
-old code. Parts that say something stays as it was can pass there too.
+old code. Parts that say something stays as it was can pass there too, and so does the `Release/x` part of A5.
 
 - **A1** `main` is an alias of `trunk`, which the main checkout has. After a landing that changes one file and adds one,
   the main checkout has both and `git status` shows no change to a tracked file. For `local` and `direct-to-main`, and
@@ -49,7 +55,8 @@ old code. Parts that say something stays as it was can pass there too.
   uncommitted changes as it is, and its note's command, run after the changes are committed, brings the checkout up to
   date.
 - **A3** `main` is an alias of a tag, or of itself through a second alias. A `local` landing refuses with exit code 6, and
-  neither the tag nor the session's branch has moved, also when a rebase would have been needed. With the tag, a
+  neither the tag nor the session's branch has moved, also when a rebase would have been needed; from a detached `HEAD`
+  it makes no branch. (The worktree is made before the alias leads in a circle.) With the tag, a
   `direct-to-main` landing succeeds, gives the note, and the tag hasn't moved; `cg migrate names --apply` fails and
   changes nothing; the pull at session start does nothing.
 - **A4** In A1's set-up with a push strategy, the pull at session start brings the main checkout to origin's last commit.
@@ -64,6 +71,6 @@ old code. Parts that say something stays as it was can pass there too.
   `trunk` tracks what it did, for both strategies.
 - **A8** The shared functions have tests of their own. The real branch: no alias, one step, two steps, an alias of a
   missing branch, of a tag, a loop, and a name that doesn't exist. The same branch: equal names, another case and another
-  encoding of an accent, each by what the disk does, and two different names.
+  encoding of an accent (for a branch with a file), each by what the disk does, and two different names.
 - **A9** The existing tests pass on Linux, macOS and Windows. None is removed or weakened.
 - **A10** The docs say what R6 names.

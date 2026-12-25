@@ -59,8 +59,9 @@ notes or the change in `remove`, and the automatic rename wasn't run.
   `cg worktree remove` was made to support in #454.
 - **Replace the configured name by git's spelling of it**, for the letter case. The first trial did, and it broke a set-up
   that works today: git can list a branch as `release/x` while the checkout of it is called `Release/x`.
-- **Leave out the letter case.** Some fifteen lines less. The same damage would then stay possible with a plain mistake in
-  a setting, on the systems where most disks ignore case.
+- **Leave out the letter case.** Some fifteen lines less, and it has another cause than the alias: both review rounds
+  found something in it. The same damage would then stay possible with a plain mistake in a setting, on the systems where
+  most disks ignore case. The rule kept here is the simple one, and the spec names what it doesn't cover.
 
 ## Consequences
 
