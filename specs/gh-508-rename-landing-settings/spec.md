@@ -17,12 +17,12 @@ See [analysis.md](analysis.md). Size **S**, one pull request, no plan. Written a
   released. The command says why. The background rename keeps the reason for the next session start, as for its other
   failures.
 - **R5** WHEN the path a rename works with is a link that leads to another folder after the wait, THEN it stops and
-  changes nothing in either place. The background rename keeps no reason then, because it would land in the other
+  changes nothing in either place. This is checked first, before `.cg.json` is read. The background rename keeps no reason then, because it would land in the other
   workspace. (At the top of a repository the command gets the real path from git, so a changed link doesn't concern it.)
 - **R6** `docs/renaming-projects-and-areas.md` says that a rename that waited goes by the settings as they are then.
 
-Not changed: what a rename does once it has begun, the lock, how long it waits, that a rename never goes on without it, `cg worktree land`, and the list that
-`cg migrate names` prints.
+Not changed: what a rename does once it has begun, the lock and how long it waits, that a rename never goes on without
+the lock, `cg worktree land`, and the list that `cg migrate names` prints.
 
 ## Acceptance criteria
 
