@@ -6,7 +6,7 @@ Thank you for considering contributing to Consigliere.
 
 ### Prerequisites
 
-- Go 1.26 or later (`go version`). The `toolchain` line in `go.mod` pins the version that CI and releases use, and by default an older Go downloads it by itself. Don't set it below 1.26.5: on macOS, tests that start another program can crash or hang with Go 1.26.0 to 1.26.4, because of a fault in Go's race detector ([#526](https://github.com/mnemcik/consigliere/issues/526))
+- Go 1.26 or later (`go version`). The `toolchain` line in `go.mod` pins the version that CI and releases use, and by default an older Go downloads it by itself. With `GOTOOLCHAIN=local` Go ignores that line, so install 1.26.5 or later yourself then. Don't pin a version below 1.26.5 either: with Go 1.26.0 to 1.26.4 on macOS, tests built with the race detector can crash or hang when they start another program ([#526](https://github.com/mnemcik/consigliere/issues/526))
 - golangci-lint at the version CI pins (the `version:` of the golangci-lint steps in `.github/workflows/ci.yml`). Another version can report different findings. Install that version with:
 
   ```bash
