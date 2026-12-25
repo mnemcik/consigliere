@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -39,6 +40,9 @@ type ActiveOptions struct {
 	// WorkspaceRoot is where projects/<slug>/resume.md is looked up. Empty
 	// disables paused detection.
 	WorkspaceRoot string
+	// LookupLimit bounds git's calls when it lists the worktrees. Zero is the
+	// hooks' short limit.
+	LookupLimit time.Duration
 	// Now is injected so callers control the clock (tests stay deterministic).
 	Now time.Time
 	// ActiveWindow and DirtyWindow bound how long an unreleased badge counts
@@ -71,13 +75,22 @@ type ActiveOptions struct {
 // under its new name, also where a badge or a folder has the old one. Results are sorted by project, then
 // state, then session ID.
 //
+// incomplete says why paused projects can be missing from the listing, and is ""
+// when cg could look everywhere (see Found). A badge with the pause marker then
+// counts as paused where the lookup couldn't tell: the marker goes when somebody
+// resumes the project.
+//
 //nolint:gocritic // by value on purpose: one call per command, and the caller's options are never changed
-func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
+func ActiveProjects(root string, opts ActiveOptions) (sessions []ActiveSession, incomplete string, err error) {
 	matches, err := filepath.Glob(filepath.Join(ContextDir(root), "*.json"))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	l := newLookup(Checkouts(opts.WorkspaceRoot)) // one worktree scan for every badge
+	limit := opts.LookupLimit
+	if limit == 0 {
+		limit = resumeLookupTimeout
+	}
+	l := LookUp(context.Background(), opts.WorkspaceRoot, limit) // one worktree scan for every badge
 	var out []ActiveSession
 	covered := map[string]bool{} // projects already reported by a badge
 	for _, f := range matches {
@@ -99,11 +112,11 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 			Worktree: c.Worktree, RepoWorktrees: c.RepoWorktrees,
 		}
 		if c.Project != "" {
-			paused, perr := l.isPaused(c.Project)
+			found, perr := l.Find(c.Project)
 			if perr != nil {
-				return nil, perr
+				return nil, "", perr
 			}
-			if paused && c.Paused {
+			if c.Paused && (len(found.Resumes) > 0 || found.Unknown()) {
 				s.State = StatePaused
 				covered[s.Project] = true
 				out = append(out, s)
@@ -122,7 +135,8 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 		}
 		out = append(out, s)
 	}
-	out = append(out, pausedWithoutBadge(l, covered)...)
+	paused := l.Paused()
+	out = append(out, pausedWithoutBadge(paused.Resumes, covered)...)
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Project != out[j].Project {
 			return out[i].Project < out[j].Project
@@ -132,16 +146,15 @@ func ActiveProjects(root string, opts ActiveOptions) ([]ActiveSession, error) {
 		}
 		return out[i].SessionID < out[j].SessionID
 	})
-	return out, nil
+	return out, paused.Incomplete, nil
 }
 
-// pausedWithoutBadge lists paused projects (projects/*/resume.md in any
-// worktree of the workspace, see Checkouts) that no badge already reported,
+// pausedWithoutBadge lists the paused projects that no badge already reported,
 // as paused or as a live resuming session. A project paused in two worktrees
 // is listed once.
-func pausedWithoutBadge(l *lookup, seen map[string]bool) []ActiveSession {
+func pausedWithoutBadge(paused []Resume, seen map[string]bool) []ActiveSession {
 	var out []ActiveSession
-	for _, r := range l.paused() {
+	for _, r := range paused {
 		if seen[r.Project] {
 			continue
 		}

@@ -38,6 +38,14 @@ When the rename fails, the reason is said once and each
 later start tries again. `cg migrate names --apply` shows the full reason. The run ends after 10 minutes, for example when nobody answers a
 window that asks for a password.
 
+A rename and the commands that change the same files, such as `cg extension update` or `cg sync --apply`,
+[take turns](extensions.md#one-command-at-a-time). A rename that had to wait goes by the workspace's settings as they are
+after the wait. A rename at session start that finds one of them at work for over a minute says nothing, and a later
+start tries again.
+
+**An old name that came back** in a file, for example because another program saved what it had read before the rename:
+commit and land it, then run `cg migrate names --apply`.
+
 There is no setting to turn this off. A workspace without the hook is left alone: use the command there. What a rename
 does to [branches](#rename-with-cg-migrate-names---apply) and [paused projects](#paused-projects) is described below. To
 take a rename back, `git log -- .cg/renames.json` shows its commit for `git revert`; the next session start renames

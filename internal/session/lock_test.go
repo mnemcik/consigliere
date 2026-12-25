@@ -133,7 +133,7 @@ func TestBadgeLockIgnoredByBadgeGlobs(t *testing.T) {
 	if err := os.WriteFile(lockFile(root, "s1"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ActiveProjects(root, ActiveOptions{Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour})
+	got, _, err := ActiveProjects(root, ActiveOptions{Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour})
 	if err != nil || len(got) != 1 || got[0].SessionID != "s1" {
 		t.Errorf("ActiveProjects with a lock file present = (%+v, %v), want only s1", got, err)
 	}

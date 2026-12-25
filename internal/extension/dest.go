@@ -519,6 +519,9 @@ func foldName(s string) string {
 // keyWithin reports whether key p is key dir or below it.
 func keyWithin(dir, p string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 
+// ResolvePath is resolvePath for other packages.
+func ResolvePath(p string) (string, error) { return resolvePath(p) }
+
 // maxLinks bounds how many links resolvePath follows, as EvalSymlinks does.
 const maxLinks = 255
 
@@ -875,9 +878,11 @@ func CheckFiles(root string, recorded map[string]InstallPaths, manifests []*Mani
 			}
 			for _, dest := range files {
 				// A file both have from an older cg, under a new name after the user deleted it.
+				// The other extension may have been updated to that name already.
 				shared := func(f string) bool {
 					theirs := recorded[other].copies
-					return containsDest(theirs, f) && !containsDest(theirs, dest) && at.renamed(f, dest)
+					before, after := containsDest(theirs, f), containsDest(theirs, dest)
+					return before != after && (before || !onDisk(root, dest)) && at.renamed(f, dest)
 				}
 				if !at.has(own.copies, dest) && !at.has(own.skills, dest) && !slices.ContainsFunc(own.copies, shared) {
 					skill := incoming[other] && at.mayHave(recorded[other].skills, dest)

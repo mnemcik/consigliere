@@ -61,15 +61,8 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("cannot determine working directory: %w", err)
 	}
 
-	// Guard: check for existing workspace
-	cfg, err := workspace.Detect(dir)
-	if err != nil {
-		return fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
-	}
-	if cfg != nil && !forceInit {
-		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
-		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
-		return nil
+	if _, goOn, err := checkBeforeInit(dir); err != nil || !goOn {
+		return err
 	}
 
 	var answers wizard.Answers
@@ -83,6 +76,18 @@ func runInit(cmd *cobra.Command, args []string) error {
 			return werr
 		}
 		answers = a
+	}
+
+	// Not before the questions, which can stay open for long. What was read
+	// before the lock can have changed.
+	release, err := lockWorkspace(cmd, dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	cfg, goOn, err := checkBeforeInit(dir)
+	if err != nil || !goOn {
+		return err
 	}
 
 	var created, skipped []string
@@ -410,6 +415,21 @@ func runInit(cmd *cobra.Command, args []string) error {
 	}
 
 	return nil
+}
+
+// checkBeforeInit reads the workspace's config, nil when there is none. goOn is
+// false, and that is said, when there is one and --force isn't given.
+func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
+	cfg, err = workspace.Detect(dir)
+	if err != nil {
+		return nil, false, fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
+	}
+	if cfg != nil && !forceInit {
+		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
+		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
+		return nil, false, nil
+	}
+	return cfg, true, nil
 }
 
 // initConfig builds the .cg.json that `cg init` writes. prior is the existing

@@ -366,6 +366,17 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      install|update|remove`, `cg init`, `cg sync --apply` and every session
      start (`cg session pull-latest`, which reports problems as a session
      message).
+     One cg run at a time does this. Another one waits up to 5 seconds for its
+     turn; if it doesn't get it, it leaves the hooks as they are and says so,
+     and the next session start checks them again. Where cg can't use its lock
+     (`cg-hooks.lock` in the git dir), it goes on without one, and warns when
+     it changed something: two cg runs at the same moment can then still lose
+     a hook of your own.
+     When cg can't find out what it needs, because a `git` command or a read
+     fails, it installs and removes no hook and warns with the error: a script
+     that couldn't be checked is not taken for one that isn't approved. When
+     only the hook file itself can't be read, cg leaves that hook alone and
+     does the others.
    - A hook file that existed before cg is moved to `<hook>.pre-cg`, runs
      first, and is restored when the last approved script for that hook goes.
    - When `core.hooksPath` is set, cg installs and approves nothing and warns,
@@ -434,6 +445,22 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
 | `cg extension resolve <name> <file> --merge\|--keep\|--take` | Settle a pending file: merge the extension's change into yours (refused unless the merge is clean), keep yours, or take the extension's. Each makes the extension's version the new baseline. |
 
 **Every workspace file is written atomically.** Install, update, remove and rollback write each file (copied notes, templates, hook wrappers, git-hook scripts, `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger, `.cg.json`) to a temp file in the same directory and rename it into place. A hook or shim run by a parallel session therefore sees the old file or the new one, never a half-written one. A failed write leaves the previous file intact. Copied files get a fixed mode (`0644`, or `0755` for hook and git-hook scripts); `CLAUDE.md`, `.gitignore`, `settings.json`, the ledger and `.cg.json` keep the mode they have, and a new one gets `0644` regardless of the umask. A file without its owner write bit is refused rather than replaced. This checks the mode bits, not access rights, so it also refuses root, and it doesn't catch a writable-looking file owned by someone else. A symlink is followed, so its target is replaced and the link survives. For an extension's files that holds only [inside the workspace](#install-destinations), and hook wrappers and git-hook scripts may not be links at all. Hard links to a replaced file keep the old content.
+
+### One command at a time
+
+`cg extension install`, `update`, `remove` and `resolve`, `cg init`, `cg sync --apply` and `cg migrate --apply` change
+the same files as a [rename of projects and areas](renaming-projects-and-areas.md), which can start by itself at session
+start. So in a workspace that is a git repository, they take turns:
+
+- A command that finds another one at work says that it waits. After 60 seconds it ends with exit code 4 and has changed
+  nothing: run it again later. The lock ends with the command that has it, also when that is killed, so there is never
+  a file to delete.
+- The pull at session start doesn't wait. It is skipped, says so, and the next session start tries again.
+- When the lock can't be taken, for example because the `.git` folder isn't writable, the command warns that it isn't
+  protected and does its work. So does a command in a git hook that another cg command set off, when that one has the
+  lock: it would wait for a command that waits for the hook.
+
+Commands that only read, such as `cg extension list`, never wait.
 
 ### Names and sources
 
@@ -631,10 +658,10 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   from one extension to another in one update; if its content changes with the
   move, or it was a skill file, first update the extension that drops it. Two
   extensions that already share a note or template, from an older cg, can still
-  be updated and re-installed. When one of two that share any file is removed or
-  drops it, cg keeps the file for the other and says so. When another
-  extension's ledger can't be read, a file already at the destination counts as
-  possibly its own.
+  be updated and re-installed, together or one after the other. When one of two
+  that share any file is removed or drops it, cg keeps the file for the other and
+  says so. When another extension's ledger can't be read, a file already at the
+  destination counts as possibly its own.
 
 `cg extension update` and `cg extension remove` refuse in the same way, before
 changing anything, when a file they would edit or delete leads outside the
@@ -644,8 +671,13 @@ skill's `SKILL.local.md`. A hook file that an older cg put in `.git/` can still
 be removed.
 `cg extension resolve --merge` and `--take` make the checks for
 reserved places and for links too; `--keep` leaves the file as it is.
+
 All three refuse when the ledger, which they update, leads outside or into
 `.git/`.
+
+A skill file that an update drops stays when a hard link or a symbolic link makes
+it one file with a file the extension still has. cg names both files and no longer
+manages the dropped one.
 
 ### Renamed files
 

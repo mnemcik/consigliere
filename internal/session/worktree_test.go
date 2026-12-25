@@ -102,7 +102,7 @@ func TestWorktreeOnlyStateShowsNothing(t *testing.T) {
 	if got := Statusline(context.Background(), root, StatuslineInput{SessionID: "s1"}, "", ""); got != "" {
 		t.Errorf("status line = %q, want none", got)
 	}
-	active, err := ActiveProjects(root, ActiveOptions{Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour})
+	active, _, err := ActiveProjects(root, ActiveOptions{Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

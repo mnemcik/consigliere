@@ -362,9 +362,9 @@ func TestLocalLandConcurrent(t *testing.T) {
 // drops the lock with the process, so a crashed land never leaves one behind.
 func TestLandLockHeldByKilledProcess(t *testing.T) {
 	ctx, root := setupLocalWorkspace(t)
-	saved := landLockWait
-	landLockWait = 300 * time.Millisecond
-	t.Cleanup(func() { landLockWait = saved })
+	saved := LockWait
+	LockWait = 300 * time.Millisecond
+	t.Cleanup(func() { LockWait = saved })
 
 	holder := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperHoldLandLock$") //nolint:gosec // the test binary itself
 	holder.Env = append(os.Environ(), "CG_TEST_HOLD_LAND_LOCK="+root)

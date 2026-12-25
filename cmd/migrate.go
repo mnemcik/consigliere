@@ -60,6 +60,13 @@ func runMigrate(cmd *cobra.Command, _ []string) error {
 	if cfg, _ := workspace.Detect(root); cfg == nil {
 		return fmt.Errorf("%s is not a Consigliere workspace (no .cg.json)", session.Neutralise(root))
 	}
+	if migrateApply {
+		release, err := lockWorkspace(cmd, root)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if migrateApply && !gitx.IsClean(cmd.Context(), root) {
 		return fmt.Errorf("the working tree has uncommitted changes; commit or stash them first so the migration is one reviewable diff")
 	}

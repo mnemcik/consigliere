@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,18 @@ func runSync(cmd *cobra.Command, args []string) error {
 		_, _ = fmt.Fprintln(stdout(), "Not a Consigliere workspace.")
 		_, _ = fmt.Fprintln(stdout(), "Run `cg init` to set one up.")
 		return nil
+	}
+
+	if syncApply {
+		release, err := lockWorkspace(cmd, dir)
+		if err != nil {
+			return err
+		}
+		defer release()
+		// Again: a command that had the lock can have changed it.
+		if cfg, err = workspace.Detect(dir); err != nil || cfg == nil {
+			return fmt.Errorf("%s can't be read any more: %w", workspace.ConfigFile, cmp.Or(err, fs.ErrNotExist))
+		}
 	}
 
 	mf, err := manifest.Load(dir)
