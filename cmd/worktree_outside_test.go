@@ -78,7 +78,7 @@ func TestWorktreeOutsideWorkspace(t *testing.T) {
 		t.Fatalf("path %q, want %s--one (W6)", path, repo)
 	}
 	ctx := context.Background()
-	if b, _ := gitx.SymbolicRefShort(ctx, path); b != "session/one" {
+	if b, _ := gitx.HeadBranch(ctx, path); b != "session/one" {
 		t.Fatalf("branch %q, want session/one (W6)", b)
 	}
 	if base, _ := gitx.RevParse(ctx, path, "HEAD"); base == "" {
@@ -192,7 +192,7 @@ func TestWorktreeCreateBranchFlag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create --branch: %v\n%s", err, out)
 	}
-	if b, _ := gitx.SymbolicRefShort(context.Background(), repo+"--y"); b != "feat/y" {
+	if b, _ := gitx.HeadBranch(context.Background(), repo+"--y"); b != "feat/y" {
 		t.Fatalf("branch %q", b)
 	}
 	out, err = runCg(t, repo, "worktree", "list")

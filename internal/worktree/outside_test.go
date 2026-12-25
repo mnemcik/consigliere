@@ -299,7 +299,7 @@ func TestBranchWorktreeLifecycle(t *testing.T) {
 	if path != root+"--x" {
 		t.Fatalf("path %q (W6)", path)
 	}
-	if b, _ := gitx.SymbolicRefShort(ctx, path); b != "feat/x" {
+	if b, _ := gitx.HeadBranch(ctx, path); b != "feat/x" {
 		t.Fatalf("branch %q", b)
 	}
 	if gitx.RefExists(ctx, root, "refs/heads/session/x") {

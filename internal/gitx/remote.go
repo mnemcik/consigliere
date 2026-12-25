@@ -3,6 +3,7 @@ package gitx
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -122,6 +123,9 @@ func runError(args []string, err error, stderr string) error {
 }
 
 func plainError(args []string, err error, stderr string) error {
+	if n := len(recorded); len(args) > n && slices.Equal(args[:n], recorded) {
+		args = args[n:] // cg's own settings say nothing about the failure
+	}
 	what := "git " + strings.Join(args, " ")
 	if stderr == "" {
 		return fmt.Errorf("%s: %w", what, err)

@@ -109,7 +109,7 @@ func Redo(ctx context.Context, root, tip, head string, o *RedoOptions) (*Redone,
 func redoable(ctx context.Context, root string, tip *Tree, record *session.Renames, head string) ([]session.Rename, error) {
 	var base *Tree
 	var before session.Renames
-	if id, err := gitx.Run(ctx, root, "merge-base", tip.Commit, head); err == nil {
+	if id, err := gitx.History(ctx, root, "merge-base", tip.Commit, head); err == nil {
 		if base, err = ReadTree(ctx, root, id); err != nil {
 			return nil, err
 		}
@@ -132,7 +132,7 @@ func redoable(ctx context.Context, root string, tip *Tree, record *session.Renam
 // branchCommits returns the commits of head that tip doesn't have, parents
 // first, and the commits they start from.
 func branchCommits(ctx context.Context, root, tip, head string) (own, from []*commit, err error) {
-	out, err := gitx.Run(ctx, root, "rev-list", "--topo-order", "--reverse", head, "^"+tip)
+	out, err := gitx.History(ctx, root, "rev-list", "--topo-order", "--reverse", head, "^"+tip)
 	if err != nil || out == "" {
 		return nil, nil, err
 	}
@@ -667,7 +667,7 @@ func (c *copier) pick(ctx context.Context, res *Redone, own, from []*commit, hea
 // notLanded lists the commits of head whose change the landing branch doesn't
 // have, as git rebase finds them.
 func (c *copier) notLanded(ctx context.Context, head string) (map[string]bool, error) {
-	out, err := gitx.Run(ctx, c.dir, "rev-list", "--cherry-pick", "--right-only", "--no-merges", c.tip.Commit+"..."+head)
+	out, err := gitx.History(ctx, c.dir, "rev-list", "--cherry-pick", "--right-only", "--no-merges", c.tip.Commit+"..."+head)
 	if err != nil {
 		return nil, err
 	}
