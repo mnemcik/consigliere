@@ -270,42 +270,48 @@ func TestPushDirectRepository(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t)
 	direct := filepath.Join(f.base, "direct")
+	f.git(direct, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "x")
+	f.git(direct, "branch", "feat")
+	f.git(direct, "tag", "v1")
+	f.git(direct, "remote", "add", "upstream", "https://example.invalid/org/pr-repo.git")
 	f.check(direct, map[string][]string{
 		"allow": {
-			"git push", "git push origin main", "git push origin main 2>&1 | tee x.log", "make test && git push", "git push origin $B", heredocCommit,
-			"git commit -C HEAD && git push", `git commit -m "it's abcd --check" && make test && git push`,
-			"cd . && make test && git push", "cd ../direct\nmake test; git push origin main", `cd "../direct"; make test && git push`, "  cd '" + "../direct' && git push | tee x.log",
+			"git push", "git push origin", "git push origin main", "git push -u origin HEAD", "git push origin HEAD:main", "git push origin feat main", "git push --force origin main",
+			"git push origin main 2>&1 | tail -5", "git push; echo $?", "git add a && git commit -m x && git push", "git commit -C HEAD && git push",
+			"cd . && git push", `cd "../direct"; git push origin main`, `git commit -m "no cd here: git -C x push" && git push`,
 		},
 		"deny": {
-			"git push && cd ../pr && git push origin main", "git push; cd ../pr2 && git push",
+			"git push && cd ../pr && git push origin main", "git push; cd ../pr2 && git push", "cd ../pr && git push origin main",
 		},
 		"": {
-			"git push && git -C ../pr push origin feat", "cd . && git push && cd ../pr && git push", "pushd ../pr && git push",
-			"git --git-dir=../pr/.git fetch && git push", "GIT_DIR=../pr/.git git push",
-			`git push && "cd" ../pr && git push`, `git push; cd . && c\d ../pr && git push`, `git push && git "-C" ../pr push`, `git push && git -c "a.b=c d" -C ../pr push`,
-			`git push && bash -c "git -C ../pr push origin main"`, `git push && echo "$(git -C ../pr push origin main)"`, "git push && /usr/bin/git -C ../pr push",
-			"git push # it's\ngit -C ../pr push origin main", "git push && git --namespace x -C ../pr push", `git push && bash -c "env -iC ../pr git push"`,
-			`git commit -m "$(git -C ../pr log)" && git push`, "git push && /usr/bin/env -C ../pr git push",
-			`git push && git -c "a.b=c;d" -C ../pr push origin main`, `git push && git -c "core.pager=less|cat" -C ../pr push`, `git push && git -c "a.b= log " -C ../pr push`,
-			"git push && git --namespace log -C ../pr push origin main", "git push && env --chd ../pr git push", "git push && env --c=../pr git push", "GIT_COMMON_DIR=../pr/.git git push",
-			// A folder that isn't written plainly, isn't there, or may not be entered.
-			`cd "$ROOT/../pr" && make test && git push origin main`, "cd $ROOT/../pr && make test && git push origin main", "mkdir -p x && cd x/../../pr && git push origin feat",
-			`cd "../direct/../pr" && make test && git push origin feat`, "cd missing/../../direct && make test && git push", "cd missing && make test && git push",
-			"cd . & git push", "cd . || git push", "cd . | cat; git push", "cd $(pwd) && git push", "cd .. . && git push", "cd - && make test && git push", "cd . 2>x && git push",
-			// These words count wherever they stand.
-			"make test; cd . && git push", "git log -C && make test && git push", "grep -C3 x y && git push", `git commit -m "no cd here" && make test && git push`,
-			"git push; chdir ../pr; git push", "env -C ../pr git push; git push", "cd; git push", "cd && git push",
+			// Another command, or text cg can't read.
+			"make test && git push", heredocCommit, "git push | tee x.log", "git push > x.log", "git push origin $B", "(git push)", "cd . && make test && git push origin main",
+			"git remote set-url origin ../org/pr-repo.git; git push origin main", "git config remote.origin.url ../pr; git push",
+			// Another folder.
+			"git push && git -C ../pr push origin main", "cd . && git push && cd ../pr && git push", "pushd ../pr && git push", "git --git-dir=../pr/.git fetch && git push",
+			"GIT_DIR=../pr/.git git push origin main", "env -C ../pr git push origin main", "sudo -D ../pr git push origin main", `git push && bash -c "git -C ../pr push origin main"`,
+			`find ../pr/a -execdir git push origin main \;`, "git submodule foreach git push origin main", `env "-S-C ../pr git push origin main"`,
+			"c\\\nd ../pr && make test; git push origin main", "GIT_\\\nDIR=../pr/.git git push origin main", "cd missing/../../direct && git push", "cd missing && git push",
+			`cd "$ROOT/../pr" && git push origin main`, "cd . & git push", "cd . || git push", "cd - && git push", "cd; git push",
+			// Not a branch of origin.
+			"git push upstream main", "git push ../pr main", "git push https://example.invalid/org/pr-repo.git main", "git push --repo=../pr", "git push --receive-pack=x origin main",
+			"git push origin v1", "git push --tags", "git push --mirror", "git push --all", "git push --all ../pr", "git push origin :", "git push origin HEAD:", "git push --unknown origin main",
 		},
 	})
 	f.check(f.pr, map[string][]string{
-		"allow": {"cd ../direct && git push origin main", "cd ../direct && make test && git push origin main", "cd " + slashed(direct) + " && make test && git push"},
+		"allow": {"cd ../direct && git push origin main", "cd " + slashed(direct) + " && git push"},
 		"deny":  {"git push origin main; cd ../direct && git push"},
-		"": {
-			"make test; cd ../direct && git push", "cd ../direct & git push",
-			// The shell refuses this `cd` and pushes from where it was.
-			"cd ../missing/../direct; make test; git push", "cd ~/missing/../x; make test; git push",
-		},
+		"":      {"cd ../direct && make test && git push", "make test; cd ../direct && git push", "cd ../direct & git push", "cd ../missing/../direct; git push"},
 	})
+	for _, tc := range [][2]string{
+		{"remote.origin.pushurl", "https://example.invalid/org/pr-repo.git"}, {"remote.pushDefault", "upstream"},
+		{"url.https://example.invalid/org/pr-repo.git.pushInsteadOf", f.git(direct, "config", "remote.origin.url")},
+	} {
+		f.git(direct, "config", tc[0], tc[1])
+		f.check(direct, map[string][]string{"": {"git push"}})
+		f.git(direct, "config", "--unset", tc[0])
+	}
+	f.check(direct, map[string][]string{"allow": {"git push"}})
 }
 
 // A folder under the home folder, with `..` in it.
@@ -315,8 +321,8 @@ func TestPushHomeFolder(t *testing.T) {
 	t.Setenv("USERPROFILE", f.base)
 	f.check(t.TempDir(), map[string][]string{
 		"deny":  {"cd ~/pr2/../pr && make test && git push origin main", "cd ~/pr2 && make test && git push", "cd ~/pr/../pr2; make test; git push"},
-		"allow": {"cd ~/pr/../direct && make test && git push", "cd ~/pr && git push"},
-		"":      {"cd ~/missing/../direct && make test && git push"},
+		"allow": {"cd ~/pr/../direct && git push", "cd ~/pr && git push"},
+		"":      {"cd ~/missing/../direct && git push"},
 	})
 }
 

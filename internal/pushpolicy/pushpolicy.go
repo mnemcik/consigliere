@@ -93,7 +93,6 @@ func landPattern(q string) string {
 }
 
 var (
-	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
 	// landRe matches `cg worktree land`, with flags (`--no-auto-update`,
 	// `--strategy x`: cobra passes them on to land) between `cg` and
 	// `worktree` or between `worktree` and `land` (L6), also right after a quote

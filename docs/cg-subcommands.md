@@ -487,13 +487,14 @@ run from a PR-only repository is denied; run the land as its own command.
   push of `HEAD` without a named target gets no answer there, because the
   command may change the branch first. A plain `git push` counts as a push of
   the branch checked out now.
-- **A repository declared `direct`** gets an allow for the whole command when cg
-  can read it. A command cg can't read keeps the allow only if nothing in it can
-  lead to another folder, apart from one plain `cd <folder>` at the start. These
-  count wherever they stand, also in quotes: `cd`, `pushd`, `popd`, `chdir`, a
-  short option with a `C` (`-C`), `--git-dir`, `--work-tree`, `--chdir`,
-  `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR`. A push in it to the default
-  branch of a repository declared `pr` is denied.
+- **A repository declared `direct`** is read the same way. It gets an allow when
+  cg can read the whole command, beside the pushes it holds only the commands
+  listed above, and every push goes to branches of `origin`, the default one
+  included. Anything else gets no answer: for example `make test && git push`, a
+  commit message from a heredoc in the same command, `git push | tee x.log`, a
+  push of a tag or of all branches, and a push to another remote or a URL. The
+  clone doesn't need to know the default branch. A push in the command to the
+  default branch of a repository declared `pr` is denied.
 - **Not covered:** `git -C <folder> push` and `git -c … push`, aliases,
   scripts and shell functions get no answer.
 
@@ -502,8 +503,8 @@ the session's workspace: `CG_WORKSPACE`, else the workspace of
 `$CLAUDE_PROJECT_DIR`; with neither they stay silent. They never take the
 workspace from the hook's `cwd`. So a `git push` run with the hook's `cwd` in an
 external repository gets the decisions the area files make for it (including
-their `allow` for a repository declared `direct` and for a readable push of a
-feature branch of one declared `pr`), where it used to get the normal permission flow, and a
+their `allow` for a readable push in a repository declared `direct`, or of a
+feature branch in one declared `pr`), where it used to get the normal permission flow, and a
 session whose `cwd` is inside another workspace keeps its own workspace's
 tables. ([Settings the hooks read](#settings-the-hooks-read) covers the other
 hooks.) The gate and `cg push-policy lookup` read the area files only from an

@@ -20,17 +20,12 @@ import (
 // (planPush), and every target of every push is clearly a branch other than
 // the default one (pushRepo.judge). A push to the default branch is denied,
 // also when the rest can't be read (loosePush). Anything else gets no answer,
-// so the normal permission flow decides.
+// so the normal permission flow decides. A repository declared `direct` is read
+// the same way, but its pushes may go to any branch of origin.
 
 var (
 	// pushRe finds a `git push` anywhere in a command's text, in quotes too.
 	pushRe = regexp.MustCompile("(^|[\\s;&|()\"'`{}])git\\s+push([\\s;&|()<>\"'`{}]|$)")
-	// folderRe finds what can lead git to another folder, in a text without
-	// its quotes and backslashes.
-	folderRe = regexp.MustCompile(`\b(?:cd|pushd|popd|chdir)\b|(?:^|[^\w-])-\w*C|--git-dir|--work-tree|--c(?:h(?:d(?:ir?)?)?)?(?:[^\w-]|$)|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR`)
-	// firstCdRe finds a plain `cd <folder>` at the start of a text, up to what
-	// ends it.
-	firstCdRe = regexp.MustCompile(`^\s*(cd[ \t]+(?:'[^'\n]*'|"[^"\n]*"|[^\s;&|'"]+))[ \t]*(?:&&|;|\n)`)
 	// branchNameRe is a plain branch name: nothing git reads as an expression
 	// or a pattern.
 	branchNameRe = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./#%+=,@-]*$`)
@@ -64,7 +59,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	repo := repos.at(ctx, dir)
 	switch repo.policy {
 	case Direct:
-		return allowDirect(repo.slug), true
+		repo.load(ctx)
 	case PR:
 	default:
 		return "", false
@@ -74,6 +69,9 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	for _, args := range pushes {
 		v := repo.judge(ctx, args)
 		if v.deny != "" {
+			if repo.policy == Direct {
+				return "", false // no single branch
+			}
 			return permission("deny", v.deny), true
 		}
 		sure = sure && !v.unsure
@@ -86,17 +84,16 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	if !sure || len(branches) == 0 {
 		return "", false
 	}
+	if repo.policy == Direct {
+		return permission("allow", "area declares direct-push policy for "+session.Neutralise(repo.slug)), true
+	}
 	return permission("allow", "area declares PR-only policy for "+session.Neutralise(repo.slug)+
 		"; pushing feature branch "+session.Neutralise(strings.Join(branches, ", "))+" is allowed (PR enforcement happens at merge time on the host)"), true
 }
 
-func allowDirect(slug string) string {
-	return permission("allow", "area declares direct-push policy for "+session.Neutralise(slug))
-}
-
 // loosePush decides a command planPush can't read. It denies when any
 // `git push` in the text goes to the default branch of a PR-only repository.
-// It allows only for a repository declared direct (directFolder).
+// It never allows.
 func loosePush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool) {
 	text := shellx.JoinContinuations(in.Command)
 	folders := cdFolders(text, hookCwd(in))
@@ -125,35 +122,8 @@ func loosePush(ctx context.Context, repos *pushRepos, in GateInput) (string, boo
 			}
 		}
 	}
-	dir, ok := directFolder(text, hookCwd(in))
-	if !ok || !gitPushRe.MatchString(in.Command) {
-		return "", false
-	}
-	if repo := repos.at(ctx, dir); repo.policy == Direct {
-		return allowDirect(repo.slug), true
-	}
 	return "", false
 }
-
-// directFolder is the folder a command that can't be read runs in: base when
-// nothing in it can lead elsewhere, or the folder of a plain `cd` at the start
-// when nothing else can. The words are looked for in the text without its
-// quotes and backslashes, so wherever they stand they count.
-func directFolder(text, base string) (string, bool) {
-	switch len(folderRe.FindAllStringIndex(quoteChars.Replace(text), 2)) {
-	case 0:
-		return base, true
-	case 1:
-		if m := firstCdRe.FindStringSubmatch(text); m != nil {
-			if cmds, ok := readCommands(m[1]); ok && len(cmds) == 1 && len(cmds[0].words) == 2 && !cmds[0].words[1].status {
-				return existingFolder(cmds[0].words[1], base)
-			}
-		}
-	}
-	return "", false
-}
-
-var quoteChars = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
 
 // cdFolder is a `cd` or `pushd` in a command's text: where it stands, and the
 // folder it leads to, "" when that can't be read.
@@ -640,7 +610,7 @@ const (
 // pushRepo is what decides where a push from a folder goes.
 type pushRepo struct {
 	dir, slug, policy string
-	def               string // the default branch
+	def               string // the default branch, "" when declared direct
 	current           string // the current branch, "" when HEAD is detached
 	config            map[string][]string
 	// unsure: no push from here gets an allow: the clone doesn't know its
@@ -656,11 +626,13 @@ type pushRepo struct {
 }
 
 func (r *pushRepo) load(ctx context.Context) {
-	def, err := gitx.RemoteHead(ctx, r.dir)
-	if err != nil {
-		def, r.unsure = gitx.DefaultBranch(ctx, r.dir), true
+	if r.policy == PR {
+		def, err := gitx.RemoteHead(ctx, r.dir)
+		if err != nil {
+			def, r.unsure = gitx.DefaultBranch(ctx, r.dir), true
+		}
+		r.def = def
 	}
-	r.def = def
 	if b, err := gitx.HeadBranch(ctx, r.dir); err == nil {
 		r.current = b
 	}
