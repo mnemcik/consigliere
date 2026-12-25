@@ -26,12 +26,9 @@ type Lookup struct {
 	names *aliases
 	// folders are the entries of each checkout's projects folder.
 	folders [][]string
-	// problems are why it is incomplete whatever is asked. ownProblem is that the
-	// caller's own projects folder can't be listed. Only Paused gives it: Find
-	// asks for a file by name, and returns the error when it can't. Without the
-	// list, Find can miss a pause under a renamed project's old name.
-	problems   []string
-	ownProblem string
+	// problems are why it is incomplete, whatever is asked: without a folder's
+	// list or a record of renames, Find can miss a pause under another name.
+	problems []string
 }
 
 // Found is an answer of a Lookup.
@@ -78,10 +75,12 @@ func newLookup(cs []Checkout) *Lookup {
 	misread := false
 	for _, c := range cs {
 		// Before the check for a folder seen already: what git's list gives for
-		// its path can be the folder of another worktree. One that git calls
-		// prunable is usually gone and holds no pause, like any missing folder;
-		// one that git can't look into is missed.
-		misread = misread || c.Misread && !c.Prunable
+		// its path can be the folder of another worktree. What git says about it
+		// next to the path can be a part of the path too.
+		misread = misread || c.Misread
+		if c.Elsewhere {
+			l.problems = append(l.problems, "the main checkout isn't at "+QuotePath(c.Top)+", where git lists it")
+		}
 		dir := canonical(c.Dir)
 		if seen[dir] {
 			continue
@@ -89,12 +88,7 @@ func newLookup(cs []Checkout) *Lookup {
 		seen[dir] = true
 		folders, err := readProjects(c.Dir)
 		if err != nil && !absent(err) {
-			p := cantRead(filepath.Join(c.Dir, "projects"))
-			if c.Own {
-				l.ownProblem = p
-			} else {
-				l.problems = append(l.problems, p)
-			}
+			l.problems = append(l.problems, cantRead(filepath.Join(c.Dir, "projects")))
 		}
 		l.cs = append(l.cs, c)
 		l.folders = append(l.folders, folders)
@@ -103,6 +97,7 @@ func newLookup(cs []Checkout) *Lookup {
 		l.problems = append(l.problems, "the path of a worktree can't be read from git's list")
 	}
 	l.names = aliasesOf(l.cs)
+	l.problems = append(l.problems, l.names.problems...)
 	return l
 }
 
@@ -201,9 +196,6 @@ func (l *Lookup) addProblem(problems []string, i int, file string) []string {
 func (l *Lookup) Paused() Found {
 	var out []Resume
 	var problems []string
-	if l.ownProblem != "" {
-		problems = append(problems, l.ownProblem)
-	}
 	seen := map[string]bool{}
 	for i, c := range l.cs {
 		for _, name := range l.folders[i] {

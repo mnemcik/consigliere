@@ -25,7 +25,12 @@ func namesWorkspace(t *testing.T) string {
 	t.Helper()
 	requireGit(t)
 	clearSessionEnv(t)
-	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", `{"type":"consigliere"}`)
+	return namesWorkspaceAt(t, filepath.Join(t.TempDir(), "ws"))
+}
+
+func namesWorkspaceAt(t *testing.T, dir string) string {
+	t.Helper()
+	repo := newGitRepo(t, dir, ".", `{"type":"consigliere"}`)
 	writeFile(t, repo, "projects/My Project/README.md", "# P\n")
 	writeFile(t, repo, "projects/TODO.md", "# Projects\n\n| Project | Status | Areas | Folder |\n|---|---|---|---|\n"+
 		"| P | in-progress | `Ops`, `home` | [My Project](My%20Project/) |\n")
@@ -336,8 +341,8 @@ func TestMigrateNamesNestedWorkspaceLink(t *testing.T) {
 	}
 }
 
-// A worktree whose path is cut short in what git prints is reported, and never
-// passes for the workspace or for another worktree. A deleted one isn't.
+// A worktree whose path ends in a space or has a line break is looked into like any
+// other, whatever its path reads like.
 func TestMigrateNamesMisreadWorktreePath(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a folder name can't end in a space or have a line break on Windows")
@@ -354,23 +359,23 @@ func TestMigrateNamesMisreadWorktreePath(t *testing.T) {
 					t.Fatal(err)
 				}
 				mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "wt", repo+"--wt")
-				writeFile(t, repo, "../"+filepath.Base(repo)+"--wt/projects/Only Here/README.md", "x")
+				writeFile(t, repo+"--wt", "projects/Only Here/README.md", "x")
+				writeFile(t, odd, "projects/Only There/README.md", "x")
 				out, _, err := runCgSplit(t, repo, "migrate", "names")
 				if err != nil {
 					t.Fatal(err)
 				}
-				wantLines(t, out, session.QuotePath(repo+base)+": git lists a worktree whose path starts like this",
-					"project \"Only Here\"")
-				if strings.Contains(out, gone) {
-					t.Errorf("a deleted worktree is reported:\n%s", out)
+				wantLines(t, out, "project \"Only There\"", "in: "+session.QuotePath(odd)+"\n", "project \"Only Here\"")
+				if strings.Contains(out, "Not searched") || strings.Contains(out, gone) {
+					t.Errorf("a worktree is reported:\n%s", out)
 				}
 			})
 		}
 	}
 }
 
-// A deleted worktree isn't reported, also when its path is cut short in what
-// git prints, and also when the path itself has a line that says it is locked.
+// A deleted worktree isn't reported, also when its path ends in a space or has a
+// line that says it is locked.
 func TestMigrateNamesDeletedMisreadWorktree(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a folder name can't end in a space or have a line break on Windows")
@@ -386,12 +391,14 @@ func TestMigrateNamesDeletedMisreadWorktree(t *testing.T) {
 	// The other way around: a line in the path doesn't make it a deleted one.
 	kept := repo + "--c\nHEAD x\nprunable"
 	mustGit(t, context.Background(), repo, "worktree", "add", "--quiet", "-b", "kept", kept)
+	writeFile(t, kept, "projects/Only There/README.md", "x")
 	out, _, err := runCgSplit(t, repo, "migrate", "names")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(out, "git lists a worktree"); n != 1 || !strings.Contains(out, session.QuotePath(repo+"--c")+": git lists a worktree") {
-		t.Errorf("want only the one that is there:\n%s", out)
+	wantLines(t, out, "project \"Only There\"", "in: "+session.QuotePath(kept)+"\n")
+	if strings.Contains(out, "Not searched") || strings.Contains(out, "ws--a") || strings.Contains(out, "ws--b") {
+		t.Errorf("a deleted worktree is reported:\n%s", out)
 	}
 }
 

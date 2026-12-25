@@ -153,8 +153,8 @@ func CheckMainCheckout(ctx context.Context, root string) error {
 	if err != nil || len(list) == 0 {
 		return errors.New("git can't list the worktrees of this repository, so nothing was changed")
 	}
-	// The list is read by line, so a path with a line break can look like more
-	// than one entry. git before 2.36 has no -z; Misread is all there is then.
+	// Elsewhere a rename reads some of git's output by line, so a path with a line
+	// break is refused. git before 2.36 has no -z; Misread is all there is then.
 	if out, err := gitx.Run(ctx, root, "worktree", "list", "--porcelain", "-z"); err == nil {
 		for _, field := range strings.Split(out, "\x00") {
 			if strings.HasPrefix(field, "worktree ") && strings.Contains(field, "\n") {

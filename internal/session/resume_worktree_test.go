@@ -47,6 +47,9 @@ func pausedWorktreeRepo(t *testing.T, sub string) (mainWS, linkedWS string) {
 	if err := os.MkdirAll(mainWS, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(mainWS, ".cg.json"), []byte(`{"type":"consigliere"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	writeResume(t, linkedWS, "p", time.Now().Add(-time.Hour))
 	return mainWS, linkedWS
 }

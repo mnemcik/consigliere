@@ -43,6 +43,9 @@ type Checkout struct {
 	// --separate-git-dir), git lists it by the path of that folder, and only
 	// from inside it can the checkout be found.
 	NoWorkspace bool
+	// Elsewhere is set with NoWorkspace when that folder isn't the main checkout, or
+	// git couldn't tell: the real one, and what is in it, is out of cg's sight.
+	Elsewhere bool
 }
 
 // CheckoutsWithin returns the workspace in every worktree of its repository: the
@@ -101,6 +104,7 @@ func listCheckouts(ctx context.Context, wsRoot string) ([]Checkout, error) {
 	for i, w := range list {
 		c := canonical(w.Path)
 		dir := filepath.Join(w.Path, rel)
+		elsewhere := false
 		lost := i == 0 && !w.Bare && !w.Misread && c != ownTop && noWorkspace(dir)
 		if lost {
 			is, err := ownGitDir(ctx, wsRoot, c)
@@ -109,6 +113,8 @@ func listCheckouts(ctx context.Context, wsRoot string) ([]Checkout, error) {
 			}
 			if is {
 				c = ownTop
+			} else {
+				elsewhere = !isMain(ctx, w.Path)
 			}
 		}
 		if !w.Misread {
@@ -122,7 +128,7 @@ func listCheckouts(ctx context.Context, wsRoot string) ([]Checkout, error) {
 			seen[c] = true
 		}
 		out = append(out, Checkout{Dir: dir, Branch: w.Branch, Top: w.Path,
-			Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread, NoWorkspace: lost,
+			Prunable: w.Prunable, Locked: w.Locked, Misread: w.Misread, NoWorkspace: lost, Elsewhere: elsewhere,
 			Main: i == 0 && !w.Bare && !w.Misread && !lost})
 	}
 	return out, unsure
@@ -133,6 +139,17 @@ func listCheckouts(ctx context.Context, wsRoot string) ([]Checkout, error) {
 func noWorkspace(dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, ".cg.json"))
 	return errors.Is(err, fs.ErrNotExist)
+}
+
+// isMain reports whether path, where git lists the main worktree, is that one or a
+// bare repository, which has none. A git folder that is elsewhere is listed by its
+// own path, and has no .git in it.
+func isMain(ctx context.Context, path string) bool {
+	if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
+		return true
+	}
+	bare, err := gitx.IsBare(ctx, path)
+	return err == nil && bare
 }
 
 // ownGitDir reports whether path, the canonical path of the main worktree as
@@ -154,6 +171,16 @@ func ownGitDir(ctx context.Context, dir, path string) (bool, error) {
 func HoldsPaused(c Checkout, name string) bool {
 	fi, err := os.Stat(ResumeFile(c.Dir, name))
 	return err == nil && !fi.IsDir()
+}
+
+// mayHoldPaused is HoldsPaused, and also true when cg can't look. The lookup then
+// meets the same error under the project's new name, and says so.
+func mayHoldPaused(c Checkout, name string) bool {
+	fi, err := os.Stat(ResumeFile(c.Dir, name))
+	if err != nil {
+		return !absent(err)
+	}
+	return !fi.IsDir()
 }
 
 // canonical resolves symlinks so the same directory reached through two paths
