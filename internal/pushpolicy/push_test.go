@@ -181,19 +181,20 @@ func TestPushFromDefaultBranch(t *testing.T) {
 			"git push", "git push origin", "git push -u origin HEAD", "git push origin @", "git push 2>&1 | tail -5", "git push --force-with-lease", "git push;",
 			"git add a && git commit -m x && git push", heredocCommit, "make test && git push", "(git push)", "git push --tags",
 			"git switch -c x && git push", "git switch -c x && git push origin HEAD main", "git worktree add ../wt -b wt && cd ../wt && git push origin main",
-			// What only looks like it, or leaves the push where it was.
-			"git add checkout.go && make test && git push origin HEAD", "git checkout -- go.sum && make test && git push origin HEAD", "git checkout . && make test && git push origin HEAD",
-			"git worktree list; make test && git push origin HEAD", "(mkdir -p tmp && cd tmp && touch x) && git push", "cd missing; git push",
+			"cd missing && git push", "git worktree add ../wt -b wt && cd ../wt && git push", "make test && git push origin HEAD:main",
+			"git add a && git commit -m x && git push origin HEAD", "(mkdir -p tmp && cd tmp && touch x) && git push", "cd missing; git push",
 			"cd . && (cd missing && touch x) && git push", "cd missing/..; git push", "cd " + slashed(f.base) + "/missing/../direct; git push",
-			"make test && git push origin HEAD", "make test && git push " + "../elsewhere",
+			"make test && git push ../elsewhere",
 		},
 		"allow": {"git push origin feat", "git push origin HEAD:feat"},
 		"": {
 			// A mention in quotes names no target.
 			`gh issue create --body "run 'git push' then"`, "git switch feat && echo `git push`", "grep -rn 'a git push x' .",
-			// The command goes to another branch first.
+			// A command that can't be read may go to another branch first.
+			"make test && git push origin HEAD", "if git switch -c x; then git push -u origin HEAD; fi", `bash -c "git switch -c x && git push -u origin HEAD"`,
+			"git worktree add ../wt -b wt && cd ../wt && make test 2>&1 | tail -5 && git push -u origin HEAD", "git checkout -- go.sum && git push origin @",
 			"git switch -c x && git push -u origin HEAD", "git checkout -b x && git add a && git commit -m x && git push -u origin HEAD",
-			"git switch feat && git push origin @", "cd missing && git push", "git worktree add ../wt -b wt && cd ../wt && git push -u origin HEAD", "git worktree add ../wt -b wt && cd ../wt && git push",
+			"git switch feat && git push origin @", "git worktree add ../wt -b wt && cd ../wt && git push -u origin HEAD",
 		},
 	})
 	f.git(f.pr, "symbolic-ref", "HEAD", "refs/heads/alias")
@@ -272,7 +273,8 @@ func TestPushDirectRepository(t *testing.T) {
 	f.check(direct, map[string][]string{
 		"allow": {
 			"git push", "git push origin main", "git push origin main 2>&1 | tee x.log", "make test && git push", "git push origin $B", heredocCommit,
-			"git commit -C HEAD && git push", "git log -C && git push", "grep -C3 x y && git push", `git commit -m "it's cd-like" && make test && git push`,
+			"git commit -C HEAD && git push", `git commit -m "it's abcd --check" && make test && git push`,
+			"cd . && make test && git push", "cd ../direct\nmake test; git push origin main", `cd "../direct"; make test && git push`, "  cd '" + "../direct' && git push | tee x.log",
 		},
 		"deny": {
 			"git push && cd ../pr && git push origin main", "git push; cd ../pr2 && git push",
@@ -284,14 +286,37 @@ func TestPushDirectRepository(t *testing.T) {
 			`git push && bash -c "git -C ../pr push origin main"`, `git push && echo "$(git -C ../pr push origin main)"`, "git push && /usr/bin/git -C ../pr push",
 			"git push # it's\ngit -C ../pr push origin main", "git push && git --namespace x -C ../pr push", `git push && bash -c "env -iC ../pr git push"`,
 			`git commit -m "$(git -C ../pr log)" && git push`, "git push && /usr/bin/env -C ../pr git push",
+			`git push && git -c "a.b=c;d" -C ../pr push origin main`, `git push && git -c "core.pager=less|cat" -C ../pr push`, `git push && git -c "a.b= log " -C ../pr push`,
+			"git push && git --namespace log -C ../pr push origin main", "git push && env --chd ../pr git push", "git push && env --c=../pr git push", "GIT_COMMON_DIR=../pr/.git git push",
+			// A folder that isn't written plainly, isn't there, or may not be entered.
+			`cd "$ROOT/../pr" && make test && git push origin main`, "cd $ROOT/../pr && make test && git push origin main", "mkdir -p x && cd x/../../pr && git push origin feat",
+			`cd "../direct/../pr" && make test && git push origin feat`, "cd missing/../../direct && make test && git push", "cd missing && make test && git push",
+			"cd . & git push", "cd . || git push", "cd . | cat; git push", "cd $(pwd) && git push", "cd .. . && git push", "cd - && make test && git push", "cd . 2>x && git push",
+			// These words count wherever they stand.
+			"make test; cd . && git push", "git log -C && make test && git push", "grep -C3 x y && git push", `git commit -m "no cd here" && make test && git push`,
 			"git push; chdir ../pr; git push", "env -C ../pr git push; git push", "cd; git push", "cd && git push",
 		},
 	})
 	f.check(f.pr, map[string][]string{
-		"allow": {"cd ../direct && git push origin main", "cd ../direct && make test && git push origin main", "make test; cd ../direct && git push"},
+		"allow": {"cd ../direct && git push origin main", "cd ../direct && make test && git push origin main", "cd " + slashed(direct) + " && make test && git push"},
 		"deny":  {"git push origin main; cd ../direct && git push"},
-		// The shell refuses this `cd` and pushes from where it was.
-		"": {"cd ../missing/../direct; make test; git push", "cd ~/missing/../x; make test; git push"},
+		"": {
+			"make test; cd ../direct && git push", "cd ../direct & git push",
+			// The shell refuses this `cd` and pushes from where it was.
+			"cd ../missing/../direct; make test; git push", "cd ~/missing/../x; make test; git push",
+		},
+	})
+}
+
+// A folder under the home folder, with `..` in it.
+func TestPushHomeFolder(t *testing.T) {
+	f := newPushFixture(t)
+	t.Setenv("HOME", f.base)
+	t.Setenv("USERPROFILE", f.base)
+	f.check(t.TempDir(), map[string][]string{
+		"deny":  {"cd ~/pr2/../pr && make test && git push origin main", "cd ~/pr2 && make test && git push", "cd ~/pr/../pr2; make test; git push"},
+		"allow": {"cd ~/pr/../direct && make test && git push", "cd ~/pr && git push"},
+		"":      {"cd ~/missing/../direct && make test && git push"},
 	})
 }
 

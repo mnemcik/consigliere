@@ -94,7 +94,6 @@ func landPattern(q string) string {
 
 var (
 	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
-	cdRe      = regexp.MustCompile(`(?:^|[^\w./-])cd\s+([^\s&|;()]+)`)
 	// landRe matches `cg worktree land`, with flags (`--no-auto-update`,
 	// `--strategy x`: cobra passes them on to land) between `cg` and
 	// `worktree` or between `worktree` and `land` (L6), also right after a quote
@@ -146,7 +145,7 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 // landGate decides a `cg worktree land` (L1–L4): a deny when a land's
 // effective strategy is direct-to-main and the area files declare its target
 // repo PR-only, else no output (L3). Each land is checked against the
-// directories landTargets lists for it; `git push` keeps resolveTargetCwd.
+// directories landTargets lists for it.
 func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	joined := shellx.JoinContinuations(in.Command) // `cd \⏎ ext`
 	// Fail closed, as quoting the gate can't follow must never let a
@@ -969,29 +968,6 @@ func ownCommandQuoted(s string, quotes bool) string {
 		return s[:open]
 	}
 	return s
-}
-
-// resolveTargetCwd is the folder of the command's first `cd`, as written, or
-// the hook's.
-func resolveTargetCwd(in GateInput) string {
-	base := hookCwd(in)
-	m := cdRe.FindStringSubmatch(in.Command)
-	if m == nil {
-		return base
-	}
-	p := shellPath(m[1])
-	if strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			p = home + "/" + p[2:]
-		}
-	}
-	if !enters(p, base) {
-		return base // the shell refuses this `cd` and stays
-	}
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(base, p)
-	}
-	return filepath.Clean(p)
 }
 
 // hookCwd is the folder the command starts in.

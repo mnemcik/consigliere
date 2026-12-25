@@ -483,9 +483,16 @@ run from a PR-only repository is denied; run the land as its own command.
   record gets no allow, and `main` counts as its default branch. Set it once
   with `git remote set-head origin --auto`, also after the default branch was
   renamed on the server.
-- **A repository declared `direct`** gets an allow for the whole command, as
-  long as the command names one folder at most. With a second `cd`, a `pushd`,
-  a `git -C` or a `--git-dir`, it gets none, and a push in it to the default
+- **In a command cg can't read**, every `git push` in the text is checked. A
+  push of `HEAD` without a named target gets no answer there, because the
+  command may change the branch first. A plain `git push` counts as a push of
+  the branch checked out now.
+- **A repository declared `direct`** gets an allow for the whole command when cg
+  can read it. A command cg can't read keeps the allow only if nothing in it can
+  lead to another folder, apart from one plain `cd <folder>` at the start. These
+  count wherever they stand, also in quotes: `cd`, `pushd`, `popd`, `chdir`, a
+  short option with a `C` (`-C`), `--git-dir`, `--work-tree`, `--chdir`,
+  `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR`. A push in it to the default
   branch of a repository declared `pr` is denied.
 - **Not covered:** `git -C <folder> push` and `git -c … push`, aliases,
   scripts and shell functions get no answer.

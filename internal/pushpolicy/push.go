@@ -25,23 +25,15 @@ import (
 var (
 	// pushRe finds a `git push` anywhere in a command's text, in quotes too.
 	pushRe = regexp.MustCompile("(^|[\\s;&|()\"'`{}])git\\s+push([\\s;&|()<>\"'`{}]|$)")
-	// folderRe finds the other ways than `cd` to name a folder for git.
-	folderRe = regexp.MustCompile(`(^|[^\w./-])(pushd|popd|chdir)([^\w./-]|$)|--git-dir|--work-tree|--chdir|\bGIT_DIR=|\bGIT_WORK_TREE=`)
-	// cdWordRe finds a `cd`, and one without a folder.
-	cdWordRe = regexp.MustCompile(`(?:^|[^\w./-])cd(?:[^\w./-]|$)`)
-	cdHomeRe = regexp.MustCompile(`(?m)(?:^|[^\w./-])cd[ \t]*(?:[;&|)}` + "`" + `]|$)`)
-	// folderFlagRe finds a -C, folderToolRe who may take it as a folder, and
-	// ownFlagRe the git commands with a -C of their own.
-	folderFlagRe = regexp.MustCompile(`\s-[A-Za-z]*C`)
-	folderToolRe = regexp.MustCompile(`\b(?:git|env)\b`)
-	ownFlagRe    = regexp.MustCompile(`\s(?:am|apply|blame|branch|commit|diff|grep|log|show|switch)\s`)
+	// folderRe finds what can lead git to another folder, in a text without
+	// its quotes and backslashes.
+	folderRe = regexp.MustCompile(`\b(?:cd|pushd|popd|chdir)\b|(?:^|[^\w-])-\w*C|--git-dir|--work-tree|--c(?:h(?:d(?:ir?)?)?)?(?:[^\w-]|$)|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR`)
+	// firstCdRe finds a plain `cd <folder>` at the start of a text, up to what
+	// ends it.
+	firstCdRe = regexp.MustCompile(`^\s*(cd[ \t]+(?:'[^'\n]*'|"[^"\n]*"|[^\s;&|'"]+))[ \t]*(?:&&|;|\n)`)
 	// branchNameRe is a plain branch name: nothing git reads as an expression
 	// or a pattern.
 	branchNameRe = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./#%+=,@-]*$`)
-	// newBranchRe finds a command that may lead to another branch, and
-	// restoreRe the arguments with which it only restores files.
-	newBranchRe  = regexp.MustCompile(`(?m)(?:^|[;&|({])[ \t]*git[ \t]+(?:switch|checkout|symbolic-ref)[ \t]([^;&|\n]*)`)
-	restoreRe    = regexp.MustCompile(`(?:^|\s)(?:--|\.)(?:\s|$)`)
 	shortFlagsRe = regexp.MustCompile(`^-[ufvqnd46]+$`)
 )
 
@@ -104,8 +96,7 @@ func allowDirect(slug string) string {
 
 // loosePush decides a command planPush can't read. It denies when any
 // `git push` in the text goes to the default branch of a PR-only repository.
-// It allows only for a repository declared direct, when the command names one
-// folder at most.
+// It allows only for a repository declared direct (directFolder).
 func loosePush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool) {
 	text := shellx.JoinContinuations(in.Command)
 	folders := cdFolders(text, hookCwd(in))
@@ -117,10 +108,6 @@ func loosePush(ctx context.Context, repos *pushRepos, in GateInput) (string, boo
 		}
 		// Right beside a quote, `git push` alone is more likely a mention.
 		quoted := strings.ContainsAny(text[l[0]:l[0]+1]+text[end:l[1]], "\"'`")
-		// A folder that isn't there may be one the command makes first, on a
-		// branch of its own.
-		missing := leadsToMissing(text, folders, l[0])
-		moves := missing || movesBranch(text[:l[0]])
 		for _, dir := range pushFolders(folders, l[0], hookCwd(in)) {
 			readings++
 			if readings > maxPushReadings {
@@ -130,40 +117,40 @@ func loosePush(ctx context.Context, repos *pushRepos, in GateInput) (string, boo
 			if repo.policy != PR {
 				continue
 			}
-			repo.moves = moves
+			repo.headUnknown = true
 			for _, args := range looseArgs(text[end:]) {
-				if v := repo.judge(ctx, args); v.deny != "" && (!v.plain || !quoted && !missing) {
+				if v := repo.judge(ctx, args); v.deny != "" && (!v.plain || !quoted) {
 					return permission("deny", v.deny), true
 				}
 			}
 		}
 	}
-	if !gitPushRe.MatchString(in.Command) || !oneFolder(text, len(folders)) {
+	dir, ok := directFolder(text, hookCwd(in))
+	if !ok || !gitPushRe.MatchString(in.Command) {
 		return "", false
 	}
-	if repo := repos.at(ctx, resolveTargetCwd(in)); repo.policy == Direct {
+	if repo := repos.at(ctx, dir); repo.policy == Direct {
 		return allowDirect(repo.slug), true
 	}
 	return "", false
 }
 
-// oneFolder reports whether text names one folder at most, when cds counts the
-// `cd` words in it as written. The text is read without its quotes and
-// backslashes, so whatever they hide counts. A `cd` that only shows there, or
-// one without a folder (it goes home), counts as another folder.
-func oneFolder(text string, cds int) bool {
-	plain := quoteChars.Replace(text)
-	if words := len(cdWordRe.FindAllStringIndex(plain, 2)); cds > 1 || words > cds ||
-		cdHomeRe.MatchString(plain) || folderRe.MatchString(plain) {
-		return false
-	}
-	for _, l := range folderFlagRe.FindAllStringIndex(plain, -1) {
-		own := plain[strings.LastIndexAny(plain[:l[0]], ";&|\n")+1 : l[0]+1]
-		if tools := folderToolRe.FindAllStringIndex(own, -1); len(tools) > 0 && !ownFlagRe.MatchString(own[tools[len(tools)-1][1]:]) {
-			return false
+// directFolder is the folder a command that can't be read runs in: base when
+// nothing in it can lead elsewhere, or the folder of a plain `cd` at the start
+// when nothing else can. The words are looked for in the text without its
+// quotes and backslashes, so wherever they stand they count.
+func directFolder(text, base string) (string, bool) {
+	switch len(folderRe.FindAllStringIndex(quoteChars.Replace(text), 2)) {
+	case 0:
+		return base, true
+	case 1:
+		if m := firstCdRe.FindStringSubmatch(text); m != nil {
+			if cmds, ok := readCommands(m[1]); ok && len(cmds) == 1 && len(cmds[0].words) == 2 && !cmds[0].words[1].status {
+				return existingFolder(cmds[0].words[1], base)
+			}
 		}
 	}
-	return true
+	return "", false
 }
 
 var quoteChars = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
@@ -171,7 +158,7 @@ var quoteChars = strings.NewReplacer(`"`, "", `'`, "", `\`, "")
 // cdFolder is a `cd` or `pushd` in a command's text: where it stands, and the
 // folder it leads to, "" when that can't be read.
 type cdFolder struct {
-	at, end int // the bytes of the word and the blanks after it
+	at      int
 	dir     string
 	missing bool // the folder doesn't exist, so the shell stays where it was
 }
@@ -181,12 +168,13 @@ func cdFolders(text, base string) []cdFolder {
 	out := make([]cdFolder, 0, len(found))
 	for _, l := range found {
 		dir, ok := cdArgTarget(text[l[1]:], base)
-		f := cdFolder{at: l[0], end: l[1], dir: dir}
-		if a := parseCd(text[l[1]:]); unknownRoot(shellPath(a.first)) {
+		f := cdFolder{at: l[0], dir: dir}
+		p := shellPath(expandHome(parseCd(text[l[1]:]).first))
+		if unknownRoot(p) {
 			f.dir, ok = "", false
 		}
 		if ok {
-			if isDir(dir) && enters(shellPath(parseCd(text[l[1]:]).first), base) {
+			if isDir(dir) && enters(p, base) {
 				base = dir
 			} else {
 				f.missing = true
@@ -195,24 +183,6 @@ func cdFolders(text, base string) []cdFolder {
 		out = append(out, f)
 	}
 	return out
-}
-
-// leadsToMissing reports whether the last `cd` before position at goes to a
-// folder that isn't there, and the push at that position runs only if that
-// `cd` worked: only `&&` stands between them.
-func leadsToMissing(text string, folders []cdFolder, at int) bool {
-	for _, f := range slices.Backward(folders) {
-		if f.at < at {
-			between := strings.ReplaceAll(text[f.end:max(at, f.end)], "&&", "")
-			return f.missing && !strings.ContainsAny(between, ";\n|&(){}`")
-		}
-	}
-	return false
-}
-
-// movesBranch reports whether text may lead to another branch.
-func movesBranch(text string) bool {
-	return slices.ContainsFunc(newBranchRe.FindAllStringSubmatch(text, -1), func(m []string) bool { return !restoreRe.MatchString(m[1]) })
 }
 
 // pushFolders returns the folders a push at position at may run in: where
@@ -324,6 +294,18 @@ func wordTexts(words []shellWord) []string {
 		out = append(out, w.text)
 	}
 	return out
+}
+
+// expandHome is p with a leading `~` replaced by the home folder.
+func expandHome(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+	return home + p[1:]
 }
 
 // shellPath is a path as the shell writes it, for this platform: on Windows,
@@ -664,9 +646,10 @@ type pushRepo struct {
 	// unsure: no push from here gets an allow: the clone doesn't know its
 	// default branch, or its settings can send a push elsewhere too.
 	unsure bool
-	// moves: the command may go to another branch before the push being read,
-	// so `HEAD` isn't known.
-	moves   bool
+	// headUnknown: the command can't be read, so it may go to another branch
+	// before the push, and nothing is said about `HEAD`.
+	headUnknown bool
+
 	aliases map[string]string // see leadsTo
 	local   map[string]bool   // see leadsTo
 	origin  map[string]bool   // see atOrigin
@@ -885,7 +868,7 @@ func (r *pushRepo) target(ctx context.Context, v *verdict, ref string, how pushK
 			v.refuse(r.broad("a pattern"))
 		}
 		v.unsure = true
-	case own && (name == headName || name == "@") && r.current != "" && !r.moves:
+	case own && (name == headName || name == "@") && r.current != "" && !r.headUnknown:
 		r.name(ctx, v, r.current, true)
 	case name == headName || name == "@" || at < 0 && name == "tag":
 		v.unsure = true
