@@ -42,10 +42,10 @@ func onOrigin(t *testing.T, ctx context.Context, root, ref string) string {
 	return ""
 }
 
-// tip reads a ref by its whole name.
-func tip(t *testing.T, ctx context.Context, dir, ref string) string {
+// mainTip reads the local main by its whole name.
+func mainTip(t *testing.T, ctx context.Context, dir string) string {
 	t.Helper()
-	at, err := gitx.RefTip(ctx, dir, ref)
+	at, err := gitx.RefTip(ctx, dir, "refs/heads/main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,11 @@ func TestLandUsesTheLandingBranch(t *testing.T) {
 			wt := defaultOpts(root).Path("l")
 			mustGit(t, ctx, root, "worktree", "add", "--quiet", "--no-track", "-b", "session/l", wt, "refs/remotes/origin/main")
 			commitFile(t, ctx, wt, "work.txt", "w\n", "work")
-			before := tip(t, ctx, root, "refs/heads/main")
+			before := mainTip(t, ctx, root)
 			if c.moved {
 				commitFile(t, ctx, root, "third.txt", "3\n", "third")
 				mustGit(t, ctx, root, "push", "--quiet", "origin", "refs/heads/main")
-				before = tip(t, ctx, root, "refs/heads/main")
+				before = mainTip(t, ctx, root)
 			}
 			if c.out {
 				mustGit(t, ctx, root, "switch", "--quiet", "-c", "elsewhere")
@@ -144,7 +144,7 @@ func TestLandUsesTheLandingBranch(t *testing.T) {
 			if at := onOrigin(t, ctx, root, "refs/heads/main"); at != res.SHA || !gitx.IsAncestor(ctx, root, before, at) {
 				t.Errorf("origin's main is at %s; landed %s on top of %s", at, res.SHA, before)
 			}
-			if at := tip(t, ctx, root, "refs/heads/main"); at != res.SHA {
+			if at := mainTip(t, ctx, root); at != res.SHA {
 				t.Errorf("the local main is at %s, want %s\n%s", at, res.SHA, log.String())
 			}
 			if at := onOrigin(t, ctx, root, "refs/tags/main"); at != tag {
@@ -231,7 +231,7 @@ func TestWithoutACopyOfTheLandingBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("after the fix the error names: %v", err)
 	}
-	if at := tip(t, ctx, root, "refs/heads/main"); at != res.SHA {
+	if at := mainTip(t, ctx, root); at != res.SHA {
 		t.Errorf("the local main is at %s, want %s", at, res.SHA)
 	}
 }
