@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -918,7 +919,10 @@ func ShowToplevel(ctx context.Context, dir string) string {
 // also when the user's own says to use only a named bare repository.
 func IsBare(ctx context.Context, dir string) (bool, error) {
 	out, err := Run(ctx, dir, "-c", "safe.bareRepository=all", revParse, "--is-bare-repository")
-	return out == "true", err
+	if err != nil {
+		return false, err
+	}
+	return strconv.ParseBool(out)
 }
 
 // OSPath converts a path git printed to the OS's form. Git for Windows prints

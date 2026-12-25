@@ -61,7 +61,7 @@ func TestWorktreeCommandsSpaceAtTheEnd(t *testing.T) {
 
 func TestWorktreeCommandsLineBreak(t *testing.T) {
 	skipOddNames(t)
-	repo := namesWorkspaceAt(t, filepath.Join(t.TempDir(), "ws\nx"))
+	repo := namesWorkspaceAt(t, t.TempDir()+"/ws\nx")
 	out, err := runCg(t, repo, "worktree", "list")
 	if err != nil {
 		t.Fatal(err)

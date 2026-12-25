@@ -17,8 +17,10 @@ func TestWorktreeListOddPaths(t *testing.T) {
 	}
 	ctx, dir := initRepo(t)
 	head := mustRun(t, ctx, dir, "rev-parse", "HEAD")
-	want := []Worktree{{Path: dir, Branch: "main", Head: head}}
-	for i, end := range []string{" ", "\nx", "\n", "\n\nx", "\nbare", "\nHEAD 1\nprunable x\n\nworktree y"} {
+	ends := []string{" ", "\nx", "\n", "\n\nx", "\nbare", "\nHEAD 1\nprunable x\n\nworktree y"}
+	want := make([]Worktree, 1, 1+len(ends))
+	want[0] = Worktree{Path: dir, Branch: "main", Head: head}
+	for i, end := range ends {
 		w := Worktree{Path: dir + "--" + fmt.Sprint(i) + end, Branch: fmt.Sprintf("b%d", i), Head: head}
 		mustRun(t, ctx, dir, "worktree", "add", "--quiet", "-b", w.Branch, w.Path)
 		switch i {
