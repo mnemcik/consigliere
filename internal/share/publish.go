@@ -184,7 +184,7 @@ func cloneForPublish(ctx context.Context, repo gitx.Repo, branch, dest string) (
 	// from the share repo. The later commands in this clone need nothing it left
 	// out, given a server that honours the filter.
 	if branchExists {
-		if _, err := gitx.RunLimited(ctx, dest, env, "checkout", "--quiet", "-B", branch, "origin/"+branch); err != nil {
+		if _, err := gitx.RunLimited(ctx, dest, env, "checkout", "--quiet", "-B", branch, gitx.OriginRef(branch)); err != nil {
 			return false, nil, fmt.Errorf("checking out %s: %s", session.Neutralise(branch), gitErrText(repo.RedactErr(err), repo.String(), branch))
 		}
 		return true, tips, nil

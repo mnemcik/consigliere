@@ -120,7 +120,7 @@ func TestLandOtherVerificationFailureNamesPush(t *testing.T) {
 	}
 	// The hint names the landed commit, not HEAD: it is run later, often
 	// after the worktree is gone.
-	if !strings.Contains(err.Error(), "git merge-base --is-ancestor "+want+" origin/main") {
+	if !strings.Contains(err.Error(), "git merge-base --is-ancestor "+want+" refs/remotes/origin/main") {
 		t.Errorf("confirm hint does not name the landed SHA %s: %v", want, err)
 	}
 	if *calls != 1 {

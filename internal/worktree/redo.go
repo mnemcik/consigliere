@@ -238,16 +238,16 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 	if r.opt == nil {
 		return "", nil
 	}
-	if err := gitx.Fetch(ctx, r.dir, "origin", landingBranch); err != nil {
+	if err := gitx.Fetch(ctx, r.dir, "origin", gitx.BranchRef(landingBranch)); err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		r.say("note: %s couldn't be fetched, so cg can't tell whether projects or areas were renamed there: %s\n", landingBranch, gitSaid(err))
 		return "", nil
 	}
-	ref := "refs/remotes/origin/" + landingBranch
-	tip, err := gitx.RevParse(ctx, r.dir, ref)
-	if err != nil {
+	ref := gitx.OriginRef(landingBranch)
+	tip, err := gitx.RefTip(ctx, r.dir, ref)
+	if err != nil || tip == "" {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
@@ -274,7 +274,7 @@ func (r *redoer) beforePR(ctx context.Context, landingBranch string) (replace st
 		replace = at
 		return ""
 	}
-	done, err := r.rebase(ctx, ref, "origin/"+landingBranch)
+	done, err := r.rebase(ctx, ref, originLabel(landingBranch))
 	if err != nil {
 		return "", err
 	}
@@ -309,7 +309,7 @@ func (r *redoer) replaceable(ctx context.Context, tip, at string) bool {
 		return false
 	}
 	in := at + "\n^" + strings.Join(strings.Fields(log), "\n^") + "\n"
-	left, err := gitx.RunInput(ctx, r.dir, strings.NewReader(in), "rev-list", "--ignore-missing", "--max-count=1", "--stdin")
+	left, err := gitx.HistoryInput(ctx, r.dir, strings.NewReader(in), "rev-list", "--ignore-missing", "--max-count=1", "--stdin")
 	if err != nil || len(left) > 0 || gitx.IsAncestor(ctx, r.dir, tip, at) {
 		return false
 	}

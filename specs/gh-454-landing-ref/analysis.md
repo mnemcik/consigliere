@@ -13,7 +13,8 @@ I checked git's behaviour in a scratch repository (git 2.54), and which names cg
 
 | Where | Name today | With a tag of that name |
 |---|---|---|
-| `create`: start of a new branch, check for unlanded commits | `origin/<branch>` | the tag's commit is used |
+| `create`: start of a new branch | `origin/<branch>` | git refuses, because the name fits two refs |
+| `create`: check for unlanded commits | `origin/<branch>` | the tag's commit is used |
 | `list`: number of commits ahead | `origin/<branch>` | counted from the tag |
 | `land`: rebase, check after the push, update of the main checkout | `origin/<branch>` | the tag's commit is used |
 | the update of the main checkout at session start | `origin/<branch>` | the tag's commit is used |

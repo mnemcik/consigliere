@@ -408,7 +408,16 @@ func RunRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
 // reads a list which could outgrow a command line. It gets the transport
 // allow-list as in RunLimited.
 func RunInput(ctx context.Context, dir string, stdin io.Reader, args ...string) ([]byte, error) {
-	cmd := newCommand(ctx, dir, nil, true, args)
+	return runInput(ctx, dir, nil, stdin, args)
+}
+
+// runInput is RunInput with env layered on the process's environment.
+func runInput(ctx context.Context, dir string, env []string, stdin io.Reader, args []string) ([]byte, error) {
+	var full []string
+	if len(env) > 0 {
+		full = append(os.Environ(), env...)
+	}
+	cmd := newCommand(ctx, dir, full, true, args)
 	cmd.Stdin = stdin
 	return runRaw(cmd, args)
 }
@@ -445,9 +454,10 @@ func Fetch(ctx context.Context, dir, remote string, refs ...string) error {
 	return err
 }
 
-// RefExists reports whether ref resolves in dir (e.g. "refs/heads/session/x").
+// RefExists reports whether the ref of exactly this whole name (e.g.
+// "refs/heads/session/x") exists in dir's repository.
 func RefExists(ctx context.Context, dir, ref string) bool {
-	return ok(ctx, dir, "rev-parse", "--verify", "--quiet", ref)
+	return ok(ctx, dir, "show-ref", "--verify", "--quiet", ref)
 }
 
 // FetchBranch fetches the commits of remote's branch and changes no ref,
@@ -466,22 +476,22 @@ func FetchBranch(ctx context.Context, dir, remote, branch string) error {
 // find a tag that is called the same, also when they are given a whole name and
 // no such ref exists. A symbolic ref is an error too: it is another ref's name.
 func RefCommit(ctx context.Context, dir, ref string) (string, error) {
-	// ref goes into a list of commands below, where a line break would start
-	// another one.
-	if strings.ContainsFunc(ref, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
-		return "", fmt.Errorf("%q is not a ref name", ref)
+	if err := checkRefName(ref); err != nil {
+		return "", err
 	}
-	if to, err := Run(ctx, dir, "symbolic-ref", "--quiet", ref); err == nil {
+	if to, err := symbolicRef(ctx, dir, ref); err == nil {
 		return "", fmt.Errorf("%s is a symbolic ref to %s", ref, to)
 	}
-	out, err := Run(ctx, dir, "show-ref", "--verify", "--hash", ref)
-	if err == nil {
-		return out, nil
+	return RefTip(ctx, dir, ref)
+}
+
+// checkRefName refuses what can't be a ref name. refAbsent puts the name into a
+// list of commands, where a line break would start another one.
+func checkRefName(ref string) error {
+	if strings.ContainsFunc(ref, func(r rune) bool { return r <= ' ' || r == 0x7f }) {
+		return fmt.Errorf("%q is not a ref name", ref)
 	}
-	if refAbsent(ctx, dir, ref) {
-		return "", nil
-	}
-	return "", err
+	return nil
 }
 
 // SameRef reports whether two whole ref names mean the same ref in dir's
@@ -658,14 +668,17 @@ func LatestTag(ctx context.Context, dir string) string {
 	return strings.SplitN(out, "\n", 2)[0]
 }
 
-// IsAncestor reports whether commit a is an ancestor of commit b in dir.
+// IsAncestor reports whether commit a is an ancestor of commit b in dir, by the
+// history the commits record (History).
 func IsAncestor(ctx context.Context, dir, a, b string) bool {
-	return ok(ctx, dir, "merge-base", "--is-ancestor", a, b)
+	_, err := History(ctx, dir, "merge-base", "--is-ancestor", a, b)
+	return err == nil
 }
 
-// LogOneline returns `git log --oneline <revRange>` output (may be empty).
+// LogOneline returns `git log --oneline <revRange>` output (may be empty), by the
+// history the commits record (History).
 func LogOneline(ctx context.Context, dir, revRange string) (string, error) {
-	return Run(ctx, dir, "log", "--oneline", revRange)
+	return History(ctx, dir, "log", "--oneline", revRange)
 }
 
 // WorktreePaths returns the absolute paths of every worktree registered for the
@@ -703,7 +716,8 @@ type Worktree struct {
 // dir, with its checked-out branch (or detached HEAD), parsed from
 // `git worktree list --porcelain`.
 func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
-	out, err := Run(ctx, dir, "worktree", "list", "--porcelain")
+	// Raw: Run trims, and a branch's name can end in a Unicode space.
+	out, err := RunRaw(ctx, dir, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -721,7 +735,7 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 			cur = nil
 		}
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\r\n"), "\n") {
 		if path, found := strings.CutPrefix(line, "worktree "); found {
 			flush()
 			cur = &Worktree{Path: OSPath(strings.TrimSpace(path)), Misread: strings.TrimSpace(path) != path}
@@ -744,8 +758,7 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 		case strings.HasPrefix(line, "HEAD "):
 			cur.Head = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
 		case strings.HasPrefix(line, "branch "):
-			ref := strings.TrimSpace(strings.TrimPrefix(line, "branch "))
-			cur.Branch = strings.TrimPrefix(ref, "refs/heads/")
+			cur.Branch = strings.TrimPrefix(trimLine(strings.TrimPrefix(line, "branch ")), headsPrefix)
 		case line == "detached":
 			cur.Detached = true
 		case line == "prunable", strings.HasPrefix(line, "prunable "):
@@ -838,7 +851,7 @@ func branchUnused(ctx context.Context, dir, ref string) error {
 				return err
 			}
 			for l := range strings.Lines(string(b)) {
-				if l = strings.TrimSpace(l); sameName(l, ref) || sameName(l, short) {
+				if l = trimLine(l); sameName(l, ref) || sameName(l, short) {
 					return fmt.Errorf("cannot delete branch %s: a rebase or bisect of it is in progress (%s)", short, d)
 				}
 			}
@@ -877,12 +890,6 @@ func WorktreeAdd(ctx context.Context, dir, path, branch string) error {
 func WorktreeAddNew(ctx context.Context, dir, path, branch, startPoint string) error {
 	_, err := Run(ctx, dir, "worktree", "add", "-b", branch, path, startPoint)
 	return err
-}
-
-// SymbolicRefShort returns the short symbolic ref of HEAD (the current branch
-// name). It errors when HEAD is detached.
-func SymbolicRefShort(ctx context.Context, dir string) (string, error) {
-	return Run(ctx, dir, "symbolic-ref", "--short", "HEAD")
 }
 
 // IsDetached reports whether HEAD is detached (not on a branch) in dir.
@@ -931,20 +938,19 @@ func RebasingBranch(ctx context.Context, dir string) string {
 			continue
 		}
 		if b, rerr := os.ReadFile(p); rerr == nil { //nolint:gosec // path comes from git itself
-			return strings.TrimSpace(string(b))
+			return trimLine(string(b))
 		}
 	}
 	return ""
 }
 
-// DefaultBranch returns the remote's default branch (origin/HEAD with the
-// "origin/" prefix stripped), falling back to "main" when it can't be resolved.
+// DefaultBranch is RemoteHead, falling back to "main" when it can't be resolved.
 func DefaultBranch(ctx context.Context, dir string) string {
-	out, err := Run(ctx, dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-	if err != nil || out == "" {
+	branch, err := RemoteHead(ctx, dir)
+	if err != nil {
 		return "main"
 	}
-	return strings.TrimPrefix(out, "origin/")
+	return branch
 }
 
 // RemoteHead returns the default branch of origin as refs/remotes/origin/HEAD
@@ -954,11 +960,11 @@ func DefaultBranch(ctx context.Context, dir string) string {
 func RemoteHead(ctx context.Context, dir string) (string, error) {
 	// The full ref, not --short: a short name may come back qualified
 	// (`heads/main`) when a tag or another ref shares the name.
-	out, err := Run(ctx, dir, "symbolic-ref", "refs/remotes/origin/HEAD")
+	out, err := symbolicRef(ctx, dir, OriginRef("HEAD"))
 	if err != nil {
 		return "", err
 	}
-	branch, ok := strings.CutPrefix(out, "refs/remotes/origin/")
+	branch, ok := strings.CutPrefix(out, originPrefix)
 	if !ok || branch == "" {
 		return "", fmt.Errorf("refs/remotes/origin/HEAD names %q, not a branch of origin", out)
 	}
@@ -969,7 +975,7 @@ func RemoteHead(ctx context.Context, dir string) (string, error) {
 // (`refs/heads/<branch>`), so a name a tag shares isn't qualified; an error
 // when HEAD is detached or not on a local branch.
 func HeadBranch(ctx context.Context, dir string) (string, error) {
-	out, err := Run(ctx, dir, "symbolic-ref", "-q", "HEAD")
+	out, err := symbolicRef(ctx, dir, "HEAD")
 	if err != nil {
 		return "", err
 	}

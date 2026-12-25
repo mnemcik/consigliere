@@ -215,6 +215,24 @@ func TestPublishReportsChangesAndRemovals(t *testing.T) {
 	}
 }
 
+// A tag in the share repo that is named like the branch's copy changes nothing.
+func TestPublishBesideATag(t *testing.T) {
+	f := newPublishFixture(t)
+	f.publish(t, f.exports(t))
+	git(t, f.ctx, f.bare, "tag", "origin/main", "refs/heads/main")
+	for _, text := range []string{"# second\n", "# third\n"} {
+		before := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main"))
+		write(t, f.root, "projects/pilot/README.md", text)
+		git(t, f.ctx, f.root, "commit", "--quiet", "-am", "edit")
+		if plan := f.publish(t, f.exports(t)); !plan.Changed {
+			t.Fatal("nothing published")
+		}
+		if parent := strings.TrimSpace(git(t, f.ctx, f.bare, "rev-parse", "refs/heads/main^")); parent != before {
+			t.Errorf("published on top of %s, want %s", parent, before)
+		}
+	}
+}
+
 func TestPublishRefusesForeignCommits(t *testing.T) {
 	f := newPublishFixture(t)
 	f.publish(t, f.exports(t))

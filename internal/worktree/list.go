@@ -42,7 +42,8 @@ func list(ctx context.Context, opt *Options, pathSessions bool) ([]ListEntry, er
 	if err != nil {
 		return nil, err
 	}
-	landing := opt.landingRef()
+	// "" (none, or unreadable) leaves every count unknown.
+	landing, _ := gitx.RefTip(ctx, opt.Root, opt.landingRef())
 
 	entries := make([]ListEntry, 0, len(worktrees))
 	for _, wt := range worktrees {
@@ -62,8 +63,8 @@ func list(ctx context.Context, opt *Options, pathSessions bool) ([]ListEntry, er
 			(!pathSessions || wt.Branch != opt.LandingBranch) {
 			e.Slug = strings.TrimPrefix(wt.Branch, opt.BranchPrefix)
 		}
-		if e.Slug != "" && !wt.Detached {
-			if out, lerr := gitx.LogOneline(ctx, opt.Root, landing+"..refs/heads/"+wt.Branch); lerr == nil {
+		if e.Slug != "" && !wt.Detached && landing != "" {
+			if out, lerr := gitx.LogOneline(ctx, opt.Root, landing+".."+gitx.BranchRef(wt.Branch)); lerr == nil {
 				e.Ahead = countLines(out)
 			}
 		}
