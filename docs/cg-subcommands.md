@@ -454,14 +454,16 @@ run from a PR-only repository is denied; run the land as its own command.
 | Answer | When |
 |---|---|
 | allow | cg can read the whole command, every push in it goes only to branches that are clearly not the default branch, and beside the pushes it holds only the commands listed below |
-| deny | a push in it goes to the default branch, also when the rest can't be read |
-| none | anything else: the normal permission flow decides |
+| deny | cg can read the whole command, and a push in it goes to the default branch, also when other commands stand beside the push |
+| none | anything else, and every command cg can't read in full: the normal permission flow decides |
 
 - **What cg reads:** plain words, quoted words the shell doesn't change, and
   commands joined by `&&`, `||`, `;` or a line break. The only redirections are
-  to `/dev/null` and between output and error.
+  to `/dev/null` and between output and error (`> /dev/null 2>&1`). `&>` isn't
+  read, because a plain `sh` takes its `&` for "in the background".
 - **What may stand beside a push:** one `cd <folder>` at the start, to a folder
-  that exists (a relative one is read from the hook's `cwd`); `git add` and
+  that exists (a relative one is read from the hook's `cwd`; when `CDPATH` is
+  set, it must start with `./` or `../`); `git add` and
   `git commit`; `echo` with plain text or `$?`; `| tail`, `| head` or `| cat`
   with only a line count. An allow covers the whole command, so another
   command in it leaves the decision to the normal permission flow. Run the push
@@ -473,7 +475,7 @@ run from a PR-only repository is denied; run the land as its own command.
 - **No allow, though it isn't the default branch:** a tag, a branch that is an
   alias of another, a branch to push that the clone doesn't know, a short name
   to delete or overwrite that the clone doesn't know as a branch of `origin`, a
-  new short name for anything but a branch, more than 16 branches or 8 folders
+  new short name for anything but a branch, a tag pushed to any short name, more than 16 branches or 8 folders
   in one command, a detached `HEAD` without a named target, a remote other than
   `origin`, an `origin` that pushes elsewhere than it fetches from, an option
   cg doesn't know, and a repository whose settings map pushes to other names or
@@ -484,10 +486,24 @@ run from a PR-only repository is denied; run the land as its own command.
   record gets no allow, and `main` counts as its default branch. Set it once
   with `git remote set-head origin --auto`, also after the default branch was
   renamed on the server.
-- **In a command cg can't read**, every `git push` in the text is checked. A
-  push of `HEAD` without a named target gets no answer there, because the
-  command may change the branch first. A plain `git push` counts as a push of
-  the branch checked out now.
+- **When another command stands beside the push**, a push to the default branch
+  is still denied: `make test && git push origin main`, `sudo git push origin
+  main`. cg follows the command from folder to folder, and each command in it
+  may work or fail. A push of `HEAD` without a named target gets no answer
+  there, because the command may change the branch first. A plain `git push`, or
+  one with a single word (`git push <word>`), counts as a push of the branch
+  checked out now. A command that goes through more than 64 folders counts as
+  one cg can't read.
+- **A command cg can't read in full gets no answer**, no allow and no deny, also
+  when it pushes to the default branch. That is any command with a variable or
+  `$(…)`, a heredoc, a redirection to a file, a comment, `&`, `( … )` or
+  `{ … }`, a setting before the command (`A=b git push`), a shell keyword such
+  as `if`, `for` or `time`, or a pipe into anything but `tail`, `head` or `cat`:
+  `git push origin main | grep x`, for example. A command in a quoted text
+  (`bash -c "git push origin main"`) isn't looked into either.
+- **cg isn't what protects the default branch.** Because of these commands, a
+  push to it can get past the gate. Branch protection on the server is the
+  barrier: turn it on for every repository declared `pr`.
 - **A repository declared `direct`** is read the same way. It gets an allow when
   cg can read the whole command, beside the pushes it holds only the commands
   listed above, and every push goes to branches of `origin`, the default one
@@ -495,9 +511,13 @@ run from a PR-only repository is denied; run the land as its own command.
   commit message from a heredoc in the same command, `git push | tee x.log`, a
   push of a tag or of all branches, and a push to another remote or a URL. The
   clone doesn't need to know the default branch. A push in the command to the
-  default branch of a repository declared `pr` is denied.
+  default branch of a repository declared `pr` is denied when cg can read the
+  whole command.
 - **Not covered:** `git -C <folder> push` and `git -c … push`, aliases,
-  scripts and shell functions get no answer.
+  scripts and shell functions get no answer, nor does a `git push` with one of
+  the two words in quotes or a redirection between them. cg sees `CDPATH` only when the
+  hook's environment has it: one that a shell sets without exporting it, or that
+  the command sets itself, isn't taken into account.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of

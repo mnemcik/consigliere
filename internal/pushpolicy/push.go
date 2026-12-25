@@ -12,15 +12,15 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
-	"github.com/mnemcik/consigliere/internal/shellx"
 )
 
 // The rule for `git push`: a repository declared `pr` gets an allow only when
 // the whole command can be read (readCommands), everything in it is known
 // (planPush), and every target of every push is clearly a branch other than
-// the default one (pushRepo.judge). A push to the default branch is denied,
-// also when the rest can't be read (loosePush). Anything else gets no answer,
-// so the normal permission flow decides. A repository declared `direct` is read
+// the default one (pushRepo.judge). When it can be read but other commands
+// stand beside the push, a push to the default branch is still denied
+// (denyPush). Anything else gets no answer, so the normal permission flow
+// decides: branch protection on the server is what stops a push. A repository declared `direct` is read
 // the same way, but its pushes may go to any branch of origin.
 
 var (
@@ -32,10 +32,6 @@ var (
 	shortFlagsRe = regexp.MustCompile(`^-[ufvqnd46]+$`)
 )
 
-// maxPushReadings caps how many pairs of a push and a folder loosePush looks
-// at, so the hook stays fast.
-const maxPushReadings = 64
-
 // maxPushRepos and maxPushNames cap how many folders and branch names git is
 // asked about: each takes a few git processes, and a hook that takes too long
 // decides nothing. A name past the cap is still compared with the default
@@ -46,12 +42,16 @@ const (
 	maxPushNames = 16
 )
 
+// maxPushFolders caps the folders a command is followed through. One that goes
+// through more counts as a command cg can't read.
+const maxPushFolders = 64
+
 // pushGate decides the pushes in a command that pushRe matches.
 func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	repos := &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}
 	dir, pushes, ok := planPush(in)
 	if !ok {
-		return loosePush(ctx, repos, in)
+		return denyPush(ctx, repos, in)
 	}
 	if len(pushes) == 0 {
 		return "", false // `git commit -m "… git push …"`
@@ -91,129 +91,162 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		"; pushing feature branch "+session.Neutralise(strings.Join(branches, ", "))+" is allowed (PR enforcement happens at merge time on the host)"), true
 }
 
-// loosePush decides a command planPush can't read. It denies when any
-// `git push` in the text goes to the default branch of a PR-only repository.
-// It never allows.
-func loosePush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool) {
-	text := shellx.JoinContinuations(in.Command)
-	folders := cdFolders(text, hookCwd(in))
-	readings := 0
-	for _, l := range pushRe.FindAllStringIndex(text, maxPushReadings) {
-		end := l[1]
-		if text[end-1] != 'h' {
-			end-- // the byte that ended `push`
+// denyPush decides a command that may not get an allow: it denies a push to the
+// default branch of a PR-only repository when cg can read the whole command.
+func denyPush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool) {
+	pushes, ok := placePushes(in)
+	if !ok {
+		return "", false
+	}
+	for _, p := range pushes {
+		repo := repos.at(ctx, p.dir)
+		if repo.policy != PR {
+			continue
 		}
-		// Right beside a quote, `git push` alone is more likely a mention.
-		quoted := strings.ContainsAny(text[l[0]:l[0]+1]+text[end:l[1]], "\"'`")
-		for _, dir := range pushFolders(folders, l[0], hookCwd(in)) {
-			readings++
-			if readings > maxPushReadings {
-				return "", false
-			}
-			repo := repos.at(ctx, dir)
-			if repo.policy != PR {
-				continue
-			}
-			repo.headUnknown = true
-			for _, args := range looseArgs(text[end:]) {
-				if v := repo.judge(ctx, args); v.deny != "" && (!v.plain || !quoted) {
-					return permission("deny", v.deny), true
-				}
-			}
+		repo.mayMove = true
+		if v := repo.judge(ctx, p.args); v.deny != "" {
+			return permission("deny", v.deny), true
 		}
 	}
 	return "", false
 }
 
-// cdFolder is a `cd` or `pushd` in a command's text: where it stands, and the
-// folder it leads to, "" when that can't be read.
-type cdFolder struct {
-	at      int
-	dir     string
-	missing bool // the folder doesn't exist, so the shell stays where it was
+// placedPush is a push and a folder it may run in.
+type placedPush struct {
+	dir  string
+	args []string
 }
 
-func cdFolders(text, base string) []cdFolder {
-	found := anyCdRe.FindAllStringIndex(text, maxPushReadings)
-	out := make([]cdFolder, 0, len(found))
-	for _, l := range found {
-		dir, ok := cdArgTarget(text[l[1]:], base)
-		f := cdFolder{at: l[0], dir: dir}
-		p := shellPath(expandHome(parseCd(text[l[1]:]).first))
-		if unknownRoot(p) {
-			f.dir, ok = "", false
+// shellState is where the shell may be after a command, and whether that
+// command worked.
+type shellState struct {
+	dir string
+	ok  bool
+}
+
+// shellKeywords change how the words after them are run.
+var shellKeywords = []string{
+	"if", "then", "elif", "else", "fi", "for", "while", "until", "select", "do", "done", "case", "esac",
+	"function", "coproc", "time", "foreach", "end", "repeat",
+}
+
+// placePushes returns every push in the command with each folder it may run
+// in. It follows the command as the shell does, where each part may work or
+// fail. ok is false when cg can't read the whole command.
+func placePushes(in GateInput) (pushes []placedPush, ok bool) {
+	cmds, ok := readCommands(in.Command)
+	if !ok {
+		return nil, false
+	}
+	base := hookCwd(in)
+	states, seen := []shellState{{base, true}}, []string{base}
+	for i, c := range cmds {
+		name := c.words[0].text
+		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || c.after == "|" && !lineFilter(name, c.words[1:]) {
+			return nil, false
 		}
-		if ok {
-			if isDir(dir) && enters(p, base) {
-				base = dir
-			} else {
-				f.missing = true
+		args, isPush := pushArgs(c.words)
+		var next []shellState
+		add := func(dir string, ok bool) {
+			if st := (shellState{dir, ok}); !slices.Contains(next, st) {
+				next = append(next, st)
+			}
+			if !slices.Contains(seen, dir) {
+				seen = append(seen, dir)
 			}
 		}
-		out = append(out, f)
-	}
-	return out
-}
-
-// pushFolders returns the folders a push at position at may run in: where
-// each `cd` before it leads, else base. The command's first `cd` counts
-// wherever it stands.
-func pushFolders(folders []cdFolder, at int, base string) []string {
-	var dirs []string
-	moved := false
-	for i, f := range folders {
-		before := f.at < at
-		moved = moved || before && !f.missing
-		if f.dir != "" && !f.missing && (i == 0 || before) && !slices.Contains(dirs, f.dir) {
-			dirs = append(dirs, f.dir)
-		}
-	}
-	if !moved && !slices.Contains(dirs, base) {
-		dirs = append(dirs, base)
-	}
-	return dirs
-}
-
-// looseArgs returns the readings of a push's arguments when rest is the text
-// after `git push` and its quoting can't be told: cut at the first separator,
-// or at the first one outside quotes, each with its quotes removed and with
-// its quotes and brackets taken as blanks.
-func looseArgs(rest string) [][]string {
-	var out [][]string
-	for _, own := range []string{ownCommand(rest), ownCommandQuoted(rest, true)} {
-		for _, reading := range []string{own, looseBlanks.Replace(own)} {
-			out = append(out, dropRedirections(shellx.WordsMask(reading)))
-		}
-	}
-	return out
-}
-
-var looseBlanks = strings.NewReplacer(`"`, " ", `'`, " ", "`", " ", "(", " ", ")", " ", "{", " ", "}", " ")
-
-// dropRedirections returns words without the redirections their masks (from
-// shellx.WordsMask) show.
-func dropRedirections(words []string, masks [][]bool) []string {
-	var out []string
-	for i := 0; i < len(words); i++ {
-		w, at := words[i], -1
-		for k := range len(w) {
-			if (w[k] == '<' || w[k] == '>') && !masks[i][k] {
-				at = k
-				break
+		for _, st := range states {
+			if c.after == "&&" && !st.ok || c.after == "||" && st.ok {
+				add(st.dir, st.ok) // the shell skips it
+				continue
+			}
+			if isPush {
+				pushes = append(pushes, placedPush{st.dir, args})
+			}
+			to, certain := entersFolder(c.words, st.dir, seen)
+			for _, dir := range to {
+				add(dir, true)
+			}
+			if !certain || i+1 < len(cmds) && cmds[i+1].after == "|" { // in a pipe, in a shell of its own
+				add(st.dir, true)
+				add(st.dir, false)
 			}
 		}
-		if at < 0 {
-			out = append(out, shellx.TrimRightUnquoted(w, masks[i], ")}`"))
+		if len(seen) > maxPushFolders {
+			return nil, false
+		}
+		states = next
+	}
+	return pushes, true
+}
+
+// pushArgs returns the arguments of the push in a command, also when another
+// program runs it (`sudo git push`).
+func pushArgs(words []shellWord) ([]string, bool) {
+	texts := wordTexts(words)
+	if texts[0] == "echo" {
+		return nil, false
+	}
+	for i := range len(texts) - 1 {
+		if texts[i] != "git" {
 			continue
 		}
-		if strings.Trim(w[at:], "<>&") == "" {
-			i++ // the target is the next word
-		}
-		if name := strings.TrimRight(w[:at], "&"); strings.Trim(name, "0123456789") != "" {
-			out = append(out, name)
+		switch texts[i+1] {
+		case "add", "commit":
+			return nil, false // what follows is text or files
+		case "push":
+			return texts[i+2:], true
 		}
 	}
-	return out
+	return nil, false
+}
+
+// entersFolder returns the folders a command may leave the shell in when it
+// works, from base and with the folders seen so far. certain is false when the
+// shell may also stay in base.
+func entersFolder(words []shellWord, base string, seen []string) (dirs []string, certain bool) {
+	args := words[1:]
+	switch words[0].text {
+	case "cd":
+	case "pushd", "popd", "command", "builtin":
+		// Not in every shell, or with a stack of folders.
+		for i, w := range words {
+			if to, _ := entersFolder([]shellWord{{text: "cd"}, w}, base, seen); i > 0 {
+				dirs = append(dirs, to...)
+			}
+		}
+		return append(dirs, seen...), false
+	default:
+		return nil, false
+	}
+	physical := false // `..` is read through links
+	for len(args) > 0 && (args[0].text == "--" || args[0].text == "-P" || args[0].text == "-L") {
+		physical = physical || args[0].text == "-P"
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		args = []shellWord{{text: "~/", home: true}}
+	}
+	w := args[0]
+	p := shellPath(w.text)
+	switch {
+	case p == "":
+		return nil, false
+	case len(args) > 1 || w.status || unknownRoot(p) || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "+"):
+		return seen, false // `cd -`, or what shells read differently
+	}
+	dir, found := folderFrom(w, base)
+	if found {
+		dirs = append(dirs, dir)
+	}
+	if !w.home {
+		for _, d := range cdPath(p, base) {
+			if dir := filepath.Join(d, p); isDir(dir) {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	return dirs, len(dirs) > 0 && (!physical || !strings.Contains(p, ".."))
 }
 
 // planPush reads the whole command: the folder it runs in and the arguments
@@ -266,18 +299,6 @@ func wordTexts(words []shellWord) []string {
 	return out
 }
 
-// expandHome is p with a leading `~` replaced by the home folder.
-func expandHome(p string) string {
-	if p != "~" && !strings.HasPrefix(p, "~/") {
-		return p
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return p
-	}
-	return home + p[1:]
-}
-
 // shellPath is a path as the shell writes it, for this platform: on Windows,
 // Git Bash writes `/c/x` for `C:/x`.
 func shellPath(p string) string {
@@ -299,24 +320,39 @@ func drivePath(p string) string {
 // on Windows, `/tmp` is a folder of Git Bash's own.
 func unknownRoot(p string) bool { return strings.HasPrefix(p, "/") && !filepath.IsAbs(p) }
 
+// isDir reports whether path is a folder the shell can enter.
 func isDir(path string) bool {
-	fi, err := os.Stat(path)
+	if path == "" {
+		return false
+	}
+	fi, err := os.Stat(path + string(filepath.Separator) + ".") //nolint:gosec // only looks, at the folder the shell would enter
 	return err == nil && fi.IsDir()
 }
 
 // existingFolder is the folder `cd w` goes to from base, if there is one.
 func existingFolder(w shellWord, base string) (string, bool) {
+	if !w.home && len(cdPath(shellPath(w.text), base)) > 0 {
+		return "", false // the shell may look it up elsewhere
+	}
+	return folderFrom(w, base)
+}
+
+// folderFrom is the folder named by w, from base, if there is one.
+func folderFrom(w shellWord, base string) (string, bool) {
 	p := shellPath(w.text)
 	if !w.home && !enters(p, base) {
 		return "", false
 	}
 	switch {
-	case p == "" || strings.HasPrefix(p, "-") || unknownRoot(p):
-		return "", false
+	case p == "" || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "+") || unknownRoot(p):
+		return "", false // `cd +1` is a folder the shell was in before
 	case w.home:
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", false
+		home := shellPath(os.Getenv("HOME")) // on Windows too, in Git Bash
+		if home == "" {
+			var err error
+			if home, err = os.UserHomeDir(); err != nil {
+				return "", false
+			}
 		}
 		p = strings.TrimPrefix(p, "~/")
 		if !enters(p, home) {
@@ -328,6 +364,24 @@ func existingFolder(w shellWord, base string) (string, bool) {
 	}
 	p = filepath.Clean(p) // `..` as the shell reads it: by name, not through a link
 	return p, isDir(p)
+}
+
+// cdPath returns the folders where the shell looks for p before base, or
+// beside it, when CDPATH is set: for a relative p that doesn't start with `.`
+// or `..`.
+func cdPath(p, base string) []string {
+	list := os.Getenv("CDPATH")
+	first, _, _ := strings.Cut(filepath.ToSlash(p), "/")
+	if list == "" || filepath.IsAbs(p) || first == "." || first == ".." {
+		return nil
+	}
+	dirs := filepath.SplitList(list)
+	for i, d := range dirs {
+		if dirs[i] = shellPath(d); !filepath.IsAbs(dirs[i]) {
+			dirs[i] = filepath.Join(base, dirs[i])
+		}
+	}
+	return dirs
 }
 
 // enters reports whether the shell gets past every `..` in p on its way from
@@ -378,8 +432,9 @@ type shellCommand struct {
 	after string
 }
 
-// safeRedirectRe matches the redirections that write no file.
-var safeRedirectRe = regexp.MustCompile(`^([12]?>(&[12]|>?[ \t]*/dev/null)|&>>?[ \t]*/dev/null)([\s;&|]|$)`)
+// safeRedirectRe matches the redirections that write no file. `&>` isn't one:
+// a plain sh reads its `&` as "in the background".
+var safeRedirectRe = regexp.MustCompile(`^([12]?>(&[12]|>?[ \t]*/dev/null))([\s;&|]|$)`)
 
 // maxRedirect is how many characters of a redirection are read.
 const maxRedirect = 32
@@ -483,11 +538,14 @@ func (r *commandReader) step() bool {
 
 // redirection reads a redirection that writes no file, if one starts here.
 func (r *commandReader) redirection() bool {
-	starts := "12>&"
+	starts := "12>"
 	if r.inWord {
+		if r.src[r.pos] != '>' {
+			return false // before the look at the whole word
+		}
 		// Right after a word (`feat>/dev/null`), unless it is a number, which
 		// belongs to the redirection.
-		starts = ">&"
+		starts = ">"
 		if !slices.ContainsFunc(r.text, func(c rune) bool { return !unicode.IsDigit(c) }) {
 			return false
 		}
@@ -616,9 +674,9 @@ type pushRepo struct {
 	// unsure: no push from here gets an allow: the clone doesn't know its
 	// default branch, or its settings can send a push elsewhere too.
 	unsure bool
-	// headUnknown: the command can't be read, so it may go to another branch
-	// before the push, and nothing is said about `HEAD`.
-	headUnknown bool
+	// mayMove: another command beside the push may go to another branch first,
+	// so nothing is said about `HEAD`.
+	mayMove bool
 
 	aliases map[string]string // see leadsTo
 	local   map[string]bool   // see leadsTo
@@ -759,10 +817,6 @@ func (r *pushRepo) judge(ctx context.Context, args []string) verdict {
 	v.unsure = v.unsure || remote != originRemote
 	if len(words) < 2 {
 		v.plain = true
-		if len(words) == 1 && remote != originRemote && !strings.ContainsAny(remote, ":/\\") && len(r.config["remote."+remote+".url"]) == 0 {
-			v.unsure = true // no remote: a mention in a text, or git refuses it
-			return v
-		}
 		v.unsure = v.unsure || how.deletes
 		r.noTarget(ctx, &v)
 		return v
@@ -824,7 +878,7 @@ func (r *pushRepo) target(ctx context.Context, v *verdict, ref string, how pushK
 			v.refuse(r.broad("a pattern"))
 		}
 		v.unsure = true
-	case own && (name == headName || name == "@") && r.current != "" && !r.headUnknown:
+	case own && (name == headName || name == "@") && r.current != "" && !r.mayMove:
 		r.name(ctx, v, r.current, true)
 	case name == headName || name == "@" || at < 0 && name == "tag":
 		v.unsure = true
@@ -836,14 +890,15 @@ func (r *pushRepo) target(ctx context.Context, v *verdict, ref string, how pushK
 			// may delete or move a tag there. A new one becomes what its source
 			// is: a branch or a tag.
 			v.unsure = v.unsure || !own && (how.deletes || how.forces || at == 0 || !r.pushesBranch(ctx, ref[:at])) && !r.atOrigin(ctx, short)
+			v.unsure = v.unsure || at > 0 && r.mayBeTag(ctx, ref[:at])
 			for _, other := range []string{"refs/", "tags/", "remotes/"} {
 				v.unsure = v.unsure || strings.HasPrefix(short, other)
 			}
 		}
-		if own {
+		if own && !plus { // git doesn't look up the upstream branch of `+x`
 			r.branch(ctx, v, short)
 		} else {
-			r.name(ctx, v, short, false)
+			r.name(ctx, v, short, own)
 		}
 	}
 }
@@ -899,6 +954,18 @@ func (r *pushRepo) pushesBranch(ctx context.Context, source string) bool {
 		name = strings.TrimPrefix(source, "heads/")
 	}
 	return branchNameRe.MatchString(name) && r.leadsTo(ctx, name) != "" && r.local[name]
+}
+
+// mayBeTag reports whether the source of a target may be a tag. To a short
+// name git then pushes a tag, unless origin has a branch of that name, and the
+// clone's copy of that branch may be out of date.
+func (r *pushRepo) mayBeTag(ctx context.Context, source string) bool {
+	if strings.HasPrefix(source, gitx.BranchRef("")) || strings.ContainsAny(source, "~^") || strings.Contains(source, "@{") {
+		return false // a branch, or an expression for a commit
+	}
+	name := strings.TrimPrefix(source, "heads/")
+	return strings.HasPrefix(name, "tags/") || strings.HasPrefix(name, "refs/tags/") ||
+		!branchNameRe.MatchString(name) && name != "@" || r.leadsTo(ctx, name) == ""
 }
 
 // atOrigin reports whether this clone has a copy of origin's branch name.
