@@ -407,13 +407,14 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "push did not complete")
 	}
 
-	return confirmPushed(ctx, dir, landed, landingBranch, nil, logf)
+	return confirmPushed(ctx, dir, landed, landingBranch, false, nil, logf)
 }
 
 // confirmPushed checks that the commit landed, which was just pushed, is on
 // the landing branch at origin, and brings the local landing branch up to it.
-// merge has more options for git merge, as in advanceLanding.
-func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge []string, logf func(string, ...any)) (LandResult, error) {
+// locked says that the caller has the workspace's lock. merge has more options
+// for git merge, as in advanceLanding.
+func confirmPushed(ctx context.Context, dir, landed, landingBranch string, locked bool, merge []string, logf func(string, ...any)) (LandResult, error) {
 	landingRef, shown := gitx.OriginRef(landingBranch), originLabel(landingBranch)
 	// Defense-in-depth: confirm the commit actually landed on the remote branch. The
 	// push has already succeeded, so a failure here must not read as a failed
@@ -435,7 +436,7 @@ func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge
 		// read-back is missing. Report success with a warning, not a failure.
 		logf("warning: push succeeded; could not verify — the remote was still unreachable after %d retries: %v\n  %s\n",
 			verifyRetries, err, confirm)
-		syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
+		syncLandingCheckout(ctx, dir, landingBranch, locked, merge, logf)
 		return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed, Unverified: true}, nil
 	}
 	if !gitx.IsAncestor(ctx, dir, landed, landingRef) {
@@ -443,7 +444,7 @@ func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge
 			"post-push assertion failed: %s is NOT on %s", landed, shown)
 	}
 	logf("assertion passed: %s is on %s\n", landed, shown)
-	syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
+	syncLandingCheckout(ctx, dir, landingBranch, locked, merge, logf)
 	return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed}, nil
 }
 
@@ -514,7 +515,11 @@ func verifyAttempt(ctx context.Context, dir, landingBranch string) error {
 // why and how to catch up rather than failing. The fast-forward briefly holds
 // that checkout's index.lock, so a git command another session runs at the
 // same instant can fail once with "index.lock exists".
-func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge []string, logf func(string, ...any)) {
+//
+// Another cg command can be about to write back what it read in that checkout.
+// So unless the caller has the workspace's lock (locked), this takes it before
+// it judges and moves a checkout that is behind (#501).
+func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked bool, merge []string, logf func(string, ...any)) {
 	landingRef, shown := gitx.OriginRef(landingBranch), originLabel(landingBranch)
 	branchRef := gitx.BranchRef(landingBranch)
 	trees, err := gitx.WorktreeList(ctx, dir)
@@ -549,7 +554,25 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 			skip(w.Path, "it has commits that are not on "+shown,
 				"push or rebase those commits; a pull --ff-only would fail too")
 			return
+		case !locked:
+			// Uncommitted changes are no reason yet: they can be of the command
+			// that has the lock, and gone when it ends.
+			release, err := lockForLanding(ctx, dir, UpdateWait, func() {
+				logf("the push succeeded; %v, so updating %s waits for it, up to %s\n", ErrBusy, w.Path, UpdateWait)
+			}, logf)
+			if err != nil {
+				if !gitx.IsAncestor(ctx, dir, landingRef, branchRef) {
+					skip(w.Path, err.Error(), "once that command has ended and its changes, if there are any, are committed or stashed, "+pullRebase)
+				}
+				return
+			}
+			syncLandingCheckout(ctx, dir, landingBranch, true, merge, logf)
+			release()
+			return
 		case !gitx.IsClean(ctx, w.Path):
+			if len(merge) == 0 {
+				pull = pullRebase
+			}
 			skip(w.Path, "it has uncommitted changes", pull+" once they are committed or stashed")
 			return
 		}
@@ -590,6 +613,10 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 	}
 	logf("moved local %s to %s\n", landingBranch, shown)
 }
+
+// pullRebase catches up a checkout in which something may have been committed by
+// then: --ff-only would refuse that.
+const pullRebase = "run 'git pull --rebase' there"
 
 // gitError reduces a git error to what a reader needs: from the first
 // "fatal:" or "error:" line on, so a leading hint is skipped but the detail
@@ -639,6 +666,9 @@ var landRetryDelay = 200 * time.Millisecond
 // when the checkout that holds it cannot fast-forward, the land fails
 // (ExitLandingBlocked) rather than reporting success over a stale checkout.
 //
+// It holds the workspace's lock, so that no command that is at work in that
+// checkout writes back what it read before the move (#501).
+//
 // Lands are serialised by acquireLandLock. Each attempt rebases onto the
 // landing branch if HEAD does not already contain it, then advances the
 // branch. Something outside cg moving the branch, or holding the checkout's
@@ -649,6 +679,11 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 	if !gitx.RefExists(ctx, dir, branchRef) {
 		return LandResult{}, noLanding(dir, landingBranch, true)
 	}
+	unlock, err := lockLocalLanding(ctx, dir, logf)
+	if err != nil {
+		return LandResult{}, err
+	}
+	defer unlock()
 	release, err := acquireLandLock(ctx, dir, logf)
 	if err != nil {
 		return LandResult{}, err
