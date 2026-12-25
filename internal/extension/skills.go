@@ -823,10 +823,14 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		if from := renamed[dest]; from != "" && hasEntry(root, []string{from}, dest) {
 			// A case-only rename: give the file the new name. The old one may be
 			// recorded under another target.
+			own := path.Dir(skillDirOf(dest)) + from[len(path.Dir(skillDirOf(from))):]
+			if !strings.EqualFold(own, dest) || !hasEntry(root, []string{own}, dest) {
+				own = dest // another spelling than by case, or a link leads from one name to the other
+			}
 			if name := entryName(root, dest); name != "" {
-				p.renameFrom = besideName(dest, name)
-			} else if from = path.Dir(skillDirOf(dest)) + from[len(path.Dir(skillDirOf(from))):]; strings.EqualFold(from, dest) {
-				p.renameFrom = from // a folder's name changed
+				p.renameFrom = besideName(own, name)
+			} else if own != dest {
+				p.renameFrom = own // a folder's name changed
 			}
 		}
 		b, tracked := base(dest)

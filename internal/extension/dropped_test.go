@@ -297,12 +297,12 @@ func TestLinkedTargetsHaveEachFileOnce(t *testing.T) {
 // spelling and the new one, by the path git knows, in both orders of the targets.
 func TestLinkedTargetsRenamedFolder(t *testing.T) {
 	const folder = ".agents/skills/s/"
-	for i := range 2 {
+	for i := range 4 {
 		root, orders := linkedTargets(t)
 		if !ignoresCase(t, root) {
 			t.Skip("case-sensitive file system: the two names are different folders")
 		}
-		targets := orders[i]
+		targets, old := orders[i%2], "Refs/"+[]string{"a.md", "A.md"}[i/2] // the file's name can change too
 		if err := os.Remove(filepath.Join(root, ".claude", "skills")); err != nil {
 			t.Fatal(err)
 		}
@@ -310,17 +310,17 @@ func TestLinkedTargetsRenamedFolder(t *testing.T) {
 		git(t, root, "init", "-q")
 		git(t, root, "config", "user.name", "t")
 		git(t, root, "config", "user.email", "t@example.com")
-		l := mustApply(t, root, skillClone(t, "s", map[string]string{"Refs/a.md": "v1"}), oneSkill("s"), targets...)
+		l := mustApply(t, root, skillClone(t, "s", map[string]string{old: "v1"}), oneSkill("s"), targets...)
 		commitAll(t, root)
 		report := &SkillReport{}
 		next := updateFrom(t, root, skillClone(t, "s", map[string]string{"refs/a.md": "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillTargets: targets, SkillReport: report})
 		if got := readText(t, filepath.Join(root, ".agents", "skills", "s", "refs", "a.md")); got != "v2" || len(next.files()) != 4 {
 			t.Errorf("%v: a.md holds %q, recorded %v", targets, got, next.files())
 		}
-		if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], `git mv --force -- "`+folder+`Refs/a.md" "`+folder+`refs/a.md"`) {
+		if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], `git mv --force -- "`+folder+old+`" "`+folder+`refs/a.md"`) {
 			t.Errorf("%v: %q", targets, report.Notices)
 		}
-		git(t, root, "mv", "--force", "--", folder+"Refs/a.md", folder+"refs/a.md")
+		git(t, root, "mv", "--force", "--", folder+old, folder+"refs/a.md")
 	}
 }
 
@@ -341,6 +341,45 @@ func TestCaseRenameOfALinkToNothing(t *testing.T) {
 	next := updateFrom(t, root, copiesClone(t, m, "v2"), m, &ApplyOptions{Old: l, SkillReport: report})
 	if !onDisk(root, "notes/Foo.md") || !reflect.DeepEqual(next.files(), []string{"notes/foo.md"}) || strings.Count(joined(report), "left notes/Foo.md: ") != 1 {
 		t.Errorf("recorded %v, notices %q", next.files(), report.Notices)
+	}
+}
+
+// A folder the user made in a note's place isn't a link to the note's new name.
+func TestCaseRenameWithAFolderInPlace(t *testing.T) {
+	root := t.TempDir()
+	if ignoresCase(t, root) {
+		t.Skip("case-insensitive file system: the two names are one entry")
+	}
+	m := noteManifest("demo", "notes/Foo.md")
+	l := mustApply(t, root, copiesClone(t, m, "v1"), m)
+	if err := os.Remove(filepath.Join(root, "notes", "Foo.md")); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, root, "notes/Foo.md/mine", "mine")
+	m = noteManifest("demo", "notes/foo.md")
+	report := &SkillReport{}
+	next := updateFrom(t, root, copiesClone(t, m, "v2"), m, &ApplyOptions{Old: l, SkillReport: report})
+	if readText(t, filepath.Join(root, "notes", "Foo.md", "mine")) != "mine" || !reflect.DeepEqual(next.files(), []string{"notes/foo.md"}) || len(report.Notices) != 0 {
+		t.Errorf("recorded %v, notices %q", next.files(), report.Notices)
+	}
+}
+
+// A folder of one target that is a link to the old spelling of the other's: there is
+// no old name to rename from, and the update goes through.
+func TestRenamedFolderThatIsALink(t *testing.T) {
+	root := t.TempDir()
+	if ignoresCase(t, root) {
+		t.Skip("case-insensitive file system: the two names are one folder")
+	}
+	l := mustApply(t, root, skillClone(t, "s", map[string]string{"Refs/a.md": "v1"}), oneSkill("s"), "agents")
+	putFile(t, root, ".claude/skills/s/keep", "")
+	putLink(t, filepath.Join("..", "..", "..", ".agents", "skills", "s", "Refs"), root, ".claude/skills/s/refs")
+	updateFrom(t, root, skillClone(t, "s", map[string]string{"refs/a.md": "v2"}), oneSkill("s"),
+		&ApplyOptions{Old: l, SkillTargets: []string{"claude", "agents"}, Force: true})
+	for _, d := range []string{".claude", ".agents"} {
+		if got := readText(t, filepath.Join(root, d, "skills", "s", "refs", "a.md")); got != "v2" {
+			t.Errorf("%s: %q", d, got)
+		}
 	}
 }
 

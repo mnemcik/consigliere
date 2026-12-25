@@ -155,6 +155,9 @@ func hasEntry(root string, rels []string, dest string) bool {
 // twoEntries reports whether a is there as an entry that isn't b's: b has its own,
 // or a is a link to b, which isn't there.
 func twoEntries(root, a, b string) bool {
+	if !onDisk(root, b) {
+		return isLink(filepath.Join(root, filepath.FromSlash(CleanDest(a))))
+	}
 	return onDisk(root, a) && !hasEntry(root, []string{a}, b)
 }
 
