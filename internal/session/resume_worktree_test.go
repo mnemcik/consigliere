@@ -89,14 +89,19 @@ func TestResumeSkipsUnreadableOtherWorktree(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs POSIX permissions and a non-root user")
 	}
+	widerLimit(t)
 	mainWS, linkedWS := pausedWorktreeRepo(t, "")
 	dir := filepath.Join(linkedWS, "projects", "p")
 	if err := os.Chmod(dir, 0o000); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // restore so TempDir cleanup can remove it
-	if paused, err := IsPaused(mainWS, "p"); err != nil || paused {
-		t.Errorf("IsPaused from main = (%v, %v), want not paused and no error", paused, err)
+	found, err := lookUp(mainWS).Find("p")
+	if err != nil || !found.Unknown() || !strings.Contains(found.Incomplete, "can't read "+QuotePath(ResumeFile(linkedWS, "p"))) {
+		t.Errorf("Find from main = (%+v, %v), want unknown, with the file", found, err)
+	}
+	if other, err := lookUp(mainWS).Find("q"); err != nil || other.Incomplete != "" {
+		t.Errorf("Find(q) = (%+v, %v): it concerns only p", other, err)
 	}
 	if _, err := IsPaused(linkedWS, "p"); err == nil {
 		t.Error("IsPaused from its own checkout must report the permission error")
@@ -130,7 +135,7 @@ func TestPauseSeenFromMainCheckout(t *testing.T) {
 	touch(t, ContextFile(root, "pauser"), now.Add(-30*time.Hour)) // past the active window
 
 	opts := ActiveOptions{WorkspaceRoot: mainWS, Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour}
-	got, err := ActiveProjects(root, opts)
+	got, _, err := ActiveProjects(root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +148,7 @@ func TestPauseSeenFromMainCheckout(t *testing.T) {
 	if err := Release(root, "pauser"); err != nil {
 		t.Fatal(err)
 	}
-	got, err = ActiveProjects(root, opts)
+	got, _, err = ActiveProjects(root, opts)
 	if err != nil || len(got) != 1 || got[0].State != StatePaused || got[0].SessionID != "" {
 		t.Errorf("badge-less listing = (%+v, %v), want p once, paused", got, err)
 	}
@@ -153,7 +158,7 @@ func TestPauseSeenFromMainCheckout(t *testing.T) {
 
 	writeCtx(t, root, "pauser", `{"area":"a","project":"p","dirty":false,"paused":true}`)
 	writeCtx(t, root, "me", `{"area":"a","project":"p","dirty":false}`)
-	retired, err := HandOver(root, mainWS, "me", "p")
+	retired, err := handOver(root, mainWS, "me", "p")
 	if err != nil || !reflect.DeepEqual(retired, []string{"pauser"}) {
 		t.Errorf("HandOver from main = (%v, %v), want [pauser]", retired, err)
 	}

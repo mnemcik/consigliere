@@ -380,7 +380,9 @@ The file format is described in docs/cg-subcommands.md, "Session badge file".
 When the project is paused (projects/<project>/resume.md exists in any worktree
 of the workspace), this session is resuming it, so the pausing session's claim
 is released, and the path of each resume.md is printed, with the worktree that
-holds the paused work.
+holds the paused work. If cg can't check every worktree, for example because git
+doesn't answer within 5 seconds, a warning on stderr says so: the project can
+then be paused without a notice, so run the command again before starting work.
 
 A project or area that isn't a valid name is recorded with a warning on stderr;
 the next major version of cg refuses it. cg migrate names lists such names, and
@@ -583,7 +585,10 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	if err := session.WriteContext(root, id, session.Claim{Area: setContextArea, Project: setContextProject}); err != nil {
 		return err
 	}
-	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}, wsRoot) {
+	// One lookup for all of this, so that its parts agree and git is waited for
+	// once.
+	lookup := session.LookUp(cmd.Context(), wsRoot, worktreeListTimeout)
+	for _, w := range session.ClaimWarnings(session.Claim{Area: setContextArea, Project: setContextProject}, lookup) {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), w)
 	}
 	// Right after the claim, before the hand-over steps that may fail.
@@ -592,18 +597,23 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	}
 	_, _ = fmt.Fprintf(out, "Session badge set: [%s/%s] (%s)\n",
 		session.Neutralise(setContextArea), session.Neutralise(setContextProject), session.Neutralise(session.ContextFile(root, id)))
-	retired, err := session.HandOver(root, wsRoot, id, setContextProject)
+	paused, err := lookup.Find(setContextProject)
+	if paused.Incomplete != "" {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: cg couldn't check every worktree for paused work on %s (%s). It can be paused in one of them: "+
+			"run this command again before you start work, and look there yourself if the warning stays\n",
+			session.Neutralise(setContextProject), paused.Incomplete)
+	}
+	if err != nil {
+		return err
+	}
+	retired, err := session.HandOver(root, lookup, paused, id, setContextProject)
 	if err != nil {
 		return err
 	}
 	for _, sid := range retired {
 		_, _ = fmt.Fprintf(out, "Resuming paused project: released session %s\n", sid)
 	}
-	resumes, err := session.FindResume(wsRoot, setContextProject)
-	if err != nil {
-		return err
-	}
-	printResumeNotice(out, setContextProject, resumes, cfg.WorktreeSettings().BranchPrefix)
+	printResumeNotice(out, setContextProject, paused.Resumes, cfg.WorktreeSettings().BranchPrefix)
 	return nil
 }
 

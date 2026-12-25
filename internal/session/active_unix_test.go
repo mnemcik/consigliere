@@ -30,7 +30,7 @@ func TestActiveProjectsSkipsFIFOBadge(t *testing.T) {
 	done := make(chan result, 1)
 	var unread []string // read once done has a result
 	go func() {
-		got, err := ActiveProjects(root, ActiveOptions{
+		got, _, err := ActiveProjects(root, ActiveOptions{
 			Now: now, ActiveWindow: 4 * time.Hour, DirtyWindow: 48 * time.Hour, All: true,
 			Unreadable: func(id string, _ error) { unread = append(unread, id) },
 		})
