@@ -394,3 +394,165 @@ func TestEmptyHooksPathIsSet(t *testing.T) {
 		t.Error("installed a dispatcher")
 	}
 }
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// A hook of the user's that only mentions the marker is the user's, at both names.
+func TestHookThatMentionsMarkerIsKept(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	const mine = "#!/bin/sh\n# not a " + marker + "\n" + marker + "\nexit 1\n"
+	writeHook(t, own, mine)
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if mustRead(t, own) != mine {
+		t.Fatal("removed the user's hook at the hook's name")
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err != nil {
+		t.Fatal(err)
+	}
+	if mustRead(t, own) != dispatcher || mustRead(t, own+preSuffix) != mine {
+		t.Fatalf("not installed:\n%s", hookFiles(t, root))
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if mustRead(t, own) != mine || exists(own+preSuffix) {
+		t.Errorf("not put back:\n%s", hookFiles(t, root))
+	}
+}
+
+// failStep lets the n-th call of one of the steps that move a hook fail.
+func failStep(t *testing.T, step *func(string) error, n int) {
+	t.Helper()
+	orig := *step
+	t.Cleanup(func() { *step = orig })
+	*step = func(path string) error {
+		n--
+		if n == 0 {
+			return errors.New("made to fail")
+		}
+		return orig(path)
+	}
+}
+
+// When the dispatcher can't be put in place, a hook that is a link is back at its
+// name: git takes a missing hook for one that passes.
+func TestFailedInstallPutsLinkBack(t *testing.T) {
+	ctx, root, own, trusted := hookRepo(t)
+	target := own + ".mine"
+	if err := os.Rename(own, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, own); err != nil {
+		t.Skipf("no symbolic links: %v", err)
+	}
+	orig := renameFile
+	t.Cleanup(func() { renameFile = orig })
+	renameFile = func(from, to string) error {
+		if to == own && strings.Contains(from, ".cg-tmp-") {
+			return errors.New("made to fail")
+		}
+		return orig(from, to)
+	}
+	if _, err := Ensure(ctx, root, time.Minute, trusting(trusted)); err == nil {
+		t.Error("no error")
+	}
+	if to, err := os.Readlink(own); err != nil || to != target || exists(own+preSuffix) {
+		t.Errorf("link %q, %v:\n%s", to, err, hookFiles(t, root))
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(own), ".*cg-tmp-*")); len(left) > 0 {
+		t.Errorf("temp files left: %v", left)
+	}
+}
+
+// A lookup that fails doesn't say that there is no hook to put back.
+func TestFailedLookupKeepsDispatcher(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a name that is too long fails in another way")
+	}
+	path := filepath.Join(t.TempDir(), strings.Repeat("h", 252)) // with .pre-cg, too long
+	writeHook(t, path, dispatcher)
+	changed, err := uninstall(path, true)
+	var unread *unreadableError
+	if changed || !errors.As(err, &unread) {
+		t.Errorf("uninstall = %v, %v", changed, err)
+	}
+	if !isDispatcher(path) {
+		t.Error("the dispatcher is gone")
+	}
+	writeHook(t, path, userHook)
+	if changed, err := uninstall(path, true); changed || err != nil {
+		t.Errorf("uninstall beside a hook of the user's = %v, %v", changed, err)
+	}
+}
+
+// Where git has no work tree there is nothing to check and nothing to say.
+func TestNoWorkTreeIsSilent(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	bare, pointer := filepath.Join(dir, "bare.git"), filepath.Join(dir, "pointer")
+	git(t, ctx, dir, "init", "--quiet", "--bare", bare)
+	if err := os.Mkdir(pointer, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pointer, ".git"), []byte("gitdir: "+filepath.ToSlash(bare)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{bare, pointer} {
+		if res, err := Ensure(ctx, d, time.Minute, trusting(nil)); err != nil || res.Root != "" {
+			t.Errorf("%s: %+v, %v", d, res, err)
+		}
+	}
+}
+
+// A dispatcher at the kept name goes at once when there is no hook.
+func TestLeftoverDispatcherGoesAtOnce(t *testing.T) {
+	ctx, root, own, _ := hookRepo(t)
+	if err := os.Remove(own); err != nil {
+		t.Fatal(err)
+	}
+	writeHook(t, own+preSuffix, dispatcher)
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if exists(own) || exists(own+preSuffix) {
+		t.Errorf("left behind:\n%s", hookFiles(t, root))
+	}
+}
+
+// A removal without the lock that stops halfway still says that it wasn't
+// protected.
+func TestHalfRemovalCountsAsChange(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(own string) error
+		fails int // which removal
+	}{
+		"no hook": {fails: 1, setup: func(own string) error { return os.Rename(own, own+preSuffix) }},
+		"two dispatchers": {fails: 2, setup: func(own string) error {
+			return errors.Join(
+				os.WriteFile(own, []byte(dispatcher), 0o755),           //nolint:gosec // test hook
+				os.WriteFile(own+preSuffix, []byte(dispatcher), 0o755), //nolint:gosec // test hook
+			)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root, own, _ := hookRepo(t)
+			blockLock(t, root)
+			// The list is written now, so that only the hook changes below.
+			if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.setup(own); err != nil {
+				t.Fatal(err)
+			}
+			failStep(t, &removeFile, tc.fails)
+			res, err := Ensure(ctx, root, time.Minute, trusting(nil))
+			if err == nil || res.Unprotected == nil {
+				t.Errorf("Ensure = %+v, %v", res, err)
+			}
+		})
+	}
+}

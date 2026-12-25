@@ -50,6 +50,10 @@ const AllowFile = "cg-hooks.allow"
 // marker identifies a dispatcher cg installed.
 const marker = "# cg-git-hook-dispatcher"
 
+// header is how every dispatcher starts, in each version of cg. A hook of the
+// user's may mention the marker anywhere else.
+const header = "#!/bin/sh\n" + marker + "\n"
+
 // preSuffix names a pre-existing hook moved aside by Ensure.
 const preSuffix = ".pre-cg"
 
@@ -83,9 +87,7 @@ var ErrHooksPath = errors.New("core.hooksPath is set")
 // execute bit (committed from Windows, or with core.fileMode=false) runs
 // through sh. The dispatcher exits non-zero if any script failed, which only
 // matters for pre-* hooks.
-const dispatcher = `#!/bin/sh
-` + marker + `
-# Installed by cg: runs the approved scripts extensions contribute in
+const dispatcher = header + `# Installed by cg: runs the approved scripts extensions contribute in
 # .cg/git-hooks/<hook>.d/. cg rewrites or removes this file; a hook that was
 # here before cg is kept as <hook>.pre-cg and runs first.
 hook=$(basename "$0")
@@ -167,7 +169,8 @@ var ErrBusy = errors.New("another cg command is working on the git hooks, so the
 // MainWorktree returns the main worktree of the repository containing dir —
 // the first entry git lists, or for a separate git dir (git init
 // --separate-git-dir), where git lists the git dir itself, dir's own toplevel.
-// It fails with ErrNoRepository when git lists none.
+// It fails with ErrNoRepository when git lists none, or when dir is in a bare
+// repository's own folder or a git dir, which have no work tree.
 func MainWorktree(ctx context.Context, dir string) (string, error) {
 	trees, err := gitx.WorktreeList(ctx, dir)
 	if err != nil {
@@ -183,6 +186,13 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	if filepath.Clean(common) == filepath.Clean(trees[0].Path) {
+		inside, err := gitx.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
+		if err != nil {
+			return "", err
+		}
+		if inside == "false" {
+			return "", fmt.Errorf("%w with a work tree: %s", ErrNoRepository, dir)
+		}
 		top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
 		return gitx.OSPath(top), err
 	}
@@ -410,29 +420,43 @@ func pruneAllow(path string, approved map[string]string) (changed bool, err erro
 	return err == nil, err
 }
 
+// renameFile and removeFile are the steps that move a hook; tests let one fail.
+var (
+	renameFile = os.Rename
+	removeFile = os.Remove
+)
+
 // writeAtomic writes data to path through a uniquely named temp file in the
-// same directory, so concurrent writers never see each other's partial file.
+// same directory, so readers never see a partial file and concurrent runs do
+// not write into each other's temp file.
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".cg-tmp-*")
+	tmp, err := stage(path, data, mode)
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	_, werr := f.Write(data)
-	cerr := f.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Chmod(tmp, mode)
-	}
-	if werr == nil {
-		werr = os.Rename(tmp, path)
-	}
-	if werr != nil {
+	if err := renameFile(tmp, path); err != nil {
 		_ = os.Remove(tmp)
+		return err
 	}
-	return werr
+	return nil
+}
+
+// stage writes data to a temp file beside path, ready to be renamed to it.
+func stage(path string, data []byte, mode os.FileMode) (tmp string, err error) {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".cg-tmp-*")
+	if err != nil {
+		return "", err
+	}
+	tmp = f.Name()
+	_, werr := f.Write(data)
+	if err = errors.Join(werr, f.Close()); err == nil {
+		err = os.Chmod(tmp, mode)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
 }
 
 // hookKind is what is at the path of a hook.
@@ -477,17 +501,21 @@ func readHook(path string) (kind hookKind, content string, err error) {
 	if err != nil {
 		return noHook, "", &unreadableError{err}
 	}
-	if !link && strings.Contains(string(b), marker) {
+	if !link && strings.HasPrefix(string(b), header) {
 		return ownHook, string(b), nil
 	}
 	return foreignHook, string(b), nil
 }
 
-// exists reports whether path exists, without following a symlink: a
-// dangling symlink hook still counts as a hook to keep.
-func exists(path string) bool {
+// present reports whether there is something at path, without following a symlink:
+// a dangling symlink hook still counts as a hook to keep. An error says that it
+// couldn't find out.
+func present(path string) (bool, error) {
 	_, err := os.Lstat(path)
-	return err == nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func isSymlink(path string) bool {
@@ -533,36 +561,55 @@ func install(path string, locked bool) (changed bool, err error) {
 		return false, os.Chmod(path, 0o755) //nolint:gosec // hooks must be executable
 	}
 	pre := path + preSuffix
-	if _, _, err := readHook(pre); err != nil {
+	was, _, err := readHook(pre)
+	if err != nil {
 		return false, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return false, err
 	}
+	// Written before the user's hook moves, so that a full disk stops cg here.
+	tmp, err := stage(path, []byte(dispatcher), 0o755)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.Remove(tmp) }() // gone already when all went well
+	renamed := false
 	if kind == foreignHook && (!locked || !cutOff(path, pre)) {
 		both := fmt.Errorf("both %s and %s exist; move one of them away", session.Neutralise(path), session.Neutralise(pre))
 		if isSymlink(path) {
 			// A hard link to a symlink is not portable; rename, refusing
 			// to overwrite.
-			if exists(pre) {
+			if was != noHook {
 				return false, both
 			}
-			err = os.Rename(path, pre)
-		} else if err = os.Link(path, pre); err != nil && exists(pre) {
-			return false, both
+			err = renameFile(path, pre)
+			renamed = err == nil
+		} else if err = os.Link(path, pre); err != nil {
+			if there, _ := present(pre); there {
+				return false, both
+			}
 		}
 		if err != nil {
 			return false, err
 		}
 		changed = true
 	}
-	if err := makeReplaceable(path); err != nil {
-		return changed, err
+	if err = makeReplaceable(path); err == nil {
+		err = renameFile(tmp, path)
 	}
-	if err := writeAtomic(path, []byte(dispatcher), 0o755); err != nil {
-		return changed, err
+	if err == nil {
+		return true, nil
 	}
-	return true, nil
+	if renamed { // there is no hook at path: put the user's back
+		if there, lerr := present(path); lerr == nil && !there {
+			if back := renameFile(pre, path); back != nil {
+				return true, errors.Join(err, back)
+			}
+			return false, err
+		}
+	}
+	return changed, err
 }
 
 // uninstall removes a dispatcher at path and restores a hook moved aside, in one
@@ -571,14 +618,25 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 	pre := path + preSuffix
 	// Looked up before path: when another run without the lock puts the user's hook
 	// back in between, that isn't taken for a dispatcher with nothing to restore.
-	kept := exists(pre)
+	kept, lookup := present(pre)
 	kind, _, err := readHook(path)
-	if !kept {
-		if err != nil || kind != ownHook || exists(pre) { // moved aside just now
+	if lookup == nil && !kept {
+		if err != nil || kind != ownHook {
 			return false, nil
 		}
-		err = os.Remove(path)
-		return err == nil, err
+		if kept, lookup = present(pre); lookup == nil && !kept {
+			err = removeFile(path)
+			return err == nil, err
+		}
+		if lookup == nil {
+			return false, nil // moved aside just now
+		}
+	}
+	if lookup != nil {
+		if err != nil || kind == foreignHook {
+			return false, nil // left alone whatever is at pre
+		}
+		return false, &unreadableError{lookup}
 	}
 	if err != nil {
 		return false, err
@@ -595,30 +653,35 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		if !locked || !cutOff(path, pre) {
 			return false, nil
 		}
-		err = os.Remove(pre)
+		err = removeFile(pre)
+		return err == nil, err
 	case ownHook:
 		if was == ownHook { // no hook of the user's to restore
-			if err = os.Remove(pre); err == nil {
-				err = os.Remove(path)
+			if err := removeFile(pre); err != nil {
+				return false, err
 			}
-			break
+			return true, removeFile(path)
 		}
 		if err = makeReplaceable(path); err == nil {
-			err = os.Rename(pre, path)
+			err = renameFile(pre, path)
 		}
-	case noHook:
-		if isSymlink(pre) {
-			err = os.Rename(pre, path)
-			break
-		}
-		// Link, not rename: never overwrite a hook another run just wrote.
-		if err = os.Link(pre, path); err != nil {
-			if exists(path) {
-				return false, nil
-			}
-			return false, err
-		}
-		err = os.Remove(pre)
+		return err == nil, err
+	case noHook: // below
 	}
-	return err == nil, err
+	if was == ownHook {
+		err = removeFile(pre)
+		return err == nil, err
+	}
+	if isSymlink(pre) {
+		err = renameFile(pre, path)
+		return err == nil, err
+	}
+	// Link, not rename: never overwrite a hook another run just wrote.
+	if err = os.Link(pre, path); err != nil {
+		if there, _ := present(path); there {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, removeFile(pre)
 }
