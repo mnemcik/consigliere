@@ -11,12 +11,14 @@
 #       plan.txt, all.txt (go list ./...) and rest.txt to <out-dir>.
 #   test-shard.sh all <jobs> <out-dir>
 #       Runs every part of $SPLIT_PLAN and the rest on this machine, <jobs> at a time, each with
-#       its files and log in a folder of its own in <out-dir>. A failed part doesn't stop the others.
+#       its files and log in a folder of its own in <out-dir>. A failed part doesn't stop the others,
+#       but nothing runs when the tests don't build.
 #       Fails unless every part passed and every package and every test of a split package ran once.
 #
 # Environment: SPLIT_PLAN ("<dir>:<count> ..."), RACE ("true"/"false"), COVER ("true"/"false"),
 # COVER_OUT (when COVER is true: the coverage profile's path; for "all" a folder, one profile per
-# part), REST_JOBS (how many packages "rest" builds and tests at once; default: go's own).
+# part), REST_JOBS (how many packages "rest" builds and tests at once; default: go's own),
+# LIVE ("false": "split" prints the tests' output only when they have ended).
 set -euo pipefail
 export LC_ALL=C
 
@@ -65,10 +67,17 @@ split() {
   pattern="^($(awk '{printf "%s%s", (NR > 1 ? "|" : ""), $0}' "$out/slice.txt"))\$"
   local args=(-test.run "$pattern" -test.v -test.timeout=10m -test.paniconexit0)
   [ "$cover" = true ] && args+=("-test.coverprofile=$(native "${COVER_OUT:?}")")
-  set +e
-  "$bin" "${args[@]}" 2>&1 | tee "$tmp/test.log"
-  status=${PIPESTATUS[0]}
-  set -e
+  if [ "${LIVE:-true}" = true ]; then
+    set +e
+    "$bin" "${args[@]}" 2>&1 | tee "$tmp/test.log"
+    status=${PIPESTATUS[0]}
+    set -e
+  else
+    # No pipe: tee would wait for a process that a test left running, past the time limit.
+    status=0
+    "$bin" "${args[@]}" >"$tmp/test.log" 2>&1 || status=$?
+    cat "$tmp/test.log"
+  fi
   [ "$status" -eq 0 ] || die "tests failed in shard $index/$count of $dir (exit $status)"
 
   # What ran: top-level results only (subtests have a / in their name and are indented).
@@ -112,7 +121,7 @@ part() {
   mkdir -p "$out/$key"
   [ "$cover" = true ] && export COVER_OUT="${COVER_OUT:?}/$key.out"
   # The parts already share the processors, so the rest takes one package at a time.
-  REST_JOBS=1 bash "$0" "$@" "$out/$key" >"$out/$key/log.txt" 2>&1 || status=$?
+  LIVE=false REST_JOBS=1 bash "$0" "$@" "$out/$key" >"$out/$key/log.txt" 2>&1 || status=$?
   echo "$status" >"$out/$key/exit.txt"
   echo "Part $key: exit $status after $((SECONDS - start)) s"
 }
