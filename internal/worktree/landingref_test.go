@@ -270,8 +270,9 @@ func TestRemoveKeepsAnAliasGitCannotFollow(t *testing.T) {
 		opt := defaultOpts(root)
 		opt.Force = force
 		wantExitMsg(t, Remove(ctx, "a", opt, &bytes.Buffer{}), cgerr.ExitDirty, "can't tell which ref refs/heads/session/a leads to")
-		if got, err := gitx.Run(ctx, root, "symbolic-ref", "--no-recurse", "refs/heads/session/a"); err != nil || got != "refs/heads/6" {
-			t.Errorf("force %v: session/a leads to %q, %v", force, got, err)
+		got, err := os.ReadFile(filepath.Join(root, ".git", "refs", "heads", "session", "a"))
+		if err != nil || string(got) != "ref: refs/heads/6\n" {
+			t.Errorf("force %v: session/a is %q, %v", force, got, err)
 		}
 	}
 }

@@ -139,7 +139,10 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 	}
 
 	// A detached HEAD gets a branch below, which a land that can't go on shouldn't leave.
-	if strategy == workspace.StrategyDirectToMain && gitx.IsDetached(ctx, dir) && gitx.HasRemote(ctx, dir, "origin") {
+	if strategy == workspace.StrategyDirectToMain && gitx.IsDetached(ctx, dir) {
+		if err := requireOrigin(ctx, dir, fmt.Sprintf("%q", strategy)); err != nil {
+			return LandResult{}, err
+		}
 		if err := fetchCopy(ctx, dir, landingBranch); err != nil {
 			return LandResult{}, err
 		}

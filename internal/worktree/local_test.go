@@ -307,6 +307,23 @@ func TestRemoteStrategyWithoutOriginIsUsageError(t *testing.T) {
 	}
 }
 
+// Nor does a refused land of a detached HEAD leave a branch.
+func TestLandWithoutOriginMakesNoBranch(t *testing.T) {
+	ctx, root := setupLocalWorkspace(t)
+	var log bytes.Buffer
+	wt, err := Create(ctx, "loc11", localOpts(root), &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+	mustGit(t, ctx, root, "branch", "-D", "session/loc11")
+	_, err = Land(ctx, landOpts(wt), &log)
+	wantExit(t, err, cgerr.ExitUsage, &log)
+	if gitx.RefExists(ctx, root, "refs/heads/session/loc11") {
+		t.Error("a refused land made the branch")
+	}
+}
+
 // Sessions landing at the same moment: the land lock runs them one at a time,
 // each rebasing onto the landings before it, so every landing ends up on main
 // and the main checkout is left clean.

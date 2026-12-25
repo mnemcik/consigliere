@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -50,20 +53,53 @@ func RefTip(ctx context.Context, dir, ref string) (string, error) {
 // read it. An alias that git can't follow to its end is an error.
 func RefTarget(ctx context.Context, dir, ref string) (string, error) {
 	to, err := symbolicRef(ctx, dir, ref)
-	if yes, err := answer(ctx, err); err == nil {
-		if !yes {
-			return ref, nil
-		}
+	yes, err := answer(ctx, err)
+	switch {
+	case err == nil && yes:
 		return to, nil
+	case err == nil:
+		return ref, nil
 	}
 	// git fails the same way for an alias it can't follow and for a ref it can't
 	// read. Only an alias has a next step.
-	_, stepErr := Run(ctx, dir, "symbolic-ref", "--quiet", "--no-recurse", ref)
-	var no *exec.ExitError
-	if ctx.Err() == nil && errors.As(stepErr, &no) && no.ExitCode() == 128 {
+	alias, stepErr := hasNextStep(ctx, dir, ref)
+	if stepErr == nil && !alias {
 		return ref, nil
 	}
-	return "", fmt.Errorf("can't tell which ref %s leads to: %w", ref, err)
+	return "", fmt.Errorf("can't tell which ref %s leads to: %w", ref, errors.Join(err, stepErr))
+}
+
+// hasNextStep reports whether ref is an alias, also one that git can't follow.
+func hasNextStep(ctx context.Context, dir, ref string) (bool, error) {
+	_, err := Run(ctx, dir, "symbolic-ref", "--quiet", "--no-recurse", ref)
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case err == nil:
+		return true, nil
+	case !errors.As(err, &exit):
+		return false, err
+	case exit.ExitCode() == 129: // a git without the option, which keeps refs only in files
+		return aliasFile(ctx, dir, ref)
+	}
+	return false, nil
+}
+
+// aliasFile is hasNextStep by the file git keeps ref in.
+func aliasFile(ctx context.Context, dir, ref string) (bool, error) {
+	path, err := Run(ctx, dir, "rev-parse", "--git-path", ref)
+	if err != nil {
+		return false, err
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	content, err := os.ReadFile(path) // #nosec G304 -- git's own file for the ref
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return strings.HasPrefix(string(content), "ref:"), err
 }
 
 // symbolicRef returns the whole name of the ref that the symbolic ref name leads

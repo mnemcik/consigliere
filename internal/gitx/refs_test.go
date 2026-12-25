@@ -2,6 +2,9 @@ package gitx
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -77,11 +80,44 @@ func TestRefTip(t *testing.T) {
 
 func TestHistoryErrorIsGitsOwn(t *testing.T) {
 	ctx, dir := initRepo(t)
-	_, err := LogOneline(ctx, dir, "nothing..HEAD")
+	_, err := LogOneline(ctx, dir, strings.Repeat("1", 40)+"..HEAD")
 	if err == nil || strings.Contains(err.Error(), "hint:") {
 		t.Errorf("error = %v", err)
 	}
 	if _, err := LogOneline(ctx, dir, "HEAD"); err != nil {
 		t.Error(err)
+	}
+}
+
+// Both ways to tell give the same answer: git's own, and the one for a git that
+// can't show a single step.
+func TestHasNextStep(t *testing.T) {
+	ctx, dir := initRepo(t)
+	to := "refs/heads/main"
+	for _, name := range []string{"1", "2", "3", "4", "5", "6"} {
+		if _, err := Run(ctx, dir, "symbolic-ref", "refs/heads/"+name, to); err != nil {
+			t.Fatal(err)
+		}
+		to = "refs/heads/" + name
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "damaged"), []byte("damaged\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{"6": true, "1": true, "main": false, "damaged": false, "absent": false} {
+		ref := "refs/heads/" + name
+		if got, err := aliasFile(ctx, dir, ref); err != nil || got != want {
+			t.Errorf("aliasFile(%s) = %v, %v, want %v", ref, got, err, want)
+		}
+		if got, err := hasNextStep(ctx, dir, ref); err != nil || got != want {
+			t.Errorf("hasNextStep(%s) = %v, %v, want %v", ref, got, err, want)
+		}
+	}
+	if got, err := RefTarget(ctx, dir, "refs/heads/damaged"); err != nil || got != "refs/heads/damaged" {
+		t.Errorf("RefTarget of a damaged ref = %q, %v", got, err)
+	}
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := RefTarget(ended, dir, "refs/heads/main"); !errors.Is(err, context.Canceled) {
+		t.Errorf("RefTarget after the end = %v", err)
 	}
 }
