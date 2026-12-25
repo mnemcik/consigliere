@@ -3,34 +3,43 @@
 See [analysis.md](analysis.md). Size **S**, one pull request, no plan. Written against `main` at `6b9c711`.
 
 **The real landing branch** is the local branch that the configured landing branch leads to: the end of the alias when it
-is one (a symbolic ref), else the branch itself. Its name is spelled as git lists it.
+is one (a symbolic ref), else the branch itself.
 
 ## The change
 
 - **R1** One shared function gives the real landing branch. Wherever cg looks for a checkout of the local landing branch,
-  for a rebase of it or for a lock on it, moves it, or asks for its last commit to compare it with origin's, it uses that
-  branch: in `cg worktree land` with the `local` and the `direct-to-main` strategy, when a rename lands, in the rename's
-  search for files in the way, in the automatic rename's question whether there are commits that origin doesn't have, and
-  in the pull at session start.
+  for a rebase of it or for a lock on it, moves it, or reads its last commit through a check that refuses an alias, it
+  uses that branch: in `cg worktree land` with the `local` and the `direct-to-main` strategy, when a rename reads the
+  landing branch and lands, in the rename's search for files in the way, in the automatic rename's question whether there
+  are commits that origin doesn't have, and in the pull at session start. `cg worktree remove` uses the same function
+  instead of its own, with the same check of the name and the same results.
 - **R2** A landing then treats that checkout as it treats one of an ordinary landing branch: it updates branch and files
   together, or refuses or leaves it alone for the same reasons.
-- **R3** WHEN the configured name differs from the branch's only in letter case or in how accented letters are encoded,
-  and git finds the branch by it (a disk that ignores the difference), THEN the real landing branch is the one git lists.
-  Where git tells the two names apart, they stay two branches.
+- **R3** A checkout or a rebase is one of the real landing branch WHEN the names are equal, or differ only in letter case
+  or in how accented letters are encoded and git keeps both names in the same file (a disk that ignores the difference).
+  One shared function says so. Where git tells the two names apart, they stay two branches. A branch that matches today
+  still does.
 - **R4** WHEN the configured branch is an alias of something else than a branch, or git can't follow it, THEN cg moves
-  nothing. A `local` landing stops with exit code 6 and says why. A `direct-to-main` landing has succeeded with its push,
-  and says in a note that the local branch wasn't moved, and why. A rename that would land changes nothing, and the pull
-  at session start does nothing. A `local` landing branch that doesn't exist gets today's error.
+  nothing. A `local` landing stops with exit code 6 and says why, before it rebases, so the session's branch is as it was.
+  A `direct-to-main` landing has succeeded with its push, and says in a note that the local branch wasn't moved, and why.
+  `cg migrate names --apply` stops with an error and changes nothing, with any strategy; the automatic rename doesn't
+  start; the pull at session start does nothing. An alias of a branch that doesn't exist, and a `local` landing branch
+  that doesn't exist, get today's error.
 - **R5** cg still fetches from and pushes to the configured name at origin. WHEN the real landing branch has another name,
-  THEN a note that names `git pull` for catching up says what to pull: `origin` and the configured branch's full name.
+  THEN a note that names `git pull` for catching up says what to pull: `origin` and the configured branch's full name. cg
+  doesn't change which branch the real landing branch tracks.
+- **R6** `docs/cg-subcommands.md` says it: exit code 6 also for R4, how to catch up with an alias, and that an alias
+  counts as the branch it leads to.
 
-Not changed: which branches count as a session's, `cg worktree create`, `list` and `remove`, a `pr` landing, the push
-check, the locks and waits of #501, exit codes, and stdout.
+Not changed: which branches count as a session's, `cg worktree create` and `list`, what `remove` does, how a `pr`
+landing opens its pull request, the push check, the locks and waits of #501, the other exit codes, and stdout.
+
+**Known limit:** the automatic rename under R4 gives the reason it gives today for a branch it can't read.
 
 ## Acceptance criteria
 
-Each is a Go test. A1 to A6 fail without the change, except where a part says that nothing moves; that is shown by a run
-on the old code.
+Each is a Go test, except A10. A1, A3 to A6, and the rebase in A2 fail without the change; that is shown by a run on the
+old code. Parts that say something stays as it was can pass there too.
 
 - **A1** `main` is an alias of `trunk`, which the main checkout has. After a landing that changes one file and adds one,
   the main checkout has both and `git status` shows no change to a tracked file. For `local` and `direct-to-main`, and
@@ -39,15 +48,22 @@ on the old code.
   is in the way, and WHEN a rebase of `trunk` is in progress. A `direct-to-main` landing lands, leaves the checkout with
   uncommitted changes as it is, and its note's command, run after the changes are committed, brings the checkout up to
   date.
-- **A3** `main` is an alias of a tag. A `local` landing refuses with exit code 6 and the tag hasn't moved. A
-  `direct-to-main` landing succeeds, gives the note, and the tag hasn't moved.
+- **A3** `main` is an alias of a tag, or of itself through a second alias. A `local` landing refuses with exit code 6, and
+  neither the tag nor the session's branch has moved, also when a rebase would have been needed. With the tag, a
+  `direct-to-main` landing succeeds, gives the note, and the tag hasn't moved; `cg migrate names --apply` fails and
+  changes nothing; the pull at session start does nothing.
 - **A4** In A1's set-up with a push strategy, the pull at session start brings the main checkout to origin's last commit.
-- **A5** On a disk that ignores case, with `landingBranch` in another case than the branch, a `local` landing updates the
-  main checkout. Skipped with a reason where the disk tells case apart. There, with two branches whose names differ only
-  in case, a landing on one leaves the checkout of the other alone.
-- **A6** In A1's set-up, a rename lands and updates the main checkout, and refuses when a second checkout has `trunk` and
-  a file in the way. The automatic rename starts.
-- **A7** `trunk` is checked out nowhere: a landing moves it, and `main` is still an alias of it, for both strategies.
-- **A8** The shared function has tests of its own: no alias, one step, two steps, an alias of a missing branch, of a tag,
-  a loop, and a name that doesn't exist.
+- **A5** On a disk that ignores case, a `local` landing updates the main checkout WHEN `landingBranch` is in another case
+  than the branch, and WHEN setting and checkout say `Release/x` but git lists `release/x`. Skipped with a reason where
+  the disk tells case apart. There, with two branches whose names differ only in case, a landing on one leaves the
+  checkout of the other alone.
+- **A6** `main` is an alias of `trunk`. `cg migrate names --apply` lands and updates the main checkout, which has `trunk`,
+  for `local` and `direct-to-main`. With the main checkout on another branch and `trunk` in a second one with a file in
+  the way, it refuses. The automatic rename starts, for both.
+- **A7** `trunk` is checked out nowhere and tracks another branch: a landing moves it, `main` is still an alias of it, and
+  `trunk` tracks what it did, for both strategies.
+- **A8** The shared functions have tests of their own. The real branch: no alias, one step, two steps, an alias of a
+  missing branch, of a tag, a loop, and a name that doesn't exist. The same branch: equal names, another case and another
+  encoding of an accent, each by what the disk does, and two different names.
 - **A9** The existing tests pass on Linux, macOS and Windows. None is removed or weakened.
+- **A10** The docs say what R6 names.
