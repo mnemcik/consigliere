@@ -34,14 +34,15 @@ command stays as agreed there (R4–R9).
   is still returned as an error.
 - **R7** cg connects a paused folder whose name is in no record with the name it would propose for it. A folder whose
   `resume.md` can't be looked for counts as paused for this. The lookup for the proposed name then meets that folder, and is
-  incomplete with the file as the reason. For any other project such a folder changes nothing, as today.
+  incomplete with the file as the reason. For any other project such a folder changes nothing, as today. Only this step
+  treats the error so: `HoldsPaused` itself doesn't change, because `cg migrate names` marks paused folders by it.
 - **R8** `docs/cg-subcommands.md` says this where it describes when cg can't look everywhere, and what
   `cg migrate names` doesn't search.
 
 **Changes for other commands, by R2 alone:** `cg migrate names` looks into a worktree whose path ends in a space or has a
-line break, and lists what it finds, instead of reporting the worktree as not searched. `--apply`, run
-from another worktree, no longer refuses because the path of the main checkout, or of one of the landing branch, ends in a
-space. Run in such a main checkout, it still refuses and changes nothing, like the rename at session start.
+line break, and lists what it finds, instead of reporting the worktree as not searched. `--apply` and
+the rename at session start, run from another worktree, no longer refuse because the path of the main checkout, or of one
+of the landing branch, ends in a space. Run in such a main checkout, both still refuse and change nothing.
 `cg worktree list`, `land` and `remove`, and the git hooks, get the whole path where they got a cut one: in a workspace
 whose folder name ends in a space, `cg worktree land` works instead of failing. For ordinary paths they behave as today.
 
@@ -87,7 +88,8 @@ the latter also for root, with a reason.
 - **A8** In a workspace whose folder name ends in a space, `cg worktree create`, `list`, `land` and `remove` work, the
   landing updates the main checkout, and `list` prints the whole path. In one with a line break, `list` prints it with the
   break replaced, and `create` refuses as today. In both, a lookup from the main checkout is complete and finds a pause in
-  another worktree. The existing tests of `internal/worktree` and `internal/githooks` pass
+  another worktree. When the main checkout's folder name ends in a space, `cg migrate names --apply`, run from another
+  worktree, lands the rename, and the untracked files in the main checkout move to the new folder. The existing tests of `internal/worktree` and `internal/githooks` pass
   unchanged.
 - **A9** By hand, with the built `cg`: `cg active --all`, `set-context`, `start-gate` and `session end` give the result
   named here.
