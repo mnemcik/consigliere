@@ -35,10 +35,11 @@ func gitRepo(t *testing.T, dir, slug string) string {
 }
 
 // knowDefaultBranch gives the clone at dir what `git clone` records about
-// origin's default branch, main.
+// origin's default branch, main, and a branch feature.
 func knowDefaultBranch(t *testing.T, dir string) {
 	t.Helper()
 	for _, args := range [][]string{
+		{"branch", "feature"},
 		{"update-ref", "refs/remotes/origin/main", "refs/heads/main"},
 		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"},
 	} {

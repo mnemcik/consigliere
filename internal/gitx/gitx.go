@@ -497,7 +497,7 @@ func checkRefName(ref string) error {
 // SameRef reports whether two whole ref names mean the same ref in dir's
 // repository: they are the same name, or both open the same file.
 func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
-	if sameName(a, b) {
+	if SameName(a, b) {
 		return true, nil
 	}
 	common, err := commonDir(ctx, dir)
@@ -512,10 +512,10 @@ func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
 	return err == nil && os.SameFile(fa, fb), nil
 }
 
-// sameName reports whether two names differ at most in case and in how accented
+// SameName reports whether two names differ at most in case and in how accented
 // letters are encoded. A disk can ignore both, and git on macOS turns one encoding
 // into the other in its arguments.
-func sameName(a, b string) bool {
+func SameName(a, b string) bool {
 	return strings.EqualFold(norm.NFC.String(a), norm.NFC.String(b))
 }
 
@@ -828,7 +828,7 @@ func branchUnused(ctx context.Context, dir, ref string) error {
 	}
 	short := strings.TrimPrefix(ref, "refs/heads/")
 	for _, w := range list {
-		if sameName(w.Branch, short) {
+		if SameName(w.Branch, short) {
 			return fmt.Errorf("cannot delete branch %s: worktree %s has it checked out", short, w.Path)
 		}
 	}
@@ -851,7 +851,7 @@ func branchUnused(ctx context.Context, dir, ref string) error {
 				return err
 			}
 			for l := range strings.Lines(string(b)) {
-				if l = trimLine(l); sameName(l, ref) || sameName(l, short) {
+				if l = trimLine(l); SameName(l, ref) || SameName(l, short) {
 					return fmt.Errorf("cannot delete branch %s: a rebase or bisect of it is in progress (%s)", short, d)
 				}
 			}

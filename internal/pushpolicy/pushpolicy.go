@@ -740,10 +740,11 @@ func (a cdArgs) target(base string) string {
 		}
 		p = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(p, "~"), "/"))
 	}
+	p = shellPath(p)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	return p
+	return filepath.Clean(p) // `..` as the shell reads it: by name, not through a link
 }
 
 // cdArgTarget is the directory `cd` goes to from base when rest is the text
@@ -984,10 +985,11 @@ func resolveTargetCwd(in GateInput) string {
 			p = filepath.Join(home, p[2:])
 		}
 	}
+	p = shellPath(p)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	return p
+	return filepath.Clean(p)
 }
 
 // hookCwd is the folder the command starts in.

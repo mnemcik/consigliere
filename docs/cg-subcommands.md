@@ -471,10 +471,12 @@ run from a PR-only repository is denied; run the land as its own command.
   settings (`push.default`, the upstream branch, the remote a plain push goes
   to). A push of all branches is denied.
 - **No allow, though it isn't the default branch:** a tag, a branch that is an
-  alias of another, a detached `HEAD` without a named target, a remote other
-  than `origin`, an `origin` that pushes elsewhere than it fetches from, an
-  option cg doesn't know, and a repository whose settings map pushes to other
-  names or push tags or submodules too.
+  alias of another, a branch to push or delete that the clone doesn't know, a
+  new short name for anything but a branch, more than 16 branches in one
+  command, a detached `HEAD` without a named target, a remote other than
+  `origin`, an `origin` that pushes elsewhere than it fetches from, an option
+  cg doesn't know, and a repository whose settings map pushes to other names or
+  push tags or submodules too.
 - **The default branch** is the one the clone records for `origin`
   (`refs/remotes/origin/HEAD`), as `git clone` does. A clone without that
   record gets no allow, and `main` counts as its default branch. Set it once

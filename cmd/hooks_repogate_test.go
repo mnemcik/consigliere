@@ -84,6 +84,7 @@ func externalClone(t *testing.T, slug string) string {
 		{"init", "--quiet", "--initial-branch=main", dir},
 		{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "init"},
 		{"-C", dir, "remote", "add", "origin", "git@github.com:" + slug + ".git"},
+		{"-C", dir, "branch", "feature"},
 		{"-C", dir, "update-ref", "refs/remotes/origin/main", "refs/heads/main"},
 		{"-C", dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"},
 	} {
@@ -163,7 +164,7 @@ func TestPushGateRunsRepoGateFirst(t *testing.T) {
 	}
 
 	pr := externalClone(t, "org/pr-repo")
-	if _, err := gitx.Run(context.Background(), pr, "checkout", "--quiet", "-b", "feature"); err != nil {
+	if _, err := gitx.Run(context.Background(), pr, "checkout", "--quiet", "feature"); err != nil {
 		t.Fatal(err)
 	}
 	if out := pushGate(t, "s1", pr, cmd); decision(out) != "deny" || !strings.Contains(out, "primary clone") {

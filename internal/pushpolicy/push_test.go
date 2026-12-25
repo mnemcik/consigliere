@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -97,11 +99,12 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			"git push", "git push origin", "git push origin feat", "git push -u origin feat", "git push --set-upstream origin feat",
 			"git push -u origin HEAD", "git push origin @", "git push origin heads/feat", "git push origin refs/heads/feat",
 			"git push origin HEAD:refs/heads/other", "git push origin feat other", "git push origin +feat", `git push origin "feat"`,
-			"git push origin new", "git push origin HEAD:new",
+			"git push origin HEAD:new", "git push origin :refs/heads/gone",
 			"git push --force origin feat", "git push -uf origin feat", "git push --force-with-lease", "git push --force-with-lease origin feat",
 			"git push --force-with-lease=feat:abc origin feat", "git push origin --delete other", "git push -d origin other", "git push origin :other",
 			"git push -o ci.skip origin feat", "git push --push-option=x origin feat", "git push --dry-run origin feat", "git push --no-verify",
 			"git push 2>&1", "git push origin feat 2>&1 | tail -5", "git push | head -n 3", "git push 2>&1 | cat", "git push > /dev/null 2>&1", "git push &>/dev/null",
+			"git push origin feat>/dev/null", "git push origin feat&>/dev/null", "git push origin feat>/dev/null 2>&1", "git push origin v1:refs/heads/new", "git push origin other:new",
 			"git push;", "git push; echo done", `git push origin feat; echo "exit: $?"`, "git push; echo $?", "git push || echo failed",
 			"git push \\\n  origin feat", "git push origin feat\ngit push origin other\n",
 			"git add a && git commit -m 'x' && git push", `git add a b && git commit -m "fix: x (y); z" -m "it's" && git push -u origin HEAD`,
@@ -137,7 +140,11 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			`bash -c "git push"`, "git push origin 'feat", "git push origin fe\x01at", "git push &&", "git push ;;", "git push origin feat\r\n",
 			// Targets that aren't clearly another branch.
 			"git push origin v1", "git push origin tag v1", "git push origin refs/tags/v1", "git push --tags", "git push --follow-tags", "git push origin HEAD:tags/x",
-			"git push origin HEAD:alias", "git push origin MAIN", "git push origin HEAD:Main", "git push origin feat:HEAD", "git push origin refs/for/x", "git push origin HEAD:",
+			"git push origin v1:new", "git push origin tags/v1:new", "git push origin refs/tags/v1:new", "git push origin HEAD~1:new", "git push origin 2>/dev/nullx",
+			"git push origin 12>/dev/null", "git push origin HEAD:alias", "git push origin MAIN", "git push origin HEAD:Main", "git push origin feat:HEAD", "git push origin refs/for/x", "git push origin HEAD:",
+			// A name this clone doesn't know: git may take it for a tag to delete.
+			"git push origin new", "git push origin --delete gone", "git push -d origin gone", "git push origin :gone", "git push --delete origin tag gone",
+			"git push origin 0123456789012345678901234567890123456789",
 			"git push origin 'refs/heads/f*:refs/heads/f*'", "git push origin HEAD~1", "git push origin '@{u}'", "git push origin ''", "git push origin origin/feat^0",
 			// Another remote, unknown options.
 			"git push upstream feat", "git push https://example.invalid/x feat", "git push --repo=origin", "git push --repo origin", "git push --receive-pack=x origin feat",
@@ -171,10 +178,17 @@ func TestPushFromDefaultBranch(t *testing.T) {
 		"deny": {
 			"git push", "git push origin", "git push -u origin HEAD", "git push origin @", "git push 2>&1 | tail -5", "git push --force-with-lease", "git push;",
 			"git add a && git commit -m x && git push", heredocCommit, "make test && git push", "(git push)", "git push --tags",
+			"git switch -c x && git push", "git switch -c x && git push origin HEAD main", "git worktree add ../wt -b wt && cd ../wt && git push origin main",
+			"make test && git push origin HEAD", "make test && git push " + "../elsewhere",
 		},
 		"allow": {"git push origin feat", "git push origin HEAD:feat"},
-		// A mention in quotes names no target.
-		"": {`gh issue create --body "run 'git push' then"`, "git switch feat && echo `git push`"},
+		"": {
+			// A mention in quotes names no target.
+			`gh issue create --body "run 'git push' then"`, "git switch feat && echo `git push`", "grep -rn 'a git push x' .",
+			// The command goes to another branch first.
+			"git switch -c x && git push -u origin HEAD", "git checkout -b x && git add a && git commit -m x && git push -u origin HEAD",
+			"git switch feat && git push origin @", "git worktree add ../wt -b wt && cd ../wt && git push -u origin HEAD", "git worktree add ../wt -b wt && cd ../wt && git push",
+		},
 	})
 	f.git(f.pr, "symbolic-ref", "HEAD", "refs/heads/alias")
 	f.check(f.pr, map[string][]string{"deny": {"git push", "git push origin HEAD"}})
@@ -182,8 +196,12 @@ func TestPushFromDefaultBranch(t *testing.T) {
 	f.check(f.pr, map[string][]string{
 		"":      {"git push", "git push origin HEAD"},
 		"deny":  {"git push origin HEAD:main"},
-		"allow": {"git push origin HEAD:feat", "git push origin feat"},
+		"allow": {"git push origin HEAD:refs/heads/feat", "git push origin feat"},
 	})
+	// By a short name, git pushes a detached HEAD only to a branch origin has.
+	f.check(f.pr, map[string][]string{"": {"git push origin HEAD:feat"}})
+	f.git(f.pr, "update-ref", "refs/remotes/origin/feat", "feat")
+	f.check(f.pr, map[string][]string{"allow": {"git push origin HEAD:feat"}})
 }
 
 func TestPushSettings(t *testing.T) {
@@ -256,6 +274,8 @@ func TestPushDirectRepository(t *testing.T) {
 		"": {
 			"git push && git -C ../pr push origin feat", "cd . && git push && cd ../pr && git push", "pushd ../pr && git push",
 			"git --git-dir=../pr/.git fetch && git push", "GIT_DIR=../pr/.git git push",
+			`git push && "cd" ../pr && git push`, `git push; cd . && c\d ../pr && git push`, `git push && git "-C" ../pr push`, `git push && git -c "a.b=c d" -C ../pr push`,
+			"git push; chdir ../pr; git push", "env -C ../pr git push; git push", "cd; git push", "cd && git push",
 		},
 	})
 	f.check(f.pr, map[string][]string{
@@ -272,7 +292,7 @@ func TestPushAgreesWithGit(t *testing.T) {
 		"", "origin", "origin HEAD", "origin @", "origin feat", "origin heads/feat", "origin refs/heads/feat", "origin main", "origin heads/main", "origin +main",
 		"origin HEAD:main", "origin feat:heads/main", "origin feat other", "origin main feat", "origin other:feat", "origin alias", "origin v1", "origin tag v1", "origin :",
 		"origin refs/heads/*", "origin refs/heads/*:refs/heads/*", "--al origin", "--mirr origin", "--branches origin", "--tags", "--force-with-lease origin main",
-		"--delete origin main", "origin --all", "origin HEAD:HEAD", "-uf origin feat", "origin new", "origin main:other",
+		"--delete origin main", "origin --all", "origin HEAD:HEAD", "-uf origin feat", "origin v1:new", "origin tags/v1:new", "origin v1:refs/heads/new", "origin new", "origin main:other",
 	}
 	for _, setting := range []string{"simple", "upstream", "matching", "current"} {
 		t.Run(setting, func(t *testing.T) {
@@ -303,7 +323,7 @@ func TestPushAgreesWithGit(t *testing.T) {
 					wantDecision(t, got, "deny", command)
 				}
 			}
-			if allowed < 5 || reached < 5 {
+			if allowed < 3 || reached < 5 {
 				t.Errorf("only %d pushes allowed and %d to the default branch: the comparison shows little", allowed, reached)
 			}
 		})
@@ -323,6 +343,115 @@ func (f *pushFixture) gitTargets(args []string) (toDefault, toOther bool, out st
 		}
 	}
 	return toDefault, toOther, string(raw)
+}
+
+// `cd` reads `..` by name, git and the file system through a link.
+func TestPushFolderBehindLink(t *testing.T) {
+	t.Parallel()
+	f := newPushFixture(t)
+	// link/.. is base by name, and base/deep through the link. deep/pr is on
+	// feat, base/two on main.
+	deep := filepath.Join(f.base, "deep")
+	if err := os.MkdirAll(filepath.Join(deep, "in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(deep, "in"), filepath.Join(f.base, "link")); err != nil {
+		t.Skipf("no links here: %v", err)
+	}
+	if err := os.Rename(f.pr, filepath.Join(deep, "pr2")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.ToSlash(f.base) + "/link/../pr2"
+	f.check(f.base, map[string][]string{"deny": {"cd '" + path + "' && git push", "cd link/../pr2 && git push", "cd " + path + " && make test && git push"}})
+}
+
+// The hook has a time limit: a push of many branches still names the default
+// branch in time, and asks git about a few names only.
+func TestPushManyBranches(t *testing.T) {
+	t.Parallel()
+	f := newPushFixture(t)
+	var many strings.Builder
+	for i := range 3000 {
+		many.WriteString(" HEAD:x" + strconv.Itoa(i))
+	}
+	f.check(f.pr, map[string][]string{
+		"":     {"git push origin" + many.String()},
+		"deny": {"git push origin" + many.String() + " main", "make test && git push origin" + many.String() + " main"},
+	})
+	repo := (&pushRepos{areasDir: f.areas, byDir: map[string]*pushRepo{}}).at(context.Background(), f.pr)
+	repo.judge(context.Background(), strings.Fields("origin"+many.String()))
+	if len(repo.aliases) > maxPushNames {
+		t.Errorf("git was asked about %d names, want at most %d", len(repo.aliases), maxPushNames)
+	}
+}
+
+// An origin that only a file of older gits describes, and submodules whose
+// file is gone from the working tree.
+func TestPushOlderSettings(t *testing.T) {
+	t.Parallel()
+	f := newPushFixture(t)
+	url := f.git(f.pr, "config", "remote.origin.url")
+	if err := os.WriteFile(filepath.Join(f.pr, ".gitmodules"), []byte("#\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.git(f.pr, "add", ".gitmodules")
+	if err := os.Remove(filepath.Join(f.pr, ".gitmodules")); err != nil {
+		t.Fatal(err)
+	}
+	f.git(f.pr, "config", "push.recurseSubmodules", "on-demand")
+	f.check(f.pr, map[string][]string{"": {"git push"}})
+	f.git(f.pr, "config", "--unset", "push.recurseSubmodules")
+	f.check(f.pr, map[string][]string{"allow": {"git push"}})
+
+	f.git(f.pr, "config", "--remove-section", "remote.origin")
+	if err := os.MkdirAll(filepath.Join(f.pr, ".git", "remotes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.pr, ".git", "remotes", "origin"), []byte("URL: "+url+"\nPush: feat:main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.check(f.pr, map[string][]string{"": {"git push", "git push origin feat"}})
+}
+
+// The hook has a time limit: a long word takes no longer than its length.
+func TestReadCommandsLongWord(t *testing.T) {
+	const size = 1 << 20
+	command := "git commit -m '" + strings.Repeat("a", size) + "' && git push"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	cmds, ok := readCommands(command)
+	runtime.ReadMemStats(&after)
+	if !ok || len(cmds) != 2 || len(cmds[0].words[3].text) != size {
+		t.Fatalf("not read: %v, %d commands", ok, len(cmds))
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 64*size {
+		t.Errorf("read with %d MB of memory", used>>20)
+	}
+}
+
+func TestDrivePath(t *testing.T) {
+	for p, want := range map[string]string{
+		"/c": "c:/", "/c/": "c:/", "/C/x y": "C:/x y", "/tmp": "/tmp", "/": "/", "": "", "c/x": "c/x", "/1/x": "/1/x", "//c/x": "//c/x", "C:/x": "C:/x",
+	} {
+		if got := drivePath(p); got != want {
+			t.Errorf("drivePath(%q) = %q, want %q", p, got, want)
+		}
+	}
+}
+
+// On Windows the shell writes `/c/x` for `C:/x`.
+func TestPushShellPath(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "windows" {
+		t.Skip("only Git Bash on Windows writes drives this way")
+	}
+	f := newPushFixture(t)
+	posix := func(p string) string { return "/" + strings.ToLower(p[:1]) + filepath.ToSlash(p[2:]) }
+	f.check(filepath.Join(f.base, "direct"), map[string][]string{
+		"allow": {"cd '" + posix(f.pr) + "' && git push"},
+		"deny":  {"cd '" + posix(f.pr) + "' && make test && git push origin main"},
+	})
+	f.check(filepath.Join(f.base, "pr2"), map[string][]string{"": {"cd /tmp && git push"}})
 }
 
 func TestReadCommands(t *testing.T) {
