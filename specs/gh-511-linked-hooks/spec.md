@@ -19,8 +19,13 @@ See [analysis.md](analysis.md). Size **S**, one pull request, no plan. Written a
   back unchanged.
 - **R5 Docs:** `docs/extensions.md` says that a hook that is a link to another hook keeps running, that such a hook sees
   the name of the file it is kept as, and that a copy instead of a link avoids that.
+- **R6 No endless start.** A script shared through a link can start the other hook itself. Because it sees the name of the
+  file it is kept as (R5), it can start that hook again and again. WHEN a user's hook reached through a link is to run
+  inside more than 10 such runs, THEN the dispatcher doesn't start it, says so in one message that names the hook and the
+  way out, and exits 1. It counts in the environment variable `CG_LINKED_HOOKS`. Hooks that aren't reached through a link
+  are neither counted nor stopped.
 
-Not changed: which scripts are approved, the dispatcher's first two lines and messages, the user's own links (R4 apart),
+Not changed: which scripts are approved, the dispatcher's first two lines and its other messages, the user's own links (R4 apart),
 and what happens when a user's hook is at both names.
 
 ## Acceptance criteria
@@ -36,5 +41,8 @@ A1 and A3 fail without the fix.
   after a check that removes, neither name exists, and the next check that installs works.
 - **A4 Circle.** With a kept link that leads back to its dispatcher, and with two kept links that lead to each other's
   hooks, starting the hook ends, prints nothing and runs the approved script.
-- **A5 Systems.** The tests run on Linux, macOS and Windows; on a machine that can't make links they are skipped. The existing tests pass; none is
+- **A5 No endless start.** A script shared by `pre-commit` and a `pre-push` that links to it runs the push checks when its
+  name starts with `pre-push`, and starts `pre-push` otherwise. Starting `pre-commit` ends with exit code 1 and one
+  message. A hook that isn't a link can still start itself more than 10 times.
+- **A6 Systems.** The tests run on Linux, macOS and Windows; on a machine that can't make links they are skipped. The existing tests pass; none is
   removed or weakened.
