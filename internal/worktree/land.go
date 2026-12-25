@@ -871,7 +871,7 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, names *redoe
 	logf("pushing %s → origin/%s\n", branch, branch)
 	if replace != "" {
 		logf("replacing its earlier commits there, the last of which was %s\n", replace)
-		err = gitx.PushReplacing(ctx, dir, "origin", head, branch, replace)
+		err = gitx.PushWith(ctx, dir, "origin", head, branch, gitx.PushOptions{Lease: &replace})
 	} else {
 		err = gitx.Push(ctx, dir, "origin", head, branch)
 	}

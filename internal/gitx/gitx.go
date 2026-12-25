@@ -1051,21 +1051,28 @@ func answer(ctx context.Context, err error) (yes bool, _ error) {
 	return err == nil, err
 }
 
-// PushSpec is the refspec that pushes commit, given by its ID, to branch. With
-// ^{commit}, the ID names the commit and nothing else.
-func PushSpec(commit, branch string) string { return commit + "^{commit}:" + BranchRef(branch) }
+// PushOptions is what a push of a commit can have besides its target.
+type PushOptions struct {
+	Env    []string // added to git's environment
+	Config []string // options for git itself, before "push"
+	Lease  *string  // the commit the branch has to be at, "" for no such branch
+}
 
 // Push pushes commit, given by its ID, to the branch of remote.
 func Push(ctx context.Context, dir, remote, commit, branch string) error {
-	_, err := Run(ctx, dir, "push", remote, PushSpec(commit, branch), "--quiet")
-	return err
+	return PushWith(ctx, dir, remote, commit, branch, PushOptions{})
 }
 
-// PushReplacing is Push also when that loses commits there, but only while the
-// branch is still at the commit old.
-func PushReplacing(ctx context.Context, dir, remote, commit, branch, old string) error {
+// PushWith is Push with options. With a lease it also loses commits there. It is
+// the one way cg pushes a commit: with ^{commit} and the settings of History, the
+// ID names that commit and nothing else.
+func PushWith(ctx context.Context, dir, remote, commit, branch string, o PushOptions) error {
 	ref := BranchRef(branch)
-	_, err := Run(ctx, dir, "push", "--quiet", "--force-with-lease="+ref+":"+old, remote, PushSpec(commit, branch))
+	args := append(slices.Clone(o.Config), "push", "--quiet")
+	if o.Lease != nil {
+		args = append(args, "--force-with-lease="+ref+":"+*o.Lease)
+	}
+	_, err := HistoryEnv(ctx, dir, o.Env, append(args, remote, commit+"^{commit}:"+ref)...)
 	return err
 }
 
