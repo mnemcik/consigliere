@@ -466,7 +466,7 @@ start. So in a workspace that is a git repository, they take turns:
 - The pull at session start doesn't wait. It is skipped, says so, and the next session start tries again.
 - When the lock can't be taken, for example because the `.git` folder isn't writable, the command warns that it isn't
   protected and does its work. So does a command in a git hook that another cg command set off, when that one has the
-  lock: it would wait for a command that waits for the hook.
+  lock: it would wait for a command that waits for the hook. A land that pushes leaves the checkout as it is there.
 
 Commands that only read, such as `cg extension list`, never wait.
 

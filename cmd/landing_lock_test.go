@@ -206,7 +206,9 @@ func TestInstallDuringLanding(t *testing.T) {
 // pushed leaves the checkout.
 func TestLandingWaitRunsOut(t *testing.T) {
 	forEachLanding(t, func(t *testing.T, l landing) {
-		t.Setenv(envTestLockWait, "50ms")
+		// Long enough that a slow machine tries the lock before the time is up:
+		// only then does it say that it waits.
+		t.Setenv(envTestLockWait, "2s")
 		release := holdLock(t, l.ws)
 		before := gitOut(t, l.ws, "rev-parse", "main")
 		landed := gitOut(t, l.wt, "rev-parse", "HEAD")
