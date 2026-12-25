@@ -383,6 +383,15 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      does the others.
    - A hook file that existed before cg is moved to `<hook>.pre-cg`, runs
      first, and is restored when the last approved script for that hook goes.
+     A hook that is a symbolic link to another hook keeps running your code,
+     whichever of the two cg takes over. Like every kept hook, it is started
+     under the name of the file it is kept as: a script that two hooks share
+     through a link and that looks at its own name can see `pre-commit.pre-cg`
+     when git started `pre-push`. Use a copy of the script instead of a link
+     then. If such a script starts itself again and again, cg stops it after 10
+     nested runs with a message and exit code 1 (it counts in the environment
+     variable `CG_LINKED_HOOKS`). A kept link that leads back to its own hook holds no code, so cg
+     deletes it instead of restoring it.
    - When `core.hooksPath` is set, cg installs and approves nothing and warns,
      rather than write into a directory that may be versioned or shared. It
      still takes scripts whose approval ended off the approved list, also when
