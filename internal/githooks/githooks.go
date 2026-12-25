@@ -96,14 +96,16 @@ const dispatcher = header + `# Installed by cg: runs the approved scripts extens
 hook=$(basename "$0")
 # The hook's input, kept in memory: a temporary folder may not be writable. The
 # x keeps the line ends at its end, which $(...) would drop.
+# Bash takes options such as allexport and pipefail from an exported SHELLOPTS.
+set +a
 unset input
 input=$(cat; echo x)
 input=${input%x}
 # feed runs a command with that input. A command that doesn't read it is fine, so
-# printf's complaint about the closed pipe isn't shown.
+# a closed pipe neither shows a message nor counts as a failure.
 feed() {
 	if [ -n "$input" ]; then
-		printf '%s' "$input" 2>/dev/null | "$@"
+		{ trap '' PIPE; printf '%s' "$input" 2>/dev/null || :; } | "$@"
 	else
 		"$@" </dev/null
 	fi

@@ -115,6 +115,23 @@ func TestDispatcherPassesInputExactly(t *testing.T) {
 	}
 }
 
+// Bash takes allexport from an exported SHELLOPTS, other shells don't. The input
+// stays out of the scripts' environment all the same.
+func TestDispatcherNeverExportsInput(t *testing.T) {
+	ctx, root := repo(t)
+	env := filepath.Join(t.TempDir(), "env")
+	hookScript(t, root, "post-rewrite", "a", `printf '%s' "${input-unset}" > "`+env+`"`)
+	ensure(t, ctx, root)
+	t.Setenv("SHELLOPTS", "allexport")
+	// The output isn't checked: Bash 3.2 itself complains about this SHELLOPTS.
+	if out, err := runDispatcher(t, ctx, root, "post-rewrite", "old new\n", false); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := mustRead(t, env); got != "unset" {
+		t.Errorf("a script found the input in its environment: %q", got)
+	}
+}
+
 // A script that leaves a large input unread disturbs neither the next one nor the
 // output.
 func TestDispatcherWithUnreadInput(t *testing.T) {
@@ -124,18 +141,30 @@ func TestDispatcherWithUnreadInput(t *testing.T) {
 	hookScript(t, root, "pre-push", "b", `cat > "`+got+`"`)
 	ensure(t, ctx, root)
 	input := strings.Repeat("refs/heads/x 0123456789 refs/heads/x 0123456789\n", 4000) // more than a pipe holds
-	for _, ignorePipe := range []bool{false, true} {
-		if ignorePipe && runtime.GOOS == "windows" {
-			continue // Windows has no SIGPIPE to ignore
-		}
-		_ = os.Remove(got)
-		out, err := runDispatcher(t, ctx, root, "pre-push", input, ignorePipe, "origin", "url")
-		if err != nil || out != "" {
-			t.Errorf("SIGPIPE ignored %v: %v, printed %q", ignorePipe, err, out)
-		}
-		if b := mustRead(t, got); b != input {
-			t.Errorf("SIGPIPE ignored %v: the second script got %d bytes, want %d", ignorePipe, len(b), len(input))
-		}
+	for _, tc := range []struct {
+		name, shellopts string
+		ignorePipe      bool
+	}{
+		{"as usual", "", false},
+		{"SIGPIPE ignored", "", true},
+		{"pipefail", "pipefail", false}, // Bash takes it from there, other shells don't
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.ignorePipe && runtime.GOOS == "windows" {
+				t.Skip("no SIGPIPE to ignore on Windows")
+			}
+			if tc.shellopts != "" {
+				t.Setenv("SHELLOPTS", tc.shellopts)
+			}
+			_ = os.Remove(got)
+			out, err := runDispatcher(t, ctx, root, "pre-push", input, tc.ignorePipe, "origin", "url")
+			if err != nil || out != "" {
+				t.Errorf("%v, printed %q", err, out)
+			}
+			if b := mustRead(t, got); b != input {
+				t.Errorf("the second script got %d bytes, want %d", len(b), len(input))
+			}
+		})
 	}
 }
 
