@@ -39,7 +39,7 @@ func (o *RemoveOptions) backupOf(ctx context.Context, branch, tip, landing strin
 	b := &backup{branch: branch, tip: tip, landing: landing}
 	if o.Backup == BackupDirect {
 		// An error reads as "no entry", which keeps the copy.
-		if out, err := gitx.Run(ctx, o.Root, realObjects, "rev-list", "--walk-reflogs", "refs/heads/"+branch, "--"); err == nil {
+		if out, err := gitx.History(ctx, o.Root, "rev-list", "--walk-reflogs", gitx.BranchRef(branch), "--"); err == nil {
 			b.reflog = strings.Fields(out)
 		}
 	}
@@ -52,7 +52,7 @@ func (o *RemoveOptions) backupOf(ctx context.Context, branch, tip, landing strin
 // branch to judge, so cg says what it is about to do. When origin has no copy it
 // says nothing, except where this repository still remembers one.
 func (b *backup) delete(ctx context.Context, root string, logf func(string, ...any)) {
-	seen, _ := gitx.RefCommit(ctx, root, "refs/remotes/origin/"+b.branch)
+	seen, _ := gitx.RefCommit(ctx, root, gitx.OriginRef(b.branch))
 	if seen != "" {
 		logf("looking for the backup of %s on origin\n", b.branch)
 	}
@@ -94,6 +94,6 @@ func (b *backup) delete(ctx context.Context, root string, logf func(string, ...a
 // nobody else's work can be on origin's copy, one a pause left on it before the
 // branch was rebased or reset.
 func (b *backup) had(ctx context.Context, root, commit string) bool {
-	return isAncestor(ctx, root, commit, b.tip) ||
+	return gitx.IsAncestor(ctx, root, commit, b.tip) ||
 		slices.Contains(b.reflog, commit) && len(pause.OnRev(ctx, root, commit, b.landing)) > 0
 }

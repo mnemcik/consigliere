@@ -35,7 +35,7 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 		return PullResult{} // not in a git repo — nothing to do
 	}
 
-	branch, err := gitx.SymbolicRefShort(ctx, root)
+	branch, err := gitx.HeadBranch(ctx, root)
 	if err != nil || branch != landingBranch {
 		return PullResult{} // detached or not on the landing branch
 	}
@@ -45,13 +45,12 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 
 	fetchCtx, cancel := context.WithTimeout(ctx, pullFetchTimeout)
 	defer cancel()
-	if err := gitx.Fetch(fetchCtx, root, "origin", landingBranch); err != nil {
+	if err := gitx.Fetch(fetchCtx, root, "origin", gitx.BranchRef(landingBranch)); err != nil {
 		return PullResult{SystemMessage: fetchFailureMessage(err, fetchCtx.Err(), root)}
 	}
 
-	remoteRef := "origin/" + landingBranch
 	local, lerr := gitx.RevParse(ctx, root, "HEAD")
-	remote, rerr := gitx.RevParse(ctx, root, remoteRef)
+	remote, rerr := gitx.RefTip(ctx, root, gitx.OriginRef(landingBranch))
 	if lerr != nil || rerr != nil || local == "" || remote == "" {
 		return PullResult{}
 	}
@@ -60,7 +59,7 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	}
 
 	// The root path and the configured branch are printed neutralised.
-	shownRoot, shownBranch, shownRef := Neutralise(root), Neutralise(landingBranch), Neutralise(remoteRef)
+	shownRoot, shownBranch, shownRef := Neutralise(root), Neutralise(landingBranch), Neutralise("origin/"+landingBranch)
 	switch {
 	case gitx.IsAncestor(ctx, root, local, remote):
 		// Clean fast-forward available.

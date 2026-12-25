@@ -74,6 +74,26 @@ func TestPullLatestFastForward(t *testing.T) {
 	}
 }
 
+// Tags named like the landing branch, here and on origin, change nothing.
+func TestPullLatestBesideTags(t *testing.T) {
+	ctx, ws, ws2 := twoClones(t)
+	for _, tag := range []string{"main", "origin/main"} {
+		gitRun(t, ctx, ws, "tag", tag)
+	}
+	gitRun(t, ctx, ws, "push", "--quiet", "origin", "refs/tags/main")
+	gitRun(t, ctx, ws2, "commit", "--allow-empty", "-m", "c2")
+	gitRun(t, ctx, ws2, "push", "--quiet", "origin", "refs/heads/main")
+
+	res := PullLatest(ctx, ws, "main")
+	want, err := gitx.RevParse(ctx, ws2, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.To != want || !strings.Contains(res.SystemMessage, "Pulled origin/main") {
+		t.Errorf("pulled to %q (%s), want %s", res.To, res.SystemMessage, want)
+	}
+}
+
 func TestPullLatestNotOnLandingBranch(t *testing.T) {
 	ctx, ws, _ := twoClones(t)
 	gitRun(t, ctx, ws, "checkout", "-q", "-b", "feature")

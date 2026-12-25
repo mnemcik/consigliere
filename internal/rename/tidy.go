@@ -368,7 +368,7 @@ func mainCheckout(ctx context.Context, root, commit string) (dir string, behind 
 		{"rev-parse", "--verify", "--quiet", "HEAD"}, // no commit yet
 		{"merge-base", "--is-ancestor", commit, "HEAD"},
 	} {
-		if yes, err := gitx.Ask(ctx, list[0].Path, question...); err != nil || !yes {
+		if yes, err := gitx.AskHistory(ctx, list[0].Path, question...); err != nil || !yes {
 			return "", err == nil, err
 		}
 	}

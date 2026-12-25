@@ -46,11 +46,16 @@ func landCommitFixture(t *testing.T) (l *CommitLander, commit func(parent, messa
 }
 
 func TestCommitLanderNoticesThatTheBranchMoved(t *testing.T) {
-	for _, strategy := range []string{workspace.StrategyLocal, workspace.StrategyDirectToMain} {
-		t.Run(strategy, func(t *testing.T) {
+	for name, strategy := range map[string]string{
+		"local": workspace.StrategyLocal, "direct": workspace.StrategyDirectToMain, "direct, with a tag": workspace.StrategyDirectToMain,
+	} {
+		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			l, commit := landCommitFixture(t)
 			l.Strategy = strategy
+			if strings.HasSuffix(name, "tag") {
+				mustGit(t, ctx, l.Dir, "push", "--quiet", "origin", "refs/heads/main:refs/tags/main")
+			}
 			tip, err := l.Tip(ctx)
 			if err != nil {
 				t.Fatal(err)
@@ -64,6 +69,9 @@ func TestCommitLanderNoticesThatTheBranchMoved(t *testing.T) {
 			}
 			if _, err := l.Land(ctx, mine, tip, "t", "b"); !errors.Is(err, ErrMoved) {
 				t.Fatalf("err %v", err)
+			}
+			if strategy != workspace.StrategyLocal {
+				mustGit(t, ctx, l.Dir, "update-ref", "refs/remotes/origin/main", tip)
 			}
 			tip, err = l.Tip(ctx)
 			if err != nil || tip != theirs {

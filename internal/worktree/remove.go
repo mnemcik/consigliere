@@ -114,10 +114,10 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	if !plainBranchName(ctx, opt.Root, branch) {
 		return cgerr.New(cgerr.ExitUsage, "%q is not a branch name cg accepts", branch)
 	}
-	branchRef := "refs/heads/" + branch
-	// cg never removes the landing branch. Where it can't tell which one that is,
-	// it removes nothing, also not with --force.
-	named := "refs/heads/" + opt.LandingBranch
+	branchRef := gitx.BranchRef(branch)
+	// cg never removes the landing branch, nor an alias of it. Where it can't tell
+	// which one that is, it removes nothing, also not with --force.
+	named := gitx.BranchRef(opt.LandingBranch)
 	landingRef := named
 	if opt.Local {
 		var err error
@@ -125,14 +125,24 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 			return cgerr.Wrap(cgerr.ExitDirty, err)
 		}
 	}
-	for _, ref := range []string{landingRef, named} {
-		same, err := gitx.SameRef(ctx, opt.Root, branchRef, ref)
-		if err != nil {
-			return err
-		}
-		if same {
-			return cgerr.New(cgerr.ExitDirty, "%s is the landing branch, which cg never removes — check worktree.landingBranch in %s",
-				branch, workspace.ConfigFile)
+	target, err := gitx.RefTarget(ctx, opt.Root, branchRef)
+	if err != nil {
+		return cgerr.Wrap(cgerr.ExitDirty, err)
+	}
+	namedTarget, err := gitx.RefTarget(ctx, opt.Root, named)
+	if err != nil {
+		return cgerr.Wrap(cgerr.ExitDirty, err)
+	}
+	for _, own := range []string{branchRef, target} {
+		for _, ref := range []string{landingRef, named, namedTarget} {
+			same, err := gitx.SameRef(ctx, opt.Root, own, ref)
+			if err != nil {
+				return err
+			}
+			if same {
+				return cgerr.New(cgerr.ExitDirty, "%s is the landing branch, which cg never removes — check worktree.landingBranch in %s",
+					branch, workspace.ConfigFile)
+			}
 		}
 	}
 
