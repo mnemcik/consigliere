@@ -94,7 +94,7 @@ func TestHistoryErrorIsGitsOwn(t *testing.T) {
 func TestHasNextStep(t *testing.T) {
 	ctx, dir := initRepo(t)
 	to := "refs/heads/main"
-	for _, name := range []string{"1", "2", "3", "4", "5", "6"} {
+	for _, name := range []string{"1", "2", "3", "4", "5", "6", "7\u00a0"} {
 		if _, err := Run(ctx, dir, "symbolic-ref", "refs/heads/"+name, to); err != nil {
 			t.Fatal(err)
 		}
@@ -103,7 +103,7 @@ func TestHasNextStep(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", "damaged"), []byte("damaged\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]bool{"6": true, "1": true, "main": false, "damaged": false, "absent": false} {
+	for name, want := range map[string]bool{"7\u00a0": true, "6": true, "1": true, "main": false, "damaged": false, "absent": false} {
 		ref := "refs/heads/" + name
 		if got, err := aliasFile(ctx, dir, ref); err != nil || got != want {
 			t.Errorf("aliasFile(%s) = %v, %v, want %v", ref, got, err, want)

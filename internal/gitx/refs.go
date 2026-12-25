@@ -80,18 +80,23 @@ func hasNextStep(ctx context.Context, dir, ref string) (bool, error) {
 		return true, nil
 	case !errors.As(err, &exit):
 		return false, err
-	case exit.ExitCode() == 129: // a git without the option, which keeps refs only in files
+	}
+	switch exit.ExitCode() {
+	case 1, 128: // another ref, or one git can't read
+		return false, nil
+	case 129: // a git without the option, which keeps refs only in files
 		return aliasFile(ctx, dir, ref)
 	}
-	return false, nil
+	return false, err
 }
 
 // aliasFile is hasNextStep by the file git keeps ref in.
 func aliasFile(ctx context.Context, dir, ref string) (bool, error) {
-	path, err := Run(ctx, dir, "rev-parse", "--git-path", ref)
+	out, err := RunRaw(ctx, dir, "rev-parse", "--git-path", ref)
 	if err != nil {
 		return false, err
 	}
+	path := trimLine(string(out))
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(dir, path)
 	}
