@@ -74,7 +74,7 @@ func runSessionRename(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	began, err := renameInBackground(ctx, cmd.ErrOrStderr(), root)
-	if began || err == nil || errors.As(err, new(errNamesMoved)) { // root is another workspace now: nothing to keep there
+	if began || err == nil || errors.As(err, new(namesMovedError)) { // root is another workspace now: nothing to keep there
 		return err
 	}
 	return noteUnstarted(ctx, root, err)

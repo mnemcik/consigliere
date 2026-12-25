@@ -271,7 +271,7 @@ func beginNames(ctx context.Context, logw io.Writer, root string) (o *rename.App
 		if err == nil {
 			release()
 		}
-		return nil, nil, errNamesMoved{movedError(root)}
+		return nil, nil, namesMovedError{movedError(root)}
 	}
 	if err != nil {
 		return nil, nil, ownCode(err)
@@ -283,8 +283,8 @@ func beginNames(ctx context.Context, logw io.Writer, root string) (o *rename.App
 	return o, release, nil
 }
 
-// errNamesMoved is beginNames' error when root leads to another folder after the wait.
-type errNamesMoved struct{ error }
+// namesMovedError is beginNames' error when root leads to another folder after the wait.
+type namesMovedError struct{ error }
 
 // lockedNames is the part of beginNames that needs the lock.
 func lockedNames(ctx context.Context, logw io.Writer, root string) (*rename.ApplyOptions, error) {
