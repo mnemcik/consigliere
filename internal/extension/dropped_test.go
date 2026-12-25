@@ -281,7 +281,7 @@ func TestLinkedTargetsHaveEachFileOnce(t *testing.T) {
 				if renamed {
 					notices++
 					git(t, root, "mv", "--force", folder+"Foo.md", folder+"foo.md") // the command cg prints
-					if !strings.Contains(joined(report), `git mv --force "`+folder+`Foo.md" "`+folder+`foo.md"`) {
+					if !strings.Contains(joined(report), `git mv --force -- "`+folder+`Foo.md" "`+folder+`foo.md"`) {
 						t.Errorf("no usable git mv: %q", report.Notices)
 					}
 				}
@@ -290,6 +290,89 @@ func TestLinkedTargetsHaveEachFileOnce(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// #504 R4: the command after a rename of a folder by letter case names the old
+// spelling and the new one, by the path git knows, in both orders of the targets.
+func TestLinkedTargetsRenamedFolder(t *testing.T) {
+	const folder = ".agents/skills/s/"
+	for i := range 2 {
+		root, orders := linkedTargets(t)
+		if !ignoresCase(t, root) {
+			t.Skip("case-sensitive file system: the two names are different folders")
+		}
+		targets := orders[i]
+		if err := os.Remove(filepath.Join(root, ".claude", "skills")); err != nil {
+			t.Fatal(err)
+		}
+		putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+		git(t, root, "init", "-q")
+		git(t, root, "config", "user.name", "t")
+		git(t, root, "config", "user.email", "t@example.com")
+		l := mustApply(t, root, skillClone(t, "s", map[string]string{"Refs/a.md": "v1"}), oneSkill("s"), targets...)
+		commitAll(t, root)
+		report := &SkillReport{}
+		next := updateFrom(t, root, skillClone(t, "s", map[string]string{"refs/a.md": "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillTargets: targets, SkillReport: report})
+		if got := readText(t, filepath.Join(root, ".agents", "skills", "s", "refs", "a.md")); got != "v2" || len(next.files()) != 4 {
+			t.Errorf("%v: a.md holds %q, recorded %v", targets, got, next.files())
+		}
+		if len(report.Notices) != 1 || !strings.Contains(report.Notices[0], `git mv --force -- "`+folder+`Refs/a.md" "`+folder+`refs/a.md"`) {
+			t.Errorf("%v: %q", targets, report.Notices)
+		}
+		git(t, root, "mv", "--force", "--", folder+"Refs/a.md", folder+"refs/a.md")
+	}
+}
+
+// #504 R2: the old name is a link to the new one, which isn't there yet.
+func TestCaseRenameOfALinkToNothing(t *testing.T) {
+	root := t.TempDir()
+	if ignoresCase(t, root) {
+		t.Skip("case-insensitive file system: the two names are one entry")
+	}
+	m := noteManifest("demo", "notes/Foo.md")
+	l := mustApply(t, root, copiesClone(t, m, "v1"), m)
+	if err := os.Remove(filepath.Join(root, "notes", "Foo.md")); err != nil {
+		t.Fatal(err)
+	}
+	putLink(t, "foo.md", root, "notes/Foo.md")
+	m = noteManifest("demo", "notes/foo.md")
+	report := &SkillReport{}
+	next := updateFrom(t, root, copiesClone(t, m, "v2"), m, &ApplyOptions{Old: l, SkillReport: report})
+	if !onDisk(root, "notes/Foo.md") || !reflect.DeepEqual(next.files(), []string{"notes/foo.md"}) || strings.Count(joined(report), "left notes/Foo.md: ") != 1 {
+		t.Errorf("recorded %v, notices %q", next.files(), report.Notices)
+	}
+}
+
+// #504 R1: writing the new version separates a hard link to the file that stays, so
+// the dropped one is a file of its own: unedited, it goes, as any dropped file.
+func TestDroppedHardLinkThatWritingSeparates(t *testing.T) {
+	wrapper, script := hooksDirRel+"/demo-", ".cg/git-hooks/pre-push.d/demo-"
+	root, clone := t.TempDir(), t.TempDir()
+	old, next := bothHooks("x.sh", "y.sh"), bothHooks("y.sh")
+	old.Contributes.Notes = noteManifest("demo", "notes/x.md", "notes/y.md").Contributes.Notes
+	next.Contributes.Notes = noteManifest("demo", "notes/y.md").Contributes.Notes
+	writeTree(t, clone, map[string]string{"x.sh": "same", "y.sh": "same"})
+	for _, n := range old.Contributes.Notes {
+		writeTree(t, clone, map[string]string{n.Src: "v1"})
+	}
+	l := mustApply(t, root, clone, old)
+	pairs := [][2]string{{"notes/y.md", "notes/x.md"}, {wrapper + "y.sh", wrapper + "x.sh"}, {script + "y.sh", script + "x.sh"}}
+	for _, p := range pairs {
+		linkFile(t, root, p[0], p[1], false)
+	}
+	for _, n := range next.Contributes.Notes {
+		writeTree(t, clone, map[string]string{n.Src: "v2"})
+	}
+	report := &SkillReport{}
+	updateFrom(t, root, clone, next, &ApplyOptions{Old: l, SkillReport: report})
+	for _, p := range pairs {
+		if !onDisk(root, p[0]) || onDisk(root, p[1]) {
+			t.Errorf("%s there: %v, %s there: %v", p[0], onDisk(root, p[0]), p[1], onDisk(root, p[1]))
+		}
+	}
+	if len(report.Notices) != 0 {
+		t.Errorf("notices: %q", report.Notices)
 	}
 }
 

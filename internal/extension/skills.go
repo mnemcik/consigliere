@@ -825,8 +825,8 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			// recorded under another target.
 			if name := entryName(root, dest); name != "" {
 				p.renameFrom = besideName(dest, name)
-			} else if strings.EqualFold(from, dest) {
-				p.renameFrom = from
+			} else if from = path.Dir(skillDirOf(dest)) + from[len(path.Dir(skillDirOf(from))):]; strings.EqualFold(from, dest) {
+				p.renameFrom = from // a folder's name changed
 			}
 		}
 		b, tracked := base(dest)
@@ -1410,12 +1410,17 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		// through a link.
 		from, to := p.renameFrom, p.dest
 		if rootReal, err := resolvePath(root); err == nil {
-			if dir, ok := realRel(root, rootReal, path.Dir(p.dest)); ok && dir != path.Dir(p.dest) {
-				from, to = dir+"/"+path.Base(from), dir+"/"+path.Base(to)
+			// The folder that both names have, so each keeps its own spelling below it.
+			both := path.Dir(to)
+			for !strings.HasPrefix(from, both+"/") {
+				both = path.Dir(both)
+			}
+			if dir, ok := realRel(root, rootReal, both); ok && dir != both {
+				from, to = path.Join(dir, from[len(both):]), path.Join(dir, to[len(both):])
 			}
 		}
 		if session.Printable(from) && session.Printable(to) {
-			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so run `git mv --force %s %s` from the workspace root before you commit",
+			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so run `git mv --force -- %s %s` from the workspace root before you commit",
 				from, to, gitMvWord(from), gitMvWord(to))
 		} else {
 			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so rename it with git mv --force "+

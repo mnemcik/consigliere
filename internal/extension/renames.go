@@ -152,9 +152,10 @@ func hasEntry(root string, rels []string, dest string) bool {
 	})
 }
 
-// twoEntries reports whether a and b are both there, as two directory entries.
+// twoEntries reports whether a is there as an entry that isn't b's: b has its own,
+// or a is a link to b, which isn't there.
 func twoEntries(root, a, b string) bool {
-	return onDisk(root, a) && onDisk(root, b) && !hasEntry(root, []string{a}, b)
+	return onDisk(root, a) && !hasEntry(root, []string{a}, b)
 }
 
 // separateNames reports whether the folder that a and b are both in, by whatever
