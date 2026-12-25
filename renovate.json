@@ -6,7 +6,7 @@
   "semanticCommits": "enabled",
   "packageRules": [
     {
-      "description": "Disable everything both managers find; action tags and Go modules stay with Dependabot. The go line in go.mod stays as it is: it says what cg's code needs at least.",
+      "description": "Disable everything both managers find; action tags and Go modules stay with Dependabot. Renovate leaves the go line in go.mod alone: it is the lowest version that cg and its modules need.",
       "matchManagers": ["github-actions", "gomod"],
       "enabled": false
     },

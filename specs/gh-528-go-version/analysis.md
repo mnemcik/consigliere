@@ -7,15 +7,16 @@ Size **S**: one rule in `renovate.json` and one sentence in CONTRIBUTING.md. Wri
 Since #526, the line `toolchain go1.26.12` in `go.mod` sets the Go version for CI, releases and local runs. No bot that
 runs here looks at it:
 
-- **Dependabot** updates the Go modules and the actions. In all its pull requests here so far, it never changed the Go
-  version.
+- **Dependabot** updates the Go modules and the actions. It doesn't follow Go's releases. It changed the `go` line once, in
+  [#97](https://github.com/mnemcik/consigliere/pull/97), because a module needed a newer Go.
 - **Renovate** could, but `renovate.json` switches on only its `github-actions` manager, and in it only golangci-lint.
 
 ## Recommendation
 
 **Let Renovate raise the `toolchain` line.** It already runs here for the golangci-lint version, and its `gomod` manager
 [knows this line](https://docs.renovatebot.com/modules/manager/gomod/). Everything else that manager finds stays switched
-off, so Go modules stay with Dependabot, and so does the line `go 1.26.0`, which says what cg's code needs at least.
+off, so Go modules stay with Dependabot. Renovate also leaves the line `go 1.26.0` alone: it is the lowest version that cg
+and its modules need.
 
 Three choices in it:
 
