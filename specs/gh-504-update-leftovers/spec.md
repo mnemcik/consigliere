@@ -11,7 +11,7 @@ letter case on macOS. A **link** is an entry of its own: a symbolic link or a fu
   round, cg leaves it on disk, no longer records it, and says so in one notice that names both files. This holds for notes,
   templates, skill files, hook wrappers and git-hook scripts. A hook wrapper's registration goes, as today.
   A hard link counts only while the two are still one file after the update. cg writes a file by replacing it, which
-  separates a hard link: always for hook files, and for a note or template when the file that stays gets new content. The
+  separates a hard link: always when the file that stays is a hook file, and otherwise when it gets new content. The
   dropped one is then a file of its own, and the rule for any dropped file of its kind applies, as today. Two exceptions
   stay with the notice even then: a skill file, and a hook file whose name the new version changes only by letter case.
 - **R2** A new version renames a note or template only by letter case, or ships a skill file as a note or template under

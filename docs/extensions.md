@@ -688,8 +688,8 @@ extension that records the dropped file itself still has it, so there cg says to
 update that extension.
 
 A hard link counts only while the two are still one file after the update. Writing a
-file separates it from its hard links; cg always writes hook files, and writes a note
-or template when its content is new. The dropped one is then handled like any
+file separates it from its hard links; cg always writes hook files, and writes any
+other file when its content is new. The dropped one is then handled like any
 [file the extension no longer ships](#files-you-change). A skill file stays even then,
 and so does a hook file whose name changed only by letter case.
 
