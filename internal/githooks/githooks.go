@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/manifest"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/worktree"
 )
@@ -170,7 +171,8 @@ var ErrBusy = errors.New("another cg command is working on the git hooks, so the
 // the first entry git lists, or for a separate git dir (git init
 // --separate-git-dir), where git lists the git dir itself, dir's own toplevel.
 // It fails with ErrNoRepository when git lists none, or when dir is in a bare
-// repository's own folder or a git dir, which have no work tree.
+// repository's own folder or a git dir, which have no work tree. A relative GIT_DIR
+// isn't supported: later calls run in the main worktree, where it leads nowhere.
 func MainWorktree(ctx context.Context, dir string) (string, error) {
 	trees, err := gitx.WorktreeList(ctx, dir)
 	if err != nil {
@@ -468,9 +470,6 @@ const (
 	foreignHook // any other, and every symbolic link: cg makes none
 )
 
-// plain takes out what an editor on Windows may have put into a dispatcher.
-var plain = strings.NewReplacer("\r", "", "\ufeff", "")
-
 // unreadableError reports a hook that is there and can't be read.
 type unreadableError struct{ err error }
 
@@ -504,7 +503,9 @@ func readHook(path string) (kind hookKind, content string, err error) {
 	if err != nil {
 		return noHook, "", &unreadableError{err}
 	}
-	if !link && strings.HasPrefix(plain.Replace(string(b)), header) {
+	// An editor on Windows may have added a byte order mark and its line ends.
+	plain := manifest.LF(strings.TrimPrefix(string(b), "\ufeff"))
+	if !link && strings.HasPrefix(plain, header) {
 		return ownHook, string(b), nil
 	}
 	return foreignHook, string(b), nil

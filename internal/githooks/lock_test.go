@@ -402,8 +402,17 @@ func exists(path string) bool {
 
 // A hook of the user's that only mentions the marker is the user's, at both names.
 func TestHookThatMentionsMarkerIsKept(t *testing.T) {
+	for name, mine := range map[string]string{
+		"further down":           "#!/bin/sh\n# not a " + marker + "\n" + marker + "\nexit 1\n",
+		"return inside the line": "#!/bin/sh\n# cg-git-\rhook-dispatcher\nexit 1\n",
+	} {
+		t.Run(name, func(t *testing.T) { keepsHook(t, mine) })
+	}
+}
+
+func keepsHook(t *testing.T, mine string) {
+	t.Helper()
 	ctx, root, own, trusted := hookRepo(t)
-	const mine = "#!/bin/sh\n# not a " + marker + "\n" + marker + "\nexit 1\n"
 	writeHook(t, own, mine)
 	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err != nil {
 		t.Fatal(err)
