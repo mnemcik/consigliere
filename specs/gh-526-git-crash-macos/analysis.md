@@ -29,9 +29,10 @@ Both crashes were starts of `/usr/bin/true`, reported as `signal: segmentation f
 `syscall.forkAndExecInChild`. These are the functions that Go's fix names. The process that hung was in
 `TraceSwitchPartImpl` too, called from `forkAndExecInChild`.
 
-**In our CI.** I read the logs of all 128 macOS jobs that ran to an end from 2026-11-25 to 2026-12-25; 37 failed.
-Eight of those show this fault, in three forms. Go's issue describes the first and the last; the second is a check
-inside `TraceSwitchPart`, the same part of the race detector:
+**In our CI.** From 2026-11-25 to 2026-12-25, 37 macOS jobs failed. I searched the logs of all of them, and of 91 that
+passed: those in runs that failed, were cancelled or were repeated. I didn't look at jobs in runs that passed at the
+first attempt. Eight of the 37 show this fault, in three forms. Go's issue describes the first and the last; the second
+is a check inside `TraceSwitchPart`, the same part of the race detector:
 
 | What the log shows | Jobs |
 |---|---|
@@ -39,8 +40,8 @@ inside `TraceSwitchPart`, the same part of the race detector:
 | The race detector stops itself (`CHECK failed: tsan_rtl.cpp:94`), and git "ends" with status 66 or its test fails | [the one in #485](https://github.com/mnemcik/consigliere/actions/runs/51572537675), [2](https://github.com/mnemcik/consigliere/actions/runs/51456736557/job/159011558086) |
 | Go waits in `syscall.forkExec` for 9 minutes, until the time limit | [1](https://github.com/mnemcik/consigliere/actions/runs/48846213913/job/150199197447), [2](https://github.com/mnemcik/consigliere/actions/runs/51458339364/job/159017003456), [3](https://github.com/mnemcik/consigliere/actions/runs/47214454315/job/144640144375) |
 
-**What it isn't.** All 128 jobs had the same git, 2.56.1, and 56 of them ran on the same machine image as the three
-segmentation faults without one. So neither a new git nor a new image explains it.
+**What it isn't.** All 128 jobs I looked at had the same git, 2.56.1, and 56 of them ran on the same machine image as the
+three segmentation faults without one. So neither a new git nor a new image explains it.
 
 **What is not proven:** the CI logs hold no crash reports, so for those jobs the match rests on the symptoms and the Go
 version. I didn't reproduce it on GitHub's machines.
