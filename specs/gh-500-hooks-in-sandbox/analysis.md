@@ -27,9 +27,10 @@ and `post-rewrite`.
 **Keep the input in a shell variable and give it to each script through a pipe.** The dispatcher then writes no file,
 so there is no folder that has to be writable, in this sandbox or anywhere else.
 
-**Tested** with a small copy of the dispatcher's loop: the scripts got the same bytes, and the exit code was the last
+**Tested** with a small copy of the dispatcher's loop that keeps the input exactly, line ends at its end included (it adds
+one character after the input and takes it off again): the scripts got the same bytes, and the exit code was the last
 failing script's, with Bash 3.2 and dash on macOS, dash and Bash 5.2 on Debian, and BusyBox on Alpine. Inputs: empty, a
-few lines (with bytes that aren't valid UTF-8, a backslash and `%s`), and 7.8 MB. A script that doesn't read its input
+few lines (with bytes that aren't valid UTF-8, a backslash and `%s`), no newline at the end, only newlines, and 7.8 MB. A script that doesn't read its input
 causes no message, also when the broken-pipe signal is ignored. Not tested yet: Git Bash on Windows; CI's Windows jobs run
 on the branch before the pull request opens.
 

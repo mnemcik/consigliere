@@ -29,7 +29,8 @@ A1 fails without the fix on every system.
   exist: a commit runs the user's own `post-commit` hook and the approved script, and a commit with an approved
   `pre-commit` script that passes succeeds.
 - **A2 Input.** Two `post-rewrite` scripts and the user's own hook each get exactly the bytes the hook was given: for one line,
-  several lines, no newline at the end, and nothing at all. A script that reads with `while read` sees the last line. With an
+  several lines, no newline at the end, and nothing at all. When the input ends in a newline, as git's does, a script that
+  reads with `while read` sees the last line. With an
   input of more than 64 KB, a script that doesn't read it, followed by one that does: the second gets all of it, and the
   dispatcher prints nothing; on Linux and macOS also with SIGPIPE ignored. With an exported variable of the same name in the
   environment, the scripts don't find the input there.
