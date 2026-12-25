@@ -236,7 +236,12 @@ func TestPushSettings(t *testing.T) {
 		{"remote.origin.pushurl", "https://example.invalid/org/x", map[string][]string{"": {"git push", "git push origin feat"}, "deny": {"git push origin main"}}},
 		{"push.followTags", "true", map[string][]string{"": {"git push"}}},
 		{"push.followTags", "false", map[string][]string{"allow": {"git push"}}},
-		{"submodule.recurse", "true", map[string][]string{"allow": {"git push"}}}, // no submodules
+		// Whether there are submodules isn't checked.
+		{"submodule.recurse", "true", map[string][]string{"": {"git push"}, "deny": {"git push origin main"}}},
+		{"submodule.recurse", "false", map[string][]string{"allow": {"git push"}}},
+		{"push.recurseSubmodules", "on-demand", map[string][]string{"": {"git push", "git push origin feat"}}},
+		{"push.recurseSubmodules", "only", map[string][]string{"": {"git push"}}},
+		{"push.recurseSubmodules", "check", map[string][]string{"allow": {"git push"}}},
 	} {
 		old, _ := gitx.Run(context.Background(), f.pr, "config", tc.key)
 		f.git(f.pr, "config", tc.key, tc.value)
@@ -248,11 +253,6 @@ func TestPushSettings(t *testing.T) {
 			f.git(f.pr, "config", tc.key, old)
 		}
 	}
-	f.git(f.pr, "config", "submodule.recurse", "true")
-	if err := os.WriteFile(filepath.Join(f.pr, ".gitmodules"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.check(f.pr, map[string][]string{"": {"git push"}, "deny": {"git push origin main"}})
 }
 
 // A clone that doesn't know the default branch of origin.
@@ -305,6 +305,7 @@ func TestPushDirectRepository(t *testing.T) {
 	})
 	for _, tc := range [][2]string{
 		{"remote.origin.pushurl", "https://example.invalid/org/pr-repo.git"}, {"remote.pushDefault", "upstream"},
+		{"submodule.recurse", "true"}, {"push.recurseSubmodules", "on-demand"},
 		{"url.https://example.invalid/org/pr-repo.git.pushInsteadOf", f.git(direct, "config", "remote.origin.url")},
 	} {
 		f.git(direct, "config", tc[0], tc[1])
@@ -440,24 +441,11 @@ func TestPushManyBranches(t *testing.T) {
 	}
 }
 
-// An origin that only a file of older gits describes, and submodules whose
-// file is gone from the working tree.
+// An origin that only a file of older gits describes.
 func TestPushOlderSettings(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t)
 	url := f.git(f.pr, "config", "remote.origin.url")
-	if err := os.WriteFile(filepath.Join(f.pr, ".gitmodules"), []byte("#\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	f.git(f.pr, "add", ".gitmodules")
-	if err := os.Remove(filepath.Join(f.pr, ".gitmodules")); err != nil {
-		t.Fatal(err)
-	}
-	f.git(f.pr, "config", "push.recurseSubmodules", "on-demand")
-	f.check(f.pr, map[string][]string{"": {"git push"}})
-	f.git(f.pr, "config", "--unset", "push.recurseSubmodules")
-	f.check(f.pr, map[string][]string{"allow": {"git push"}})
-
 	f.git(f.pr, "config", "--remove-section", "remote.origin")
 	if err := os.MkdirAll(filepath.Join(f.pr, ".git", "remotes"), 0o755); err != nil {
 		t.Fatal(err)

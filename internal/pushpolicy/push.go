@@ -653,7 +653,7 @@ func (r *pushRepo) load(ctx context.Context) {
 	}
 	// An origin that isn't in the settings comes from a file of older gits,
 	// which can hold a push mapping too.
-	if len(r.config["remote.origin.url"]) == 0 || len(r.config["remote.origin.push"]) > 0 || r.on("push.followtags") || r.pushesSubmodules(ctx) {
+	if len(r.config["remote.origin.url"]) == 0 || len(r.config["remote.origin.push"]) > 0 || r.on("push.followtags") || r.pushesSubmodules() {
 		r.unsure = true
 	}
 }
@@ -671,27 +671,11 @@ func (r *pushRepo) on(key string) bool {
 	return !slices.Contains([]string{"", "false", "no", "off", "0"}, strings.ToLower(r.get(key)))
 }
 
-// pushesSubmodules reports whether a push from here also pushes submodules.
-func (r *pushRepo) pushesSubmodules(ctx context.Context) bool {
-	mode := r.get("push.recursesubmodules")
-	if !r.on("submodule.recurse") && slices.Contains([]string{"", "no", "false", "check"}, mode) {
-		return false
-	}
-	top := gitx.ShowToplevel(ctx, r.dir)
-	if top == "" {
-		return true
-	}
-	if _, err := os.Lstat(filepath.Join(top, ".gitmodules")); !os.IsNotExist(err) {
-		return true
-	}
-	// Its file may be gone from the working tree only.
-	staged, err := gitx.Run(ctx, top, "ls-files", "--", ".gitmodules")
-	if err != nil || staged != "" {
-		return true
-	}
-	// Without fetching what a partial clone lacks: an error means unsure.
-	committed, err := gitx.RunEnv(ctx, top, []string{"GIT_NO_LAZY_FETCH=1"}, "ls-tree", "--name-only", headName, "--", ".gitmodules")
-	return err != nil || committed != ""
+// pushesSubmodules reports whether the settings make a push also push the
+// repositories inside this one. Whether there are any isn't checked: git also
+// pushes one that no .gitmodules names, and the command itself can add it.
+func (r *pushRepo) pushesSubmodules() bool {
+	return r.on("submodule.recurse") || !slices.Contains([]string{"", "no", "false", "check"}, r.get("push.recursesubmodules"))
 }
 
 // verdict is what one push does.
