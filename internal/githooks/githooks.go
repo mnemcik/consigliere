@@ -80,7 +80,9 @@ var ErrHooksPath = errors.New("core.hooksPath is set")
 
 // dispatcher runs <hook>.pre-cg, then every approved script in the
 // workspace's .cg/git-hooks/<hook>.d/, each with the hook's arguments and its
-// stdin (buffered once, since several scripts read it). The workspace root and
+// stdin (read once, since several scripts need it, and piped to each). It writes
+// no file and uses no here-document, for which some shells write one, so it needs
+// no writable folder (#500). The workspace root and
 // the approved scripts come from cg-hooks.allow. A script that is not listed,
 // or whose content changed, is skipped with a warning, and so is one with a
 // control character in its name: a line break in it would match the list's line
@@ -92,12 +94,23 @@ const dispatcher = header + `# Installed by cg: runs the approved scripts extens
 # .cg/git-hooks/<hook>.d/. cg rewrites or removes this file; a hook that was
 # here before cg is kept as <hook>.pre-cg and runs first.
 hook=$(basename "$0")
-input=$(mktemp) || exit 1
-trap 'rm -f "$input"' EXIT
-cat > "$input"
+# The hook's input, kept in memory: a temporary folder may not be writable. The
+# x keeps the line ends at its end, which $(...) would drop.
+unset input
+input=$(cat; echo x)
+input=${input%x}
+# feed runs a command with that input. A command that doesn't read it is fine, so
+# printf's complaint about the closed pipe isn't shown.
+feed() {
+	if [ -n "$input" ]; then
+		printf '%s' "$input" 2>/dev/null | "$@"
+	else
+		"$@" </dev/null
+	fi
+}
 status=0
 if [ -x "$0.pre-cg" ]; then
-	"$0.pre-cg" "$@" < "$input" || status=$?
+	feed "$0.pre-cg" "$@" || status=$?
 fi
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit $status
 allow="$common/` + AllowFile + `"
@@ -127,9 +140,9 @@ for script in "$root/.cg/git-hooks/$hook.d"/*; do
 		continue
 	fi
 	if [ -x "$script" ]; then
-		"$script" "$@" < "$input" || status=$?
+		feed "$script" "$@" || status=$?
 	else
-		sh "$script" "$@" < "$input" || status=$?
+		feed sh "$script" "$@" || status=$?
 	fi
 done
 exit $status
