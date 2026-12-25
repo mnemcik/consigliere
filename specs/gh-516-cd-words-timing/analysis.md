@@ -47,7 +47,8 @@ chain.
 
 ## Other tests that measure time
 
-I searched all tests for `time.Since`. None of these changes here:
+I searched all tests for `time.Since`. None of these changes here. (One more use, in `TestBadgeLockRefreshesTime`, checks
+the age of a file.)
 
 | Test | What it measures | Depends on the load? |
 |---|---|---|
