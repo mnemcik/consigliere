@@ -111,13 +111,17 @@ feed() {
 		"$@" </dev/null
 	fi
 }
-# kept prints where the user's own hook is: beside this file, as <hook>.pre-cg.
-# This hook, or the kept one, may be a link to a hook that cg took over too; then
-# it is that one's .pre-cg. Nothing is printed when the links only lead back here.
+# kept prints where the user's own hook is: <hook>.pre-cg, or when there is none and
+# this hook is a link to one that cg took over, that one's .pre-cg. The kept hook
+# may be such a link too. Nothing is printed when the links only lead back here.
 kept() (
 	own=$0
-	n=0
 	dispatchers=0
+	if [ -e "$0.pre-cg" ] || [ -L "$0.pre-cg" ]; then
+		own=$0.pre-cg
+		dispatchers=1
+	fi
+	n=0
 	while [ "$n" -lt 40 ]; do
 		n=$((n + 1))
 		file=$own
@@ -153,15 +157,15 @@ elif [ -x "$cg_own" ]; then
 	# goes by its name to start this one, it would do so without end. Only what it
 	# starts gets the count, not the scripts below.
 	case "${CG_LINKED_HOOKS-}" in
-	[1-9]) ;;
+	[1-9]) cg_runs=$CG_LINKED_HOOKS ;;
 	10)
 		printf '%s\n' "cg: not running your $hook hook: it is a link to another hook and has started itself 10 times; use a copy of the script instead of the link" >&2
 		exit 1
 		;;
-	*) CG_LINKED_HOOKS=0 ;;
+	*) cg_runs=0 ;;
 	esac
 	(
-		CG_LINKED_HOOKS=$((CG_LINKED_HOOKS + 1))
+		CG_LINKED_HOOKS=$((cg_runs + 1))
 		export CG_LINKED_HOOKS
 		feed "$cg_own" "$@"
 	) || status=$?
@@ -594,12 +598,13 @@ func isSymlink(path string) bool {
 	return err == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
-// leadsTo reports whether the symbolic link at link leads to what is at path,
-// directly or through other links; path itself can be a link. The system looks each
-// step up, so letter case and linked folders count as they do for git.
+// leadsTo reports whether the symbolic link at link leads to path, directly or
+// through other links. What is at path can be a link itself, or nothing. The system
+// looks each step up, so linked folders count as they do for git; letter case does
+// only when there is something at path.
 func leadsTo(link, path string) bool {
-	end, err := os.Lstat(path)
-	if err != nil {
+	end, endErr := os.Lstat(path)
+	if endErr != nil && !errors.Is(endErr, fs.ErrNotExist) {
 		return false
 	}
 	for i := 0; i < 40; i++ { // links can go round in a circle
@@ -613,11 +618,28 @@ func leadsTo(link, path string) bool {
 			to = dir + to
 		}
 		link = to
-		if at, err := os.Lstat(link); err == nil && os.SameFile(at, end) {
+		if endErr != nil {
+			if samePlace(link, path) {
+				return true
+			}
+		} else if at, err := os.Lstat(link); err == nil && os.SameFile(at, end) {
 			return true
 		}
 	}
 	return false
+}
+
+// samePlace reports whether a and b are the same name in the same folder. Nothing
+// has to be there.
+func samePlace(a, b string) bool {
+	aDir, aName := filepath.Split(a)
+	bDir, bName := filepath.Split(b)
+	if aName != bName {
+		return false
+	}
+	x, xErr := os.Stat(aDir + ".")
+	y, yErr := os.Stat(bDir + ".")
+	return xErr == nil && yErr == nil && os.SameFile(x, y)
 }
 
 // cutOff reports whether a and b are one regular file under two names, and neither
@@ -776,13 +798,19 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		return err == nil, err
 	}
 	if isSymlink(pre) {
+		if leadsTo(pre, path) { // it keeps no hook
+			err = removeFile(pre)
+			return err == nil, err
+		}
 		if err := renameFile(pre, path); err != nil {
 			return false, err
 		}
-		if leadsTo(path, path) { // it led here, so it kept no hook
+		// Only now does it show when the link gives path in other letter case.
+		if leadsTo(path, path) {
 			if err := removeFile(path); err != nil {
 				// Back, so that the next run tries again.
-				return true, errors.Join(err, renameFile(path, pre))
+				back := renameFile(path, pre)
+				return back != nil, errors.Join(err, back)
 			}
 		}
 		return true, nil

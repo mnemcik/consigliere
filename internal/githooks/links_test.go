@@ -261,6 +261,10 @@ func TestLinkedHookCountIsOnlyForTheHook(t *testing.T) {
 	if out, code := startHook(t, ctx, root, "pre-push", ""); out != "hook 1\nscript none\n" || code != 0 {
 		t.Errorf("exit code %d, output %q", code, out)
 	}
+	t.Setenv("CG_LINKED_HOOKS", "junk")
+	if out, code := startHook(t, ctx, root, "pre-push", ""); out != "hook 1\nscript junk\n" || code != 0 {
+		t.Errorf("a value of the user's: exit code %d, output %q", code, out)
+	}
 	for value, want := range map[string]string{"3": "hook 4\n", "08": "hook 1\n", "1 2": "hook 1\n", "a[$(echo ran >&2)0]": "hook 1\n"} {
 		t.Setenv("CG_LINKED_HOOKS", value)
 		out, code := startHook(t, ctx, root, "pre-push", "")
@@ -270,23 +274,80 @@ func TestLinkedHookCountIsOnlyForTheHook(t *testing.T) {
 	}
 }
 
-// When the link that leads back can't be deleted, the next run tries again.
+// When the link that leads back can't be deleted, the next run tries again, and
+// nothing has changed.
 func TestLinkThatLeadsBackStaysForTheNextRun(t *testing.T) {
+	for _, to := range []string{"post-commit", "Post-Commit"} {
+		ctx, root := repo(t)
+		own := hookPath(t, ctx, root, "post-commit")
+		symlink(t, to, own+preSuffix)
+		if to != "post-commit" && !ignoresCase(t, filepath.Dir(own)) {
+			continue // that link leads to another name
+		}
+		removeFile = func(string) error { return errors.New("no") }
+		t.Cleanup(func() { removeFile = os.Remove })
+		if changed, err := uninstall(own, true); err == nil || changed {
+			t.Errorf("%s: changed %v, error %v", to, changed, err)
+		}
+		if exists(own) || !exists(own+preSuffix) {
+			t.Errorf("%s: not as before:\n%s", to, hookFiles(t, root))
+		}
+		removeFile = os.Remove
+		ensureNone(t, ctx, root)
+		if exists(own) || exists(own+preSuffix) {
+			t.Errorf("%s: left behind:\n%s", to, hookFiles(t, root))
+		}
+	}
+}
+
+func ignoresCase(t *testing.T, dir string) bool {
+	t.Helper()
+	file := filepath.Join(dir, "letter-case")
+	writeHook(t, file, "")
+	defer func() { _ = os.Remove(file) }()
+	return exists(filepath.Join(dir, "Letter-Case"))
+}
+
+// The link that leads back never gets the hook's name, so a run that is cut off
+// leaves no link to itself.
+func TestLinkThatLeadsBackIsNotMoved(t *testing.T) {
 	ctx, root := repo(t)
 	own := hookPath(t, ctx, root, "post-commit")
 	symlink(t, "post-commit", own+preSuffix)
-	removeFile = func(string) error { return errors.New("no") }
-	t.Cleanup(func() { removeFile = os.Remove })
-	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err == nil {
-		t.Error("no error")
+	renameFile = func(from, to string) error {
+		if to == own {
+			t.Errorf("moved %s", from)
+		}
+		return os.Rename(from, to)
 	}
-	if exists(own) || !exists(own+preSuffix) {
-		t.Errorf("not as before:\n%s", hookFiles(t, root))
-	}
-	removeFile = os.Remove
+	t.Cleanup(func() { renameFile = os.Rename })
 	ensureNone(t, ctx, root)
 	if exists(own) || exists(own+preSuffix) {
 		t.Errorf("left behind:\n%s", hookFiles(t, root))
+	}
+}
+
+// A hook kept under the name that git started comes first, also when a link took
+// the dispatcher's place (#511).
+func TestOwnKeptHookComesFirst(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		ctx, root := repo(t)
+		log := filepath.Join(t.TempDir(), "log")
+		if both {
+			writeHook(t, hookPath(t, ctx, root, "pre-commit"), blockingHook)
+		}
+		own := hookPath(t, ctx, root, "pre-push")
+		writeHook(t, own, "#!/bin/sh\necho own; exit 4\n")
+		script(t, root, "pre-commit", "a", log)
+		script(t, root, "pre-push", "b", log)
+		ensure(t, ctx, root)
+		if err := os.Remove(own); err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, "pre-commit", own)
+		if out, code := startHook(t, ctx, root, "pre-push", ""); out != "own\n" || code != 4 {
+			t.Errorf("a hook beside the target %v: exit code %d, output %q", both, code, out)
+		}
 	}
 }
 
