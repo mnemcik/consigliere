@@ -336,10 +336,13 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    gives each script the hook's arguments and stdin (a script without the
    execute bit runs through `sh`) and exits non-zero if any script did,
    which only matters for `pre-*` hooks. It needs no temporary folder: it keeps
-   the stdin in memory and passes it to each script through a pipe. The
-   dispatcher lives in the shared git dir, so commits in every worktree run it,
-   and it reads the scripts from the main worktree: a script added in a session
-   worktree takes effect once it has landed.
+   the stdin in memory and passes it to each script through a pipe. As with a
+   plain git hook, git waits for a background process that a script starts and
+   that keeps this stdin open while more than about 64 KB of it is unread; start
+   such a process with `</dev/null`. The dispatcher lives in the shared git dir,
+   so commits in every worktree run it, and it reads the scripts from the main
+   worktree: a script added in a session worktree takes effect once it has
+   landed.
    - **Trust.** Git never versions hooks, so that a pull or a checkout cannot
      make code run. Versioned scripts would undo that, so a script runs only
      when it is *approved*: its content must match the same script in the
