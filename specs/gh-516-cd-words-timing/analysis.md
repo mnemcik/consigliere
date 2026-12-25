@@ -18,41 +18,56 @@ The code isn't slow: four times as many words take about four times as long.
 **What keeps the check fast** is a cap. Reading one `cd` word means reading the rest of the line, so reading them all
 takes time that grows with the square of their number. With more than 256 `cd` words (`maxLandReadings`),
 `landTargets` therefore stops before it reads the first one, and says that it was capped. This is for lines it can't
-follow step by step, such as this one, where the `cd`s are arguments of `echo`. A plain chain of `cd` commands has no such
-cap.
+follow step by step, such as this one, where the `cd`s are arguments of `echo`. A plain chain of `cd` commands has no
+such cap.
 
 ## Recommendation
 
-**Check that it stopped, not how long it took.** The result already shows it: when no `cd` word was read, the list of
-directories holds only the starting directory. When one was read, its target is in the list too.
+**Two checks instead of one limit in seconds.**
 
-The check runs right at the limit: 256 words are read, 257 are not. No clock is needed, and no long line.
+1. **What the result shows.** When no `cd` word was read, the list of directories holds only the starting directory.
+   When one was read, its target is in the list too. The check runs right at the limit: 256 words are read, 257 are
+   not.
+2. **How the time grows.** The first check doesn't see code that parses every word, throws the result away and tests the
+   cap afterwards. So the second one compares two lengths: 8,000 words may take at most 32 times as long as 1,000. Both
+   run on the same machine, so its load matters much less than with a limit in seconds.
 
-I tried this on two broken versions of the code:
+Each was tried on broken versions of the code:
 
-| Broken version | Old check | New check |
+| Broken version | Noticed by |
+|---|---|
+| The cap is removed | 1 |
+| The cap comes only after all words were read | 1 |
+| Only the first 256 words are read | 1 |
+| Every word is parsed before the cap is tested | 2: 55 and 133 times as long in two runs, 73 times with the race detector |
+
+And the second check on the real code, with the race detector:
+
+| Where | Times as long | Longest run of 8,000 words |
 |---|---|---|
-| The cap is removed | not run; by the code it fails, but only after all words were read | fails in 0.2 s |
-| The cap comes only after all words were read | without the race detector, still running after 80 s with 20,000 words | fails in 0.2 s |
+| Mac, load 14 to 18 on 14 cores, 60 rounds | 5.6 to 12.4 | 0.7 s |
+| Linux container, 16 busy loops on the test's 2 cores, 12 rounds | 4.8 to 10.8 | 5.3 s |
 
-**What it doesn't notice:** slow code that somebody adds before the cap and that reads no `cd` word. The check right
-above it in the same test covers the searches through the line that run there: it compares 1,000 and 16,000 `cd`s in a
-chain.
+In the container the old limit of 5 seconds would have failed even with 8,000 words.
+
+**What gets weaker:** code that is slower by about the same factor at every length isn't noticed. The old check
+noticed it once a line took more than 5 seconds.
 
 ## Alternatives
 
 - **A higher limit in seconds.** Fails less often, still depends on the machine, and notices less.
-- **Compare two lengths by time,** as the check above it does. Better than a fixed limit, but it still uses the clock,
-  and it isn't needed where the result shows the answer.
+- **Only the first check.** No clock at all, but it misses the last version in the table. That was the plan at first;
+  the review of the pull request found the gap. The check of a long chain earlier in the same test doesn't fill it: a
+  plain chain never reaches the code around the cap.
 
 ## Other tests that measure time
 
-I searched all tests for `time.Since`. None of these changes here. (One more use, in `TestBadgeLockRefreshesTime`, checks
-the age of a file.)
+I searched all tests for `time.Since`. None of these changes here. (One more use, in `TestBadgeLockRefreshesTime`,
+checks the age of a file.)
 
 | Test | What it measures | Depends on the load? |
 |---|---|---|
-| `TestGateWorktreeLand`, the chain check | 16 times the `cd`s may take at most 64 times as long | Less: both lengths run on the same machine. Measured at a high load: 19 and 29 times |
+| `TestGateWorktreeLand`, the chain check | that 16 times the `cd`s may take at most 64 times as long | Less: both lengths run on the same machine. Measured at a high load: 19 and 29 times |
 | `TestHostileFilesAreRewrittenFast` (`internal/namecheck`) | 5 s for each input | Yes, the same fault. It failed once on 2026-12-24 on a busy Mac, with 5.9 s |
 | `TestHostileContentIsFast`, `TestManyNamesAreFast` (`internal/namecheck`) | 20 s | Yes, with more room |
 | `TestBadgeLockReleasedOnClose` (`internal/session/lock_test.go`) | that a free lock is taken in less than 1 s | Yes, the same fault |
