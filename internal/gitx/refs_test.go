@@ -193,3 +193,56 @@ func TestCommitsAsRecorded(t *testing.T) {
 		t.Errorf("TreeIndex = %v, %v, %v", list, err, lerr)
 	}
 }
+
+func TestLocalBranch(t *testing.T) {
+	ctx, dir := initRepo(t)
+	mustRun(t, ctx, dir, "tag", "v1")
+	for _, a := range [][2]string{
+		{"one", "refs/heads/main"}, {"two", "refs/heads/one"}, {"dangling", "refs/heads/gone"}, {"tagged", "refs/tags/v1"},
+	} {
+		mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/"+a[0], a[1])
+	}
+	for from, to := range map[string]string{"here": "there", "there": "here"} {
+		if err := os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", from), []byte("ref: refs/heads/"+to+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"main": "main", "one": "main", "two": "main", "dangling": "gone", "none": "none"} {
+		if got, err := LocalBranch(ctx, dir, name); err != nil || got != want {
+			t.Errorf("LocalBranch(%s) = %q, %v, want %q", name, got, err, want)
+		}
+	}
+	for name, says := range map[string]string{"tagged": "which is not a branch", "here": "can't tell which ref"} {
+		if got, err := LocalBranch(ctx, dir, name); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("LocalBranch(%s) = %q, %v, want an error with %q", name, got, err, says)
+		}
+	}
+}
+
+// Two spellings are one branch where the disk opens one file by both.
+func TestSameBranch(t *testing.T) {
+	ctx, dir := initRepo(t)
+	const composed, decomposed = "caf\u00e9", "cafe\u0301"
+	mustRun(t, ctx, dir, "branch", "other")
+	mustRun(t, ctx, dir, "branch", composed)
+	opens := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, ".git", "refs", "heads", name))
+		return err == nil
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"main", "main", true},
+		{"gone", "gone", true},
+		{"main", "other", false},
+		{"", "main", false},
+		{"Main", "main", opens("Main")},
+		{composed, decomposed, opens(composed) && opens(decomposed)},
+		{"Gone", "gone", false},
+	} {
+		if got := SameBranch(ctx, dir, c.a, c.b); got != c.want {
+			t.Errorf("SameBranch(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}

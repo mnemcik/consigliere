@@ -1,0 +1,327 @@
+package worktree
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/cgerr"
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
+)
+
+// Landing on a branch that is an alias of the one git has checked out (#520).
+
+// landStrategies are the ones that move the local landing branch.
+var landStrategies = []string{workspace.StrategyLocal, workspace.StrategyDirectToMain}
+
+// aliasWorkspace is a workspace on the branch trunk, which has the file f and
+// tracks nothing. main is an alias of it.
+func aliasWorkspace(t *testing.T, strategy string) (ctx context.Context, root string) {
+	t.Helper()
+	if strategy == workspace.StrategyLocal {
+		ctx, root = setupLocalWorkspace(t)
+		commitFile(t, ctx, root, "f", "old\n", "f")
+	} else {
+		ctx, root = setupWorkspace(t)
+		commitFile(t, ctx, root, "f", "old\n", "f")
+		mustGit(t, ctx, root, "push", "--quiet", "origin", "main")
+		mustGit(t, ctx, root, "branch", "--unset-upstream")
+	}
+	mustGit(t, ctx, root, "branch", "-m", "main", "trunk")
+	mustGit(t, ctx, root, "symbolic-ref", "refs/heads/main", "refs/heads/trunk")
+	return ctx, root
+}
+
+// aliasSession makes a session's worktree that changes f and adds g.
+func aliasSession(t *testing.T, ctx context.Context, root, strategy string) (wt string, opt *LandOptions) {
+	t.Helper()
+	o := defaultOpts(root)
+	o.Local = strategy == workspace.StrategyLocal
+	var log bytes.Buffer
+	wt, err := Create(ctx, "s", o, &log)
+	if err != nil {
+		t.Fatalf("Create: %v\nlog: %s", err, log.String())
+	}
+	commitFile(t, ctx, wt, "f", "new\n", "change f")
+	commitFile(t, ctx, wt, "g", "g\n", "add g")
+	opt = landOpts(wt)
+	opt.Strategy = strategy
+	return wt, opt
+}
+
+func gitText(t *testing.T, ctx context.Context, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitx.Run(ctx, dir, args...)
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return out
+}
+
+// wantLandedIn checks that the checkout at root has what aliasSession landed.
+func wantLandedIn(t *testing.T, ctx context.Context, root, sha string) {
+	t.Helper()
+	if got := headSHA(t, ctx, root); got != sha {
+		t.Errorf("the checkout is at %s, want %s", got, sha)
+	}
+	if got := gitText(t, ctx, root, "status", "--porcelain", "--untracked-files=no"); got != "" {
+		t.Errorf("status:\n%s", got)
+	}
+	for name, want := range map[string]string{"f": "new", "g": "g"} {
+		if got, err := os.ReadFile(filepath.Join(root, name)); err != nil || strings.TrimSpace(string(got)) != want {
+			t.Errorf("%s = %q, %v, want %q", name, got, err, want)
+		}
+	}
+}
+
+// A1.
+func TestLandOnAliasUpdatesTheCheckout(t *testing.T) {
+	for _, strategy := range landStrategies {
+		for _, head := range []string{"trunk", "main"} {
+			t.Run(strategy+" with HEAD on "+head, func(t *testing.T) {
+				ctx, root := aliasWorkspace(t, strategy)
+				mustGit(t, ctx, root, "symbolic-ref", "HEAD", "refs/heads/"+head)
+				_, opt := aliasSession(t, ctx, root, strategy)
+				var log bytes.Buffer
+				res, err := Land(ctx, opt, &log)
+				if err != nil {
+					t.Fatalf("Land: %v\nlog: %s", err, log.String())
+				}
+				wantLandedIn(t, ctx, root, res.SHA)
+			})
+		}
+	}
+}
+
+// A2: it refuses for the same reasons as without an alias.
+func TestLocalLandOnAliasBlocked(t *testing.T) {
+	for name, block := range map[string]func(t *testing.T, ctx context.Context, root string){
+		"uncommitted change": func(t *testing.T, _ context.Context, root string) {
+			if err := os.WriteFile(filepath.Join(root, "f"), []byte("mine\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"rebase": func(t *testing.T, ctx context.Context, root string) {
+			if _, err := gitx.RunEnv(ctx, root, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1"); err == nil {
+				t.Fatal("expected the rebase to stop")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root := aliasWorkspace(t, workspace.StrategyLocal)
+			_, opt := aliasSession(t, ctx, root, workspace.StrategyLocal)
+			before := gitText(t, ctx, root, "rev-parse", "refs/heads/trunk")
+			block(t, ctx, root)
+			var log bytes.Buffer
+			_, err := Land(ctx, opt, &log)
+			wantExit(t, err, cgerr.ExitLandingBlocked, &log)
+			if got := gitText(t, ctx, root, "rev-parse", "refs/heads/trunk"); got != before {
+				t.Errorf("trunk moved from %s to %s", before, got)
+			}
+		})
+	}
+}
+
+// A2: the command of the note works although trunk tracks nothing.
+func TestLandOnAliasSaysWhatToPull(t *testing.T) {
+	ctx, root := aliasWorkspace(t, workspace.StrategyDirectToMain)
+	_, opt := aliasSession(t, ctx, root, workspace.StrategyDirectToMain)
+	if err := os.WriteFile(filepath.Join(root, "mine"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, ctx, root, "add", "mine")
+	before := headSHA(t, ctx, root)
+	var log bytes.Buffer
+	res, err := Land(ctx, opt, &log)
+	if err != nil {
+		t.Fatalf("Land: %v\nlog: %s", err, log.String())
+	}
+	if headSHA(t, ctx, root) != before || gitText(t, ctx, root, "status", "--porcelain") != "A  mine" {
+		t.Error("the checkout with an uncommitted change was touched")
+	}
+	said := regexp.MustCompile(`run 'git (pull [^']+)' there`).FindStringSubmatch(log.String())
+	if said == nil {
+		t.Fatalf("no command in the note:\n%s", log.String())
+	}
+	mustGit(t, ctx, root, "commit", "--quiet", "-m", "mine")
+	mustGit(t, ctx, root, strings.Fields(said[1])...)
+	if !gitx.IsAncestor(ctx, root, res.SHA, "HEAD") {
+		t.Errorf("after git %s the checkout doesn't have the landed commit", said[1])
+	}
+}
+
+// A3: what an alias of no branch leads to is never moved, nor is the session's
+// branch, although it would need a rebase.
+func TestLandOnAliasOfNoBranch(t *testing.T) {
+	setUp := func(t *testing.T, strategy string) (ctx context.Context, root, wt string, opt *LandOptions) {
+		ctx, root = aliasWorkspace(t, strategy)
+		wt, opt = aliasSession(t, ctx, root, strategy)
+		commitFile(t, ctx, root, "later", "x\n", "later")
+		mustGit(t, ctx, root, "tag", "v1")
+		return ctx, root, wt, opt
+	}
+	toTag := func(t *testing.T, ctx context.Context, root string) {
+		mustGit(t, ctx, root, "symbolic-ref", "refs/heads/main", "refs/tags/v1")
+	}
+	inACircle := func(t *testing.T, _ context.Context, root string) {
+		for from, to := range map[string]string{"main": "other", "other": "main"} {
+			if err := os.WriteFile(filepath.Join(root, ".git", "refs", "heads", from), []byte("ref: refs/heads/"+to+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, alias := range map[string]func(*testing.T, context.Context, string){"a tag": toTag, "a circle": inACircle} {
+		for _, detached := range []bool{false, true} {
+			t.Run(fmt.Sprintf("local, %s, detached %v", name, detached), func(t *testing.T) {
+				ctx, root, wt, opt := setUp(t, workspace.StrategyLocal)
+				if detached {
+					mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+					mustGit(t, ctx, root, "branch", "-D", "session/s")
+				}
+				alias(t, ctx, root)
+				session, tag, trunk := headSHA(t, ctx, wt), gitText(t, ctx, root, "rev-parse", "refs/tags/v1"), headSHA(t, ctx, root)
+				var log bytes.Buffer
+				_, err := Land(ctx, opt, &log)
+				wantExit(t, err, cgerr.ExitLandingBlocked, &log)
+				if headSHA(t, ctx, wt) != session || gitText(t, ctx, root, "rev-parse", "refs/tags/v1") != tag || headSHA(t, ctx, root) != trunk {
+					t.Error("something moved")
+				}
+				if detached && gitx.RefExists(ctx, root, "refs/heads/session/s") {
+					t.Error("a refused land made the branch")
+				}
+			})
+		}
+	}
+	t.Run("pushed, a tag", func(t *testing.T) {
+		ctx, root, _, opt := setUp(t, workspace.StrategyDirectToMain)
+		toTag(t, ctx, root)
+		tag := gitText(t, ctx, root, "rev-parse", "refs/tags/v1")
+		var log bytes.Buffer
+		res, err := Land(ctx, opt, &log)
+		if err != nil {
+			t.Fatalf("Land: %v\nlog: %s", err, log.String())
+		}
+		if got := gitText(t, ctx, root, "rev-parse", "refs/remotes/origin/main"); got != res.SHA {
+			t.Errorf("origin/main = %s, want %s", got, res.SHA)
+		}
+		if gitText(t, ctx, root, "rev-parse", "refs/tags/v1") != tag || headSHA(t, ctx, root) != tag {
+			t.Error("something moved")
+		}
+		if !strings.Contains(log.String(), `was not moved to origin/main: refs/heads/main is an alias of "refs/tags/v1", which is not a branch`) {
+			t.Errorf("no note:\n%s", log.String())
+		}
+	})
+}
+
+// ignoresCase reports whether the disk of the tests' folders does.
+func ignoresCase(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(dir, "A"))
+	return err == nil
+}
+
+// A5: the setting can have another letter case than the branch, where git finds
+// the branch by it.
+func TestLocalLandInAnotherCase(t *testing.T) {
+	if !ignoresCase(t) {
+		t.Skip("this disk tells names apart by case")
+	}
+	for name, c := range map[string]struct{ checkout, landing string }{
+		"the setting":  {"trunk", "Trunk"},
+		"git's folder": {"Release/x", "Release/x"}, // git lists it as release/x
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, root := setupLocalWorkspace(t)
+			commitFile(t, ctx, root, "f", "old\n", "f")
+			mustGit(t, ctx, root, "branch", "release/y")
+			mustGit(t, ctx, root, "checkout", "--quiet", "-b", c.checkout)
+			o := localOpts(root)
+			o.LandingBranch = c.landing
+			var log bytes.Buffer
+			wt, err := Create(ctx, "s", o, &log)
+			if err != nil {
+				t.Fatalf("Create: %v\nlog: %s", err, log.String())
+			}
+			commitFile(t, ctx, wt, "f", "new\n", "change f")
+			commitFile(t, ctx, wt, "g", "g\n", "add g")
+			opt := localLandOpts(wt)
+			opt.LandingBranch = c.landing
+			res, err := Land(ctx, opt, &log)
+			if err != nil {
+				t.Fatalf("Land: %v\nlog: %s", err, log.String())
+			}
+			wantLandedIn(t, ctx, root, res.SHA)
+		})
+	}
+}
+
+// A5: where git tells the two names apart, they are two branches.
+func TestLocalLandBesideAnotherCase(t *testing.T) {
+	if ignoresCase(t) {
+		t.Skip("this disk ignores case")
+	}
+	ctx, root := setupLocalWorkspace(t)
+	mustGit(t, ctx, root, "branch", "Main")
+	o := localOpts(root)
+	o.LandingBranch = "Main"
+	var log bytes.Buffer
+	wt, err := Create(ctx, "s", o, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, ctx, wt, "g", "g\n", "add g")
+	opt := localLandOpts(wt)
+	opt.LandingBranch = "Main"
+	before := headSHA(t, ctx, root)
+	res, err := Land(ctx, opt, &log)
+	if err != nil {
+		t.Fatalf("Land: %v\nlog: %s", err, log.String())
+	}
+	if got := headSHA(t, ctx, root); got != before {
+		t.Errorf("the checkout of main moved to %s", got)
+	}
+	if got := gitText(t, ctx, root, "rev-parse", "refs/heads/Main"); got != res.SHA {
+		t.Errorf("Main = %s, want %s", got, res.SHA)
+	}
+}
+
+// A7: with trunk checked out nowhere, only the branch moves.
+func TestLandOnAliasCheckedOutNowhere(t *testing.T) {
+	for _, strategy := range landStrategies {
+		t.Run(strategy, func(t *testing.T) {
+			ctx, root := aliasWorkspace(t, strategy)
+			mustGit(t, ctx, root, "switch", "--quiet", "-c", "elsewhere")
+			mustGit(t, ctx, root, "config", "branch.trunk.remote", ".")
+			mustGit(t, ctx, root, "config", "branch.trunk.merge", "refs/heads/elsewhere")
+			_, opt := aliasSession(t, ctx, root, strategy)
+			before := headSHA(t, ctx, root)
+			var log bytes.Buffer
+			res, err := Land(ctx, opt, &log)
+			if err != nil {
+				t.Fatalf("Land: %v\nlog: %s", err, log.String())
+			}
+			if got := gitText(t, ctx, root, "rev-parse", "refs/heads/trunk"); got != res.SHA {
+				t.Errorf("trunk = %s, want %s\nlog: %s", got, res.SHA, log.String())
+			}
+			if got := gitText(t, ctx, root, "symbolic-ref", "refs/heads/main"); got != "refs/heads/trunk" {
+				t.Errorf("main leads to %s", got)
+			}
+			if got := gitText(t, ctx, root, "config", "--get-regexp", `^branch\.(trunk|main)\.`); got != "branch.trunk.remote .\nbranch.trunk.merge refs/heads/elsewhere" {
+				t.Errorf("tracking:\n%s", got)
+			}
+			if headSHA(t, ctx, root) != before {
+				t.Error("the main checkout moved")
+			}
+		})
+	}
+}

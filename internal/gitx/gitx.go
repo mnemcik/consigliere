@@ -500,6 +500,11 @@ func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
 	if sameName(a, b) {
 		return true, nil
 	}
+	return sameRefFile(ctx, dir, a, b)
+}
+
+// sameRefFile reports whether two whole ref names open the same file.
+func sameRefFile(ctx context.Context, dir, a, b string) (bool, error) {
 	common, err := commonDir(ctx, dir)
 	if err != nil {
 		return false, err

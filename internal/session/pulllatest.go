@@ -35,9 +35,12 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 		return PullResult{} // not in a git repo — nothing to do
 	}
 
-	branch, err := gitx.HeadBranch(ctx, root)
-	if err != nil || branch != landingBranch {
-		return PullResult{} // detached or not on the landing branch
+	head, err := gitx.HeadBranch(ctx, root)
+	if err != nil {
+		return PullResult{} // detached
+	}
+	if branch, err := gitx.LocalBranch(ctx, root, landingBranch); err != nil || !gitx.SameBranch(ctx, root, head, branch) {
+		return PullResult{} // not on the landing branch
 	}
 	if !gitx.IsClean(ctx, root) {
 		return PullResult{} // dirty tree — leave it alone

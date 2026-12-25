@@ -35,9 +35,13 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 	if err != nil {
 		return err
 	}
+	branch, err := gitx.LocalBranch(ctx, root, landingBranch)
+	if err != nil {
+		return fmt.Errorf("%w, so nothing was changed", err)
+	}
 	for i := range list {
 		w := &list[i]
-		if w.Bare || i > 0 && w.Branch != landingBranch {
+		if w.Bare || i > 0 && !gitx.SameBranch(ctx, root, w.Branch, branch) {
 			continue
 		}
 		if w.Prunable {

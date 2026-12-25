@@ -69,6 +69,50 @@ func RefTarget(ctx context.Context, dir, ref string) (string, error) {
 	return "", fmt.Errorf("can't tell which ref %s leads to: %w", ref, errors.Join(err, stepErr))
 }
 
+// LocalBranch returns the branch that the local branch name leads to: another one
+// when it is an alias (a symbolic ref, as after a rename), else name itself, also
+// when there is no such branch. git calls a checkout by that branch, never by the
+// alias. An alias of anything but a branch is an error.
+func LocalBranch(ctx context.Context, dir, name string) (string, error) {
+	ref := BranchRef(name)
+	to, err := RefTarget(ctx, dir, ref)
+	if err != nil || to == ref {
+		return name, err
+	}
+	branch, ok := strings.CutPrefix(to, headsPrefix)
+	if !ok || !PlainBranchName(ctx, dir, branch) {
+		return "", fmt.Errorf("%s is an alias of %q, which is not a branch", ref, to)
+	}
+	return branch, nil
+}
+
+// SameBranch reports whether two names mean the same local branch: they are equal,
+// or both open the same file on a disk that ignores case or how accented letters
+// are encoded. git calls a checkout by the name it was checked out by, so that can
+// be another one than the ref is listed by.
+func SameBranch(ctx context.Context, dir, a, b string) bool {
+	if a == b {
+		return true
+	}
+	if !sameName(a, b) {
+		return false
+	}
+	same, err := sameRefFile(ctx, dir, BranchRef(a), BranchRef(b))
+	return err == nil && same
+}
+
+// PlainBranchName reports whether name is a branch name git accepts as is
+// (`git check-ref-format --branch` prints it unchanged, so no `@{-1}`
+// shorthand) and doesn't start with '-'.
+func PlainBranchName(ctx context.Context, dir, name string) bool {
+	if name == "" || strings.HasPrefix(name, "-") {
+		return false
+	}
+	// Raw: Run trims, and a name can begin or end with a Unicode space.
+	out, err := RunRaw(ctx, dir, "check-ref-format", "--branch", name)
+	return err == nil && string(out) == name+"\n"
+}
+
 // hasNextStep reports whether ref is an alias, also one that git can't follow.
 func hasNextStep(ctx context.Context, dir, ref string) (bool, error) {
 	_, err := Run(ctx, dir, "symbolic-ref", "--quiet", "--no-recurse", ref)

@@ -136,3 +136,33 @@ func TestFetchFailureMessageByClass(t *testing.T) {
 		})
 	}
 }
+
+// The landing branch can be an alias of the branch git has checked out (#520).
+func TestPullLatestOnAlias(t *testing.T) {
+	ctx, ws, ws2 := twoClones(t)
+	gitRun(t, ctx, ws, "branch", "-m", "main", "trunk")
+	gitRun(t, ctx, ws, "symbolic-ref", "refs/heads/main", "refs/heads/trunk")
+	gitRun(t, ctx, ws, "tag", "v1")
+	gitRun(t, ctx, ws2, "commit", "--allow-empty", "-m", "c2")
+	gitRun(t, ctx, ws2, "push", "--quiet", "origin", "main")
+	want, err := gitx.RevParse(ctx, ws2, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := PullLatest(ctx, ws, "main"); res.To != want {
+		t.Errorf("pulled to %q (%s), want %s", res.To, res.SystemMessage, want)
+	}
+	if got, err := gitx.RevParse(ctx, ws, "refs/heads/trunk"); err != nil || got != want {
+		t.Errorf("trunk = %s, %v, want %s", got, err, want)
+	}
+
+	gitRun(t, ctx, ws, "symbolic-ref", "refs/heads/main", "refs/tags/v1")
+	gitRun(t, ctx, ws2, "commit", "--allow-empty", "-m", "c3")
+	gitRun(t, ctx, ws2, "push", "--quiet", "origin", "main")
+	if res := PullLatest(ctx, ws, "main"); res != (PullResult{}) {
+		t.Errorf("with an alias of a tag: %+v", res)
+	}
+	if got, err := gitx.RevParse(ctx, ws, "HEAD"); err != nil || got != want {
+		t.Errorf("the checkout is at %s, %v, want %s", got, err, want)
+	}
+}
