@@ -2,6 +2,7 @@ package githooks
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +28,7 @@ func startHook(t *testing.T, ctx context.Context, root, hook, input string) (out
 	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", hookPath(t, ctx, root, hook), "arg") //nolint:gosec // test repository
+	cmd := exec.CommandContext(ctx, "sh", filepath.ToSlash(hookPath(t, ctx, root, hook)), "arg") //nolint:gosec // test repository
 	cmd.Dir = root
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Env = append(os.Environ(), "own=theirs")
@@ -239,6 +240,53 @@ func TestLinkedHookThatStartsItself(t *testing.T) {
 	out, code = startHook(t, ctx, root, "pre-commit", "")
 	if runs := strings.Count(read(t, log), "run"); runs != 15 || code != 0 || out != "" {
 		t.Errorf("not a link: %d runs, exit code %d, output %q", runs, code, out)
+	}
+}
+
+// The count is for what the user's hook starts: an approved script doesn't get it,
+// and a value that cg didn't write counts as none (#511).
+func TestLinkedHookCountIsOnlyForTheHook(t *testing.T) {
+	ctx, root := repo(t)
+	log := filepath.Join(t.TempDir(), "log")
+	writeHook(t, hookPath(t, ctx, root, "pre-commit"), "#!/bin/sh\necho \"hook $CG_LINKED_HOOKS\"\n")
+	symlink(t, "pre-commit", hookPath(t, ctx, root, "pre-push"))
+	for _, hook := range []string{"pre-commit", "pre-push"} {
+		script(t, root, hook, "a", log)
+		body := "#!/bin/sh\necho \"script ${CG_LINKED_HOOKS-none}\"\n"
+		if err := os.WriteFile(filepath.Join(root, DirRel, hook+".d", "a"), []byte(body), 0o755); err != nil { //nolint:gosec // test hook
+			t.Fatal(err)
+		}
+	}
+	ensure(t, ctx, root)
+	if out, code := startHook(t, ctx, root, "pre-push", ""); out != "hook 1\nscript none\n" || code != 0 {
+		t.Errorf("exit code %d, output %q", code, out)
+	}
+	for value, want := range map[string]string{"3": "hook 4\n", "08": "hook 1\n", "1 2": "hook 1\n", "a[$(echo ran >&2)0]": "hook 1\n"} {
+		t.Setenv("CG_LINKED_HOOKS", value)
+		out, code := startHook(t, ctx, root, "pre-push", "")
+		if !strings.HasPrefix(out, want) || code != 0 {
+			t.Errorf("%q: exit code %d, output %q", value, code, out)
+		}
+	}
+}
+
+// When the link that leads back can't be deleted, the next run tries again.
+func TestLinkThatLeadsBackStaysForTheNextRun(t *testing.T) {
+	ctx, root := repo(t)
+	own := hookPath(t, ctx, root, "post-commit")
+	symlink(t, "post-commit", own+preSuffix)
+	removeFile = func(string) error { return errors.New("no") }
+	t.Cleanup(func() { removeFile = os.Remove })
+	if _, err := Ensure(ctx, root, time.Minute, trusting(nil)); err == nil {
+		t.Error("no error")
+	}
+	if exists(own) || !exists(own+preSuffix) {
+		t.Errorf("not as before:\n%s", hookFiles(t, root))
+	}
+	removeFile = os.Remove
+	ensureNone(t, ctx, root)
+	if exists(own) || exists(own+preSuffix) {
+		t.Errorf("left behind:\n%s", hookFiles(t, root))
 	}
 }
 

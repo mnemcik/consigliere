@@ -146,18 +146,25 @@ kept() (
 )
 status=0
 cg_own=$(kept)
-if [ "$cg_own" != "$0.pre-cg" ] && [ -x "$cg_own" ]; then
+if [ -x "$cg_own" ] && [ "$cg_own" = "$0.pre-cg" ]; then
+	feed "$cg_own" "$@" || status=$?
+elif [ -x "$cg_own" ]; then
 	# Reached through a link, the user's hook sees the name of another hook. If it
-	# goes by its name to start this one, it would do so without end.
-	CG_LINKED_HOOKS=$((${CG_LINKED_HOOKS:-0} + 1))
-	export CG_LINKED_HOOKS
-	if [ "$CG_LINKED_HOOKS" -gt 10 ]; then
+	# goes by its name to start this one, it would do so without end. Only what it
+	# starts gets the count, not the scripts below.
+	case "${CG_LINKED_HOOKS-}" in
+	[1-9]) ;;
+	10)
 		printf '%s\n' "cg: not running your $hook hook: it is a link to another hook and has started itself 10 times; use a copy of the script instead of the link" >&2
 		exit 1
-	fi
-fi
-if [ -x "$cg_own" ]; then
-	feed "$cg_own" "$@" || status=$?
+		;;
+	*) CG_LINKED_HOOKS=0 ;;
+	esac
+	(
+		CG_LINKED_HOOKS=$((CG_LINKED_HOOKS + 1))
+		export CG_LINKED_HOOKS
+		feed "$cg_own" "$@"
+	) || status=$?
 fi
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit $status
 allow="$common/` + AllowFile + `"
@@ -773,7 +780,10 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 			return false, err
 		}
 		if leadsTo(path, path) { // it led here, so it kept no hook
-			return true, removeFile(path)
+			if err := removeFile(path); err != nil {
+				// Back, so that the next run tries again.
+				return true, errors.Join(err, renameFile(path, pre))
+			}
 		}
 		return true, nil
 	}
