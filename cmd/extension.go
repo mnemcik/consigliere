@@ -287,16 +287,15 @@ func reapply(root, manifestDir string, m *extension.Manifest, installed []worksp
 		old.Files = opts.LegacyBases
 		res.KeptUnknown = old.Files == nil
 	}
-	res.KeptFiles = res.Skills.KeptFiles
 	if orphan := extension.OrphanLedger(root, old, ledger); orphan != nil {
-		orphan, keptFiles := extension.KeepOthersFiles(root, orphan, opts.Others)
-		res.KeptFiles = append(res.KeptFiles, keptFiles...)
+		orphan = extension.KeepOthersFiles(root, orphan, opts.Others, &res.Skills)
 		kept, rerr := extension.Reverse(root, orphan)
 		if rerr != nil {
 			return res, undo.Restore(fmt.Errorf("removing dropped contributions for %q: %w", m.Name, rerr))
 		}
 		res.Kept = kept
 	}
+	res.KeptFiles = res.Skills.KeptFiles
 	if err := ledger.Save(root); err != nil {
 		return res, undo.Restore(fmt.Errorf("writing ledger for %q: %w", m.Name, err))
 	}
@@ -1189,8 +1188,8 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		if err := extension.RemoveSkills(root, ledger, &extension.ApplyOptions{Context: cmd.Context(), ExtensionName: name, Others: others}, &skills); err != nil {
 			return cgerr.New(cgerr.ExitUsage, "removing skills of %q: %v", name, err)
 		}
+		ledger = extension.KeepOthersFiles(root, ledger, others, &skills)
 		printSkillReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), &skills)
-		ledger, keptFiles := extension.KeepOthersFiles(root, ledger, others)
 		kept, rerr := extension.Reverse(root, ledger)
 		if rerr != nil {
 			return fmt.Errorf("reversing contributions for %q: %w", name, rerr)
@@ -1198,7 +1197,7 @@ func runExtRemove(cmd *cobra.Command, args []string) error {
 		for _, k := range kept {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  kept %s: you changed it since install; delete it yourself if it's not needed\n", session.Neutralise(k))
 		}
-		newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(name, append(skills.KeptFiles, keptFiles...))
+		newKeptFilesReport(cmd.OutOrStdout(), root, nil).add(name, skills.KeptFiles)
 		if rmErr := extension.RemoveLedger(root, name); rmErr != nil {
 			return fmt.Errorf("removing ledger for %q: %w", name, rmErr)
 		}

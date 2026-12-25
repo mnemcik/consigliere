@@ -58,12 +58,6 @@ func (h *InstallPaths) mayHaveForm(p string) bool {
 	return ok && ValidName(hook) && strings.HasPrefix(file, h.name+"-") && !strings.Contains(file, "/")
 }
 
-// hasFile reports whether p is one file on disk with a file of the extension. It
-// is for keeping (places.has).
-func (h *InstallPaths) hasFile(at *places, p string) bool {
-	return h.mayHaveForm(p) || at.has(h.paths, p) || at.has(h.copies, p) || at.has(h.skills, p)
-}
-
 // addManifest adds the hook paths an install of m writes, each once: one
 // wrapper may serve several entries.
 func (h *InstallPaths) addManifest(m *Manifest) {
@@ -241,59 +235,37 @@ type KeptFile struct {
 	Unreadable bool
 }
 
-// othersWith returns an entry for each extension in recorded, other than name,
-// that has a file at p, by where it leads. One whose ledger can't be read may
-// have any file that exists.
-func othersWith(at *places, recorded map[string]InstallPaths, name, p string) []KeptFile {
-	var out []KeptFile
-	for _, other := range slices.Sorted(maps.Keys(recorded)) {
-		h := recorded[other]
-		if other == name {
-			continue
-		}
-		if h.hasFile(at, p) || (h.Unreadable && onDisk(at.root, p)) {
-			out = append(out, KeptFile{Path: p, Other: other, Unreadable: h.Unreadable})
-		}
-	}
-	return out
-}
-
 // KeepOthersFiles returns l without the hook paths, notes and templates another
 // extension in recorded has, so that reversing the result deletes and
-// unregisters none of them, and the paths it left out. l itself isn't changed.
-func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths) (*Ledger, []KeptFile) {
-	var kept []KeptFile
-	at := newPlaces(root)
-	// owned reports whether another extension has the hook file p, and whether
-	// its registration may be that extension's too.
-	owned := func(p string) (same, exact bool) {
-		for _, other := range slices.Sorted(maps.Keys(recorded)) {
-			h := recorded[other]
-			if other == l.Name || !h.hasFile(at, p) {
-				continue
-			}
-			same, exact = true, exact || h.Unreadable || containsStr(h.paths, p)
-			if k := (KeptFile{Path: p, Other: other, Unreadable: h.Unreadable}); !slices.Contains(kept, k) {
-				kept = append(kept, k)
+// unregisters none of them, and adds to report which files stay, those of
+// OrphanLedger's included. l itself isn't changed.
+func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths, report *SkillReport) *Ledger {
+	stay := &staying{at: newPlaces(root), name: l.Name, next: l.next, others: recorded, report: report}
+	for _, p := range l.linked {
+		stay.keep(p, containsStr(l.GitHooks, p) || l.keepFiles[p])
+	}
+	stay.next = nil // what l still lists is no file of the new version
+	// exact reports whether the registration of hook wrapper p may be another
+	// extension's too.
+	exact := func(p string) bool {
+		for other, h := range recorded {
+			if other != l.Name && (h.mayHaveForm(p) || containsStr(h.paths, p)) {
+				return true
 			}
 		}
-		return same, exact
+		return false
 	}
 	// others leaves out of copies (notes or templates) the files another
 	// extension has, a hook path included: an older cg installed a note there.
 	others := func(copies []string) []string {
-		return slices.DeleteFunc(slices.Clone(copies), func(p string) bool {
-			with := othersWith(at, recorded, l.Name, p)
-			kept = append(kept, with...)
-			return len(with) > 0
-		})
+		return slices.DeleteFunc(slices.Clone(copies), func(p string) bool { return stay.keep(p, false) })
 	}
 	out := *l
 	out.Notes, out.Templates = others(l.Notes), others(l.Templates)
 	out.Hooks, out.GitHooks, out.keepFiles = nil, nil, maps.Clone(l.keepFiles)
 	for _, h := range l.Hooks {
-		same, exact := owned(h.Wrapper)
-		if exact {
+		same := stay.keep(h.Wrapper, true)
+		if exact(h.Wrapper) {
 			continue
 		}
 		if same {
@@ -307,9 +279,9 @@ func KeepOthersFiles(root string, l *Ledger, recorded map[string]InstallPaths) (
 		out.Hooks = append(out.Hooks, h)
 	}
 	for _, g := range l.GitHooks {
-		if same, _ := owned(g); !same {
+		if !stay.keep(g, true) {
 			out.GitHooks = append(out.GitHooks, g)
 		}
 	}
-	return &out, kept
+	return &out
 }

@@ -90,23 +90,15 @@ func SkillTargetAliases(root, t string) []string {
 }
 
 // SameSkillTargetDir reports whether targets a and b put skills in the same
-// place on disk. A missing directory counts by where it would be created,
-// through links too, also ones that lead to nothing yet: its longest existing
-// part, compared with os.SameFile (spelling and case don't matter), and the
-// parts below it, compared like other destinations. So .claude -> .agents makes
-// .claude/skills and .agents/skills one place even before skills/ exists.
+// place on disk (onePlace). So .claude -> .agents makes .claude/skills and
+// .agents/skills one place even before skills/ exists.
 func SameSkillTargetDir(root, a, b string) bool {
 	if a == b {
 		return true
 	}
 	da, ok1 := SkillTargetDir(a)
 	db, ok2 := SkillTargetDir(b)
-	if !ok1 || !ok2 {
-		return false
-	}
-	ia, restA, okA := existingPart(filepath.Join(root, filepath.FromSlash(da)))
-	ib, restB, okB := existingPart(filepath.Join(root, filepath.FromSlash(db)))
-	return okA && okB && destKey(restA) == destKey(restB) && os.SameFile(ia, ib)
+	return ok1 && ok2 && onePlace(filepath.Join(root, filepath.FromSlash(da)), filepath.Join(root, filepath.FromSlash(db)))
 }
 
 // existingPart follows p's links and returns what os.Stat reports for the
@@ -425,6 +417,8 @@ type SkillReport struct {
 	// KeptFiles are files the run would have deleted, but another extension
 	// has them too.
 	KeptFiles []KeptFile
+	// stayed are the dropped files that the two above already name.
+	stayed []string
 }
 
 func (r *SkillReport) notice(format string, a ...any) {
@@ -498,6 +492,9 @@ type skillPathPlan struct {
 	// clearDir says dest is now a directory, every file in it dropped: it is
 	// removed (once emptied) before the file is written.
 	clearDir bool
+	// also are other paths to the same file, by a target directory that links to
+	// another: the file is written once, and recorded under each.
+	also []string
 	// seen is the content id the plan found on disk ("" when absent); a
 	// replace checks it again right before writing.
 	seen string
@@ -517,9 +514,6 @@ type skillPlan struct {
 	// shipped are the note and template destinations of the new version,
 	// which a gone skill directory may still hold (S41).
 	shipped map[string]bool
-	// kept are dropped files that stay and are already reported: another extension
-	// has them, or they are one file with one the extension still has.
-	kept []string
 }
 
 type skillDir struct {
@@ -676,55 +670,10 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			}
 		}
 	}
-	// keep adds dest to the kept files when another extension has it too.
-	keep := func(dest string) bool {
-		with := othersWith(at, opts.Others, opts.ExtensionName, dest)
-		if len(with) == 0 {
-			return false
-		}
-		if report != nil {
-			report.KeptFiles = append(report.KeptFiles, with...)
-		}
-		plan.kept = append(plan.kept, dest)
-		return true
-	}
-	// leave says that dest, no longer recorded, stays because it is one file with
-	// f. Where dest is only another way to the directory entry of a file the new
-	// version has, nothing is left; to one already reported, nothing is new.
-	// Another extension has dest only when it records that entry: one that has f
-	// doesn't manage a link to it.
-	next := slices.Concat(copies, order)
-	leave := func(dest, f string) {
-		if !onDisk(root, dest) || hasEntry(root, next, dest) || hasEntry(root, plan.kept, dest) {
-			return
-		}
-		plan.kept = append(plan.kept, dest)
-		var theirs []KeptFile
-		for _, name := range slices.Sorted(maps.Keys(opts.Others)) {
-			h := opts.Others[name]
-			if name != opts.ExtensionName && (h.Unreadable || hasEntry(root, slices.Concat(h.paths, h.copies, h.skills), dest)) {
-				theirs = append(theirs, KeptFile{Path: dest, Other: name, Unreadable: h.Unreadable})
-			}
-		}
-		if len(theirs) > 0 {
-			if report != nil {
-				report.KeptFiles = append(report.KeptFiles, theirs...)
-			}
-			return
-		}
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(f))); err != nil {
-			report.notice("left %s: it is a link to %s, which the extension still has but which wasn't there, so cg didn't delete it and no longer manages it", dest, f)
-			return
-		}
-		report.notice("left %s: it was one file with %s, which the extension still has, so cg didn't delete it and no longer manages it", dest, f)
-	}
+	stay := &staying{at: at, name: opts.ExtensionName, next: slices.Concat(copies, order), others: opts.Others, report: report}
 	var dropped []string
 	for _, dest := range slices.Sorted(maps.Keys(oldFiles)) {
 		if _, ok := wanted[dest]; ok {
-			continue
-		}
-		if n := slices.IndexFunc(copies, func(c string) bool { return at.has([]string{c}, dest) }); n >= 0 {
-			leave(dest, copies[n]) // a note or template now, maybe through a linked target directory
 			continue
 		}
 		if w := sameFileAs(root, dest, wantedInfo); w != "" {
@@ -735,12 +684,11 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			if _, recorded := oldFiles[w]; hasEntry(root, []string{w}, dest) || (!recorded && renamed[w] == "") {
 				renamed[w] = dest
 			}
-			leave(dest, w)
-			continue
 		}
-		dropped = append(dropped, dest)
+		if !stay.keep(dest, false) {
+			dropped = append(dropped, dest)
+		}
 	}
-	dropped = slices.DeleteFunc(dropped, keep)
 	if old != nil {
 		for _, s := range old.Skills {
 			for _, t := range s.Targets {
@@ -768,6 +716,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 	}
 
+	inOld := func(dest string) bool { _, ok := oldFiles[dest]; return ok }
 	base := func(dest string) (id string, tracked bool) {
 		if old == nil {
 			return "", false
@@ -775,7 +724,11 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		if from, ok := renamed[dest]; ok {
 			dest = from
 		}
-		_, tracked = oldFiles[dest]
+		if _, tracked = oldFiles[dest]; !tracked {
+			if twin := skillTwin(root, dest, inOld); twin != "" {
+				dest, tracked = twin, true
+			}
+		}
 		// Old notes and templates may be spelled ./… in the ledger.
 		tracked = tracked || containsDest(old.Notes, dest) || containsDest(old.Templates, dest)
 		if old.HasContentIDs() {
@@ -790,6 +743,11 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 	// Dropped paths first: deleting them can clear the way for a wanted path
 	// (a managed directory replaced by a file, or the reverse).
 	for _, dest := range dropped {
+		if twin := skillTwin(root, dest, func(p string) bool { _, ok := droppedSet[p]; return ok }); twin != "" {
+			droppedSet[dest] = droppedSet[twin] // planned already, by its other path
+			continue
+		}
+		droppedSet[dest] = false
 		if isLink(filepath.Join(root, filepath.FromSlash(dest))) {
 			blocked = append(blocked, fmt.Sprintf("%s is a symbolic link, and cg manages only regular files there", dest))
 			continue
@@ -811,12 +769,18 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			edited = append(edited, dest)
 			p.op = opDeleteEdited
 		}
-		if p.op != opLeave {
-			droppedSet[dest] = true
-		}
+		droppedSet[dest] = p.op != opLeave
 		plan.paths = append(plan.paths, p)
 	}
+	planned := map[string]int{} // index in plan.paths, -1 for a blocked one
 	for _, dest := range order {
+		if twin := skillTwin(root, dest, func(p string) bool { _, ok := planned[p]; return ok }); twin != "" {
+			if n := planned[twin]; n >= 0 {
+				plan.paths[n].also = append(plan.paths[n].also, dest)
+			}
+			continue
+		}
+		planned[dest] = -1
 		w := wanted[dest]
 		abs := filepath.Join(root, filepath.FromSlash(dest))
 		if isLink(abs) {
@@ -839,8 +803,14 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 		}
 		p.missing = disk == ""
 		p.seen = disk
-		if from := renamed[dest]; from != "" && strings.EqualFold(from, dest) && hasEntry(root, []string{from}, dest) {
-			p.renameFrom = from // a case-only rename: give the file the new name
+		if from := renamed[dest]; from != "" && hasEntry(root, []string{from}, dest) {
+			// A case-only rename: give the file the new name. The old one may be
+			// recorded under another target.
+			if name := entryName(root, dest); name != "" {
+				p.renameFrom = besideName(dest, name)
+			} else if strings.EqualFold(from, dest) {
+				p.renameFrom = from
+			}
 		}
 		b, tracked := base(dest)
 		switch {
@@ -863,6 +833,7 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			edited = append(edited, dest)
 			p.op = opReplace
 		}
+		planned[dest] = len(plan.paths)
 		plan.paths = append(plan.paths, p)
 	}
 	if len(blocked) > 0 {
@@ -971,18 +942,26 @@ func checkSeparateSkills(at *places, skills []LedgerSkill, copies []string) erro
 // sameFileAs returns the path in wanted that names the same file on disk as
 // old, or "": a case variant on a file system that ignores case, or the
 // same file reached through a target directory that links to another (say
-// .claude/skills -> ../.agents/skills). Deleting old would delete wanted.
+// .claude/skills -> ../.agents/skills). Deleting old would delete wanted. A path
+// that is only a link of old's comes after one that is old's own entry.
 func sameFileAs(root, old string, wanted []pathInfo) string {
 	oi, err := os.Stat(filepath.Join(root, filepath.FromSlash(old)))
 	if err != nil {
 		return ""
 	}
+	link := ""
 	for _, w := range wanted {
-		if w.path != old && os.SameFile(oi, w.info) {
+		if w.path == old || !os.SameFile(oi, w.info) {
+			continue
+		}
+		if hasEntry(root, []string{w.path}, old) {
 			return w.path
 		}
+		if link == "" {
+			link = w.path
+		}
 	}
-	return ""
+	return link
 }
 
 // pathInfo is a workspace-relative path and what os.Stat returned for it.
@@ -1332,8 +1311,8 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 	if plan == nil {
 		return nil
 	}
-	for _, p := range plan.paths {
-		if err := applySkillPath(root, &p, l, snap, report); err != nil {
+	for i := range plan.paths {
+		if err := applySkillPath(root, &plan.paths[i], l, snap, report); err != nil {
 			return err
 		}
 	}
@@ -1353,7 +1332,7 @@ func applySkills(root string, plan *skillPlan, l *Ledger, snap *snapshot, report
 		}
 		at, copies := newPlaces(root), slices.Collect(maps.Keys(plan.shipped))
 		for _, f := range left {
-			if at.has(copies, d.dir+"/"+f) || hasEntry(root, plan.kept, d.dir+"/"+f) {
+			if at.has(copies, d.dir+"/"+f) || (report != nil && hasEntry(root, report.stayed, d.dir+"/"+f)) {
 				continue
 			}
 			where := ""
@@ -1404,14 +1383,26 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		if err := renameFile(root, p.renameFrom, p.dest); err != nil {
 			return fmt.Errorf("renaming %s to %s: %w", session.Neutralise(p.renameFrom), session.Neutralise(p.dest), err)
 		}
-		// The paths come from the extension's tree.
-		if session.Printable(p.renameFrom) && session.Printable(p.dest) {
+		// The paths come from the extension's tree. git takes none that goes
+		// through a link.
+		from, to := p.renameFrom, p.dest
+		if rootReal, err := resolvePath(root); err == nil {
+			if dir, ok := realRel(root, rootReal, path.Dir(p.dest)); ok && dir != path.Dir(p.dest) {
+				from, to = dir+"/"+path.Base(from), dir+"/"+path.Base(to)
+			}
+		}
+		if session.Printable(from) && session.Printable(to) {
 			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so run `git mv --force %s %s` from the workspace root before you commit",
-				p.renameFrom, p.dest, gitMvWord(p.renameFrom), gitMvWord(p.dest))
+				from, to, gitMvWord(from), gitMvWord(to))
 		} else {
 			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so rename it with git mv --force "+
 				"from the workspace root before you commit (its path holds characters cg doesn't print, shown as ?, so no command is given)",
-				session.Neutralise(p.renameFrom), session.Neutralise(p.dest))
+				session.Neutralise(from), session.Neutralise(to))
+		}
+	}
+	record := func() {
+		for _, dest := range append([]string{p.dest}, p.also...) {
+			l.Files[dest] = p.next
 		}
 	}
 	write := func() error {
@@ -1431,7 +1422,7 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 		if err := writeFileMode(root, p.dest, p.data, p.mode); err != nil {
 			return fmt.Errorf("writing %s: %w", session.Neutralise(p.dest), err)
 		}
-		l.Files[p.dest] = p.next
+		record()
 		return nil
 	}
 	remove := func() error {
@@ -1453,14 +1444,14 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 			report.notice("your change to %s was replaced by the extension's version; it is in git history; to customise this skill, put your additions in %s", p.dest, localFileFor(p.dest))
 		}
 	case opAdopt:
-		l.Files[p.dest] = p.next
+		record()
 	case opMode:
 		if err := chmodFile(root, p.dest, p.mode); err != nil {
 			return fmt.Errorf("setting the mode of %s: %w", session.Neutralise(p.dest), err)
 		}
-		l.Files[p.dest] = p.next
+		record()
 	case opKeep:
-		l.Files[p.dest] = p.next // not adopted: the base stays the extension's content (S36)
+		record() // not adopted: the base stays the extension's content (S36)
 		report.notice("%s differs from the extension's version; the next `cg extension update` replaces it (or asks you to commit first)", p.dest)
 	case opDelete:
 		return remove()
@@ -1481,7 +1472,8 @@ func captureSkills(root string, plan *skillPlan, snap *snapshot) error {
 	if plan == nil {
 		return nil
 	}
-	for _, p := range plan.paths {
+	for i := range plan.paths {
+		p := &plan.paths[i]
 		if p.renameFrom != "" {
 			if err := snap.captureIfTouched(filepath.Join(root, filepath.FromSlash(p.renameFrom))); err != nil {
 				return err

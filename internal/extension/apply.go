@@ -443,7 +443,17 @@ func OrphanLedger(root string, old, next *Ledger) *Ledger {
 	// Compared in their clean form ("./x" is "x"); the orphan keeps the old
 	// spelling, the key of its base in Files.
 	at, files := newPlaces(root), next.files()
-	shipped := func(p string) bool { return containsDest(files, p) || at.has(files, p) }
+	orphan.next = files
+	shipped := func(p string) bool {
+		if containsDest(files, p) {
+			return true
+		}
+		if !at.has(files, p) {
+			return false
+		}
+		orphan.linked = append(orphan.linked, p)
+		return true
+	}
 	for _, p := range old.Notes {
 		if !shipped(p) {
 			orphan.Notes = append(orphan.Notes, p)
@@ -487,7 +497,7 @@ func OrphanLedger(root string, old, next *Ledger) *Ledger {
 	}
 	if len(orphan.ClaudeMDSections) == 0 && len(orphan.Notes) == 0 &&
 		len(orphan.Templates) == 0 && len(orphan.Hooks) == 0 && len(orphan.GitHooks) == 0 &&
-		len(orphan.Gitignore) == 0 && len(orphan.IndexRows) == 0 {
+		len(orphan.Gitignore) == 0 && len(orphan.IndexRows) == 0 && len(orphan.linked) == 0 {
 		return nil
 	}
 	return orphan

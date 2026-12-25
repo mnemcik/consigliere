@@ -255,7 +255,9 @@ func TestKeepOthersCopiesInAnotherCase(t *testing.T) {
 		want = []string{"notes/x.md", "docs/a1.md"} // this file system ignores case
 	}
 	l := &Ledger{Name: "b", Notes: []string{"notes/x.md", "docs/a1.md", "notes/gone.md"}}
-	_, kept := KeepOthersFiles(root, l, map[string]InstallPaths{"a": {name: "a", copies: []string{"notes/X.md", "notes/a1.md", "notes/Gone.md"}}})
+	report := &SkillReport{}
+	KeepOthersFiles(root, l, map[string]InstallPaths{"a": {name: "a", copies: []string{"notes/X.md", "notes/a1.md", "notes/Gone.md"}}}, report)
+	kept := report.KeptFiles
 	got := make([]string, 0, len(kept))
 	for _, k := range kept {
 		got = append(got, k.Path)
@@ -1071,7 +1073,9 @@ func TestKeepOthersCopies(t *testing.T) {
 		"b": {name: "b", copies: []string{"notes/x.md", "notes/b.md", ".claude/hooks/a-x.sh"}},
 	}
 	l := &Ledger{Name: "b", Notes: []string{"./notes/x.md", "notes/b.md"}, Templates: []string{".claude/hooks/a-x.sh"}}
-	got, kept := KeepOthersFiles(t.TempDir(), l, recorded)
+	report := &SkillReport{}
+	got := KeepOthersFiles(t.TempDir(), l, recorded, report)
+	kept := report.KeptFiles
 	if !reflect.DeepEqual(got.Notes, []string{"notes/b.md"}) || len(got.Templates) != 0 || len(l.Notes) != 2 {
 		t.Errorf("got %+v, from %+v", got, l)
 	}
@@ -1085,7 +1089,9 @@ func TestKeepNotesOfAnUnreadableLedger(t *testing.T) {
 	root := t.TempDir()
 	putFile(t, root, "notes/x.md", "")
 	l := &Ledger{Name: "b", Notes: []string{"notes/x.md", "notes/gone.md"}}
-	got, kept := KeepOthersFiles(root, l, map[string]InstallPaths{"a": {name: "a", Unreadable: true}})
+	report := &SkillReport{}
+	got := KeepOthersFiles(root, l, map[string]InstallPaths{"a": {name: "a", Unreadable: true}}, report)
+	kept := report.KeptFiles
 	if want := []KeptFile{{Path: "notes/x.md", Other: "a", Unreadable: true}}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept %+v, want %+v", kept, want)
 	}

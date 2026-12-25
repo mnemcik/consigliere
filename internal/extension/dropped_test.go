@@ -1,0 +1,301 @@
+package extension
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// linkFile makes link, a file that is there, a link to the file to.
+func linkFile(t *testing.T, root, to, link string, symbolic bool) {
+	t.Helper()
+	abs := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+	if err := os.Remove(abs(link)); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if symbolic {
+		rel, err := filepath.Rel(filepath.Dir(abs(link)), abs(to))
+		if err != nil {
+			t.Fatal(err)
+		}
+		putLink(t, rel, root, link)
+	} else if err := os.Link(abs(to), abs(link)); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+}
+
+func mustApply(t *testing.T, root, clone string, m *Manifest, targets ...string) *Ledger {
+	t.Helper()
+	l, err := ApplyWith(root, clone, m, ApplyOptions{SkillTargets: targets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// #504 R1: a dropped note or hook file that is a link to a file the extension
+// still has stays, and cg says so once.
+func TestDroppedFileLinkedToAKeptFile(t *testing.T) {
+	hook := func(name string) string { return hooksDirRel + "/demo-" + name }
+	git := func(name string) string { return ".cg/git-hooks/pre-push.d/demo-" + name }
+	hooks := func(names ...string) *Manifest {
+		m := &Manifest{Manifest: 1, Name: "demo", Version: "1", Description: "d"}
+		for _, n := range names {
+			m.Contributes.Hooks = append(m.Contributes.Hooks, HookContribution{Event: "Stop", Wrapper: n})
+			m.Contributes.GitHooks = append(m.Contributes.GitHooks, GitHookContribution{Hook: "pre-push", Script: n})
+		}
+		return m
+	}
+	for _, tt := range []struct {
+		name          string
+		symbolic      bool
+		old, next     *Manifest
+		dropped, kept []string
+	}{
+		{"note, hard link", false, noteManifest("demo", "notes/x.md", "notes/y.md"), noteManifest("demo", "notes/y.md"), []string{"notes/x.md"}, []string{"notes/y.md"}},
+		{"note, symbolic link", true, noteManifest("demo", "notes/x.md", "notes/y.md"), noteManifest("demo", "notes/y.md"), []string{"notes/x.md"}, []string{"notes/y.md"}},
+		{"hooks, symbolic link", true, hooks("x.sh", "y.sh"), hooks("y.sh"), []string{hook("x.sh"), git("x.sh")}, []string{hook("y.sh"), git("y.sh")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root, clone := t.TempDir(), copiesClone(t, tt.old, "v1")
+			writeTree(t, clone, map[string]string{"x.sh": "x", "y.sh": "y"})
+			l := mustApply(t, root, clone, tt.old)
+			for i := range tt.dropped {
+				linkFile(t, root, tt.kept[i], tt.dropped[i], tt.symbolic)
+			}
+			report := &SkillReport{}
+			next := updateFrom(t, root, clone, tt.next, &ApplyOptions{Old: l, SkillReport: report})
+			if len(report.Notices) != len(tt.dropped) || len(report.KeptFiles) != 0 {
+				t.Fatalf("notices %q, kept %+v", report.Notices, report.KeptFiles)
+			}
+			for i, d := range tt.dropped {
+				if !onDisk(root, d) || containsDest(next.files(), d) {
+					t.Errorf("%s was deleted or is still recorded", d)
+				}
+				if !strings.Contains(joined(report), "left "+d+": it was one file with "+tt.kept[i]+", which the extension still has") {
+					t.Errorf("notices: %q", report.Notices)
+				}
+			}
+			if len(tt.next.Contributes.Hooks) > 0 {
+				if got := registered(t, root, "Stop"); !reflect.DeepEqual(got, []string{hook("y.sh")}) {
+					t.Errorf("registered: %v", got)
+				}
+			}
+		})
+	}
+}
+
+// #504 R2: two names of a note that differ only by case, one a link to the other:
+// the new version's name is the note, and the old one is a dropped file.
+func TestCaseRenameOfALinkedNote(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		symbolic bool
+		newLinks bool // the new name is the link
+		body     string
+		stays    bool
+	}{
+		{"hard link", false, true, "v1", true},
+		{"hard link, new content", false, true, "v2", false}, // two files once it is written
+		{"old name a symbolic link", true, false, "v2", true},
+		{"new name a symbolic link", true, true, "v2", true},
+	} {
+		for _, skill := range []bool{false, true} { // the old name was a skill file's
+			t.Run(tt.name+map[bool]string{true: ", from a skill"}[skill], func(t *testing.T) {
+				root := t.TempDir()
+				if ignoresCase(t, root) {
+					t.Skip("case-insensitive file system: the two names are one entry")
+				}
+				dir := "notes"
+				m := noteManifest("demo", "notes/Foo.md")
+				clone := copiesClone(t, m, "v1")
+				if skill {
+					dir, m, clone = ".claude/skills/s", oneSkill("s"), skillClone(t, "s", map[string]string{"Foo.md": "v1"})
+				}
+				l := mustApply(t, root, clone, m)
+				old, now := dir+"/Foo.md", dir+"/foo.md"
+				if tt.newLinks {
+					linkFile(t, root, old, now, tt.symbolic)
+				} else {
+					if err := os.Rename(filepath.Join(root, old), filepath.Join(root, now)); err != nil {
+						t.Fatal(err)
+					}
+					linkFile(t, root, now, old, tt.symbolic)
+				}
+				m = noteManifest("demo", now)
+				report := &SkillReport{}
+				next := updateFrom(t, root, copiesClone(t, m, tt.body), m, &ApplyOptions{Old: l, SkillReport: report})
+				if got := readText(t, filepath.Join(root, now)); got != tt.body {
+					t.Errorf("%s holds %q", now, got)
+				}
+				if !reflect.DeepEqual(next.files(), []string{now}) || len(next.Pending) != 0 {
+					t.Errorf("recorded %v, pending %v", next.files(), next.Pending)
+				}
+				stays := tt.stays || skill // the plan for skill files is made before anything is written
+				if onDisk(root, old) != stays || strings.Count(joined(report), "left "+old+": ") != map[bool]int{true: 1}[stays] {
+					t.Errorf("%s there: %v, notices %q", old, onDisk(root, old), report.Notices)
+				}
+			})
+		}
+	}
+}
+
+// #504 R2: the same for a note that becomes a file of a skill.
+func TestCaseRenameOfALinkedNoteToASkillFile(t *testing.T) {
+	root := t.TempDir()
+	if ignoresCase(t, root) {
+		t.Skip("case-insensitive file system: the two names are one entry")
+	}
+	const old, now = ".claude/skills/s/Foo.md", ".claude/skills/s/foo.md"
+	m := noteManifest("demo", old)
+	l := mustApply(t, root, copiesClone(t, m, "v1"), m)
+	linkFile(t, root, old, now, false)
+	report := &SkillReport{}
+	next := updateFrom(t, root, skillClone(t, "s", map[string]string{"foo.md": "v1"}), oneSkill("s"), &ApplyOptions{Old: l, SkillReport: report})
+	if !onDisk(root, old) || !onDisk(root, now) || containsDest(next.files(), old) || !containsDest(next.files(), now) {
+		t.Errorf("recorded %v, on disk %v", next.files(), names(t, root, ".claude/skills/s"))
+	}
+	if n := strings.Count(joined(report), "left "+old+": it was one file with "+now); n != 1 || len(report.Notices) != 1 {
+		t.Errorf("notices: %q", report.Notices)
+	}
+}
+
+// #504 R3: only an extension that records a dropped file is named as having it.
+// Where another one has just the file it is a link to, the file is left.
+func TestDroppedFileLinkedToAnothersFile(t *testing.T) {
+	const theirs = "notes/n.md"
+	for _, skill := range []bool{false, true} {
+		for _, shared := range []bool{false, true} { // b records the dropped file too
+			for _, remove := range []bool{false, true} {
+				root, dropped := t.TempDir(), "docs/x.md"
+				m, next := noteManifest("demo", dropped, "docs/z.md"), noteManifest("demo", "docs/z.md")
+				clone := copiesClone(t, m, "v1")
+				if skill {
+					dropped, m, next = ".claude/skills/s/x.md", oneSkill("s"), oneSkill("s")
+					clone = skillClone(t, "s", map[string]string{"x.md": "v1"})
+				}
+				l := mustApply(t, root, clone, m)
+				putFile(t, root, theirs, "v1")
+				linkFile(t, root, theirs, dropped, false)
+				others := map[string]InstallPaths{"demo": {name: "demo", copies: l.files()}, "c": {name: "c", copies: []string{theirs}}}
+				if shared {
+					others["b"] = InstallPaths{name: "b", copies: []string{dropped}}
+				}
+				report := &SkillReport{}
+				opts := &ApplyOptions{Old: l, Others: others, ExtensionName: "demo", SkillReport: report}
+				if remove {
+					if err := RemoveSkills(root, l, opts, report); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := Reverse(root, KeepOthersFiles(root, l, others, report)); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if skill {
+						clone = skillClone(t, "s", nil)
+					}
+					updateFrom(t, root, clone, next, opts)
+				}
+				if !onDisk(root, dropped) || readText(t, filepath.Join(root, "notes", "n.md")) != "v1" {
+					t.Errorf("skill %v, shared %v, remove %v: a file is gone", skill, shared, remove)
+				}
+				var kept []KeptFile
+				notices := []string{"left " + dropped + ": it was one file with notes/n.md, which extension \"c\" has, so cg didn't delete it and no longer manages it"}
+				if shared {
+					kept, notices = []KeptFile{{Path: dropped, Other: "b"}}, nil
+				}
+				if !reflect.DeepEqual(report.KeptFiles, kept) || !reflect.DeepEqual(report.Notices, notices) {
+					t.Errorf("skill %v, shared %v, remove %v: kept %+v, notices %q", skill, shared, remove, report.KeptFiles, report.Notices)
+				}
+			}
+		}
+	}
+}
+
+// #504 R4: a skill installed for two targets whose folders are one place has each
+// file once: an update writes it once, whatever the user did to it before.
+func TestLinkedTargetsHaveEachFileOnce(t *testing.T) {
+	const folder = ".agents/skills/s/"
+	for _, targets := range [][]string{{"claude", "agents"}, {"agents", "claude"}} {
+		for _, tt := range []struct{ name, next, body, disk string }{ // disk is the user's version, "" for a deleted file
+			{"renamed", "foo.md", "v1", "v1"},
+			{"renamed, new content", "foo.md", "v2", "v1"},
+			{"renamed, edited", "foo.md", "v2", "mine"},
+			{"new content", "Foo.md", "v2", "v1"},
+			{"edited", "Foo.md", "v2", "mine"},
+			{"deleted", "Foo.md", "v2", ""},
+			{"dropped", "", "", "v1"},
+			{"dropped, edited", "", "", "mine"},
+		} {
+			t.Run(targets[0]+" first, "+tt.name, func(t *testing.T) {
+				root := gitWorkspace(t)
+				renamed := tt.next == "foo.md"
+				if renamed && !ignoresCase(t, root) {
+					t.Skip("case-sensitive file system: the two names are different files")
+				}
+				putFile(t, root, ".agents/skills/keep", "")
+				putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+				l := mustApply(t, root, skillClone(t, "s", map[string]string{"Foo.md": "v1"}), oneSkill("s"), targets...)
+				file := filepath.Join(root, filepath.FromSlash(folder), "Foo.md")
+				if tt.disk == "" {
+					if err := os.Remove(file); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					putFile(t, root, folder+"Foo.md", tt.disk)
+				}
+				commitAll(t, root)
+				files, want := map[string]string{}, []string{"SKILL.md"}
+				if tt.next != "" {
+					files[tt.next], want = tt.body, []string{"Foo.md", "SKILL.md"}
+				}
+				if renamed {
+					want = []string{"SKILL.md", "foo.md"}
+				}
+				report := &SkillReport{}
+				next := updateFrom(t, root, skillClone(t, "s", files), oneSkill("s"), &ApplyOptions{Old: l, SkillTargets: targets, SkillReport: report})
+				if got := names(t, root, strings.TrimSuffix(folder, "/")); !reflect.DeepEqual(got, want) {
+					t.Errorf("files: %v", got)
+				}
+				if len(next.files()) != 2*len(want) || len(next.Files) != 2*len(want) {
+					t.Errorf("recorded %v, %v", next.files(), next.Files)
+				}
+				if tt.next != "" {
+					if got := readText(t, filepath.Join(root, filepath.FromSlash(folder), tt.next)); got != tt.body {
+						t.Errorf("%s holds %q", tt.next, got)
+					}
+				}
+				notices := 0
+				if tt.disk != "v1" {
+					notices++
+				}
+				if renamed {
+					notices++
+					git(t, root, "mv", "--force", folder+"Foo.md", folder+"foo.md") // the command cg prints
+					if !strings.Contains(joined(report), `git mv --force "`+folder+`Foo.md" "`+folder+`foo.md"`) {
+						t.Errorf("no usable git mv: %q", report.Notices)
+					}
+				}
+				if len(report.Notices) != notices {
+					t.Errorf("notices: %q", report.Notices)
+				}
+			})
+		}
+	}
+}
+
+// #504 R4: a skill whose targets become one place after it was installed for one of
+// them has its record there too.
+func TestLinkedTargetAddedLater(t *testing.T) {
+	root := t.TempDir()
+	putFile(t, root, ".agents/skills/keep", "")
+	putLink(t, filepath.Join("..", ".agents", "skills"), root, ".claude/skills")
+	l := mustApply(t, root, skillClone(t, "s", map[string]string{"x.md": "v1"}), oneSkill("s"), "claude")
+	next := updateFrom(t, root, skillClone(t, "s", map[string]string{"x.md": "v2"}), oneSkill("s"),
+		&ApplyOptions{Old: l, SkillTargets: []string{"agents", "claude"}})
+	if got := readText(t, filepath.Join(root, ".agents", "skills", "s", "x.md")); got != "v2" || len(next.files()) != 4 {
+		t.Errorf("x.md holds %q, recorded %v", got, next.files())
+	}
+}

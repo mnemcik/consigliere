@@ -55,7 +55,7 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 	}
 	s := &settler{at: at, old: opts.Old.clone(), legacy: maps.Clone(opts.LegacyBases)}
 	var recorded []string // destinations the old ledger has too, by their new names
-	settle := func(dests, olds []string, rename func(from, to string)) {
+	settle := func(dests, olds []string, rename func(from, to string, both bool)) {
 		byKey := map[string][]string{}
 		for _, o := range olds {
 			k := destKey(CleanDest(o))
@@ -68,7 +68,7 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 			}
 			recorded = append(recorded, dest)
 			if from != "" {
-				rename(from, dest)
+				rename(from, dest, twoEntries(root, from, dest))
 			}
 		}
 	}
@@ -77,7 +77,10 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 	for i, h := range s.old.Hooks {
 		oldHooks[i] = h.Wrapper
 	}
-	settle(hooks, oldHooks, func(from, to string) {
+	settle(hooks, oldHooks, func(from, to string, both bool) {
+		if both {
+			return // cg writes a hook file whatever is there, so the old one is only dropped
+		}
 		for i := range s.old.Hooks {
 			if s.old.Hooks[i].Wrapper == from {
 				s.old.Hooks[i].Wrapper = to
@@ -85,7 +88,11 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 		}
 		opts.renamedHooks = append(opts.renamedHooks, from)
 	})
-	settle(gitHooks, s.old.GitHooks, func(from, to string) { replaceDest(s.old.GitHooks, from, to) })
+	settle(gitHooks, s.old.GitHooks, func(from, to string, both bool) {
+		if !both {
+			replaceDest(s.old.GitHooks, from, to)
+		}
+	})
 
 	copies := slices.Concat(s.old.Notes, s.old.Templates)
 	settle(copyDests(m), slices.Concat(copies, slices.Sorted(maps.Keys(oldSkillFiles(s.old)))), s.renameFile)
@@ -142,6 +149,11 @@ func hasEntry(root string, rels []string, dest string) bool {
 		f, d, err := entry(rel)
 		return err == nil && os.SameFile(file, f) && os.SameFile(dir, d) && !separateNames(root, rel, dest)
 	})
+}
+
+// twoEntries reports whether a and b are both there, as two directory entries.
+func twoEntries(root, a, b string) bool {
+	return onDisk(root, a) && onDisk(root, b) && !hasEntry(root, []string{a}, b)
 }
 
 // separateNames reports whether the folder that a and b are both in, by whatever
@@ -201,8 +213,20 @@ func (ps *places) renamed(old, dest string) bool {
 }
 
 // renameFile gives a copied file, or a skill file that becomes one, its new name
-// in the old ledger.
-func (s *settler) renameFile(from, to string) {
+// in the old ledger. With both, each name has an entry on disk, one a link to the
+// other that the user made: the new name gets the old one's record, and the old
+// one stays recorded, so that it is handled as dropped.
+func (s *settler) renameFile(from, to string, both bool) {
+	if both {
+		s.old.Templates = append(s.old.Templates, to)
+		if id := lookupDest(s.old.Files, from); id != "" {
+			s.old.Files[to] = id
+		}
+		if id := lookupDest(s.legacy, from); id != "" {
+			s.legacy[to] = id
+		}
+		return
+	}
 	replaceDest(s.old.Notes, from, to)
 	replaceDest(s.old.Templates, from, to)
 	for i := range s.old.Skills {
