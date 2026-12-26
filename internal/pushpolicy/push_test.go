@@ -374,6 +374,27 @@ func TestPushDirectRepository(t *testing.T) {
 	f.check(direct, map[string][]string{"allow": {"git push"}})
 }
 
+// A relative folder starts from a path that can itself hold `..`.
+func TestPushStartsBehindParent(t *testing.T) {
+	f := newPushFixture(t)
+	if err := os.Mkdir(filepath.Join(f.pr, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	relative := []string{"cd sub && git push", "cd ./sub; git push", "cd . && git push"}
+	refused := []string{"cd sub && git push origin main", "make test; cd ./sub; git push origin main"}
+	odd := map[string][]string{
+		"":      append(slices.Clone(relative), refused...),
+		"allow": {"git push", "cd @/pr && git push"},
+		"deny":  {"git push origin main", "cd @/pr2 && git push"},
+	}
+	behind := f.pr + string(filepath.Separator) + "sub" + string(filepath.Separator) + ".."
+	f.check(behind, odd)
+	t.Setenv("PWD", behind)
+	f.check(f.pr, odd)
+	t.Setenv("PWD", f.pr)
+	f.check(f.pr, map[string][]string{"allow": relative, "deny": refused})
+}
+
 // With CDPATH, the shell may enter another folder than the one here, so cg
 // reads no relative folder but `./…`.
 func TestPushSearchedFolder(t *testing.T) {

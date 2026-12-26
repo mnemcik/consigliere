@@ -142,7 +142,7 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 	states, seen := []shellState{{start, true}}, []string{start}
 	for i, c := range cmds {
 		name := c.words[0].text
-		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words) || c.after == "|" && !lineFilter(name, c.words[1:]) {
+		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words, hookCwd(in)) || c.after == "|" && !lineFilter(name, c.words[1:]) {
 			return nil, false
 		}
 		args, isPush := pushArgs(c.words)
@@ -206,7 +206,7 @@ func pushArgs(words []shellWord) ([]string, bool) {
 // oddFolderChange reports whether a command may change the folder in a way cg
 // doesn't read: it reads only `cd` and `cd <folder>`, to a folder that every
 // shell finds in the same place.
-func oddFolderChange(words []shellWord) bool {
+func oddFolderChange(words []shellWord, start string) bool {
 	name, args := words[0].text, words[1:]
 	switch name {
 	case "pushd", "popd":
@@ -218,7 +218,7 @@ func oddFolderChange(words []shellWord) bool {
 		return slices.ContainsFunc(args, func(w shellWord) bool { return w.text == "cd" || w.text == "pushd" || w.text == "popd" })
 	case "cd":
 		return len(args) > 1 || len(args) == 1 && (args[0].status || strings.HasPrefix(args[0].text, "-") || strings.HasPrefix(args[0].text, "+")) ||
-			shellsDiffer(cdFolder(words))
+			shellsDiffer(cdFolder(words), start)
 	}
 	return false
 }
@@ -232,8 +232,10 @@ func cdFolder(words []shellWord) shellWord {
 }
 
 // shellsDiffer reports whether shells may look for a folder in different
-// places: with `..`, which goes by the path they came by, or with CDPATH.
-func shellsDiffer(w shellWord) bool {
+// places. That is so when a path it depends on has a `..`, which some take by
+// name and some through a link: the folder itself, the home folder and, for a
+// relative one, PWD and the folder the command starts in. CDPATH adds places.
+func shellsDiffer(w shellWord, start string) bool {
 	switch {
 	case hasParent(w.text):
 		return true
@@ -242,7 +244,10 @@ func shellsDiffer(w shellWord) bool {
 		return hasParent(home)
 	}
 	p := filepath.ToSlash(shellPath(w.text))
-	return os.Getenv("CDPATH") != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "./")
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
+		return false
+	}
+	return hasParent(os.Getenv("PWD")) || hasParent(start) || os.Getenv("CDPATH") != "" && !strings.HasPrefix(p, "./")
 }
 
 func hasParent(p string) bool {
@@ -283,7 +288,7 @@ func planPush(in GateInput) (dir string, pushes [][]string, ok bool) {
 		case c.after == "|":
 			known = lineFilter(name, args)
 		case name == "cd":
-			if i == 0 && len(args) == 1 && !oddFolderChange(c.words) && (len(cmds) == 1 || cmds[1].after != "|" && cmds[1].after != "||") {
+			if i == 0 && len(args) == 1 && !oddFolderChange(c.words, hookCwd(in)) && (len(cmds) == 1 || cmds[1].after != "|" && cmds[1].after != "||") {
 				dir, known = existingFolder(args[0], dir)
 			}
 		case name == "echo":

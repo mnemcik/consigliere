@@ -543,13 +543,14 @@ run from a PR-only repository is denied; run the land as its own command.
   `cat`: `git push origin main | grep x`, for example. Of the ways to change
   folder, cg reads only `cd <folder>` and `cd` alone, to a folder that every
   shell finds in the same place. A folder with a `..` part (`cd ..`, `cd ../x`,
-  `cd /a/../b`, or the home folder when `HOME` has one), and, when `CDPATH` is
-  set, a relative folder that doesn't start with `./`, count as something it
-  can't read, so `cd ../x && git push origin main` gets no answer: write the
-  folder's full path. So does `cd` with an option (`-P`, `-L`, `--`), with `-`
-  or `+` in front (`cd -`, `cd +1`) or with more than one word, and so do
-  `pushd`, `popd`, `command cd` and `builtin cd`. A command in a quoted text
-  (`bash -c "git push origin main"`) isn't looked into either.
+  `cd /a/../b`, or the home folder when `HOME` has one) counts as something it
+  can't read. So does a relative folder when `PWD` or the hook's `cwd` has a
+  `..` part, and, when `CDPATH` is set, one that doesn't start with `./`. For
+  example, `cd ../x && git push origin main` gets no answer: write the folder's
+  full path instead. cg doesn't read `cd` with an option (`-P`, `-L`, `--`),
+  with `-` or `+` in front (`cd -`, `cd +1`) or with more than one word either,
+  nor `pushd`, `popd`, `command cd` and `builtin cd`. A command in a quoted
+  text (`bash -c "git push origin main"`) isn't looked into either.
 - **cg isn't what protects the default branch.** Because of these commands, a
   push to it can get past the gate. Branch protection on the server is the
   barrier: turn it on for every repository declared `pr`.
