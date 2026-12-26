@@ -51,6 +51,13 @@ build_release() { # $1 = version without leading v
   ( cd "$stage" && tar -czf "$SRV/consigliere_${ver}_${OS}_${ARCH}.tar.gz" cg )
   rm -rf "$stage"
 }
+build_broken_release() { # $1 = version; its cg exits with an error
+  local ver="$1" stage; stage="$(mktemp -d)"
+  printf '#!/bin/sh\necho "cannot run here" >&2\nexit 1\n' >"$stage/cg"
+  chmod +x "$stage/cg"
+  ( cd "$stage" && tar -czf "$SRV/consigliere_${ver}_${OS}_${ARCH}.tar.gz" cg )
+  rm -rf "$stage"
+}
 regen_checksums() { ( cd "$SRV" && SHA *.tar.gz | sed 's| \*| |' > checksums.txt ); }
 set_latest() { echo "$1" > "$SRV/LATEST"; }
 
@@ -98,6 +105,7 @@ PY
 echo "Building release artifacts ($OS/$ARCH)…"
 build_release 1.1.0
 build_release 2.0.0
+build_broken_release 1.2.0
 regen_checksums
 python3 "$WORK/server.py" "$SRV" "$PORT" >"$WORK/server.log" 2>&1 &
 SRVPID=$!
@@ -169,6 +177,21 @@ echo "9) dev build skips update entirely"
 ( cd "$REPO_ROOT" && go build -o "$INSTALL/cg" . )
 out="$(cg "$INSTALL/cg" update check 2>&1)"
 check "dev build skips check" '[[ "$out" == *"development build"* ]]'
+
+echo "10) a release that doesn't start — upgrade refuses, binary untouched"
+reset_old selfmanaged; set_latest v1.2.0
+out="$(cg "$INSTALL/cg" update upgrade 2>&1)"; rc=$?
+check "upgrade exits non-zero"      '[[ $rc -ne 0 ]]'
+check "says that it doesn't start"  '[[ "$out" == *"start on this computer"*"cannot run here"* ]]'
+check "binary still v1.0.0"         '[[ "$(ver_of)" == "1.0.0" ]]'
+check "nothing left beside it"      '[[ "$(ls -A "$INSTALL")" == "cg" ]]'
+
+echo "11) background worker — a release that doesn't start is only logged"
+reset_old selfmanaged; set_latest v1.2.0
+cg env CONSIGLIERE_AUTO_UPDATE_WORKER=1 "$INSTALL/cg" >/dev/null 2>&1
+check "binary still v1.0.0"         '[[ "$(ver_of)" == "1.0.0" ]]'
+check "reason in the log"           'grep -q "cannot run here" "$CFG/consigliere/autoupdate.log"'
+check "no updated.json"             '[[ ! -f "$CFG/consigliere/updated.json" ]]'
 
 echo
 echo "================= RESULT: $pass passed, $fail failed ================="

@@ -37,9 +37,37 @@ a dirty `git describe`) skip update behavior entirely.
    `.zip` on Windows) and `checksums.txt` from the release.
 3. Verify the archive's SHA-256 against `checksums.txt` — the same artifact
    `install.sh` trusts.
-4. Extract the `cg` binary and atomically replace the running executable via
+4. Extract the `cg` binary and check that it starts on this computer (below).
+5. Atomically replace the running executable via
    [`minio/selfupdate`](https://github.com/minio/selfupdate), which rolls back
    on any failure. A botched download never leaves a broken binary.
+
+### The new cg must start
+
+Before it replaces anything, cg runs the new binary once as `cg version`, from a
+temporary folder beside the installed one. If that doesn't exit with 0 within 30
+seconds, the installed cg stays. The new release may need a newer operating
+system, for example.
+
+- `cg update upgrade` fails and says why.
+- The background worker writes the same to `autoupdate.log`, prints nothing, and
+  tries again at its next check, so it downloads the release again then.
+- `install.sh` does the same check, without the time limit, before it asks
+  whether to overwrite an installed cg.
+
+**`cg version` must keep exiting with 0 in every release,** without needing a
+workspace, a terminal or a network: installed versions rely on it to accept an
+update. What it prints isn't checked, and neither is a program it started that
+still runs. For that run, the check removes `CONSIGLIERE_AUTO_UPDATE_WORKER`, so
+the new cg doesn't take itself for the background worker, and sets
+`CONSIGLIERE_AUTO_UPDATE=0` and `CONSIGLIERE_NO_UPDATE_NOTICE=1`, so it starts no
+update and doesn't use up the "updated" notice.
+
+A folder `.cg-update-…` can stay beside cg when cg is killed during the check, or
+on Windows while a program that the new cg started still runs. It is safe to
+delete.
+
+A cg from before this check existed updates without it.
 
 ### Externally-managed installs are never self-replaced
 

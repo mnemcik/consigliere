@@ -31,6 +31,8 @@ Consigliere solves this by giving your AI assistant a **structured knowledge bas
 
 ## 📦 Installation
 
+cg runs on Linux, macOS and Windows. On a Mac it needs macOS 12 or later, and macOS 13 or later from the first release that is built with Go 1.27.
+
 ### Homebrew (macOS / Linux)
 
 ```bash
@@ -45,7 +47,7 @@ Upgrades follow the standard `brew upgrade` flow.
 curl -fsSL https://raw.githubusercontent.com/mnemcik/consigliere/main/install.sh | bash
 ```
 
-Downloads the latest release, verifies its SHA-256 against `checksums.txt`, and installs `cg` to `~/.local/bin`. Pin a specific version with `| bash -s -- --tag v1.2.3`, install elsewhere with `CG_INSTALL_DIR=/usr/local/bin`, or see `install.sh --help` for all flags.
+Downloads the latest release, verifies its SHA-256 against `checksums.txt`, checks that it starts on your computer, and installs `cg` to `~/.local/bin`. Pin a specific version with `| bash -s -- --tag v1.2.3`, install elsewhere with `CG_INSTALL_DIR=/usr/local/bin`, or see `install.sh --help` for all flags.
 
 ### Manual download
 
