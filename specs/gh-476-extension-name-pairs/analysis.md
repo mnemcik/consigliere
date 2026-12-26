@@ -14,21 +14,33 @@ A letter that folds to several, such as `ß` to `ss`, stays as it is. Unicode ca
 - For every printable character from U+0080 to U+1FFFF, and those `foldName` ignores, a file was created with that
   character in its name and looked up under its folded, lower-case, upper-case and decomposed form. APFS found several
   that `foldName` tells apart: `ß`, `ẞ`, the ligatures `ﬀ` to `ﬆ`, the Armenian ligatures, `ŉ`, `ẚ` and `և`.
-  With full case folding added in front of today's folding, none was left, and no pair that counts as one today came apart.
+  With full case folding added as in option A, none was left, and no pair that counts as one today came apart.
 
 **Who else uses it.** `destKey`, built on `foldName`, is what the check for two files of one extension, the check against
 other extensions, the reserved places, renames, the approval of older git-hook paths and the lookup of shipped notes in
-`cg migrate` compare. Changing `foldName` corrects them all. Where a wrong "same" could delete or exempt a file, the code
-also asks the disk whether the two are one file.
+`cg migrate` compare. Changing `foldName` corrects them all. Before cg deletes a file, it also asks the disk whether two
+names are one file, so a coarser comparison deletes nothing more. One place compares by `strings.EqualFold` instead: a
+folder inside a skill that the new version renames (`planSkills` in `internal/extension/skills.go`). It has to change too.
 
 **Options.**
 
-- **A, recommended:** apply `cases.Fold` of `golang.org/x/text`, then today's folding. The module is already a dependency.
+- **A, recommended:** add `cases.Fold` of `golang.org/x/text` inside `foldName`, between decomposing the name and today's
+  folding. Before the decomposing, it would tell apart some names with several marks that count as one today. The module
+  is already a dependency.
 - **B:** a list of the special letters in cg. It has to be kept by hand, and gains nothing.
 - **C:** ask the disk only. The answer would then differ by system; #414 decided that it is the same everywhere.
 
-**Cost of A.** An extension that ships both names is refused on Linux and Windows too, where they are two files. This is
-the rule that letter case already follows.
+**Cost of A.** On Linux and Windows the two names are two files, and cg still counts them as one. Letter case already works
+that way on Linux. The effects, all needing two such names:
+
+- An extension that ships both is refused. One that is already installed keeps working and can be removed, but can't be
+  updated until its author renames a file, and an update of all extensions stops at it before changing anything.
+- When a new version renames `strasse.md` to `straße.md` and the user had deleted the old one, the new one counts as deleted
+  too and isn't installed. If the user has a file of their own under the new name, cg keeps it and reports the
+  extension's version as pending, instead of refusing the update.
+- `cg migrate` leaves out a note of the user's own when an extension has one under the other name.
+
+None of them deletes or overwrites a file.
 
 ## 2. "changed while cg was running" puts the old content back
 
