@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 // SetVersion rewrites the top-level "version" value in dir's .cg.json and
@@ -79,7 +81,7 @@ func replaceFile(path string, data []byte, perm os.FileMode) error {
 // name (an extension's "version") is never touched, and fails rather than
 // guessing when the key is missing or not a string.
 func setTopLevelString(data []byte, key, val string) ([]byte, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := jsonx.NewDecoder(bytes.NewReader(data))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return nil, errors.New("not a JSON object")
 	}

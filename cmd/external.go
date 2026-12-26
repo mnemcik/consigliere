@@ -3,7 +3,6 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,6 +21,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -360,7 +360,7 @@ func readSession() (value, root, ignored string, broken error) {
 		return value, "", "", sessionConfigError(dir, errors.New("it isn't a JSON object"))
 	}
 	var cfg workspace.Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	if err := jsonx.Unmarshal(data, &cfg); err != nil {
 		return value, "", "", sessionConfigError(dir, err)
 	}
 	if cfg.Type != workspace.TypeConsigliere {

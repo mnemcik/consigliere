@@ -18,6 +18,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
@@ -800,7 +801,7 @@ func runSessionStatusline(cmd *cobra.Command, _ []string) error {
 
 	raw, _ := io.ReadAll(cmd.InOrStdin())
 	var in statuslineInput
-	_ = json.Unmarshal(raw, &in)
+	_ = jsonx.Unmarshal(raw, &in)
 	cwd := in.CWD
 	if cwd == "" {
 		cwd, _ = os.Getwd()
@@ -969,5 +970,5 @@ func decodeStdin(r io.Reader, v any) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, v)
+	return jsonx.Unmarshal(data, v)
 }

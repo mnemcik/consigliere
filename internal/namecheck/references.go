@@ -17,6 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/nofollow"
 )
 
@@ -123,7 +124,7 @@ func (f *finder) otherIndexes(c *checkout) map[string]string {
 	var cfg struct {
 		Indexes map[string]string `json:"indexes"`
 	}
-	if json.Unmarshal(data, &cfg) != nil {
+	if jsonx.Unmarshal(data, &cfg) != nil {
 		f.unread(c, configFile, "it can't be parsed")
 		return nil
 	}
@@ -615,10 +616,10 @@ func walkDest(dir []string, dest text) (up int, own []text, ok bool) {
 func (s *scan) shareKeys(data []byte) error {
 	data = bytes.TrimPrefix(data, []byte(byteOrderMark))
 	var doc json.RawMessage // refuses invalid and too deeply nested JSON
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := jsonx.Unmarshal(data, &doc); err != nil {
 		return err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := jsonx.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()           // a number too large for a float64 is no error
 	var at []string           // the keys that lead to the current value; "" in an array
 	keys := map[string]bool{} // of the projects object being read

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -251,7 +252,7 @@ func rootCommits(ctx context.Context, dir, rev string) (map[string]bool, error) 
 func (p *PublishPlan) readExisting(ctx context.Context) error {
 	if data, err := gitx.Run(ctx, p.Dir, "show", "HEAD:"+ManifestFile); err == nil {
 		var m Manifest
-		if err := json.Unmarshal([]byte(data), &m); err != nil {
+		if err := jsonx.Unmarshal([]byte(data), &m); err != nil {
 			return fmt.Errorf("share repo: %s is not valid: %w", ManifestFile, err)
 		}
 		switch {

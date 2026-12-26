@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/githooks"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -149,7 +150,7 @@ func LoadLedger(root, name string) (*Ledger, error) {
 		return nil, err
 	}
 	var l Ledger
-	if err := json.Unmarshal(data, &l); err != nil {
+	if err := jsonx.Unmarshal(data, &l); err != nil {
 		return nil, err
 	}
 	if err := l.validate(name); err != nil {

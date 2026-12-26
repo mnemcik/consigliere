@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -156,7 +156,7 @@ func ReadPublished(ctx context.Context, repo gitx.Repo, branch string) (*Manifes
 		return nil, err
 	}
 	var m Manifest
-	if err := json.Unmarshal([]byte(data), &m); err != nil {
+	if err := jsonx.Unmarshal([]byte(data), &m); err != nil {
 		return nil, fmt.Errorf("share repo %s: %s is not valid: %w", session.Neutralise(repo.String()), ManifestFile, err)
 	}
 	switch {

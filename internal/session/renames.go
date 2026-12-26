@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 // RenamesFile is the record of the projects and areas cg renamed, relative to
@@ -66,7 +68,7 @@ func ParseRenames(data []byte) (Renames, error) {
 		return Renames{}, errors.New("it is larger than 1 MiB")
 	}
 	var doc renamesJSON
-	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &doc); err != nil {
+	if err := jsonx.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &doc); err != nil {
 		return Renames{}, errors.New("it isn't valid JSON of the expected form") // json's error can quote the file
 	}
 	if len(doc.Renames) > MaxRenames {
@@ -86,7 +88,7 @@ func ParseRenames(data []byte) (Renames, error) {
 
 func parseRename(raw json.RawMessage) (Rename, bool) {
 	var j renameJSON
-	if json.Unmarshal(raw, &j) != nil {
+	if jsonx.Unmarshal(raw, &j) != nil {
 		return Rename{}, false
 	}
 	if j.OldHex != "" {
@@ -152,7 +154,7 @@ func (r *Renames) Marshal() ([]byte, error) {
 	ignored := make([]string, 0, len(r.Ignored))
 	for _, raw := range r.Ignored {
 		var b bytes.Buffer
-		if err := json.Compact(&b, raw); err != nil {
+		if err := jsonx.Compact(&b, raw); err != nil {
 			return nil, err
 		}
 		ignored = append(ignored, b.String())

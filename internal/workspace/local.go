@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -107,7 +108,7 @@ func parseLocal(data []byte) (*LocalConfig, error) {
 		return nil, err
 	}
 	var c LocalConfig
-	if err := json.Unmarshal(data, &c); err != nil {
+	if err := jsonx.Unmarshal(data, &c); err != nil {
 		return nil, err
 	}
 	if c.Session == nil || c.Session.ClaudeConfigDir == nil {
@@ -127,7 +128,7 @@ func parseLocal(data []byte) (*LocalConfig, error) {
 // repeated key would replace the value checked before it; the keys are read
 // here as written, every occurrence.
 func checkLocalKeys(data []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := jsonx.NewDecoder(bytes.NewReader(data))
 	var top json.RawMessage
 	if err := dec.Decode(&top); err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
@@ -180,7 +181,7 @@ var errRepeatedKey = errors.New("a key appears more than once")
 // objectMembers returns the members of the JSON object raw, in order. A key
 // that appears twice is an error: decoding would keep only its last value.
 func objectMembers(raw json.RawMessage) ([]member, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec := jsonx.NewDecoder(bytes.NewReader(raw))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return nil, errors.New("not an object")
 	}

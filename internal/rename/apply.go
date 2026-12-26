@@ -2,7 +2,6 @@ package rename
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/namecheck"
 	"github.com/mnemcik/consigliere/internal/session"
 )
@@ -427,7 +427,7 @@ func (t *Tree) Items(ctx context.Context) (*Items, error) {
 	var cfg struct {
 		Indexes map[string]string `json:"indexes"`
 	}
-	if ok && json.Unmarshal(data, &cfg) == nil {
+	if ok && jsonx.Unmarshal(data, &cfg) == nil {
 		i.Configured = cfg.Indexes
 	}
 	i.Indexes = t.indexes(i.Configured)

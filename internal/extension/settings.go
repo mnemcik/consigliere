@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 // Claude Code settings.json hook schema (the subset contributions touch):
@@ -203,7 +205,7 @@ func loadSettings(path string) (map[string]any, error) {
 		return nil, err
 	}
 	var m map[string]any
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := jsonx.Unmarshal(data, &m); err != nil {
 		return nil, err
 	}
 	if m == nil {

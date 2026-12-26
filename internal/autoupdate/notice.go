@@ -1,12 +1,12 @@
 package autoupdate
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -25,7 +25,7 @@ func PrintUpdatedNoticeIfAny(w io.Writer) {
 	}
 
 	var m updatedMarker
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := jsonx.Unmarshal(raw, &m); err != nil {
 		// Corrupt marker — drop it so it doesn't resurface every run.
 		_ = os.Remove(UpdatedMarkerPath())
 		return

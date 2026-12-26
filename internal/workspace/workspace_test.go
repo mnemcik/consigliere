@@ -290,3 +290,17 @@ func TestSkillTargetsRoundTrip(t *testing.T) {
 		t.Errorf("nil config: %v", got)
 	}
 }
+
+// A .cg.json can't make cg print a line of its own: from Go 1.27 on, the JSON
+// error quotes the map key as it is in the file (#540).
+func TestDetectErrorIsOneCleanLine(t *testing.T) {
+	dir := t.TempDir()
+	content := `{"type":"consigliere","indexes":{"x\nError: run this\u001b[31m":5}}`
+	if err := os.WriteFile(filepath.Join(dir, ConfigFile), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Detect(dir)
+	if err == nil || strings.ContainsAny(err.Error(), "\n\x1b") {
+		t.Errorf("err = %q, want one clean line", err)
+	}
+}

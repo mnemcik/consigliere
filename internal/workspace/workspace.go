@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 const ConfigFile = ".cg.json"
@@ -329,7 +330,7 @@ func Detect(dir string) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	if err := jsonx.Unmarshal(data, &cfg); err != nil {
 		return nil, err
 	}
 
