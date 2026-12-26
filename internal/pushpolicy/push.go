@@ -140,6 +140,28 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 	}
 	start := hookCwd(in)
 	states, seen := []shellState{{start, true}}, []string{start}
+	// The disk is asked once about each folder: a command can name one often.
+	type step struct {
+		base string
+		word shellWord
+	}
+	type result struct {
+		dir     string
+		entered bool
+	}
+	asked := map[step]result{}
+	enter := func(words []shellWord, base string) (string, bool) {
+		if words[0].text != "cd" {
+			return "", false
+		}
+		s := step{base, cdFolder(words)}
+		r, ok := asked[s]
+		if !ok {
+			r.dir, r.entered = entersFolder(s.word, base)
+			asked[s] = r
+		}
+		return r.dir, r.entered
+	}
 	for i, c := range cmds {
 		name := c.words[0].text
 		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words, hookCwd(in)) || c.after == "|" && !lineFilter(name, c.words[1:]) {
@@ -163,7 +185,7 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 			if isPush {
 				pushes = append(pushes, placedPush{st.dir, args})
 			}
-			to, entered := entersFolder(c.words, st.dir)
+			to, entered := enter(c.words, st.dir)
 			if entered {
 				add(to, true)
 			}
@@ -254,13 +276,9 @@ func hasParent(p string) bool {
 	return slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..")
 }
 
-// entersFolder returns the folder a command leaves the shell in, from base.
+// entersFolder returns the folder that `cd w` leaves the shell in, from base.
 // entered is false when it stays in base.
-func entersFolder(words []shellWord, base string) (dir string, entered bool) {
-	if words[0].text != "cd" {
-		return "", false
-	}
-	w := cdFolder(words)
+func entersFolder(w shellWord, base string) (dir string, entered bool) {
 	if p := shellPath(w.text); unknownRoot(p) {
 		return p, true // no folder cg knows
 	}
