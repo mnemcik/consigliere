@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // dirty refuses every value with an error that quotes it, as encoding/json does
@@ -21,9 +22,11 @@ const wantDirty = "bad key x?Error: run this?[31m?"
 
 func TestErrorsAreOneCleanLine(t *testing.T) {
 	var v dirty
+	_, tokenErr := NewDecoder(iotest.ErrReader(errDirty)).Token()
 	for name, err := range map[string]error{
 		"Unmarshal": Unmarshal([]byte(`1`), &v),
 		"Decode":    NewDecoder(strings.NewReader(`1`)).Decode(&v),
+		"Token":     tokenErr,
 		"clean":     clean(errDirty),
 	} {
 		if err == nil || err.Error() != wantDirty {
