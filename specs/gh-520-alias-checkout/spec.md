@@ -31,6 +31,11 @@ is one (a symbolic ref), else the branch itself.
   configured branch's full name. When cg moves a branch that an alias leads to, what that branch tracks stays.
 - **R6** `docs/cg-subcommands.md` says it: exit code 6 also for a `local` landing under R4, how to catch up with an alias,
   and that an alias counts as the branch it leads to.
+- **R7** WHEN more than one worktree has the real landing branch checked out (git allows a second one through an alias),
+  THEN cg moves nothing and says why. A `local` landing stops with exit code 6 and names the worktrees; nothing has landed
+  then. A `direct-to-main` landing has succeeded with its push: it leaves the local branch and the checkouts as they are,
+  with a note that names them. The pull at session start does nothing.
+  ([decided on the issue](https://github.com/mnemcik/consigliere/issues/520#issuecomment-8079941269))
 
 Not changed: which branches count as a session's, `cg worktree create` and `list`, what `remove` does, how a `pr`
 landing opens its pull request, the push check, the locks and waits of #501, the other exit codes, and stdout.
@@ -44,7 +49,7 @@ landing opens its pull request, the push check, the locks and waits of #501, the
 
 ## Acceptance criteria
 
-Each is a Go test, except A10. A1, A3 to A6, and the rebase in A2 fail without the change; that is shown by a run on the
+Each is a Go test, except A10. A1, A3 to A6, A11, and the rebase in A2 fail without the change; that is shown by a run on the
 old code. Parts that say something stays as it was can pass there too, and so does the `Release/x` part of A5.
 
 - **A1** `main` is an alias of `trunk`, which the main checkout has. After a landing that changes one file and adds one,
@@ -74,3 +79,7 @@ old code. Parts that say something stays as it was can pass there too, and so do
   encoding of an accent (for a branch with a file), each by what the disk does, and two different names.
 - **A9** The existing tests pass on Linux, macOS and Windows. None is removed or weakened.
 - **A10** The docs say what R6 names.
+- **A11** `main` is an alias of `trunk`, which the main checkout has, and a second worktree was made with `main`. A `local`
+  landing refuses with exit code 6, and a `direct-to-main` landing succeeds with a note. Both name the two worktrees, and
+  `trunk` and the files of both are as they were. Once the second one is on another branch, what the message says to do
+  brings the main checkout up to date. The pull at session start does nothing.

@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -500,10 +501,15 @@ func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
 	if sameName(a, b) {
 		return true, nil
 	}
-	return sameRefFile(ctx, dir, a, b)
+	same, err := sameRefFile(ctx, dir, a, b)
+	if errors.As(err, new(*fs.PathError)) {
+		return false, nil // a file it can't open by one name isn't the other's
+	}
+	return same, err
 }
 
-// sameRefFile reports whether two whole ref names open the same file.
+// sameRefFile reports whether two whole ref names open the same file. A name
+// without a file, as for a packed ref, opens none.
 func sameRefFile(ctx context.Context, dir, a, b string) (bool, error) {
 	common, err := commonDir(ctx, dir)
 	if err != nil {
@@ -511,10 +517,21 @@ func sameRefFile(ctx context.Context, dir, a, b string) (bool, error) {
 	}
 	fa, err := os.Stat(filepath.Join(common, filepath.FromSlash(a)))
 	if err != nil {
-		return false, nil
+		return false, unlessAbsent(err)
 	}
 	fb, err := os.Stat(filepath.Join(common, filepath.FromSlash(b)))
-	return err == nil && os.SameFile(fa, fb), nil
+	if err != nil {
+		return false, unlessAbsent(err)
+	}
+	return os.SameFile(fa, fb), nil
+}
+
+// unlessAbsent is err, or nil when it says that there is no such file.
+func unlessAbsent(err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	return err
 }
 
 // sameName reports whether two names differ at most in case and in how accented

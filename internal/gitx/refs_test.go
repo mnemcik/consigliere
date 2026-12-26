@@ -241,8 +241,53 @@ func TestSameBranch(t *testing.T) {
 		{composed, decomposed, opens(composed) && opens(decomposed)},
 		{"Gone", "gone", false},
 	} {
-		if got := SameBranch(ctx, dir, c.a, c.b); got != c.want {
-			t.Errorf("SameBranch(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		if got, err := SameBranch(ctx, dir, c.a, c.b); err != nil || got != c.want {
+			t.Errorf("SameBranch(%q, %q) = %v, %v, want %v", c.a, c.b, got, err, c.want)
 		}
 	}
+}
+
+// A file that can't be looked at is no answer.
+func TestSameBranchCannotTell(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't look into")
+	}
+	ctx, dir := initRepo(t)
+	mustRun(t, ctx, dir, "branch", "team/x")
+	folder := filepath.Join(dir, ".git", "refs", "heads", "team")
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) }) //nolint:gosec // a folder
+	if same, err := SameBranch(ctx, dir, "team/X", "team/x"); err == nil || same {
+		t.Errorf("SameBranch = %v, %v, want an error", same, err)
+	}
+}
+
+// Every worktree counts, also one that got the branch by an alias of it.
+func TestUseOf(t *testing.T) {
+	ctx, dir := initRepo(t)
+	mustRun(t, ctx, dir, "commit", "--quiet", "--allow-empty", "-m", "two")
+	mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
+	other := filepath.Join(t.TempDir(), "other")
+	check := func(at int, rebasing string) {
+		t.Helper()
+		use, err := UseOf(ctx, dir, "main")
+		if err != nil || len(use.At) != at || filepath.Base(use.Rebasing) != filepath.Base(rebasing) {
+			t.Errorf("UseOf = %+v, %v, want %d worktrees and a rebase in %q", use, err, at, rebasing)
+		}
+	}
+	check(1, "")
+	mustRun(t, ctx, dir, "worktree", "add", "--quiet", other, "alias")
+	check(2, "")
+	if _, err := RunEnv(ctx, other, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1", "alias"); err == nil {
+		t.Fatal("expected the rebase to stop")
+	}
+	if got := RebasingBranch(ctx, other); got != "refs/heads/alias" {
+		t.Fatalf("git recorded %q", got)
+	}
+	check(1, other)
+	mustRun(t, ctx, other, "rebase", "--abort")
+	mustRun(t, ctx, other, "switch", "--quiet", "--detach")
+	check(1, "")
 }

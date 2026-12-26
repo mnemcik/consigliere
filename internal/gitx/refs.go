@@ -89,16 +89,71 @@ func LocalBranch(ctx context.Context, dir, name string) (string, error) {
 // SameBranch reports whether two names mean the same local branch: they are equal,
 // or both open the same file on a disk that ignores case or how accented letters
 // are encoded. git calls a checkout by the name it was checked out by, so that can
-// be another one than the ref is listed by.
-func SameBranch(ctx context.Context, dir, a, b string) bool {
+// be another one than the ref is listed by. An error means that it can't tell.
+func SameBranch(ctx context.Context, dir, a, b string) (bool, error) {
 	if a == b {
-		return true
+		return true, nil
 	}
 	if !sameName(a, b) {
-		return false
+		return false, nil
 	}
-	same, err := sameRefFile(ctx, dir, BranchRef(a), BranchRef(b))
-	return err == nil && same
+	return sameRefFile(ctx, dir, BranchRef(a), BranchRef(b))
+}
+
+// BranchUse is where a local branch is in use.
+type BranchUse struct {
+	// At are the worktrees that have it checked out. Usually there is one at most:
+	// git refuses a second one, but not when it is asked for by an alias of the
+	// branch, or with --force.
+	At []Worktree
+	// Rebasing is a worktree with a detached HEAD that is in the middle of a rebase
+	// of the branch, or "".
+	Rebasing string
+}
+
+// UseOf looks for branch, which is no alias, in every worktree of dir's repository.
+func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
+	var use BranchUse
+	trees, err := WorktreeList(ctx, dir)
+	if err != nil {
+		return use, err
+	}
+	for _, w := range trees {
+		same, err := SameBranch(ctx, dir, w.Branch, branch)
+		if err != nil {
+			return use, err
+		}
+		if same {
+			use.At = append(use.At, w)
+		}
+		if w.Detached && use.Rebasing == "" {
+			rebasing, err := Rebasing(ctx, w.Path, branch)
+			if err != nil {
+				return use, err
+			}
+			if rebasing {
+				use.Rebasing = w.Path
+			}
+		}
+	}
+	return use, nil
+}
+
+// Rebasing reports whether a rebase of branch is in progress in the worktree at
+// dir. git records the name the rebase was started by, which can be an alias.
+func Rebasing(ctx context.Context, dir, branch string) (bool, error) {
+	name, ok := strings.CutPrefix(RebasingBranch(ctx, dir), headsPrefix)
+	if !ok {
+		return false, nil
+	}
+	if same, err := SameBranch(ctx, dir, name, branch); same || err != nil {
+		return same, err
+	}
+	to, err := LocalBranch(ctx, dir, name)
+	if err != nil {
+		return false, ctx.Err() // it leads to no branch, so not to this one
+	}
+	return SameBranch(ctx, dir, to, branch)
 }
 
 // PlainBranchName reports whether name is a branch name git accepts as is

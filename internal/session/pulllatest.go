@@ -39,8 +39,15 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	if err != nil {
 		return PullResult{} // detached
 	}
-	if branch, err := gitx.LocalBranch(ctx, root, landingBranch); err != nil || !gitx.SameBranch(ctx, root, head, branch) {
+	branch, err := gitx.LocalBranch(ctx, root, landingBranch)
+	if err != nil {
+		return PullResult{} // an alias of no branch
+	}
+	if same, err := gitx.SameBranch(ctx, root, head, branch); err != nil || !same {
 		return PullResult{} // not on the landing branch
+	}
+	if use, err := gitx.UseOf(ctx, root, branch); err != nil || len(use.At) != 1 || use.Rebasing != "" {
+		return PullResult{} // the pull would move the branch under another worktree
 	}
 	if !gitx.IsClean(ctx, root) {
 		return PullResult{} // dirty tree — leave it alone

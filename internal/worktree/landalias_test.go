@@ -128,6 +128,134 @@ func TestLocalLandOnAliasBlocked(t *testing.T) {
 	}
 }
 
+// landUnmoved lands and checks that trunk and the files at root stay as they are:
+// a local land refuses, one that pushes succeeds. It returns what was said.
+func landUnmoved(t *testing.T, ctx context.Context, root string, opt *LandOptions) string {
+	t.Helper()
+	trunk, head := gitText(t, ctx, root, "rev-parse", "refs/heads/trunk"), headSHA(t, ctx, root)
+	status := gitText(t, ctx, root, "status", "--porcelain")
+	var log bytes.Buffer
+	res, err := Land(ctx, opt, &log)
+	said := log.String()
+	if opt.Strategy == workspace.StrategyLocal {
+		wantExit(t, err, cgerr.ExitLandingBlocked, &log)
+		said = err.Error()
+	} else if err != nil {
+		t.Fatalf("Land: %v\nlog: %s", err, said)
+	} else if got := gitText(t, ctx, root, "rev-parse", "refs/remotes/origin/main"); got != res.SHA {
+		t.Errorf("origin/main = %s, want %s", got, res.SHA)
+	}
+	if got := gitText(t, ctx, root, "rev-parse", "refs/heads/trunk"); got != trunk {
+		t.Errorf("trunk moved from %s to %s", trunk, got)
+	}
+	if headSHA(t, ctx, root) != head || gitText(t, ctx, root, "status", "--porcelain") != status {
+		t.Error("the main checkout changed")
+	}
+	return said
+}
+
+// A2: git records the name a rebase was started by, here the alias. The rebase
+// can be in the main checkout, or in a worktree listed after it.
+func TestLandDuringRebaseByAlias(t *testing.T) {
+	for _, strategy := range landStrategies {
+		for _, second := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, in a second worktree %v", strategy, second), func(t *testing.T) {
+				ctx, root := aliasWorkspace(t, strategy)
+				_, opt := aliasSession(t, ctx, root, strategy)
+				at := root
+				if second {
+					at = filepath.Join(t.TempDir(), "second")
+					mustGit(t, ctx, root, "worktree", "add", "--quiet", at, "main")
+				}
+				if _, err := gitx.RunEnv(ctx, at, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1", "main"); err == nil {
+					t.Fatal("expected the rebase to stop")
+				}
+				if got := gitx.RebasingBranch(ctx, at); got != "refs/heads/main" {
+					t.Fatalf("git recorded %q", got)
+				}
+				if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "a rebase of it") || !strings.Contains(said, filepath.Base(at)) {
+					t.Errorf("it says:\n%s", said)
+				}
+				mustGit(t, ctx, at, "rebase", "--continue")
+			})
+		}
+	}
+}
+
+// A11: with the branch in two worktrees, only one would get the files.
+func TestLandOnBranchCheckedOutTwice(t *testing.T) {
+	for _, strategy := range landStrategies {
+		t.Run(strategy, func(t *testing.T) {
+			ctx, root := aliasWorkspace(t, strategy)
+			_, opt := aliasSession(t, ctx, root, strategy)
+			second := filepath.Join(t.TempDir(), "second")
+			mustGit(t, ctx, root, "worktree", "add", "--quiet", second, "main")
+			said := landUnmoved(t, ctx, root, opt)
+			if !strings.Contains(said, filepath.Base(root)+" and ") || !strings.Contains(said, "second (main)") || !strings.Contains(said, "check out another branch in all but one of them") {
+				t.Errorf("it says:\n%s", said)
+			}
+			if got := gitText(t, ctx, second, "status", "--porcelain"); got != "" {
+				t.Errorf("status of the second:\n%s", got)
+			}
+			// What it says to do helps.
+			mustGit(t, ctx, second, "switch", "--quiet", "-c", "elsewhere")
+			if strategy == workspace.StrategyLocal {
+				var log bytes.Buffer
+				res, err := Land(ctx, opt, &log)
+				if err != nil {
+					t.Fatalf("Land: %v\nlog: %s", err, log.String())
+				}
+				wantLandedIn(t, ctx, root, res.SHA)
+				return
+			}
+			pull := regexp.MustCompile(`run 'git (pull [^']+)' there`).FindStringSubmatch(said)
+			if pull == nil {
+				t.Fatalf("no command in the note:\n%s", said)
+			}
+			mustGit(t, ctx, root, strings.Fields(pull[1])...)
+			wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", "refs/remotes/origin/main"))
+		})
+	}
+}
+
+// onWaiting calls do once, when a land says that it waits for another one.
+type onWaiting struct{ do func() }
+
+func (w *onWaiting) Write(p []byte) (int, error) {
+	if w.do != nil && bytes.Contains(p, []byte("waiting for another session's land")) {
+		w.do()
+		w.do = nil
+	}
+	return len(p), nil
+}
+
+// A3: also when the alias is changed while the land waits.
+func TestLocalLandAliasChangedWhileWaiting(t *testing.T) {
+	ctx, root := aliasWorkspace(t, workspace.StrategyLocal)
+	wt, opt := aliasSession(t, ctx, root, workspace.StrategyLocal)
+	commitFile(t, ctx, root, "later", "x\n", "later")
+	mustGit(t, ctx, root, "tag", "v1")
+	path, err := landFile(ctx, root, landLockName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := tryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, waited := headSHA(t, ctx, wt), false
+	_, err = Land(ctx, opt, &onWaiting{func() {
+		waited = true
+		mustGit(t, ctx, root, "symbolic-ref", "refs/heads/main", "refs/tags/v1")
+		release()
+	}})
+	var log bytes.Buffer
+	wantExit(t, err, cgerr.ExitLandingBlocked, &log)
+	if !waited || headSHA(t, ctx, wt) != session {
+		t.Errorf("waited %v, and the session's branch is at %s, want %s", waited, headSHA(t, ctx, wt), session)
+	}
+}
+
 // A2: the command of the note works although trunk tracks nothing.
 func TestLandOnAliasSaysWhatToPull(t *testing.T) {
 	ctx, root := aliasWorkspace(t, workspace.StrategyDirectToMain)
