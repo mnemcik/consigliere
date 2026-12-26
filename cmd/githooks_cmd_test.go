@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -48,6 +49,22 @@ func TestExtRemoveRestoresForeignGitHook(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ws, ".cg", "git-hooks", "post-commit.d", "demo-x.sh")); !os.IsNotExist(err) {
 		t.Errorf("contributed script left behind: %v", err)
+	}
+}
+
+// A main worktree whose name ends in a space isn't taken for a linked one.
+func TestEnsureGitHooksMainWorktreeWithASpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder name can't end in a space on Windows")
+	}
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws "), ".", `{"type":"consigliere"}`)
+	writeFile(t, repo, ".cg/git-hooks/post-commit.d/demo-x.sh", "#!/bin/sh\nexit 0\n")
+	if got := strings.Join(ensureGitHooks(context.Background(), repo), "\n"); !strings.Contains(got, "demo-x.sh") || strings.Contains(got, "linked worktree") {
+		t.Errorf("message = %q", got)
 	}
 }
 

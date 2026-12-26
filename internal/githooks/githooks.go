@@ -235,6 +235,8 @@ func BlobID(ctx context.Context, dir, file string) (string, error) {
 // ErrNoRepository reports that git finds no repository at a folder.
 var ErrNoRepository = errors.New("not a git repository")
 
+var errRootName = errors.New("the path of the main worktree has a control character, so cg approves no git-hook script and installs no hook")
+
 // ErrBusy reports that another process works on the git hooks.
 var ErrBusy = errors.New("another cg command is working on the git hooks, so they were left as they are; the next session start checks them again")
 
@@ -258,8 +260,17 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if filepath.Clean(common) == filepath.Clean(trees[0].Path) {
-		top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
+	main := trees[0].Path
+	// Git before 2.36 lists the path by line, and one with line breaks can even
+	// look like whole entries. So it is made the way git makes it for its list.
+	if trees[0].Misread || session.HasControl(common) {
+		main = common
+		if filepath.Base(common) == ".git" {
+			main = filepath.Dir(common)
+		}
+	}
+	if filepath.Clean(common) == filepath.Clean(main) {
+		top, err := revParsePath(ctx, dir, "--show-toplevel")
 		if err != nil {
 			// Because there is no work tree, or because git failed?
 			if inside, ierr := gitx.Run(ctx, dir, "rev-parse", "--is-inside-work-tree"); ierr == nil && inside == "false" {
@@ -269,11 +280,18 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 		}
 		return gitx.OSPath(top), nil
 	}
-	return trees[0].Path, nil
+	return main, nil
 }
 
 func commonDir(ctx context.Context, dir string) (string, error) {
-	return gitx.Run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return revParsePath(ctx, dir, "--path-format=absolute", "--git-common-dir")
+}
+
+// revParsePath asks git for a path. Only git's line ending is removed: a folder's
+// name can end in a space.
+func revParsePath(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := gitx.RunRaw(ctx, dir, append([]string{"rev-parse"}, args...)...)
+	return strings.TrimSuffix(string(out), "\n"), err
 }
 
 // hooksPathSet reports whether core.hooksPath is set for the repository at root.
@@ -343,13 +361,19 @@ func Ensure(ctx context.Context, dir string, wait time.Duration, trusted Trust) 
 // reconcile is Ensure for the workspace at r.Root once it has its turn. locked says
 // whether other runs are kept out.
 func (r *Result) reconcile(ctx context.Context, common string, trusted Trust, locked bool) (changed bool, err error) {
-	ids, err := trusted(ctx, r.Root)
-	if err != nil {
-		return false, err
-	}
-	approved, wanted, err := r.approve(ids)
-	if err != nil {
-		return false, err
+	var approved map[string]string
+	var wanted map[string]bool
+	odd := session.HasControl(r.Root) // the approved-scripts list has one entry per line
+	if odd {
+		defer func() { err = errors.Join(errRootName, err) }()
+	} else {
+		ids, err := trusted(ctx, r.Root)
+		if err != nil {
+			return false, err
+		}
+		if approved, wanted, err = r.approve(ids); err != nil {
+			return false, err
+		}
 	}
 	// Approvals that ended go first, so that no failure below keeps one.
 	allow := filepath.Join(common, AllowFile)
@@ -370,10 +394,12 @@ func (r *Result) reconcile(ctx context.Context, common string, trusted Trust, lo
 	if err != nil {
 		return changed, err
 	}
-	did, err := writeAllow(allow, r.Root, approved)
-	changed = changed || did
-	if err != nil {
-		return changed, err
+	if !odd {
+		did, err := writeAllow(allow, r.Root, approved)
+		changed = changed || did
+		if err != nil {
+			return changed, err
+		}
 	}
 	for _, h := range Hooks {
 		path := filepath.Join(hooksDir, h)
