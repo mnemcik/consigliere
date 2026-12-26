@@ -112,11 +112,22 @@ func TestPushFromFeatureBranch(t *testing.T) {
 	f := newPushFixture(t)
 	commit := f.git(f.pr, "rev-parse", "other")
 	f.git(f.pr, "update-ref", "refs/remotes/origin/seen", "other")
+	f.git(f.pr, "symbolic-ref", "refs/remotes/origin/tagged", "refs/tags/v1")
+	f.git(f.pr, "symbolic-ref", "refs/heads/tagged", "refs/tags/v1")
+	f.git(f.pr, "tag", commit[:9])
 	f.check(f.pr, map[string][]string{
-		"allow": {"git push origin " + commit + ":other", "git push origin origin/seen:other", "git push origin 'HEAD~1:other'"},
-		"":      {"git push origin " + commit + ":new"},
-		"deny":  {"git push origin " + commit + ":main"},
+		"allow": {"git push origin " + commit + ":other", "git push origin " + commit[:12] + ":other", "git push origin origin/seen:other", "git push origin 'HEAD~1:other'"},
+		"": {
+			"git push origin " + commit + ":new", "git push origin " + commit[:9] + ":other", "git push origin nosuch:other",
+			"git push origin origin/tagged:other", "git push origin tagged:other", "git push origin heads/tagged:other", "git push origin refs/heads/tagged:other",
+		},
+		"deny": {"git push origin " + commit + ":main", "command -v cd && git push origin main"},
 	})
+	f.git(f.pr, "update-ref", "refs/tags/HEAD", "other")
+	f.check(f.pr, map[string][]string{
+		"": {"git push origin HEAD", "git push origin @", "git push origin HEAD:new", "git push origin @:other"}, "allow": {"git push", "git push origin feat"},
+	})
+	f.git(f.pr, "update-ref", "-d", "refs/tags/HEAD")
 	f.check(f.pr, map[string][]string{
 		"allow": {
 			"git push", "git push origin", "git push origin feat", "git push -u origin feat", "git push --set-upstream origin feat",
@@ -375,6 +386,8 @@ func TestPushSearchedFolder(t *testing.T) {
 	})
 	f.git(f.pr, "switch", "--quiet", "main")
 	f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd ../pr && cd sub && git push"}})
+	t.Setenv("CDPATH", f.pr)
+	f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {`cd "" && git push origin main`}})
 	t.Setenv("CDPATH", f.base)
 	f.check(t.TempDir(), map[string][]string{"deny": {"cd pr && git push", "make test; cd pr2 && git push"}})
 }

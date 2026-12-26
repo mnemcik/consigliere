@@ -530,11 +530,12 @@ run from a PR-only repository is denied; run the land as its own command.
   clone doesn't need to know the default branch. A push in the command to the
   default branch of a repository declared `pr` is denied when cg can read the
   whole command.
-- **Not covered:** `git -C <folder> push` and `git -c … push`, aliases,
-  scripts and shell functions get no answer, nor does a `git push` with one of
-  the two words in quotes or a redirection between them. cg sees `CDPATH` only when the
-  hook's environment has it: one that a shell sets without exporting it, or that
-  the command sets itself, isn't taken into account.
+- **Not covered:** `git -C <folder> push` and `git -c … push`, aliases, scripts
+  and shell functions get no answer, nor does a `git push` with one of the two
+  words in quotes or a redirection between them. cg sees `CDPATH` only when the
+  hook's environment has it: one that a shell sets without exporting it, or
+  that the command sets itself, isn't taken into account. It takes `chdir`,
+  zsh's other name for `cd`, for a command that changes no folder.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of

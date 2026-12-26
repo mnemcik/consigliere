@@ -211,6 +211,9 @@ func oddFolderChange(words []shellWord) bool {
 	case "pushd", "popd":
 		return true
 	case "command", "builtin":
+		if len(args) > 0 && (args[0].text == "-v" || args[0].text == "-V") {
+			return false // only says what `cd` is
+		}
 		return slices.ContainsFunc(args, func(w shellWord) bool { return w.text == "cd" || w.text == "pushd" || w.text == "popd" })
 	case "cd":
 		return len(args) > 1 || len(args) == 1 && (args[0].status || strings.HasPrefix(args[0].text, "-") || strings.HasPrefix(args[0].text, "+"))
@@ -230,7 +233,7 @@ func entersFolder(words []shellWord, base string) (dirs []string, certain bool) 
 	}
 	p := shellPath(w.text)
 	if p == "" {
-		return nil, false
+		return cdPath(p, base), false
 	}
 	if unknownRoot(p) {
 		return []string{p}, true // no folder cg knows
@@ -884,6 +887,7 @@ func (r *pushRepo) target(ctx context.Context, v *verdict, ref string, how pushK
 		}
 		v.unsure = true
 	case own && (name == headName || name == "@") && r.current != "" && !r.mayMove:
+		v.unsure = v.unsure || r.mayBeTag(ctx, name) // a tag named HEAD
 		r.name(ctx, v, r.current, true)
 	case name == headName || name == "@" || at < 0 && name == "tag":
 		v.unsure = true
@@ -965,20 +969,22 @@ func (r *pushRepo) pushesBranch(ctx context.Context, source string) bool {
 // name git then pushes a tag, unless origin has a branch of that name, and the
 // clone's copy of that branch may be out of date.
 func (r *pushRepo) mayBeTag(ctx context.Context, source string) bool {
-	if source == headName || source == "@" || strings.ContainsAny(source, "~^") || strings.Contains(source, "@{") || r.pushesBranch(ctx, source) {
+	if source == "@" {
+		source = headName
+	}
+	if source != headName && (strings.ContainsAny(source, "~^") || strings.Contains(source, "@{") || r.pushesBranch(ctx, source)) {
 		return false
 	}
-	if strings.HasPrefix(source, "tags/") || strings.HasPrefix(source, "refs/tags/") {
+	if is, ok := r.tags[source]; ok {
+		return is
+	}
+	if len(r.tags) >= maxPushNames || strings.HasPrefix(source, "-") {
 		return true
 	}
-	is, ok := r.tags[source]
-	if !ok {
-		is = len(r.tags) >= maxPushNames || gitx.RefExists(ctx, r.dir, "refs/tags/"+source)
-		if len(r.tags) < maxPushNames {
-			r.tags[source] = is
-		}
-	}
-	return is
+	// The ref that git finds by this name, after any link: "" for a commit.
+	full, err := gitx.RunClean(ctx, r.dir, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", source)
+	r.tags[source] = err != nil || strings.Contains(full, "refs/tags/") || gitx.RefExists(ctx, r.dir, "refs/tags/"+source)
+	return r.tags[source]
 }
 
 // atOrigin reports whether this clone has a copy of origin's branch name.
