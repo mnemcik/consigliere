@@ -279,7 +279,11 @@ func unpushed(ctx context.Context, l *nameLander, tip string) bool {
 	if l.Strategy == workspace.StrategyLocal {
 		return false
 	}
-	local, err := gitx.RefCommit(ctx, l.Dir, "refs/heads/"+l.LandingBranch)
+	branch, err := gitx.LocalBranch(ctx, l.Dir, l.LandingBranch)
+	if err != nil {
+		return true
+	}
+	local, err := gitx.RefCommit(ctx, l.Dir, gitx.BranchRef(branch))
 	return err != nil || local != "" && !gitx.IsAncestor(ctx, l.Dir, local, tip)
 }
 
