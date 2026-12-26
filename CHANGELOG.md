@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.3](https://github.com/mnemcik/consigliere/compare/v2.12.2...v2.12.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* a landing takes turns with the commands that change the workspace ([#538](https://github.com/mnemcik/consigliere/issues/538)) ([6b9c711](https://github.com/mnemcik/consigliere/commit/6b9c71105f28dca905debe9b9104ac8776d8a59e))
+* allow a git push only when the whole command can be read ([#534](https://github.com/mnemcik/consigliere/issues/534)) ([d0e93aa](https://github.com/mnemcik/consigliere/commit/d0e93aacfa197213b745bcef499fdd2534bbed05))
+* keep running a user's git hook that is a link to another hook ([#533](https://github.com/mnemcik/consigliere/issues/533)) ([87ede35](https://github.com/mnemcik/consigliere/commit/87ede353bdc82b6f69e77f7da48c2f0cba928f15))
+* treat names like ß and ss as one file, and keep another program's edit when a rename stops ([#546](https://github.com/mnemcik/consigliere/issues/546)) ([79b8bd9](https://github.com/mnemcik/consigliere/commit/79b8bd9669aacd9867264a7b5ee11e0e47bbebb5))
+* update the main checkout when the landing branch is an alias ([#542](https://github.com/mnemcik/consigliere/issues/542)) ([a038f46](https://github.com/mnemcik/consigliere/commit/a038f46805a0c9e789ce7a40dc362dc0d4fcb813))
+
 ## [2.12.2](https://github.com/mnemcik/consigliere/compare/v2.12.1...v2.12.2) (2026-12-25)
 
 
