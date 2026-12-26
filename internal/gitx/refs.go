@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // BranchRef is the full ref name of a branch, here or on a remote. By a short
@@ -106,15 +107,22 @@ type BranchUse struct {
 	// git refuses a second one, but not when it is asked for by an alias of the
 	// branch, or with --force.
 	At []Worktree
-	// Rebasing is a worktree with a detached HEAD that is in the middle of a rebase
-	// of the branch, or "".
-	Rebasing string
-	// ByAlias is set when that rebase was started by an alias of the branch. When
-	// it finishes, git makes the alias a branch of its own.
+	// Rebasing are the worktrees that are in the middle of a rebase of it. One is in
+	// At too when the branch was checked out again there meanwhile.
+	Rebasing []RebaseOf
+}
+
+// RebaseOf is a rebase of a branch in progress, and the worktree it is in.
+type RebaseOf struct {
+	Worktree
+	// ByAlias is set when it was started by an alias of the branch. When it
+	// finishes, git makes the alias a branch of its own.
 	ByAlias bool
 }
 
-// UseOf looks for branch, which is no alias, in every worktree of dir's repository.
+// UseOf looks for branch, which is no alias, in every worktree of dir's
+// repository, also in those whose folder is missing: git keeps what they are at in
+// its own folder.
 func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
 	var use BranchUse
 	trees, err := WorktreeList(ctx, dir)
@@ -129,24 +137,86 @@ func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
 		if same {
 			use.At = append(use.At, w)
 		}
-		if w.Detached && use.Rebasing == "" {
-			rebasing, byAlias, err := Rebasing(ctx, w.Path, branch)
-			if err != nil {
-				return use, err
-			}
-			if rebasing {
-				use.Rebasing, use.ByAlias = w.Path, byAlias
+	}
+	common, err := commonDir(ctx, dir)
+	if err != nil {
+		return use, err
+	}
+	folders, err := worktreeFolders(common)
+	if err != nil {
+		return use, err
+	}
+	for _, f := range folders {
+		name, err := rebaseName(f)
+		if err != nil {
+			return use, err
+		}
+		yes, byAlias, err := leadsTo(ctx, dir, name, branch)
+		if err != nil {
+			return use, err
+		}
+		if !yes {
+			continue
+		}
+		w := Worktree{Path: f}
+		if f == common && len(trees) > 0 {
+			w = trees[0]
+		} else if path, ok := worktreeOf(f); ok {
+			w.Path = path
+			if i := slices.IndexFunc(trees, func(t Worktree) bool { return t.Path == path }); i >= 0 {
+				w = trees[i]
 			}
 		}
+		use.Rebasing = append(use.Rebasing, RebaseOf{Worktree: w, ByAlias: byAlias})
 	}
 	return use, nil
 }
 
-// Rebasing reports whether a rebase of branch is in progress in the worktree at
-// dir, and whether it was started by an alias of the branch: git records the name
-// it was started by.
-func Rebasing(ctx context.Context, dir, branch string) (yes, byAlias bool, err error) {
-	name, ok := strings.CutPrefix(RebasingBranch(ctx, dir), headsPrefix)
+// worktreeFolders are the folders where git keeps the state of each worktree: the
+// common one for the main checkout, and one below it for each linked worktree.
+func worktreeFolders(common string) ([]string, error) {
+	linked, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	folders := []string{common}
+	for _, e := range linked {
+		folders = append(folders, filepath.Join(common, "worktrees", e.Name()))
+	}
+	return folders, nil
+}
+
+// worktreeOf returns the path of the worktree whose state git keeps in folder.
+func worktreeOf(folder string) (string, bool) {
+	link, err := os.ReadFile(filepath.Join(folder, "gitdir")) // #nosec G304 -- git's own file
+	path := OSPath(strings.TrimRight(string(link), "\r\n"))
+	if err != nil || path == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(folder, path)
+	}
+	return filepath.Dir(path), true
+}
+
+// rebaseName returns the whole ref name of the branch that a rebase in progress
+// was started by, from the folder where git keeps the worktree's state, or "".
+func rebaseName(folder string) (string, error) {
+	for _, state := range []string{"rebase-merge", "rebase-apply"} {
+		name, err := os.ReadFile(filepath.Join(folder, state, "head-name")) // #nosec G304 -- git's own file
+		if err == nil {
+			return trimLine(string(name)), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+// leadsTo reports whether the whole ref name is branch, or an alias of it.
+func leadsTo(ctx context.Context, dir, ref, branch string) (yes, byAlias bool, err error) {
+	name, ok := strings.CutPrefix(ref, headsPrefix)
 	if !ok {
 		return false, false, nil
 	}

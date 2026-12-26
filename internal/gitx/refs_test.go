@@ -264,30 +264,61 @@ func TestSameBranchCannotTell(t *testing.T) {
 	}
 }
 
-// Every worktree counts, also one that got the branch by an alias of it.
+// Every worktree counts: one that got the branch by an alias of it, one that is
+// rebasing it, by which name ever, and one whose folder is missing.
 func TestUseOf(t *testing.T) {
 	ctx, dir := initRepo(t)
 	mustRun(t, ctx, dir, "commit", "--quiet", "--allow-empty", "-m", "two")
 	mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
-	other := filepath.Join(t.TempDir(), "other")
-	check := func(at int, rebasing string) {
+	mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/dangling", "refs/tags/none")
+	folder := t.TempDir()
+	check := func(when string, at int, rebasing ...string) {
 		t.Helper()
 		use, err := UseOf(ctx, dir, "main")
-		if err != nil || len(use.At) != at || filepath.Base(use.Rebasing) != filepath.Base(rebasing) {
-			t.Errorf("UseOf = %+v, %v, want %d worktrees and a rebase in %q", use, err, at, rebasing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(use.Rebasing))
+		for _, r := range use.Rebasing {
+			name := filepath.Base(r.Path)
+			if r.ByAlias {
+				name += " by alias"
+			}
+			if r.Locked {
+				name += ", locked"
+			}
+			got = append(got, name)
+		}
+		slices.Sort(got)
+		if len(use.At) != at || !slices.Equal(got, rebasing) {
+			t.Errorf("%s: %d worktrees and rebases in %q, want %d and %q", when, len(use.At), got, at, rebasing)
 		}
 	}
-	check(1, "")
-	mustRun(t, ctx, dir, "worktree", "add", "--quiet", other, "alias")
-	check(2, "")
-	if _, err := RunEnv(ctx, other, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1", "alias"); err == nil {
-		t.Fatal("expected the rebase to stop")
+	rebase := func(at string, onto ...string) {
+		t.Helper()
+		if _, err := RunEnv(ctx, at, []string{"GIT_SEQUENCE_EDITOR=true"}, append([]string{"rebase", "-i", "--exec", "false", "HEAD~1"}, onto...)...); err == nil {
+			t.Fatal("expected the rebase to stop")
+		}
 	}
-	if got := RebasingBranch(ctx, other); got != "refs/heads/alias" {
-		t.Fatalf("git recorded %q", got)
+	one, two := filepath.Join(folder, "one"), filepath.Join(folder, "two")
+	check("one checkout", 1)
+	mustRun(t, ctx, dir, "worktree", "add", "--quiet", one, "alias")
+	mustRun(t, ctx, dir, "worktree", "add", "--quiet", two, "alias")
+	check("three checkouts", 3)
+	rebase(one, "alias")
+	check("a rebase", 2, "one by alias")
+	rebase(two)
+	check("two rebases", 1, "one by alias", "two")
+	mustRun(t, ctx, two, "checkout", "--quiet", "--ignore-other-worktrees", "main")
+	check("back on the branch", 2, "one by alias", "two")
+	mustRun(t, ctx, two, "rebase", "--quit")
+	mustRun(t, ctx, two, "switch", "--quiet", "--detach")
+	mustRun(t, ctx, dir, "worktree", "lock", one)
+	if err := os.RemoveAll(one); err != nil {
+		t.Fatal(err)
 	}
-	check(1, other)
-	mustRun(t, ctx, other, "rebase", "--abort")
-	mustRun(t, ctx, other, "switch", "--quiet", "--detach")
-	check(1, "")
+	check("a folder that is away", 1, "one by alias, locked")
+	mustRun(t, ctx, dir, "worktree", "unlock", one)
+	mustRun(t, ctx, dir, "worktree", "prune")
+	check("pruned", 1)
 }

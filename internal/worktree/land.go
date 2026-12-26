@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -547,6 +548,10 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 	}
 	if len(use.At) > 0 {
 		w := use.At[0]
+		gone, prune := missing(use.At)
+		if i := slices.IndexFunc(use.At, func(w gitx.Worktree) bool { return w.Path != gone }); i >= 0 {
+			w = use.At[i]
+		}
 		from := ""
 		if w.Branch != landingBranch { // it can track another branch, or none
 			from = " origin " + landingWord(landingBranch)
@@ -556,8 +561,8 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 		if len(merge) > 0 {
 			pull, later = mergeFetched(landingBranch, merge), mergeFetched(landingBranch, merge)
 		}
-		if gone, advice := missing(use.At); gone != "" {
-			skip(gone, "its directory is missing", advice)
+		if w.Path == gone {
+			skip(gone, "its directory is missing", prune)
 			return
 		}
 		local, remote := w.Head, ""
@@ -567,15 +572,19 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 		switch {
 		case local == "" || remote == "" || local == remote:
 			return // nothing to do, or nothing safe to compare
-		case !gitx.IsAncestor(ctx, dir, local, remote):
-			skip(w.Path, "it has commits that are not on "+shown,
-				"push or rebase those commits; a pull --ff-only would fail too")
+		case len(use.At) > 1 && gone != "":
+			skip(paths(use.At), checkedOutTwice, "the directory of "+gone+" is missing: "+prune+". Then, for "+w.Path+": "+later)
 			return
 		case len(use.At) > 1:
 			skip(paths(use.At), checkedOutTwice, otherBranch+", then, in that one, "+later)
 			return
-		case use.Rebasing != "":
-			skip(w.Path, "a rebase of its branch is in progress in "+use.Rebasing, endRebase(use)+". Then, for "+w.Path+": "+later)
+		case len(use.Rebasing) > 0:
+			where, advice, _ := endRebase(use)
+			skip(w.Path, "a rebase of its branch is in progress in "+where, advice+". Then, for "+w.Path+": "+later)
+			return
+		case !gitx.IsAncestor(ctx, dir, local, remote):
+			skip(w.Path, "it has commits that are not on "+shown,
+				"push or rebase those commits; a pull --ff-only would fail too")
 			return
 		case !locked:
 			// Uncommitted changes are no reason yet: they can be of the command
@@ -628,14 +637,15 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 	if !gitx.RefExists(ctx, dir, branchRef) || !gitx.IsAncestor(ctx, dir, branchRef, landingRef) {
 		return
 	}
-	if use.Rebasing != "" {
-		logf("note: local %s was not moved to %s: a rebase of it is in progress in %s\n", landingBranch, shown, use.Rebasing)
-		if use.ByAlias {
+	if len(use.Rebasing) > 0 {
+		where, advice, plain := endRebase(use)
+		logf("note: local %s was not moved to %s: a rebase of it is in progress in %s\n", landingBranch, shown, where)
+		if !plain {
 			later := pullRebase(" origin " + landingWord(landingBranch))
 			if len(merge) > 0 {
 				later = mergeFetched(landingBranch, merge)
 			}
-			logf("  %s. Then %s\n", endRebase(use), later)
+			logf("  %s. Then check out %s and %s\n", advice, branch, later)
 		}
 		return
 	}
@@ -657,18 +667,40 @@ const (
 	otherBranch     = "check out another branch in all but one of them"
 )
 
-// endRebase is how to end the rebase of the landing branch that is in progress.
-// Finishing one is only safe when it was started by the branch's own name and no
-// other worktree has the branch. Else git moves the branch without that one's
-// files, or makes the alias a branch of its own.
-func endRebase(use gitx.BranchUse) string {
-	switch {
-	case len(use.At) > 0: // aborted, it gives the branch back to its worktree
-		return "abort the rebase there (finishing it could move the branch without the files of the other worktree that has it) and check out another branch there"
-	case use.ByAlias:
-		return "abort the rebase there (finishing it would make the alias a branch of its own)"
+// endRebase says where the landing branch is being rebased and how to end that.
+// plain is set when finishing it is safe: it was started by the branch's own name,
+// and no other worktree has the branch. Else git moves the branch without that
+// one's files, or makes the alias a branch of its own. Aborting isn't safe then
+// either: it sets the branch back to where it was when the rebase began.
+func endRebase(use gitx.BranchUse) (where, advice string, plain bool) {
+	trees := make([]gitx.Worktree, len(use.Rebasing))
+	harm, left := "", "leaves that worktree on no branch, with its files as they are"
+	for i, r := range use.Rebasing {
+		trees[i] = r.Worktree
+		others := len(use.At)
+		if slices.ContainsFunc(use.At, func(w gitx.Worktree) bool { return w.Path == r.Path }) {
+			others--
+			left = "leaves the files there as they are"
+		}
+		switch {
+		case others > 0:
+			harm = "could move the branch without the files of the other worktree that has it"
+		case r.ByAlias && harm == "":
+			harm = "would make the alias a branch of its own"
+		}
 	}
-	return "finish or abort the rebase there"
+	where, there := paths(trees), "there"
+	if len(trees) > 1 {
+		there = "in each of them"
+	}
+	if gone, prune := missing(trees); gone != "" {
+		return where, "the directory of " + gone + " is missing: " + prune, false
+	}
+	if harm == "" {
+		return where, "finish or abort the rebase " + there, true
+	}
+	return where, "run 'git rebase --quit' " + there + ", which " + left +
+		" (finishing it " + harm + ", and aborting it could take commits off the branch)", false
 }
 
 // missing is the first of the worktrees whose directory isn't there, or "", and
@@ -866,24 +898,17 @@ func movable(ctx context.Context, dir, landingBranch, command string) (branch st
 	blocked := func(path, why, advice string) (string, *gitx.Worktree, error) {
 		return "", nil, blockedLanding(path, landingBranch, why, advice, command)
 	}
-	const rebasing = "a rebase of it is in progress"
 	if gone, advice := missing(use.At); gone != "" {
 		return blocked(gone, "its directory is missing", advice)
 	}
 	switch {
-	case use.Rebasing != "":
-		return blocked(use.Rebasing, rebasing, endRebase(use))
+	case len(use.Rebasing) > 0:
+		where, advice, _ := endRebase(use)
+		return blocked(where, "a rebase of it is in progress", advice)
 	case len(use.At) > 1:
 		return blocked(paths(use.At), checkedOutTwice, otherBranch)
-	case len(use.At) == 0:
-		return branch, nil, nil
-	}
-	at = &use.At[0]
-	switch yes, byAlias, err := gitx.Rebasing(ctx, at.Path, branch); {
-	case err != nil:
-		return "", nil, fmt.Errorf("can't tell which worktrees use %s: %w", landingBranch, err)
-	case yes:
-		return blocked(at.Path, rebasing, endRebase(gitx.BranchUse{ByAlias: byAlias}))
+	case len(use.At) == 1:
+		at = &use.At[0]
 	}
 	return branch, at, nil
 }

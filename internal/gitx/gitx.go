@@ -860,13 +860,9 @@ func branchUnused(ctx context.Context, dir, ref string) error {
 	if err != nil {
 		return err
 	}
-	gitDirs := []string{common}
-	linked, err := os.ReadDir(filepath.Join(common, "worktrees"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	gitDirs, err := worktreeFolders(common)
+	if err != nil {
 		return err
-	}
-	for _, e := range linked {
-		gitDirs = append(gitDirs, filepath.Join(common, "worktrees", e.Name()))
 	}
 	for _, d := range gitDirs {
 		for _, f := range []string{"rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name", "BISECT_START"} {

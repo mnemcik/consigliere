@@ -167,7 +167,15 @@ func TestPullLatestOnAlias(t *testing.T) {
 	if got, err := gitx.RevParse(ctx, ws, "refs/heads/trunk"); err != nil || got != want {
 		t.Errorf("trunk = %s, %v, want %s", got, err, want)
 	}
-	gitRun(t, ctx, ws, "worktree", "remove", second)
+	// Nor under a rebase of it.
+	if _, err := gitx.RunEnv(ctx, second, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1", "main"); err == nil {
+		t.Fatal("expected the rebase to stop")
+	}
+	if res := PullLatest(ctx, ws, "main"); res != (PullResult{}) {
+		t.Errorf("during a rebase: %+v", res)
+	}
+	gitRun(t, ctx, second, "rebase", "--quit")
+	gitRun(t, ctx, ws, "worktree", "remove", "--force", second)
 
 	gitRun(t, ctx, ws, "symbolic-ref", "refs/heads/main", "refs/tags/v1")
 	gitRun(t, ctx, ws2, "commit", "--allow-empty", "-m", "c3")

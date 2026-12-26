@@ -46,8 +46,13 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	if same, err := gitx.SameBranch(ctx, root, head, branch); err != nil || !same {
 		return PullResult{} // not on the landing branch
 	}
-	if use, err := gitx.UseOf(ctx, root, branch); err != nil || len(use.At) != 1 || use.Rebasing != "" {
-		return PullResult{} // the pull would move the branch under another worktree
+	// Else the pull would move the branch under another worktree, or under a rebase.
+	onlyHere := func() bool {
+		use, err := gitx.UseOf(ctx, root, branch)
+		return err == nil && len(use.At) == 1 && len(use.Rebasing) == 0
+	}
+	if !onlyHere() {
+		return PullResult{}
 	}
 	if !gitx.IsClean(ctx, root) {
 		return PullResult{} // dirty tree — leave it alone
@@ -72,7 +77,10 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	shownRoot, shownBranch, shownRef := Neutralise(root), Neutralise(landingBranch), Neutralise("origin/"+landingBranch)
 	switch {
 	case gitx.IsAncestor(ctx, root, local, remote):
-		// Clean fast-forward available.
+		// Clean fast-forward available. The fetch can have taken a while.
+		if !onlyHere() {
+			return PullResult{}
+		}
 		if err := gitx.MergeFFOnly(ctx, root, remote); err != nil {
 			return PullResult{SystemMessage: fmt.Sprintf(
 				"Auto-pull: fast-forward of %s in %s failed (%v). Resolve manually.", shownBranch, shownRoot, err)}
