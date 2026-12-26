@@ -46,6 +46,9 @@ the rename at session start, run from another worktree, no longer refuse because
 of the landing branch, ends in a space. Run in such a main checkout, both still refuse and change nothing.
 `cg worktree list`, `land` and `remove`, and the git hooks, get the whole path where they got a cut one: in a workspace
 whose folder name ends in a space, `cg worktree land` works instead of failing. For ordinary paths they behave as today.
+One exception: when the main worktree's path has a control character, cg approves no git-hook script and installs no hook,
+takes away the approvals that are there, and gives the reason. The list of approved scripts is read by line. The advice
+about git hooks no longer takes a main worktree whose name ends in a space for a linked one.
 
 **Not changed:** the texts around a reason, exit codes, stdout formats, the time limits, every template, which names count
 as one project, and that `cg migrate names --apply` refuses when a worktree's path has a line break.
@@ -92,7 +95,8 @@ the latter also for root, with a reason.
   another worktree. When the main checkout's folder name ends in a space, `cg migrate names --apply`, run from another
   worktree, lands the rename, and the untracked files in the main checkout move to the new folder. The existing tests of `internal/worktree` and `internal/githooks` pass
   unchanged. `githooks.MainWorktree` gives the main checkout when the name of a separate git folder, of the workspace, or
-  of both ends in a space.
+  of both ends in a space. WHEN the main worktree's path has a control character, THEN no approval is left, no hook is
+  installed and the reason is given, in an ordinary checkout and with a separate git folder.
 - **A9** By hand, with the built `cg`: `cg active --all`, `set-context`, `start-gate` and `session end` give the result
   named here.
 
@@ -108,5 +112,5 @@ the latter also for root, with a reason.
   | Worktree whose path imitates git's `HEAD`, `prunable` and `worktree` lines | The pause is found |
 
 - **A10** Lint and tests pass on Linux, macOS and Windows in CI. The diff touches only `internal/gitx/gitx.go`,
-  `internal/session/lookup.go`, `aliases.go` and `lifecycle.go`, `internal/githooks/githooks.go`, a comment in `internal/rename/places.go`, tests,
-  `docs/cg-subcommands.md` and `specs/gh-506-missed-pauses/`.
+  `internal/session/lookup.go`, `aliases.go` and `lifecycle.go`, `internal/githooks/githooks.go`, `cmd/extension.go` (`inLinkedWorktree`), a comment
+  in `internal/rename/places.go`, tests, `docs/cg-subcommands.md`, `docs/extensions.md` and `specs/gh-506-missed-pauses/`.
