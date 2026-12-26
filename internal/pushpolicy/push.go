@@ -142,7 +142,7 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 	states, seen := []shellState{{base, true}}, []string{base}
 	for i, c := range cmds {
 		name := c.words[0].text
-		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || c.after == "|" && !lineFilter(name, c.words[1:]) {
+		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words) || c.after == "|" && !lineFilter(name, c.words[1:]) {
 			return nil, false
 		}
 		args, isPush := pushArgs(c.words)
@@ -163,7 +163,7 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 			if isPush {
 				pushes = append(pushes, placedPush{st.dir, args})
 			}
-			to, certain := entersFolder(c.words, st.dir, seen)
+			to, certain := entersFolder(c.words, st.dir)
 			for _, dir := range to {
 				add(dir, true)
 			}
@@ -203,75 +203,49 @@ func pushArgs(words []shellWord) ([]string, bool) {
 	return nil, false
 }
 
-// entersFolder returns the folders a command may leave the shell in when it
-// works, from base and with the folders seen so far. certain is false when the
-// shell may also stay in base.
-func entersFolder(words []shellWord, base string, seen []string) (dirs []string, certain bool) {
-	args := words[1:]
-	switch words[0].text {
+// oddFolderChange reports whether a command may change the folder in a way cg
+// doesn't read: it reads only `cd` and `cd <folder>`.
+func oddFolderChange(words []shellWord) bool {
+	name, args := words[0].text, words[1:]
+	switch name {
+	case "pushd", "popd":
+		return true
+	case "command", "builtin":
+		return slices.ContainsFunc(args, func(w shellWord) bool { return w.text == "cd" || w.text == "pushd" || w.text == "popd" })
 	case "cd":
-	case "pushd", "popd", "command", "builtin":
-		// Not in every shell, or with a stack of folders.
-		for i, w := range words {
-			if to, _ := entersFolder([]shellWord{{text: "cd"}, w}, base, seen); i > 0 {
-				dirs = append(dirs, to...)
-			}
-		}
-		return append(dirs, seen...), false
-	default:
+		return len(args) > 1 || len(args) == 1 && (args[0].status || strings.HasPrefix(args[0].text, "-") || strings.HasPrefix(args[0].text, "+"))
+	}
+	return false
+}
+
+// entersFolder returns the folders a command may leave the shell in when it
+// works, from base. certain is false when the shell may also stay in base.
+func entersFolder(words []shellWord, base string) (dirs []string, certain bool) {
+	if words[0].text != "cd" {
 		return nil, false
 	}
-	physical := false // the shell goes by the folders that links lead to
-	for len(args) > 0 && (args[0].text == "--" || args[0].text == "-P" || args[0].text == "-L") {
-		physical = physical || args[0].text == "-P"
-		args = args[1:]
+	w := shellWord{text: "~/", home: true}
+	if len(words) > 1 {
+		w = words[1]
 	}
-	if len(args) == 0 {
-		args = []shellWord{{text: "~/", home: true}}
-	}
-	w := args[0]
 	p := shellPath(w.text)
-	switch {
-	case p == "":
+	if p == "" {
 		return nil, false
-	case strings.HasPrefix(p, "+") && canEnter(filepath.Join(base, p)): // a folder in bash
-		return append([]string{filepath.Join(base, p)}, seen...), false
-	case len(args) > 1 || w.status || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "+"):
-		return seen, false // `cd -`, or what shells read differently
-	case unknownRoot(p):
+	}
+	if unknownRoot(p) {
 		return []string{p}, true // no folder cg knows
 	}
-	dir, found := folderFrom(w, base)
-	if physical && !w.home {
-		dir, found = physicalFolder(base, p)
-	}
-	if found {
+	if dir, found := folderFrom(w, base); found {
 		dirs = append(dirs, dir)
 	}
 	if !w.home {
 		for _, d := range cdPath(p, base) {
-			if dir := filepath.Join(d, p); canEnter(dir) {
+			if dir := filepath.Join(d, p); enters(p, d) && canEnter(dir) {
 				dirs = append(dirs, dir)
 			}
 		}
 	}
 	return dirs, len(dirs) > 0
-}
-
-// physicalFolder is the folder `cd -P p` goes to from base: each link is
-// followed before the next part of the path is read.
-func physicalFolder(base, p string) (string, bool) {
-	if filepath.IsAbs(p) {
-		vol := filepath.VolumeName(p)
-		base, p = vol+string(filepath.Separator), p[len(vol):]
-	}
-	at, err := filepath.EvalSymlinks(base)
-	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
-		if err == nil {
-			at, err = filepath.EvalSymlinks(filepath.Join(at, part))
-		}
-	}
-	return at, err == nil && canEnter(at)
 }
 
 // planPush reads the whole command: the folder it runs in and the arguments
@@ -672,7 +646,7 @@ func (rs *pushRepos) at(ctx context.Context, dir string) *pushRepo {
 	if r, ok := rs.byDir[dir]; ok {
 		return r
 	}
-	r := &pushRepo{dir: dir, policy: Unknown, aliases: map[string]string{}, local: map[string]bool{}, origin: map[string]bool{}}
+	r := &pushRepo{dir: dir, policy: Unknown, aliases: map[string]string{}, local: map[string]bool{}, origin: map[string]bool{}, tags: map[string]bool{}}
 	rs.byDir[dir] = r
 	remote, err := gitx.RemoteURL(ctx, dir, originRemote)
 	if err != nil || remote == "" {
@@ -711,6 +685,7 @@ type pushRepo struct {
 	aliases map[string]string // see leadsTo
 	local   map[string]bool   // see leadsTo
 	origin  map[string]bool   // see atOrigin
+	tags    map[string]bool   // see mayBeTag
 }
 
 func (r *pushRepo) load(ctx context.Context) {
@@ -990,8 +965,20 @@ func (r *pushRepo) pushesBranch(ctx context.Context, source string) bool {
 // name git then pushes a tag, unless origin has a branch of that name, and the
 // clone's copy of that branch may be out of date.
 func (r *pushRepo) mayBeTag(ctx context.Context, source string) bool {
-	commit := source == headName || source == "@" || strings.ContainsAny(source, "~^") || strings.Contains(source, "@{")
-	return !commit && !r.pushesBranch(ctx, source)
+	if source == headName || source == "@" || strings.ContainsAny(source, "~^") || strings.Contains(source, "@{") || r.pushesBranch(ctx, source) {
+		return false
+	}
+	if strings.HasPrefix(source, "tags/") || strings.HasPrefix(source, "refs/tags/") {
+		return true
+	}
+	is, ok := r.tags[source]
+	if !ok {
+		is = len(r.tags) >= maxPushNames || gitx.RefExists(ctx, r.dir, "refs/tags/"+source)
+		if len(r.tags) < maxPushNames {
+			r.tags[source] = is
+		}
+	}
+	return is
 }
 
 // atOrigin reports whether this clone has a copy of origin's branch name.

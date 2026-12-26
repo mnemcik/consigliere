@@ -110,6 +110,13 @@ const heredocCommit = "git add a && git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" &
 func TestPushFromFeatureBranch(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t)
+	commit := f.git(f.pr, "rev-parse", "other")
+	f.git(f.pr, "update-ref", "refs/remotes/origin/seen", "other")
+	f.check(f.pr, map[string][]string{
+		"allow": {"git push origin " + commit + ":other", "git push origin origin/seen:other", "git push origin 'HEAD~1:other'"},
+		"":      {"git push origin " + commit + ":new"},
+		"deny":  {"git push origin " + commit + ":main"},
+	})
 	f.check(f.pr, map[string][]string{
 		"allow": {
 			"git push", "git push origin", "git push origin feat", "git push -u origin feat", "git push --set-upstream origin feat",
@@ -205,14 +212,12 @@ func TestPushFromDefaultBranch(t *testing.T) {
 			"git push --recurse-submodules check", "git push -fo ci.skip", "git push --push-opt ci.skip", "make test && git push -o ci.skip x",
 			"git push pushonly", "make test && git push pushonly", "git push nosuch",
 			// The session's folder, unless the shell certainly left it.
-			"pushd ../direct; popd; git push", "pushd ../direct; git push", `cd ""; git push`, `cd "" && make test && git push`, "pushd ../direct && make test && popd && git push",
-			`echo "cd ../direct"; make test; git push`, "cd ../direct; cd -; git push",
+			`cd ""; git push`, `cd "" && make test && git push`,
+			`echo "cd ../direct"; make test; git push`,
 			"make test && cd ../direct; git push", "make test && cd ../direct\ngit push", "make test && cd ../direct;git push", "make test && cd ../direct && x ||git push",
-			"pushd ../direct; pushd; git push", `"x"; echo cd ../direct; make test; git push`,
+			`"x"; echo cd ../direct; make test; git push`,
 			`cd ../direct | cat; "echo" x; git push`, "make test || cd ../direct; cd sub/only; git push",
-			`make test; cd "../direct;x"; git push`, `make test; cd "../direct #x"; git push`, "cd -5; git push", "cd -x; git push",
-			"cd . ; pushd ../direct/sub; cd ..; cd -0; git push origin main",
-			"pushd ../direct; cd ../direct/sub; make test; popd; cd sub; git push",
+			`make test; cd "../direct;x"; git push`, `make test; cd "../direct #x"; git push`,
 			"make test || cd ../direct; git push", "cd ../direct | cat; git push", "echo cd ../direct; make test; git push",
 			"make test && git push origin ma\\\nin", "make test && git push origin \\\nmain",
 		},
@@ -385,6 +390,10 @@ func TestPushUnreadable(t *testing.T) {
 		"git push origin main > x.log", "git push origin main &>/dev/null", "cat <<EOF\nx\nEOF\ngit push origin main", "make test # x\ngit push origin main", "! git push origin main",
 		"if true; then git push origin main; fi", "for i in a b; do git push origin main; done", "while x\ndo\ngit push origin main\ndone", "time git push origin main",
 		`bash -c "git push origin main"`, `eval "git push origin main"`,
+		// Only `cd` and `cd <folder>` are read.
+		"cd -P . && git push origin main", "cd -L .; git push origin main", "cd -- .; git push origin main", "cd -; git push origin main", "cd -1; git push origin main", "cd +1; git push origin main",
+		"cd . .; git push origin main", "cd $?; git push origin main", "make test && cd -P .; git push origin main", "git push origin main; cd -", "pushd .; git push origin main", "pushd; git push origin main",
+		"pushd ../direct; popd; git push origin main", "command cd .; git push origin main", "command -p cd .; git push origin main", "builtin cd .; git push origin main", "builtin pushd .; git push origin main",
 	}
 	for _, branch := range []string{"feat", "main"} {
 		f.git(f.pr, "switch", "--quiet", branch)
@@ -398,15 +407,14 @@ func TestPushUnreadable(t *testing.T) {
 	}
 }
 
-// A folder that zsh takes for one it was in before, and one it can't enter.
+// A folder that zsh takes for one it was in before, and one the shell can't
+// enter.
 func TestPushOddFolders(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t)
 	f.git(f.pr, "switch", "--quiet", "main")
 	gitRepo(t, filepath.Join(f.pr, "+1"), "org/direct-repo")
-	f.check(f.pr, map[string][]string{"deny": {"cd +1; git push"}, "": {"cd +1; git push origin feat"}})
-	gitRepo(t, filepath.Join(f.base, "direct", "+1"), "org/pr-two")
-	f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd +1 && git push origin main"}})
+	f.check(f.pr, map[string][]string{"allow": {"cd ./+1; git push"}, "": {"cd +1; git push", "cd +1; git push origin feat"}})
 	locked := filepath.Join(f.pr, "locked")
 	if err := os.Mkdir(locked, 0o600); err != nil {
 		t.Fatal(err)
@@ -414,12 +422,6 @@ func TestPushOddFolders(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(locked, "x", "y")); os.IsPermission(err) { // not on Windows, or as root
 		f.check(f.pr, map[string][]string{"deny": {"cd locked; git push", "cd locked; git push origin main"}})
 		f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd ../pr/locked/..; git push", "cd ../pr/locked/.. && git push origin main"}})
-	}
-	if err := os.Symlink(filepath.Join(f.pr, "+1"), filepath.Join(f.base, "link")); err == nil {
-		f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {
-			"cd -P ../link/..; git push", "cd -P ../link/.. && git push origin main", "cd -P ../link; cd ..; git push", "cd -P " + slashed(f.base) + "/link/..; git push",
-		}})
-		f.check(f.pr, map[string][]string{"": {"cd -P ../direct && git push", "cd -P ../direct && git push origin main"}})
 	}
 }
 

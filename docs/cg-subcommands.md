@@ -487,12 +487,13 @@ run from a PR-only repository is denied; run the land as its own command.
 - **No allow, though it isn't the default branch:** a tag, a branch that is an
   alias of another, a branch to push that the clone doesn't know, a short name
   to delete or overwrite that the clone doesn't know as a branch of `origin`, a
-  new short name for anything but a branch, a tag pushed to any short name, more than 16 branches or 8 folders
-  in one command, a detached `HEAD` without a named target, a remote other than
-  `origin`, an `origin` that pushes elsewhere than it fetches from, an option
-  cg doesn't know, and a repository whose settings map pushes to other names or
-  push tags or submodules too (`submodule.recurse`, `push.recurseSubmodules`,
-  whether or not it has submodules).
+  new short name for anything but a branch, a tag pushed to any short name,
+  more than 16 branches or 8 folders in one command, a detached `HEAD` without
+  a named target, a remote other than `origin`, an `origin` that pushes
+  elsewhere than it fetches from, an option cg doesn't know, and a repository
+  whose settings map pushes to other names or push tags or submodules too
+  (`submodule.recurse`, `push.recurseSubmodules`, whether or not it has
+  submodules).
 - **The default branch** is the one the clone records for `origin`
   (`refs/remotes/origin/HEAD`), as `git clone` does. A clone without that
   record gets no allow, and `main` counts as its default branch. Set it once
@@ -506,13 +507,17 @@ run from a PR-only repository is denied; run the land as its own command.
   one with a single word (`git push <word>`), counts as a push of the branch
   checked out now. A command that goes through more than 64 folders counts as
   one cg can't read.
-- **A command cg can't read in full gets no answer**, no allow and no deny, also
-  when it pushes to the default branch. That is any command with a variable or
-  `$(…)`, a heredoc, a redirection to a file, a comment, `&`, `( … )` or
-  `{ … }`, a setting before the command (`A=b git push`), a shell keyword such
-  as `if`, `for` or `time`, or a pipe into anything but `tail`, `head` or `cat`:
-  `git push origin main | grep x`, for example. A command in a quoted text
-  (`bash -c "git push origin main"`) isn't looked into either.
+- **A command cg can't read in full gets no answer**, no allow and no deny,
+  also when it pushes to the default branch. That is any command with a
+  variable or `$(…)`, a heredoc, a redirection to a file, a comment, `&`,
+  `(…)` or `{…}`, a setting before the command (`A=b git push`), a shell keyword
+  such as `if`, `for` or `time`, or a pipe into anything but `tail`, `head` or
+  `cat`: `git push origin main | grep x`, for example. Of the ways to change
+  folder, cg reads only `cd <folder>` and `cd` alone. `cd` with an option
+  (`-P`, `-L`, `--`), with `-` or `+` in front (`cd -`, `cd +1`) or with more
+  than one word, and `pushd`, `popd`, `command cd` and `builtin cd`, count as
+  something it can't read. A command in a quoted text (`bash -c "git push
+  origin main"`) isn't looked into either.
 - **cg isn't what protects the default branch.** Because of these commands, a
   push to it can get past the gate. Branch protection on the server is the
   barrier: turn it on for every repository declared `pr`.
