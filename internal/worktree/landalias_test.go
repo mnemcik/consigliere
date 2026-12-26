@@ -338,6 +338,7 @@ func TestBlockerOf(t *testing.T) {
 		"checkout and own rebase":      {gitx.BranchUse{At: at{a}, Rebasing: reb{own(b)}}, want{quit + b.Path + quitRebase}},
 		"two checkouts and a rebase":   {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(c)}}, want{quit + c.Path + quitRebase, "check out another branch in " + b.Path}},
 		"back on it beside a checkout": {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(b)}}, want{quit + b.Path + quitRebase, "check out another branch in " + b.Path}},
+		"back on it, and it stays":     {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(a)}}, want{quit + a.Path + quitRebase, "check out another branch in " + b.Path}},
 		"the same, and away":           {gitx.BranchUse{At: at{a, away}, Rebasing: reb{own(away)}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and run 'git rebase --quit' there and check out another branch there" + unlock}},
 	} {
 		got := ""
