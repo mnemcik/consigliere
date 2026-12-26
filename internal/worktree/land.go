@@ -546,12 +546,9 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 	skip := func(path, why, advice string) {
 		logf("note: %s (%s) was not updated to %s: %s\n  %s\n", path, landingBranch, shown, why, advice)
 	}
+	blocker := blockerOf(use)
 	if len(use.At) > 0 {
-		w := use.At[0]
-		gone, prune := missing(use.At)
-		if i := slices.IndexFunc(use.At, func(w gitx.Worktree) bool { return w.Path != gone }); i >= 0 {
-			w = use.At[i]
-		}
+		w := use.At[max(0, slices.IndexFunc(use.At, isThere))]
 		from := ""
 		if w.Branch != landingBranch { // it can track another branch, or none
 			from = " origin " + landingWord(landingBranch)
@@ -561,8 +558,8 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 		if len(merge) > 0 {
 			pull, later = mergeFetched(landingBranch, merge), mergeFetched(landingBranch, merge)
 		}
-		if w.Path == gone {
-			skip(gone, "its directory is missing", prune)
+		if !isThere(w) {
+			skip(blocker.at, blocker.why, blocker.todo)
 			return
 		}
 		local, remote := w.Head, ""
@@ -572,15 +569,8 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 		switch {
 		case local == "" || remote == "" || local == remote:
 			return // nothing to do, or nothing safe to compare
-		case len(use.At) > 1 && gone != "":
-			skip(paths(use.At), checkedOutTwice, "the directory of "+gone+" is missing: "+prune+". Then, for "+w.Path+": "+later)
-			return
-		case len(use.At) > 1:
-			skip(paths(use.At), checkedOutTwice, otherBranch+", then, in that one, "+later)
-			return
-		case len(use.Rebasing) > 0:
-			where, advice, _ := endRebase(use)
-			skip(w.Path, "a rebase of its branch is in progress in "+where, advice+". Then, for "+w.Path+": "+later)
+		case blocker != nil:
+			skip(blocker.at, blocker.why, blocker.todo+". Then, for "+w.Path+": "+later)
 			return
 		case !gitx.IsAncestor(ctx, dir, local, remote):
 			skip(w.Path, "it has commits that are not on "+shown,
@@ -637,15 +627,14 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 	if !gitx.RefExists(ctx, dir, branchRef) || !gitx.IsAncestor(ctx, dir, branchRef, landingRef) {
 		return
 	}
-	if len(use.Rebasing) > 0 {
-		where, advice, plain := endRebase(use)
-		logf("note: local %s was not moved to %s: a rebase of it is in progress in %s\n", landingBranch, shown, where)
-		if !plain {
+	if blocker != nil {
+		logf("note: local %s was not moved to %s: a rebase of it is in progress in %s\n", landingBranch, shown, blocker.at)
+		if blocker.todo != finishOrAbort {
 			later := pullRebase(" origin " + landingWord(landingBranch))
 			if len(merge) > 0 {
 				later = mergeFetched(landingBranch, merge)
 			}
-			logf("  %s. Then check out %s and %s\n", advice, branch, later)
+			logf("  %s. Then check out %s and %s\n", blocker.todo, branch, later)
 		}
 		return
 	}
@@ -660,64 +649,94 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 	logf("moved local %s to %s\n", landingBranch, shown)
 }
 
-// Why nothing moves when more than one worktree has the landing branch, and what
-// to do about it. git would move the branch with the files of only one of them.
+// blocker is what keeps the landing branch from being moved with its files: where
+// it is, why, and what to do about it.
+type blocker struct{ at, why, todo string }
+
+// finishOrAbort is offered only for a single rebase that was started by the
+// branch's own name while the branch is checked out nowhere. In any other state,
+// finishing can move the branch without the files of a worktree that has it, or
+// make the alias a branch of its own, and aborting sets the branch back to where it
+// was when the rebase began.
 const (
-	checkedOutTwice = "they have the same branch checked out, and only one of them would get the files"
-	otherBranch     = "check out another branch in all but one of them"
+	finishOrAbort = "finish or abort the rebase there"
+	quitRebase    = " (it leaves the branch and the files as they are, and the worktree on no branch unless the branch was checked out there again; " +
+		"finishing or aborting the rebase could take commits off the branch, leave another worktree with old files, or make an alias a branch of its own)"
 )
 
-// endRebase says where the landing branch is being rebased and how to end that.
-// plain is set when finishing it is safe: it was started by the branch's own name,
-// and no other worktree has the branch. Else git moves the branch without that
-// one's files, or makes the alias a branch of its own. Aborting isn't safe then
-// either: it sets the branch back to where it was when the rebase began.
-func endRebase(use gitx.BranchUse) (where, advice string, plain bool) {
-	trees := make([]gitx.Worktree, len(use.Rebasing))
-	harm, left := "", "leaves that worktree on no branch, with its files as they are"
-	for i, r := range use.Rebasing {
-		trees[i] = r.Worktree
-		others := len(use.At)
-		if slices.ContainsFunc(use.At, func(w gitx.Worktree) bool { return w.Path == r.Path }) {
-			others--
-			left = "leaves the files there as they are"
+// blockerOf returns nil when nothing is in the way: the branch isn't being rebased,
+// and one worktree at most has it, which is there.
+func blockerOf(use gitx.BranchUse) *blocker {
+	if len(use.Rebasing) == 0 && (len(use.At) == 0 || len(use.At) == 1 && isThere(use.At[0])) {
+		return nil
+	}
+	all := slices.Clone(use.At)
+	var rebasing []gitx.Worktree // those that are there
+	for _, r := range use.Rebasing {
+		if !slices.ContainsFunc(all, func(w gitx.Worktree) bool { return w.Path == r.Path }) {
+			all = append(all, r.Worktree)
 		}
-		switch {
-		case others > 0:
-			harm = "could move the branch without the files of the other worktree that has it"
-		case r.ByAlias && harm == "":
-			harm = "would make the alias a branch of its own"
+		if isThere(r.Worktree) {
+			rebasing = append(rebasing, r.Worktree)
 		}
 	}
-	where, there := paths(trees), "there"
-	if len(trees) > 1 {
-		there = "in each of them"
-	}
-	if gone, prune := missing(trees); gone != "" {
-		return where, "the directory of " + gone + " is missing: " + prune, false
-	}
-	if harm == "" {
-		return where, "finish or abort the rebase " + there, true
-	}
-	return where, "run 'git rebase --quit' " + there + ", which " + left +
-		" (finishing it " + harm + ", and aborting it could take commits off the branch)", false
-}
-
-// missing is the first of the worktrees whose directory isn't there, or "", and
-// what to do about it. A worktree whose directory was deleted still lists, as
-// prunable. git doesn't prune a locked one: it can be on a drive that is away.
-func missing(trees []gitx.Worktree) (path, advice string) {
-	for _, w := range trees {
-		if _, err := os.Stat(w.Path); err == nil {
+	b := &blocker{at: paths(all)}
+	var todo []string
+	for _, w := range all {
+		if isThere(w) {
 			continue
 		}
-		advice = "run 'git worktree prune' to drop the stale entry"
-		if w.Locked {
-			advice = "it is locked, so connect its drive, or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
+		if len(all) > 1 {
+			todo = append(todo, "the directory of "+w.Path+" is missing: "+missingAdvice(w))
+		} else {
+			todo = append(todo, missingAdvice(w))
 		}
-		return w.Path, advice
 	}
-	return "", ""
+	switch {
+	case len(rebasing) == 0:
+	case len(use.Rebasing) == 1 && len(use.At) == 0 && !use.Rebasing[0].ByAlias:
+		todo = append(todo, finishOrAbort)
+	case len(all) == 1:
+		todo = append(todo, "run 'git rebase --quit' there"+quitRebase)
+	default:
+		todo = append(todo, "run 'git rebase --quit' in "+paths(rebasing)+quitRebase)
+	}
+	there := slices.DeleteFunc(slices.Clone(use.At), func(w gitx.Worktree) bool { return !isThere(w) })
+	if len(there) > 1 { // git would move the branch with the files of only one
+		todo = append(todo, "check out another branch in all but one of "+paths(there))
+	}
+	switch {
+	case len(use.Rebasing) == 0 && len(use.At) == 1:
+		b.why = "its directory is missing"
+	case len(use.Rebasing) == 0:
+		b.why = "they have the same branch checked out, and only one of them would get the files"
+	default:
+		b.why = "a rebase of it is in progress"
+		if len(all) > 1 {
+			trees := make([]gitx.Worktree, len(use.Rebasing))
+			for i, r := range use.Rebasing {
+				trees[i] = r.Worktree
+			}
+			b.why += " in " + paths(trees)
+		}
+	}
+	b.todo = strings.Join(todo, "; ")
+	return b
+}
+
+func isThere(w gitx.Worktree) bool {
+	_, err := os.Stat(w.Path)
+	return err == nil
+}
+
+// missingAdvice is what to do about a worktree whose directory isn't there. One
+// whose directory was deleted still lists, as prunable. git doesn't prune a locked
+// one: it can be on a drive that is away.
+func missingAdvice(w gitx.Worktree) string {
+	if w.Locked {
+		return "it is locked, so connect its drive, or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
+	}
+	return "run 'git worktree prune' to drop the stale entry"
 }
 
 // paths names the worktrees in a message.
@@ -895,19 +914,10 @@ func movable(ctx context.Context, dir, landingBranch, command string) (branch st
 	if err != nil {
 		return "", nil, fmt.Errorf("can't tell which worktrees use %s: %w", landingBranch, err)
 	}
-	blocked := func(path, why, advice string) (string, *gitx.Worktree, error) {
-		return "", nil, blockedLanding(path, landingBranch, why, advice, command)
+	if b := blockerOf(use); b != nil {
+		return "", nil, blockedLanding(b.at, landingBranch, b.why, b.todo, command)
 	}
-	if gone, advice := missing(use.At); gone != "" {
-		return blocked(gone, "its directory is missing", advice)
-	}
-	switch {
-	case len(use.Rebasing) > 0:
-		where, advice, _ := endRebase(use)
-		return blocked(where, "a rebase of it is in progress", advice)
-	case len(use.At) > 1:
-		return blocked(paths(use.At), checkedOutTwice, otherBranch)
-	case len(use.At) == 1:
+	if len(use.At) == 1 {
 		at = &use.At[0]
 	}
 	return branch, at, nil
