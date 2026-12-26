@@ -25,20 +25,30 @@ func Compact(dst *bytes.Buffer, src []byte) error {
 	return clean(json.Compact(dst, src))
 }
 
-// Decoder is a json.Decoder with clean errors.
-type Decoder struct{ *json.Decoder }
+// Decoder is a json.Decoder with clean errors. It has only the methods cg uses,
+// and keeps the json.Decoder to itself, so its raw errors can't be reached.
+type Decoder struct{ dec *json.Decoder }
 
 // NewDecoder returns a Decoder that reads from r.
 func NewDecoder(r io.Reader) Decoder { return Decoder{json.NewDecoder(r)} }
 
 // Decode is json.Decoder.Decode with a clean error.
-func (d Decoder) Decode(v any) error { return clean(d.Decoder.Decode(v)) }
+func (d Decoder) Decode(v any) error { return clean(d.dec.Decode(v)) }
 
 // Token is json.Decoder.Token with a clean error.
 func (d Decoder) Token() (json.Token, error) {
-	t, err := d.Decoder.Token()
+	t, err := d.dec.Token()
 	return t, clean(err)
 }
+
+// More is json.Decoder.More.
+func (d Decoder) More() bool { return d.dec.More() }
+
+// UseNumber is json.Decoder.UseNumber.
+func (d Decoder) UseNumber() { d.dec.UseNumber() }
+
+// InputOffset is json.Decoder.InputOffset.
+func (d Decoder) InputOffset() int64 { return d.dec.InputOffset() }
 
 // cleanError is an error whose text neutral.String had to change.
 type cleanError struct {
