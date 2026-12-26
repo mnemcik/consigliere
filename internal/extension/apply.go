@@ -226,7 +226,7 @@ func ApplyWith(root, cloneDir string, m *Manifest, opts ApplyOptions) (*Ledger, 
 
 	l := &Ledger{Name: m.Name, Version: m.Version}
 	if err := renameOnDisk(root, opts.diskRenames, snap); err != nil {
-		return nil, snap.undo(err)
+		return nil, snap.undoRenames(err)
 	}
 	if err := renameMarkers(root, opts.Old); err != nil {
 		return nil, snap.undo(err)
@@ -893,6 +893,13 @@ func (s *snapshot) undo(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w\nthese files couldn't be put back as they were; restore them from git, or delete the ones that are new: %s", err, strings.Join(left, ", "))
+}
+
+// undoRenames is undo for a run that has only renamed files so far. A file whose
+// content differs from its copy was changed by another program, so it stays (#476).
+func (s *snapshot) undoRenames(err error) error {
+	only := &snapshot{root: s.root, renames: s.renames}
+	return only.undo(err)
 }
 
 // restore returns every captured file to its recorded state. It does what it
