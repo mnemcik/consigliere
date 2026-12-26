@@ -93,10 +93,6 @@ func landPattern(q string) string {
 }
 
 var (
-	gitPushRe = regexp.MustCompile(`(^|[\s;&|()])git\s+push(\s|$)`)
-	cdRe      = regexp.MustCompile(`cd\s+([^\s&|;()]+)`)
-	segSplit  = regexp.MustCompile(`\s*(\|\||&&|;|\|)\s*`)
-	broadRe   = regexp.MustCompile(`(^|\s)(--?all|--?mirror)(\s|=|$)`)
 	// landRe matches `cg worktree land`, with flags (`--no-auto-update`,
 	// `--strategy x`: cobra passes them on to land) between `cg` and
 	// `worktree` or between `worktree` and `land` (L6), also right after a quote
@@ -105,12 +101,6 @@ var (
 	// quote or a backtick (`(cg worktree land)`, `bash -c 'cg worktree land'`).
 	landRe      = regexp.MustCompile(landPattern(landQuoted))
 	landLooseRe = regexp.MustCompile(landPattern(landQuotedLoose))
-	// flags that consume the following token as their value
-	valueFlags = map[string]bool{
-		"--repo": true, "--receive-pack": true, "--exec": true,
-		"--push-option": true, "-o": true, "--signed": true,
-		"--force-with-lease": true, "--force-if-includes": true,
-	}
 )
 
 // GateInput is the PreToolUse hook payload the gate consumes.
@@ -122,10 +112,10 @@ type GateInput struct {
 }
 
 // Gate inspects a Bash `git push` command and returns a Claude Code
-// permissionDecision JSON when the target repo has a declared policy, or
-// emit=false to stay out of the way (non-push commands, undeclared repos).
-// areasDir is the workspace's areas directory (where policies live); the push
-// target repo is resolved from the command's cwd. Ports
+// permissionDecision JSON when the target repo has a declared policy and the
+// command is clear enough to decide (pushGate), or emit=false to stay out of
+// the way (non-push commands, undeclared repos, commands it can't read).
+// areasDir is the workspace's areas directory (where policies live). Ports
 // external-repo-push-policy.sh (the workspace-specific skip
 // is dropped — an undeclared repo already returns Unknown → no-op).
 func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
@@ -145,30 +135,16 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	if d, ok := unplacedLandGate(areasDir, joined); ok {
 		return d, true
 	}
-	if !gitPushRe.MatchString(in.Command) {
+	if !pushRe.MatchString(joined) {
 		return "", false
 	}
-	targetCwd := resolveTargetCwd(in)
-	remote, err := gitx.RemoteURL(ctx, targetCwd, "origin")
-	if err != nil || remote == "" {
-		return "", false
-	}
-	slug := slugFromRemote(remote)
-
-	switch Lookup(areasDir, slug) {
-	case Direct:
-		return permission("allow", "area declares direct-push policy for "+session.Neutralise(slug)), true
-	case PR:
-		return prGate(ctx, targetCwd, in.Command, slug), true
-	default:
-		return "", false
-	}
+	return pushGate(ctx, areasDir, in)
 }
 
 // landGate decides a `cg worktree land` (L1–L4): a deny when a land's
 // effective strategy is direct-to-main and the area files declare its target
 // repo PR-only, else no output (L3). Each land is checked against the
-// directories landTargets lists for it; `git push` keeps resolveTargetCwd.
+// directories landTargets lists for it.
 func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	joined := shellx.JoinContinuations(in.Command) // `cd \⏎ ext`
 	// Fail closed, as quoting the gate can't follow must never let a
@@ -462,13 +438,7 @@ var bareCdRe = regexp.MustCompile(`(^|[^\w./-])(cd|pushd)([;&|)}<>])`)
 // `pushd` word's target, in text order, read against each directory found so
 // far.
 func landTargets(before string, in GateInput) (out []string, capped bool) {
-	base := in.ToolInputCWD
-	if base == "" {
-		base = in.SessionCWD
-	}
-	if base == "" {
-		base = "."
-	}
+	base := hookCwd(in)
 	add := func(d string) {
 		if d != "" && !slices.Contains(out, d) {
 			out = append(out, d)
@@ -998,20 +968,12 @@ func ownCommandQuoted(s string, quotes bool) string {
 	return s
 }
 
-func resolveTargetCwd(in GateInput) string {
-	if m := cdRe.FindStringSubmatch(in.Command); m != nil {
-		p := m[1]
-		if strings.HasPrefix(p, "~/") {
-			if home, err := os.UserHomeDir(); err == nil {
-				p = filepath.Join(home, p[2:])
-			}
-		}
-		return p
-	}
-	if in.ToolInputCWD != "" {
+// hookCwd is the folder the command starts in.
+func hookCwd(in GateInput) string {
+	switch {
+	case in.ToolInputCWD != "":
 		return in.ToolInputCWD
-	}
-	if in.SessionCWD != "" {
+	case in.SessionCWD != "":
 		return in.SessionCWD
 	}
 	return "."
@@ -1034,81 +996,6 @@ func slugFromRemote(remote string) string {
 		owner = rest[ownerIdx+1:]
 	}
 	return owner + "/" + repo
-}
-
-// prGate builds the decision for a PR-only repo: deny broad pushes and direct
-// pushes to the default branch; allow feature-branch pushes.
-func prGate(ctx context.Context, targetCwd, command, slug string) string {
-	defaultBranch := gitx.DefaultBranch(ctx, targetCwd)
-	args := pushArgs(command)
-
-	if broadRe.MatchString(" " + args + " ") {
-		return permission("deny", "area declares PR-only policy for "+session.Neutralise(slug)+
-			" — broad pushes (--all/--mirror) would land changes on "+session.Neutralise(defaultBranch)+", which requires a PR")
-	}
-
-	target := destRef(args)
-	if target == "" {
-		// No explicit refspec → push uses current HEAD.
-		if b, err := gitx.HeadBranch(ctx, targetCwd); err == nil {
-			target = b
-		}
-	}
-	target = strings.TrimPrefix(target, "refs/heads/")
-
-	if target == defaultBranch {
-		return permission("deny", "area declares PR-only policy for "+session.Neutralise(slug)+
-			" — direct push to "+session.Neutralise(defaultBranch)+" is blocked; push a session branch and open a PR instead")
-	}
-	return permission("allow", "area declares PR-only policy for "+session.Neutralise(slug)+
-		"; pushing feature branch "+session.Neutralise(target)+" is allowed (PR enforcement happens at merge time on the host)")
-}
-
-// pushArgs returns the arguments following "git push" in the command segment
-// that contains it (tolerating leading `cd ... &&` and trailing chained cmds).
-func pushArgs(command string) string {
-	for _, seg := range segSplit.Split(command, -1) {
-		loc := gitPushRe.FindStringIndex(seg)
-		if loc == nil {
-			continue
-		}
-		rest := seg[loc[1]:]
-		return strings.TrimSpace(rest)
-	}
-	return ""
-}
-
-// destRef walks the push arguments and returns the destination ref of the first
-// refspec (the part after ":" if present), skipping flags and the remote name.
-func destRef(args string) string {
-	var target string
-	skipNext := false
-	remoteSeen := false
-	for _, tok := range strings.Fields(args) {
-		if skipNext {
-			skipNext = false
-			continue
-		}
-		switch {
-		case tok == "--":
-			continue
-		case valueFlags[tok]:
-			skipNext = true
-			continue
-		case strings.HasPrefix(tok, "-"):
-			continue
-		}
-		if !remoteSeen {
-			remoteSeen = true // first non-flag token is the remote name
-			continue
-		}
-		if i := strings.LastIndex(tok, ":"); i >= 0 {
-			target = tok[i+1:]
-		} else {
-			target = tok
-		}
-	}
-	return target
 }
 
 func permission(decision, reason string) string {

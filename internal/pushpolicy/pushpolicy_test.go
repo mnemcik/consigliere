@@ -65,34 +65,6 @@ func TestSlugFromRemote(t *testing.T) {
 	}
 }
 
-func TestPushArgsAndDestRef(t *testing.T) {
-	cases := []struct {
-		cmd   string
-		dest  string
-		broad bool
-	}{
-		{"git push origin feature", "feature", false},
-		{"cd /x && git push origin HEAD:main", "main", false},
-		{"git push origin HEAD:refs/heads/feat", "feat", false},
-		{"git push --force origin my-branch", "my-branch", false},
-		{"git push origin --all", "", true},
-		{"git push -o ci.skip origin topic", "topic", false},
-	}
-	for _, tc := range cases {
-		args := pushArgs(tc.cmd)
-		if got := broadRe.MatchString(" " + args + " "); got != tc.broad {
-			t.Errorf("%q: broad = %v, want %v (args=%q)", tc.cmd, got, tc.broad, args)
-		}
-		if tc.broad {
-			continue
-		}
-		dest := strings.TrimPrefix(destRef(args), "refs/heads/")
-		if dest != tc.dest {
-			t.Errorf("%q: destRef = %q, want %q (args=%q)", tc.cmd, dest, tc.dest, args)
-		}
-	}
-}
-
 func TestPermissionJSON(t *testing.T) {
 	out := permission("deny", "nope")
 	for _, want := range []string{`"hookEventName":"PreToolUse"`, `"permissionDecision":"deny"`, `"permissionDecisionReason":"nope"`} {

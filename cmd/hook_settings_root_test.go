@@ -18,7 +18,7 @@ func TestPushGateIgnoresCwdWorkspace(t *testing.T) {
 	ws := policyWorkspace(t, "| org/pr-repo | pr |\n")
 	ext := externalClone(t, "org/pr-repo")
 	for _, cmd := range []string{
-		"cd " + ext + " && git push origin HEAD:main",
+		"cd " + filepath.ToSlash(ext) + " && git push origin HEAD:main",
 		"cd " + ext + " && cg worktree land --strategy direct-to-main",
 	} {
 		if out := pushGate(t, "", ws, cmd); out != "" {
@@ -27,7 +27,7 @@ func TestPushGateIgnoresCwdWorkspace(t *testing.T) {
 	}
 	// The same workspace named explicitly decides.
 	t.Setenv("CLAUDE_PROJECT_DIR", ws)
-	if got := decision(pushGate(t, "", ws, "cd "+ext+" && git push origin HEAD:main")); got != "deny" {
+	if got := decision(pushGate(t, "", ws, "cd "+filepath.ToSlash(ext)+" && git push origin HEAD:main")); got != "deny" {
 		t.Errorf("explicit root: got %q, want deny", got)
 	}
 }
