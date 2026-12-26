@@ -292,6 +292,64 @@ func TestLandDuringRebaseBackOnTheBranch(t *testing.T) {
 	}
 }
 
+// The advice for every state: how many checkouts and rebases, by which name, and
+// which directory is missing.
+func TestBlockerOf(t *testing.T) {
+	there := func(name string) gitx.Worktree {
+		w := gitx.Worktree{Path: filepath.Join(t.TempDir(), name)}
+		if err := os.Mkdir(w.Path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	a, b, c := there("a"), there("b"), there("c")
+	gone := gitx.Worktree{Path: filepath.Join(t.TempDir(), "gone")}
+	away := gitx.Worktree{Path: filepath.Join(t.TempDir(), "away"), Locked: true}
+	own := func(w gitx.Worktree) gitx.RebaseOf { return gitx.RebaseOf{Worktree: w} }
+	alias := func(w gitx.Worktree) gitx.RebaseOf { return gitx.RebaseOf{Worktree: w, ByAlias: true} }
+	type (
+		at   = []gitx.Worktree
+		reb  = []gitx.RebaseOf
+		want = []string
+	)
+	const (
+		prune  = "run 'git worktree prune' to drop the stale entry"
+		unlock = ", or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
+	)
+	quit := "run 'git rebase --quit' in "
+	for name, c := range map[string]struct {
+		use  gitx.BranchUse
+		todo want // in this order; none: nothing is in the way
+	}{
+		"nothing":                      {gitx.BranchUse{}, nil},
+		"one checkout":                 {gitx.BranchUse{At: at{a}}, nil},
+		"one checkout, gone":           {gitx.BranchUse{At: at{gone}}, want{prune}},
+		"one checkout, away":           {gitx.BranchUse{At: at{away}}, want{"it is locked, so connect its drive" + unlock}},
+		"two checkouts":                {gitx.BranchUse{At: at{a, b}}, want{"check out another branch in " + b.Path}},
+		"three checkouts":              {gitx.BranchUse{At: at{a, b, c}}, want{"check out another branch in " + b.Path + " and " + c.Path}},
+		"two checkouts, first gone":    {gitx.BranchUse{At: at{gone, b}}, want{"the directory of " + gone.Path + " is missing: " + prune}},
+		"two checkouts, second away":   {gitx.BranchUse{At: at{a, away}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and check out another branch there" + unlock}},
+		"own rebase":                   {gitx.BranchUse{Rebasing: reb{own(a)}}, want{finishOrAbort}},
+		"alias rebase":                 {gitx.BranchUse{Rebasing: reb{alias(a)}}, want{"run 'git rebase --quit' there" + quitRebase}},
+		"own rebase, gone":             {gitx.BranchUse{Rebasing: reb{own(gone)}}, want{"the directory of " + gone.Path + " is missing: " + prune}},
+		"own rebase, back on it":       {gitx.BranchUse{At: at{a}, Rebasing: reb{own(a)}}, want{"run 'git rebase --quit' there" + quitRebase}},
+		"two own rebases":              {gitx.BranchUse{Rebasing: reb{own(a), own(b)}}, want{quit + a.Path + " and " + b.Path + quitRebase}},
+		"two rebases, one away":        {gitx.BranchUse{Rebasing: reb{own(a), alias(away)}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and run 'git rebase --quit' there" + unlock, quit + a.Path + quitRebase}},
+		"checkout and own rebase":      {gitx.BranchUse{At: at{a}, Rebasing: reb{own(b)}}, want{quit + b.Path + quitRebase}},
+		"two checkouts and a rebase":   {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(c)}}, want{quit + c.Path + quitRebase, "check out another branch in " + b.Path}},
+		"back on it beside a checkout": {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(b)}}, want{quit + b.Path + quitRebase, "check out another branch in " + b.Path}},
+		"the same, and away":           {gitx.BranchUse{At: at{a, away}, Rebasing: reb{own(away)}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and run 'git rebase --quit' there and check out another branch there" + unlock}},
+	} {
+		got := ""
+		if b := blockerOf(c.use); b != nil {
+			got = b.todo
+		}
+		if want := strings.Join(c.todo, "; "); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", name, got, want)
+		}
+	}
+}
+
 // The ordinary case keeps its advice.
 func TestLocalLandDuringPlainRebase(t *testing.T) {
 	ctx, root := aliasWorkspace(t, workspace.StrategyLocal)
@@ -314,7 +372,7 @@ func TestLandNoteNamesARebaseBesideTwoCheckouts(t *testing.T) {
 			}
 			stopRebase(t, ctx, filepath.Join(folder, "third"))
 			said := landUnmoved(t, ctx, root, opt)
-			if !regexp.MustCompile(`run 'git rebase --quit' in \S+third .*; check out another branch in all but one of \S+ and \S+second\b`).MatchString(said) {
+			if !regexp.MustCompile(`run 'git rebase --quit' in \S+third .*; check out another branch in \S+second\b`).MatchString(said) {
 				t.Errorf("it says:\n%s", said)
 			}
 		})
@@ -333,7 +391,7 @@ func TestLandDuringRebaseInAWorktreeAway(t *testing.T) {
 			if err := os.RemoveAll(second); err != nil {
 				t.Fatal(err)
 			}
-			if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "a rebase of it") || !strings.Contains(said, "second is missing: it is locked, so connect its drive") {
+			if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "a rebase of it") || !strings.Contains(said, "second is missing: it is locked, so connect its drive and run 'git rebase --quit' there, or, if") {
 				t.Errorf("it says:\n%s", said)
 			}
 		})
@@ -392,7 +450,7 @@ func TestLandOnBranchCheckedOutTwice(t *testing.T) {
 			if headSHA(t, ctx, wt) != session {
 				t.Error("the session's branch moved")
 			}
-			if !strings.Contains(said, filepath.Base(root)+" and ") || !strings.Contains(said, "second (main)") || !strings.Contains(said, "check out another branch in all but one of ") {
+			if !strings.Contains(said, filepath.Base(root)+" and ") || !strings.Contains(said, "second (main)") || !regexp.MustCompile(`check out another branch in \S+second\b`).MatchString(said) {
 				t.Errorf("it says:\n%s", said)
 			}
 			if got := gitText(t, ctx, second, "status", "--porcelain"); got != "" {
@@ -430,7 +488,7 @@ func TestLandWithALockedWorktreeAway(t *testing.T) {
 			if err := os.RemoveAll(second); err != nil {
 				t.Fatal(err)
 			}
-			if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, " is missing") || !strings.Contains(said, "'git worktree unlock' with its path and then 'git worktree prune'") {
+			if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "second is missing: it is locked, so connect its drive and check out another branch there, or, if") || !strings.Contains(said, "'git worktree unlock' with its path and then 'git worktree prune'") {
 				t.Errorf("it says:\n%s", said)
 			}
 			mustGit(t, ctx, root, "worktree", "unlock", second)

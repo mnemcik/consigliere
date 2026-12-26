@@ -681,16 +681,32 @@ func blockerOf(use gitx.BranchUse) *blocker {
 		}
 	}
 	b := &blocker{at: paths(all)}
+	// One checkout keeps the branch, and the others have to give it back: git would
+	// move it with the files of only one.
+	keep := max(0, slices.IndexFunc(use.At, isThere))
+	var others []gitx.Worktree
+	for i, w := range use.At {
+		if i != keep && isThere(w) {
+			others = append(others, w)
+		}
+	}
 	var todo []string
 	for _, w := range all {
 		if isThere(w) {
 			continue
 		}
-		if len(all) > 1 {
-			todo = append(todo, "the directory of "+w.Path+" is missing: "+missingAdvice(w))
-		} else {
-			todo = append(todo, missingAdvice(w))
+		var free []string // what it needs once it is back
+		if slices.ContainsFunc(use.Rebasing, func(r gitx.RebaseOf) bool { return r.Path == w.Path }) {
+			free = append(free, "run 'git rebase --quit' there")
 		}
+		if i := slices.IndexFunc(use.At, func(a gitx.Worktree) bool { return a.Path == w.Path }); i >= 0 && i != keep {
+			free = append(free, "check out another branch there")
+		}
+		advice := missingAdvice(w, free)
+		if len(use.Rebasing) > 0 || len(use.At) > 1 {
+			advice = "the directory of " + w.Path + " is missing: " + advice
+		}
+		todo = append(todo, advice)
 	}
 	switch {
 	case len(rebasing) == 0:
@@ -701,9 +717,8 @@ func blockerOf(use gitx.BranchUse) *blocker {
 	default:
 		todo = append(todo, "run 'git rebase --quit' in "+paths(rebasing)+quitRebase)
 	}
-	there := slices.DeleteFunc(slices.Clone(use.At), func(w gitx.Worktree) bool { return !isThere(w) })
-	if len(there) > 1 { // git would move the branch with the files of only one
-		todo = append(todo, "check out another branch in all but one of "+paths(there))
+	if len(others) > 0 {
+		todo = append(todo, "check out another branch in "+paths(others))
 	}
 	switch {
 	case len(use.Rebasing) == 0 && len(use.At) == 1:
@@ -731,10 +746,11 @@ func isThere(w gitx.Worktree) bool {
 
 // missingAdvice is what to do about a worktree whose directory isn't there. One
 // whose directory was deleted still lists, as prunable. git doesn't prune a locked
-// one: it can be on a drive that is away.
-func missingAdvice(w gitx.Worktree) string {
+// one: it can be on a drive that is away. free is what to do there when it is back.
+func missingAdvice(w gitx.Worktree, free []string) string {
 	if w.Locked {
-		return "it is locked, so connect its drive, or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
+		return "it is locked, so " + strings.Join(append([]string{"connect its drive"}, free...), " and ") +
+			", or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
 	}
 	return "run 'git worktree prune' to drop the stale entry"
 }
