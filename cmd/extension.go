@@ -430,11 +430,8 @@ func ensureGitHooksWithin(ctx context.Context, dir string, wait time.Duration) [
 // inLinkedWorktree reports whether dir lies in a worktree other than the main
 // one at root.
 func inLinkedWorktree(ctx context.Context, dir, root string) bool {
-	top, err := gitx.Run(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return false
-	}
-	return canonicalPath(top) != canonicalPath(root)
+	top := gitx.ShowToplevel(ctx, dir)
+	return top != "" && canonicalPath(top) != canonicalPath(root)
 }
 
 // canonicalPath resolves symlinks (macOS /var vs /private/var) so two spellings

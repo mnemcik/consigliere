@@ -235,6 +235,8 @@ func BlobID(ctx context.Context, dir, file string) (string, error) {
 // ErrNoRepository reports that git finds no repository at a folder.
 var ErrNoRepository = errors.New("not a git repository")
 
+var errRootName = errors.New("the path of the main worktree has a control character, so no git-hook script is approved and no hook is installed")
+
 // ErrBusy reports that another process works on the git hooks.
 var ErrBusy = errors.New("another cg command is working on the git hooks, so they were left as they are; the next session start checks them again")
 
@@ -353,6 +355,12 @@ func Ensure(ctx context.Context, dir string, wait time.Duration, trusted Trust) 
 // reconcile is Ensure for the workspace at r.Root once it has its turn. locked says
 // whether other runs are kept out.
 func (r *Result) reconcile(ctx context.Context, common string, trusted Trust, locked bool) (changed bool, err error) {
+	if session.HasControl(r.Root) { // the approved-scripts list has one entry per line
+		if changed, err = pruneAllow(filepath.Join(common, AllowFile), nil); err != nil {
+			return changed, err
+		}
+		return changed, errRootName
+	}
 	ids, err := trusted(ctx, r.Root)
 	if err != nil {
 		return false, err

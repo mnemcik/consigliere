@@ -2,12 +2,14 @@ package githooks
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 )
@@ -55,5 +57,53 @@ func TestMainWorktreeSpaceAtTheEnd(t *testing.T) {
 				t.Errorf("with git before 2.36: MainWorktree = %q, %v; want %q", got, err, work)
 			}
 		})
+	}
+}
+
+// The approved-scripts list is read by line, so a workspace whose path has a
+// control character gets no approval and no hook, and loses the ones it had.
+func TestEnsureControlCharacterInTheRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a folder name can't hold a control character on Windows")
+	}
+	for name, end := range map[string]string{"line break": "\nx", "line break at the end": "\n", "escape": "\x1b[2J"} {
+		for _, separate := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, separate git folder %v", name, separate), func(t *testing.T) {
+				ctx, root := repo(t)
+				gitDir := filepath.Join(root, ".git")
+				if separate {
+					gitDir = filepath.Join(filepath.Dir(root), "store")
+					git(t, ctx, root, "init", "--quiet", "--separate-git-dir", gitDir)
+				}
+				script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
+				ensure(t, ctx, root)
+				allow := filepath.Join(gitDir, AllowFile)
+				if !strings.Contains(read(t, allow), "post-commit.d/a") {
+					t.Fatal("the script isn't approved at the start")
+				}
+				odd := root + end
+				if err := os.Rename(root, odd); err != nil {
+					t.Fatal(err)
+				}
+				if !separate {
+					gitDir = filepath.Join(odd, ".git")
+					allow = filepath.Join(gitDir, AllowFile)
+				}
+				hook := filepath.Join(gitDir, "hooks", "post-commit")
+				if err := os.Remove(hook); err != nil {
+					t.Fatal(err)
+				}
+				_, err := Ensure(ctx, odd, time.Minute, trusting(trustAll(t, ctx, odd)))
+				if err == nil || !strings.Contains(err.Error(), "control character") {
+					t.Errorf("Ensure = %v; want the reason", err)
+				}
+				if got := read(t, allow); got != "root "+root+"\n" {
+					t.Errorf("the list is %q; want no approval, and not the new path", got)
+				}
+				if _, err := os.Lstat(hook); err == nil {
+					t.Error("a hook is installed")
+				}
+			})
+		}
 	}
 }

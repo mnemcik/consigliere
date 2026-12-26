@@ -360,7 +360,7 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      already on this machine (below), and on a new machine scripts start running
      once `cg init` or `cg extension install` has fetched it. The list has one
      script per line, so a script with a control character in its name is never
-     approved.
+     approved, and in a workspace whose own path has one, no script is.
      Approval follows `.cg.json`, and trees are shared by every workspace on the
      machine. So a `.cg.json` entry, including one that arrives by pull,
      approves the scripts of a commit already in the store for another
