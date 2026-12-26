@@ -27,13 +27,14 @@ fails or is cut off" says what R2 leaves alone.
 ## Acceptance criteria
 
 - **AC1** (R1) `ß`/`ss`, `ẞ`/`ß`, `ﬁ`/`fi` and `ŉ`/`ʼn` compare as one, and the pairs that existing tests keep apart stay
-  apart. Names whose letters have several marks in another order still compare as one. A test over all Unicode characters
+  apart. Names with several marks in another order still compare as one: U+03B1 U+0345 U+0301 and
+  U+03AC U+0345. A test over all Unicode characters
   shows that names equal under today's rule or under full case folding are equal.
 - **AC2** (R1) An extension that ships `straße.md` and `strasse.md` as notes is refused on every system, before anything
   is written.
 - **AC3** (R1) An update that renames a note from `strasse.md` to `straße.md` keeps the user's edit under the new name where
   the disk takes both as one file (skipped elsewhere). There, an update that renames a folder inside a skill from `strasse`
-  to `straße` prints the `git mv` command, as for letter case.
+  to `straße` prints the `git mv` command, as for letter case, and its text doesn't say that only the case changed.
 - **AC4** (R2) Another program replaces a file after cg copied it and before cg renames it. cg stops, the file holds the
   other program's content, and a file renamed earlier in the same step has its old name again. The same when the second
   rename fails instead: another program's edit made since the copy stays. Both run where the disk ignores letter case.

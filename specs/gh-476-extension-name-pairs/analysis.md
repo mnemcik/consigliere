@@ -37,10 +37,11 @@ that way on Linux. The effects, all needing two such names:
   updated until its author renames a file, and an update of all extensions stops at it before changing anything.
 - When a new version renames `strasse.md` to `straße.md` and the user had deleted the old one, the new one counts as deleted
   too and isn't installed. If the user has a file of their own under the new name, cg keeps it and reports the
-  extension's version as pending, instead of refusing the update.
+  extension's version as pending, instead of refusing the update. If that file is an exact copy of the old version, cg
+  updates it.
 - `cg migrate` leaves out a note of the user's own when an extension has one under the other name.
 
-None of them deletes or overwrites a file.
+None of them deletes a file or overwrites the user's own content.
 
 ## 2. "changed while cg was running" puts the old content back
 
