@@ -756,3 +756,25 @@ func TestRebaseNoteOfARenameKeepsFiles(t *testing.T) {
 		t.Errorf("it says:\n%s", said)
 	}
 }
+
+// The note says to pull in a checkout that is there, also when a missing one is
+// listed before it.
+func TestLandNotePullsInACheckoutThatIsThere(t *testing.T) {
+	ctx, root := aliasWorkspace(t, workspace.StrategyDirectToMain)
+	_, opt := aliasSession(t, ctx, root, workspace.StrategyDirectToMain)
+	folder := t.TempDir()
+	gone, there := filepath.Join(folder, "a-gone"), filepath.Join(folder, "b-there")
+	mustGit(t, ctx, root, "checkout", "--quiet", "--detach")
+	mustGit(t, ctx, root, "worktree", "add", "--quiet", gone, "trunk")
+	mustGit(t, ctx, root, "worktree", "add", "--quiet", there, "main")
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	if _, err := Land(ctx, opt, &log); err != nil {
+		t.Fatalf("Land: %v\nlog: %s", err, log.String())
+	}
+	if !regexp.MustCompile(`a-gone is missing: .* Then, for \S+b-there: run 'git pull`).MatchString(log.String()) {
+		t.Errorf("it says:\n%s", log.String())
+	}
+}

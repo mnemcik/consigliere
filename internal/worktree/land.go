@@ -740,6 +740,9 @@ func blockerOf(use gitx.BranchUse) *blocker {
 }
 
 func isThere(w gitx.Worktree) bool {
+	if w.Prunable {
+		return false
+	}
 	_, err := os.Stat(w.Path)
 	return err == nil
 }

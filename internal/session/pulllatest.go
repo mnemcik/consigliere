@@ -35,19 +35,20 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 		return PullResult{} // not in a git repo — nothing to do
 	}
 
-	head, err := gitx.HeadBranch(ctx, root)
-	if err != nil {
-		return PullResult{} // detached
-	}
 	branch, err := gitx.LocalBranch(ctx, root, landingBranch)
 	if err != nil {
 		return PullResult{} // an alias of no branch
 	}
-	if same, err := gitx.SameBranch(ctx, root, head, branch); err != nil || !same {
-		return PullResult{} // not on the landing branch
-	}
-	// Else the pull would move the branch under another worktree, or under a rebase.
+	// Not when the checkout is on another branch, or on none. And with another
+	// worktree on the branch, or a rebase of it, the pull would move it under those.
 	onlyHere := func() bool {
+		head, err := gitx.HeadBranch(ctx, root)
+		if err != nil {
+			return false
+		}
+		if same, err := gitx.SameBranch(ctx, root, head, branch); err != nil || !same {
+			return false
+		}
 		use, err := gitx.UseOf(ctx, root, branch)
 		return err == nil && len(use.At) == 1 && len(use.Rebasing) == 0
 	}

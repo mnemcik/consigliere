@@ -322,3 +322,58 @@ func TestUseOf(t *testing.T) {
 	mustRun(t, ctx, dir, "worktree", "prune")
 	check("pruned", 1)
 }
+
+// A rebase that can't be told apart from one of the branch is an error, not "none".
+func TestUseOfCannotTell(t *testing.T) {
+	for name, c := range map[string]struct {
+		recorded string // the name the rebase was started by; "" makes it unreadable
+		fails    bool
+	}{
+		"unreadable":        {"", true},
+		"a circle":          {"refs/heads/circle", true},
+		"an alias of a tag": {"refs/heads/tagged", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, dir := initRepo(t)
+			mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/circle", "refs/heads/circle2")
+			mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/circle2", "refs/heads/circle")
+			mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/tagged", "refs/tags/v1")
+			file := filepath.Join(dir, ".git", "rebase-merge", "head-name")
+			folder := filepath.Dir(file)
+			if c.recorded == "" {
+				folder = file // a folder where the file should be
+			}
+			if err := os.MkdirAll(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if c.recorded != "" {
+				if err := os.WriteFile(file, []byte(c.recorded+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if use, err := UseOf(ctx, dir, "main"); (err != nil) != c.fails || len(use.Rebasing) != 0 {
+				t.Errorf("got %+v, %v; want an error: %v", use, err, c.fails)
+			}
+		})
+	}
+}
+
+// What git left over of a worktree has no path, and git prunes it.
+func TestUseOfLeftoverFolder(t *testing.T) {
+	ctx, dir := initRepo(t)
+	folder := filepath.Join(dir, ".git", "worktrees", "left")
+	if err := os.MkdirAll(filepath.Join(folder, "rebase-merge"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "rebase-merge", "head-name"), []byte("refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	use, err := UseOf(ctx, dir, "main")
+	if err != nil || len(use.Rebasing) != 1 || !use.Rebasing[0].Prunable {
+		t.Fatalf("got %+v, %v; want one rebase, prunable", use, err)
+	}
+	mustRun(t, ctx, dir, "worktree", "prune")
+	if use, err := UseOf(ctx, dir, "main"); err != nil || len(use.Rebasing) != 0 {
+		t.Errorf("after git worktree prune: %+v, %v", use, err)
+	}
+}

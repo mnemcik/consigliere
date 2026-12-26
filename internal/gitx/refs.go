@@ -82,7 +82,7 @@ func LocalBranch(ctx context.Context, dir, name string) (string, error) {
 	}
 	branch, ok := strings.CutPrefix(to, headsPrefix)
 	if !ok || !PlainBranchName(ctx, dir, branch) {
-		return "", fmt.Errorf("%s is an alias of %q, which is not a branch", ref, to)
+		return "", fmt.Errorf("%s is an alias of %q, which is %w", ref, to, errNoBranch)
 	}
 	return branch, nil
 }
@@ -100,6 +100,8 @@ func SameBranch(ctx context.Context, dir, a, b string) (bool, error) {
 	}
 	return sameRefFile(ctx, dir, BranchRef(a), BranchRef(b))
 }
+
+var errNoBranch = errors.New("not a branch")
 
 // BranchUse is where a local branch is in use.
 type BranchUse struct {
@@ -158,11 +160,14 @@ func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
 		if !yes {
 			continue
 		}
-		w := Worktree{Path: f}
+		// A folder that names no worktree is left over: git drops it when it prunes.
+		w := Worktree{Path: f, Prunable: true}
 		if f == common && len(trees) > 0 {
 			w = trees[0]
-		} else if path, ok := worktreeOf(f); ok {
-			w.Path = path
+		} else if path, err := worktreeOf(f); err != nil {
+			return use, err
+		} else if path != "" {
+			w = Worktree{Path: path}
 			if i := slices.IndexFunc(trees, func(t Worktree) bool { return t.Path == path }); i >= 0 {
 				w = trees[i]
 			}
@@ -186,17 +191,21 @@ func worktreeFolders(common string) ([]string, error) {
 	return folders, nil
 }
 
-// worktreeOf returns the path of the worktree whose state git keeps in folder.
-func worktreeOf(folder string) (string, bool) {
+// worktreeOf returns the path of the worktree whose state git keeps in folder, or
+// "" when git recorded none.
+func worktreeOf(folder string) (string, error) {
 	link, err := os.ReadFile(filepath.Join(folder, "gitdir")) // #nosec G304 -- git's own file
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
 	path := OSPath(strings.TrimRight(string(link), "\r\n"))
-	if err != nil || path == "" {
-		return "", false
+	if path == "" {
+		return "", nil
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(folder, path)
 	}
-	return filepath.Dir(path), true
+	return filepath.Dir(path), nil
 }
 
 // rebaseName returns the whole ref name of the branch that a rebase in progress
@@ -224,8 +233,11 @@ func leadsTo(ctx context.Context, dir, ref, branch string) (yes, byAlias bool, e
 		return same, false, err
 	}
 	to, err := LocalBranch(ctx, dir, name)
+	if errors.Is(err, errNoBranch) {
+		return false, false, nil
+	}
 	if err != nil {
-		return false, false, ctx.Err() // it leads to no branch, so not to this one
+		return false, false, err
 	}
 	same, err := SameBranch(ctx, dir, to, branch)
 	return same, same, err

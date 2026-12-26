@@ -138,6 +138,32 @@ func TestFetchFailureMessageByClass(t *testing.T) {
 }
 
 // The landing branch can be an alias of the branch git has checked out (#520).
+func TestPullLatestCheckoutChangedDuringFetch(t *testing.T) {
+	ctx, ws, ws2 := twoClones(t)
+	gitRun(t, ctx, ws2, "commit", "--allow-empty", "-m", "c2")
+	gitRun(t, ctx, ws2, "push", "--quiet", "origin", "main")
+	second := filepath.Join(t.TempDir(), "second")
+	gitRun(t, ctx, ws, "worktree", "add", "--quiet", "--detach", second)
+	before, err := gitx.RevParse(ctx, ws, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// git runs this in a shell for the fetch: the checkout leaves the branch, and
+	// another worktree takes it.
+	gitRun(t, ctx, ws, "config", "remote.origin.uploadpack", fmt.Sprintf(
+		"git -C '%s' checkout --quiet --detach && git -C '%s' checkout --quiet main && git upload-pack",
+		filepath.ToSlash(ws), filepath.ToSlash(second)))
+	if res := PullLatest(ctx, ws, "main"); res != (PullResult{}) {
+		t.Errorf("it pulled: %+v", res)
+	}
+	if head, err := gitx.HeadBranch(ctx, second); err != nil || head != "main" {
+		t.Fatalf("the second worktree is on %q, %v, so the fetch changed nothing", head, err)
+	}
+	if got, err := gitx.RevParse(ctx, ws, "HEAD"); err != nil || got != before {
+		t.Errorf("the checkout is at %s, %v, want %s", got, err, before)
+	}
+}
+
 func TestPullLatestOnAlias(t *testing.T) {
 	ctx, ws, ws2 := twoClones(t)
 	gitRun(t, ctx, ws, "branch", "-m", "main", "trunk")
