@@ -936,9 +936,10 @@ func ShowToplevel(ctx context.Context, dir string) string {
 
 // IsBare reports whether the repository at dir, a git folder, is bare. In its list
 // of worktrees git before 2.49 doesn't always say so. The setting lets git answer
-// also when the user's own says to use only a named bare repository.
+// also when the user's own says to use only a named bare repository, and a GIT_DIR
+// in the environment, as in a git hook, doesn't count.
 func IsBare(ctx context.Context, dir string) (bool, error) {
-	out, err := Run(ctx, dir, "-c", "safe.bareRepository=all", revParse, "--is-bare-repository")
+	out, err := RunClean(ctx, dir, "-c", "safe.bareRepository=all", revParse, "--is-bare-repository")
 	if err != nil {
 		return false, err
 	}

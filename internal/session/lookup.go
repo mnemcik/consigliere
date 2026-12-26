@@ -162,7 +162,7 @@ func (l *Lookup) Find(project string) (Found, error) {
 			fi, err := os.Stat(f)
 			if err != nil {
 				switch {
-				case c.Own && name == project && !errors.Is(err, fs.ErrNotExist):
+				case c.Own && name == project && !absent(err):
 					return l.found(found, problems), err
 				case !absent(err):
 					problems = l.addProblem(problems, i, f)

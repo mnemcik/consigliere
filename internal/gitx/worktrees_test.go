@@ -130,6 +130,10 @@ func TestIsBare(t *testing.T) {
 			t.Errorf("IsBare(%s) = %v, %v", path, got, err)
 		}
 	}
+	t.Setenv("GIT_DIR", store) // as in a git hook
+	if got, err := IsBare(ctx, bare); err != nil || !got {
+		t.Errorf("with a GIT_DIR: IsBare = %v, %v", got, err)
+	}
 	if _, err := IsBare(ctx, filepath.Join(bare, "missing")); err == nil {
 		t.Error("a missing folder gives no error")
 	}

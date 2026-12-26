@@ -156,11 +156,12 @@ func isMain(ctx context.Context, path string) bool {
 // git lists it, comes from the git folder of the worktree dir is in: that
 // folder, or the one it is in when it is called .git.
 func ownGitDir(ctx context.Context, dir, path string) (bool, error) {
-	out, err := gitx.Run(ctx, dir, "rev-parse", "--absolute-git-dir")
+	out, err := gitx.RunRaw(ctx, dir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return false, err
 	}
-	own := canonical(gitx.OSPath(out))
+	// Only git's line ending: the folder's name can end in a space.
+	own := canonical(gitx.OSPath(strings.TrimSuffix(string(out), "\n")))
 	return own == path || filepath.Base(own) == ".git" && filepath.Dir(own) == path, nil
 }
 

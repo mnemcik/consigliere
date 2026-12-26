@@ -150,10 +150,15 @@ func TestLookupMainCheckoutElsewhere(t *testing.T) {
 	git(t, base, "init", "--quiet", super)
 	git(t, super, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", src, "sub")
 	git(t, base, "clone", "--quiet", "--separate-git-dir", store, src, filepath.Join(base, "work"))
-	for name, dirs := range map[string][2]string{
+	cases := map[string][2]string{
 		"separate git folder": {filepath.Join(base, "work"), store},
 		"submodule":           {filepath.Join(super, "sub"), filepath.Join(super, ".git", "modules", "sub")},
-	} {
+	}
+	if runtime.GOOS != "windows" { // a folder name can't end in a space there
+		git(t, base, "clone", "--quiet", "--separate-git-dir", store+" ", src, filepath.Join(base, "work2"))
+		cases["a space at the end"] = [2]string{filepath.Join(base, "work2"), store + " "}
+	}
+	for name, dirs := range cases {
 		t.Run(name, func(t *testing.T) {
 			main, listed := dirs[0], dirs[1]
 			linked := main + "--linked"
@@ -245,4 +250,17 @@ func TestLookupFolderThatCantBeListedOrEntered(t *testing.T) {
 		wantUnknown(t, mainWS, "old-one", "can't read "+QuotePath(ResumeFile(linkedWS, "Old One")))
 		wantNone(t, mainWS, "other")
 	})
+}
+
+// R1: a file in the path of the caller's own resume.md means that it isn't there.
+func TestLookupFileInPlaceOfOwnFolder(t *testing.T) {
+	widerLimit(t)
+	mainWS, _ := pausedWorktreeRepo(t, "")
+	if err := os.MkdirAll(filepath.Join(mainWS, "projects"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mainWS, "projects", "p"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantPaused(t, mainWS, "p")
 }
