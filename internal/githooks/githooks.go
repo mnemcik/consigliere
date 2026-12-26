@@ -261,7 +261,9 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	main := trees[0].Path
-	if trees[0].Misread { // git before 2.36: made the way git makes it for its list
+	// Git before 2.36 lists the path by line, and one with line breaks can even
+	// look like whole entries. So it is made the way git makes it for its list.
+	if trees[0].Misread || session.HasControl(common) {
 		main = common
 		if filepath.Base(common) == ".git" {
 			main = filepath.Dir(common)
@@ -359,19 +361,19 @@ func Ensure(ctx context.Context, dir string, wait time.Duration, trusted Trust) 
 // reconcile is Ensure for the workspace at r.Root once it has its turn. locked says
 // whether other runs are kept out.
 func (r *Result) reconcile(ctx context.Context, common string, trusted Trust, locked bool) (changed bool, err error) {
-	if session.HasControl(r.Root) { // the approved-scripts list has one entry per line
-		if changed, err = pruneAllow(filepath.Join(common, AllowFile), nil); err != nil {
-			return changed, err
+	var approved map[string]string
+	var wanted map[string]bool
+	odd := session.HasControl(r.Root) // the approved-scripts list has one entry per line
+	if odd {
+		defer func() { err = errors.Join(errRootName, err) }()
+	} else {
+		ids, err := trusted(ctx, r.Root)
+		if err != nil {
+			return false, err
 		}
-		return changed, errRootName
-	}
-	ids, err := trusted(ctx, r.Root)
-	if err != nil {
-		return false, err
-	}
-	approved, wanted, err := r.approve(ids)
-	if err != nil {
-		return false, err
+		if approved, wanted, err = r.approve(ids); err != nil {
+			return false, err
+		}
 	}
 	// Approvals that ended go first, so that no failure below keeps one.
 	allow := filepath.Join(common, AllowFile)
@@ -392,10 +394,12 @@ func (r *Result) reconcile(ctx context.Context, common string, trusted Trust, lo
 	if err != nil {
 		return changed, err
 	}
-	did, err := writeAllow(allow, r.Root, approved)
-	changed = changed || did
-	if err != nil {
-		return changed, err
+	if !odd {
+		did, err := writeAllow(allow, r.Root, approved)
+		changed = changed || did
+		if err != nil {
+			return changed, err
+		}
 	}
 	for _, h := range Hooks {
 		path := filepath.Join(hooksDir, h)

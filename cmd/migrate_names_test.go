@@ -262,10 +262,16 @@ func TestGateMarksPausedNames(t *testing.T) {
 // The warning is printed also when a step after the claim fails.
 func TestSetContextWarnsWhenALaterStepFails(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("a file in place of the project folder counts as missing on Windows")
+		t.Skip("making a link can need a right on Windows")
 	}
 	repo := namesWorkspace(t)
-	writeFile(t, repo, "projects/A File", "x") // so its resume.md can't be looked up
+	// A link to itself, so its resume.md can't be looked up.
+	if err := os.MkdirAll(filepath.Join(repo, "projects"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("A File", filepath.Join(repo, "projects", "A File")); err != nil {
+		t.Fatal(err)
+	}
 	_, errOut, err := runCgSplit(t, repo, "session", "set-context", "--session-id", "s1", "--area", "home", "--project", "A File")
 	if err == nil || !strings.Contains(errOut, `warning: --project "A File"`) {
 		t.Errorf("stderr %q, err %v", errOut, err)

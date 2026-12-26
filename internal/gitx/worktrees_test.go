@@ -134,6 +134,16 @@ func TestIsBare(t *testing.T) {
 	if got, err := IsBare(ctx, bare); err != nil || !got {
 		t.Errorf("with a GIT_DIR: IsBare = %v, %v", got, err)
 	}
+	// Another user's repository, trusted by a setting in the environment.
+	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	if _, err := IsBare(ctx, bare); err == nil {
+		t.Error("git trusts another user's repository")
+	}
+	t.Setenv("GIT_CONFIG_KEY_0", "safe.directory")
+	t.Setenv("GIT_CONFIG_VALUE_0", "*")
+	if got, err := IsBare(ctx, bare); err != nil || !got {
+		t.Errorf("with a safe.directory from the environment: IsBare = %v, %v", got, err)
+	}
 	if _, err := IsBare(ctx, filepath.Join(bare, "missing")); err == nil {
 		t.Error("a missing folder gives no error")
 	}

@@ -939,11 +939,16 @@ func ShowToplevel(ctx context.Context, dir string) string {
 // also when the user's own says to use only a named bare repository, and a GIT_DIR
 // in the environment, as in a git hook, doesn't count.
 func IsBare(ctx context.Context, dir string) (bool, error) {
-	out, err := RunClean(ctx, dir, "-c", "safe.bareRepository=all", revParse, "--is-bare-repository")
+	env, err := locatedEnv(ctx) // the settings stay, as in OwnCommonDir
 	if err != nil {
 		return false, err
 	}
-	return strconv.ParseBool(out)
+	args := []string{"-c", "safe.bareRepository=all", revParse, "--is-bare-repository"}
+	out, err := runRaw(newCommand(ctx, dir, env, false, args), args)
+	if err != nil {
+		return false, err
+	}
+	return strconv.ParseBool(strings.TrimSpace(string(out)))
 }
 
 // OSPath converts a path git printed to the OS's form. Git for Windows prints

@@ -71,7 +71,10 @@ func TestEnsureControlCharacterInTheRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a folder name can't hold a control character on Windows")
 	}
-	for name, end := range map[string]string{"line break": "\nx", "line break at the end": "\n", "escape": "\x1b[2J"} {
+	for name, end := range map[string]string{
+		"line break": "\nx", "line break at the end": "\n", "escape": "\x1b[2J",
+		"like an entry of git's list": "\nHEAD 1\nbranch x\n\nworktree y",
+	} {
 		for i := range 4 {
 			separate, old := i%2 == 1, i > 1
 			t.Run(fmt.Sprintf("%s, separate git folder %v, old git %v", name, separate, old), func(t *testing.T) {
@@ -82,6 +85,10 @@ func TestEnsureControlCharacterInTheRoot(t *testing.T) {
 					git(t, ctx, root, "init", "--quiet", "--separate-git-dir", gitDir)
 				}
 				script(t, root, "post-commit", "a", filepath.Join(t.TempDir(), "log"))
+				const own = "#!/bin/sh\nexit 0\n"
+				if err := os.WriteFile(filepath.Join(gitDir, "hooks", "post-commit"), []byte(own), 0o700); err != nil { //nolint:gosec // a hook
+					t.Fatal(err)
+				}
 				ensure(t, ctx, root)
 				allow := filepath.Join(gitDir, AllowFile)
 				if !strings.Contains(read(t, allow), "post-commit.d/a") {
@@ -95,10 +102,6 @@ func TestEnsureControlCharacterInTheRoot(t *testing.T) {
 					gitDir = filepath.Join(odd, ".git")
 					allow = filepath.Join(gitDir, AllowFile)
 				}
-				hook := filepath.Join(gitDir, "hooks", "post-commit")
-				if err := os.Remove(hook); err != nil {
-					t.Fatal(err)
-				}
 				if old {
 					git(t, ctx, filepath.Dir(root), "init", "--quiet", root) // where a cut path leads
 					oldGit(t)
@@ -110,8 +113,8 @@ func TestEnsureControlCharacterInTheRoot(t *testing.T) {
 				if got := read(t, allow); got != "root "+root+"\n" {
 					t.Errorf("the list is %q; want no approval, and not the new path", got)
 				}
-				if _, err := os.Lstat(hook); err == nil {
-					t.Error("a hook is installed")
+				if got := read(t, filepath.Join(gitDir, "hooks", "post-commit")); got != own {
+					t.Errorf("the hook is %.60q; want the user's own back", got)
 				}
 			})
 		}
