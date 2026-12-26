@@ -479,9 +479,8 @@ func TestPushOddDefaultBranch(t *testing.T) {
 			"allow": {"git push origin feat", "git push origin HEAD:refs/heads/dev"},
 		},
 		"refs/heads/dev": {
-			"deny":  {"git push origin HEAD:refs/heads/dev", "git push origin HEAD:heads/refs/heads/dev", "git push origin refs/heads/dev"},
-			"":      {"git push origin HEAD:refs/heads/Dev"},
-			"allow": {"git push origin feat"},
+			"deny": {"git push origin HEAD:refs/heads/dev", "git push origin HEAD:heads/refs/heads/dev", "git push origin refs/heads/dev", "git push origin HEAD:dev", "git push origin HEAD:heads/dev", "make test && git push origin feat:dev"},
+			"":     {"git push origin HEAD:refs/heads/Dev", "git push origin HEAD:Dev", "git push origin feat", "git push"},
 		},
 		"caf\u00e9": {"deny": {"git push origin HEAD:caf\u00e9"}, "": {"git push origin HEAD:cafe\u0301", "git push origin HEAD:CAF\u00c9"}, "allow": {"git push origin HEAD:cafe"}},
 	} {
@@ -709,6 +708,7 @@ func TestPushShellPath(t *testing.T) {
 		"allow": {"cd '" + posix(f.pr) + "' && git push"},
 		"deny":  {"cd '" + posix(f.pr) + "' && make test && git push origin main"},
 	})
+	f.check(filepath.Join(f.base, "pr2"), map[string][]string{"deny": {"cd ~/'" + slashed(f.base, "direct") + "'; git push", "cd ~/" + strings.ToUpper(f.base[:1]) + ":/; git push"}})
 	f.check(filepath.Join(f.base, "pr2"), map[string][]string{"": {"cd /tmp && git push", "cd /tmp && make test && git push"}, "deny": {"cd /tmp; git push"}})
 }
 

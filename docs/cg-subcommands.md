@@ -495,7 +495,9 @@ run from a PR-only repository is denied; run the land as its own command.
   elsewhere than it fetches from, an option cg doesn't know, and a repository
   whose settings map pushes to other names or push tags or submodules too
   (`submodule.recurse`, `push.recurseSubmodules`, whether or not it has
-  submodules).
+  submodules). A clone gets none either when the name of its default branch
+  itself starts with `refs/`, because git then reads more than one name as that
+  branch.
 - **The default branch** is the one the clone records for `origin`
   (`refs/remotes/origin/HEAD`), as `git clone` does. A clone without that
   record gets no allow, and `main` counts as its default branch. Set it once

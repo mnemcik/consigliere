@@ -408,6 +408,9 @@ func namedFolder(w shellWord, base string) (dir string, entered bool) {
 			return "", false
 		}
 		p, base = strings.TrimLeft(strings.TrimPrefix(p, "~/"), "/"), home
+		if filepath.VolumeName(p) != "" || filepath.IsAbs(p) {
+			return "", false // `~/C:/x` is no folder
+		}
 	}
 	entered = enters(p, base)
 	if !filepath.IsAbs(p) {
@@ -789,6 +792,9 @@ func (r *pushRepo) load(ctx context.Context) {
 			def, r.unsure = gitx.DefaultBranch(ctx, r.dir), true
 		}
 		r.def = def
+		// Git reads more than one name as a branch that is itself called
+		// `refs/…`.
+		r.unsure = r.unsure || strings.HasPrefix(strings.ToLower(def), "refs/")
 	}
 	if b, err := gitx.HeadBranch(ctx, r.dir); err == nil {
 		r.current = b
@@ -1026,7 +1032,7 @@ func (r *pushRepo) branch(ctx context.Context, v *verdict, name string) {
 // name reads the name of the branch a push goes to. own: it is also the
 // branch that is pushed, so an alias leads the push to its own target.
 func (r *pushRepo) name(ctx context.Context, v *verdict, name string, own bool) {
-	if name == r.def {
+	if name == r.def || gitx.BranchRef(name) == r.def {
 		v.refuse("area declares PR-only policy for " + session.Neutralise(r.slug) +
 			" — direct push to " + session.Neutralise(r.def) + " is blocked; push a session branch and open a PR instead")
 		return
