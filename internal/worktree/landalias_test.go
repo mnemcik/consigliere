@@ -163,137 +163,112 @@ func stopRebase(t *testing.T, ctx context.Context, dir string, onto ...string) {
 	}
 }
 
-// A2: git records the name a rebase was started by, which can be the alias. The
-// rebase can be in the main checkout, or in a worktree listed after it. In none of
-// these cases is it safe to finish it, nor to abort it: the branch has got a commit
-// since it began. What cg says to do keeps that commit.
-func TestLandDuringRebaseOfAliased(t *testing.T) {
+// A2, R3: every rebase of the branch gets the same message, whoever has the branch
+// and by whichever name it was started. The branch has got a commit since it began.
+// After 'git rebase --quit' that commit is still there, and the next landing updates
+// the checkout.
+func TestLandDuringRebase(t *testing.T) {
+	second := func(t *testing.T, ctx context.Context, root string) string {
+		at := filepath.Join(t.TempDir(), "second")
+		mustGit(t, ctx, root, "worktree", "add", "--quiet", at, "main")
+		return at
+	}
+	states := map[string]func(t *testing.T, ctx context.Context, root string) (rebasing []string){
+		"by its own name": func(t *testing.T, ctx context.Context, root string) []string {
+			stopRebase(t, ctx, root)
+			return []string{root}
+		},
+		"by the alias": func(t *testing.T, ctx context.Context, root string) []string {
+			stopRebase(t, ctx, root, "main")
+			if got := gitx.RebasingBranch(ctx, root); got != "refs/heads/main" {
+				t.Fatalf("git recorded %q", got)
+			}
+			return []string{root}
+		},
+		"by its own name beside the checkout": func(t *testing.T, ctx context.Context, root string) []string {
+			at := second(t, ctx, root)
+			stopRebase(t, ctx, at)
+			return []string{at}
+		},
+		"by the alias beside the checkout": func(t *testing.T, ctx context.Context, root string) []string {
+			at := second(t, ctx, root)
+			stopRebase(t, ctx, at, "main")
+			return []string{at}
+		},
+		"two": func(t *testing.T, ctx context.Context, root string) []string {
+			at := second(t, ctx, root)
+			stopRebase(t, ctx, root)
+			stopRebase(t, ctx, at)
+			return []string{root, at}
+		},
+		"with the branch checked out again": func(t *testing.T, ctx context.Context, root string) []string {
+			stopRebase(t, ctx, root)
+			mustGit(t, ctx, root, "checkout", "--quiet", "trunk")
+			return []string{root}
+		},
+		"at a conflict": func(t *testing.T, ctx context.Context, root string) []string {
+			mustGit(t, ctx, root, "branch", "other")
+			commitFile(t, ctx, root, "clash", "ours\n", "ours")
+			mustGit(t, ctx, root, "checkout", "--quiet", "other")
+			commitFile(t, ctx, root, "clash", "theirs\n", "theirs")
+			mustGit(t, ctx, root, "checkout", "--quiet", "trunk")
+			if _, err := gitx.Run(ctx, root, "rebase", "other"); err == nil || !strings.Contains(gitText(t, ctx, root, "status", "--porcelain"), "AA clash") {
+				t.Fatalf("expected a conflict, got %v", err)
+			}
+			return []string{root}
+		},
+	}
 	for _, strategy := range landStrategies {
-		for _, c := range []struct {
-			by     string
-			second bool
-		}{{"main", false}, {"main", true}, {"trunk", true}} {
-			t.Run(fmt.Sprintf("%s, by %s, in a second worktree %v", strategy, c.by, c.second), func(t *testing.T) {
+		for name, start := range states {
+			t.Run(strategy+", "+name, func(t *testing.T) {
 				ctx, root := aliasWorkspace(t, strategy)
-				_, opt := aliasSession(t, ctx, root, strategy)
-				at := root
-				if c.second {
-					at = filepath.Join(t.TempDir(), "second")
-					mustGit(t, ctx, root, "worktree", "add", "--quiet", at, "main")
-				}
-				if c.by == "main" {
-					stopRebase(t, ctx, at, "main")
-				} else {
-					stopRebase(t, ctx, at)
-				}
-				if got := gitx.RebasingBranch(ctx, at); got != "refs/heads/"+c.by {
-					t.Fatalf("git recorded %q", got)
-				}
+				wt, opt := aliasSession(t, ctx, root, strategy)
+				rebasing := start(t, ctx, root)
 				later := gitText(t, ctx, root, "commit-tree", "-p", "refs/heads/trunk", "-m", "later", "refs/heads/trunk^{tree}")
 				mustGit(t, ctx, root, "update-ref", "refs/heads/trunk", later)
+				landed := "refs/heads/main"
 				if strategy != workspace.StrategyLocal {
+					landed = "refs/remotes/origin/main"
 					mustGit(t, ctx, root, "push", "--quiet", "origin", "refs/heads/trunk:refs/heads/main")
 				}
 
 				said := landUnmoved(t, ctx, root, opt)
-				if !strings.Contains(said, "a rebase of it") || !strings.Contains(said, filepath.Base(at)) ||
-					!strings.Contains(said, "run 'git rebase --quit' ") || !strings.Contains(said, "the worktree on no branch") ||
-					strings.Contains(said, "finish or abort") {
+				names := make([]string, len(rebasing))
+				for i, at := range rebasing {
+					names[i] = `\S+` + regexp.QuoteMeta(filepath.Base(at))
+				}
+				if !regexp.MustCompile(`a rebase of it is in progress in `+strings.Join(names, " and ")+`\s`).MatchString(said) ||
+					!strings.Contains(said, endRebase) || strings.Contains(said, "git pull") || strings.Contains(said, "Also:") {
 					t.Errorf("it says:\n%s", said)
 				}
-				mustGit(t, ctx, at, "rebase", "--quit")
-				landed := "refs/heads/main"
-				if strategy == workspace.StrategyLocal {
-					var log bytes.Buffer
-					if _, err := Land(ctx, opt, &log); err != nil {
-						t.Fatalf("Land: %v\nlog: %s", err, log.String())
-					}
-				} else {
-					landed = "refs/remotes/origin/main"
+
+				for _, at := range rebasing {
+					mustGit(t, ctx, at, "rebase", "--quit")
 				}
-				if !c.second {
-					mustGit(t, ctx, root, "checkout", "--quiet", "trunk")
-				}
-				if strategy != workspace.StrategyLocal {
-					pull := []string{"pull", "--rebase", "origin", "refs/heads/main"}
-					if !strings.Contains(said, "run 'git "+strings.Join(pull, " ")+"' there") || !c.second && !strings.Contains(said, "Then check out trunk and run") {
-						t.Errorf("no command in the note:\n%s", said)
-					}
-					mustGit(t, ctx, root, pull...)
-				}
-				wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", landed))
 				if !gitx.IsAncestor(ctx, root, later, "refs/heads/trunk") {
 					t.Error("the commit made during the rebase is gone")
 				}
-				if got := gitText(t, ctx, root, "symbolic-ref", "refs/heads/main"); got != "refs/heads/trunk" {
-					t.Errorf("main leads to %s", got)
-				}
-				if got := gitText(t, ctx, at, "status", "--porcelain"); got != "" {
-					t.Errorf("status where the rebase was:\n%s", got)
-				}
-			})
-		}
-	}
-}
-
-// Finishing one of two rebases moves the branch, and aborting the other one then
-// takes that back. It doesn't matter which name they were started by.
-func TestLandDuringTwoRebases(t *testing.T) {
-	for _, strategy := range landStrategies {
-		for _, onto := range [][]string{{"main"}, nil} {
-			t.Run(fmt.Sprint(strategy, onto), func(t *testing.T) {
-				ctx, root := aliasWorkspace(t, strategy)
-				_, opt := aliasSession(t, ctx, root, strategy)
-				second := filepath.Join(t.TempDir(), "second")
-				mustGit(t, ctx, root, "worktree", "add", "--quiet", second, "main")
-				stopRebase(t, ctx, root)
-				stopRebase(t, ctx, second, onto...)
-				said := landUnmoved(t, ctx, root, opt)
-				if !regexp.MustCompile(`run 'git rebase --quit' in \S+ and \S+second `).MatchString(said) || strings.Contains(said, "finish or abort") {
-					t.Errorf("it says:\n%s", said)
-				}
-			})
-		}
-	}
-}
-
-// A rebase is still in progress when its branch was checked out again meanwhile.
-// Aborted, it would take the commits made since then off the branch.
-func TestLandDuringRebaseBackOnTheBranch(t *testing.T) {
-	for _, strategy := range landStrategies {
-		t.Run(strategy, func(t *testing.T) {
-			ctx, root := aliasWorkspace(t, strategy)
-			_, opt := aliasSession(t, ctx, root, strategy)
-			stopRebase(t, ctx, root)
-			mustGit(t, ctx, root, "checkout", "--quiet", "trunk")
-			commitFile(t, ctx, root, "own", "x\n", "own")
-			own := headSHA(t, ctx, root)
-			said := landUnmoved(t, ctx, root, opt)
-			if !strings.Contains(said, "run 'git rebase --quit' there") || strings.Contains(said, "finish or abort") {
-				t.Errorf("it says:\n%s", said)
-			}
-			mustGit(t, ctx, root, "rebase", "--quit")
-			if strategy == workspace.StrategyLocal {
+				mustGit(t, ctx, root, "reset", "--quiet", "--hard") // settles a conflict
+				mustGit(t, ctx, root, "checkout", "--quiet", "trunk")
+				commitFile(t, ctx, wt, "next", "x\n", "next")
 				var log bytes.Buffer
 				if _, err := Land(ctx, opt, &log); err != nil {
 					t.Fatalf("Land: %v\nlog: %s", err, log.String())
 				}
-			} else {
-				if !strings.Contains(said, "run 'git pull --rebase origin refs/heads/main' there") {
-					t.Errorf("no command in the note:\n%s", said)
+				wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", landed))
+				if !gitx.IsAncestor(ctx, root, later, "refs/heads/trunk") {
+					t.Error("the commit made during the rebase is gone after the next landing")
 				}
-				mustGit(t, ctx, root, "pull", "--rebase", "origin", "refs/heads/main")
-				own = "refs/remotes/origin/main"
-			}
-			if !gitx.IsAncestor(ctx, root, own, "refs/heads/trunk") || gitText(t, ctx, root, "ls-files", "own", "g") != "g\nown" {
-				t.Error("a commit is missing on trunk, or its files are")
-			}
-		})
+				if got := gitText(t, ctx, root, "symbolic-ref", "refs/heads/main"); got != "refs/heads/trunk" {
+					t.Errorf("main leads to %s", got)
+				}
+			})
+		}
 	}
 }
 
-// The advice for every state: how many checkouts and rebases, by which name, and
-// which directory is missing.
+// The advice for every state: how many checkouts and rebases, and which
+// directory is missing. With a rebase, the fixed message comes first.
 func TestBlockerOf(t *testing.T) {
 	there := func(name string) gitx.Worktree {
 		w := gitx.Worktree{Path: filepath.Join(t.TempDir(), name)}
@@ -305,18 +280,14 @@ func TestBlockerOf(t *testing.T) {
 	a, b, c := there("a"), there("b"), there("c")
 	gone := gitx.Worktree{Path: filepath.Join(t.TempDir(), "gone")}
 	away := gitx.Worktree{Path: filepath.Join(t.TempDir(), "away"), Locked: true}
-	own := func(w gitx.Worktree) gitx.RebaseOf { return gitx.RebaseOf{Worktree: w} }
-	alias := func(w gitx.Worktree) gitx.RebaseOf { return gitx.RebaseOf{Worktree: w, ByAlias: true} }
 	type (
 		at   = []gitx.Worktree
-		reb  = []gitx.RebaseOf
 		want = []string
 	)
 	const (
 		prune  = "run 'git worktree prune' to drop the stale entry"
 		unlock = ", or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
 	)
-	quit := "run 'git rebase --quit' in "
 	for name, c := range map[string]struct {
 		use  gitx.BranchUse
 		todo want // in this order; none: nothing is in the way
@@ -329,35 +300,31 @@ func TestBlockerOf(t *testing.T) {
 		"three checkouts":              {gitx.BranchUse{At: at{a, b, c}}, want{"check out another branch in " + b.Path + " and " + c.Path}},
 		"two checkouts, first gone":    {gitx.BranchUse{At: at{gone, b}}, want{"the directory of " + gone.Path + " is missing: " + prune}},
 		"two checkouts, second away":   {gitx.BranchUse{At: at{a, away}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and check out another branch there" + unlock}},
-		"own rebase":                   {gitx.BranchUse{Rebasing: reb{own(a)}}, want{finishOrAbort}},
-		"alias rebase":                 {gitx.BranchUse{Rebasing: reb{alias(a)}}, want{"run 'git rebase --quit' there" + quitRebase}},
-		"own rebase, gone":             {gitx.BranchUse{Rebasing: reb{own(gone)}}, want{"the directory of " + gone.Path + " is missing: " + prune}},
-		"own rebase, back on it":       {gitx.BranchUse{At: at{a}, Rebasing: reb{own(a)}}, want{"run 'git rebase --quit' there" + quitRebase}},
-		"two own rebases":              {gitx.BranchUse{Rebasing: reb{own(a), own(b)}}, want{quit + a.Path + " and " + b.Path + quitRebase}},
-		"two rebases, one away":        {gitx.BranchUse{Rebasing: reb{own(a), alias(away)}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and run 'git rebase --quit' there" + unlock, quit + a.Path + quitRebase}},
-		"checkout and own rebase":      {gitx.BranchUse{At: at{a}, Rebasing: reb{own(b)}}, want{quit + b.Path + quitRebase}},
-		"two checkouts and a rebase":   {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(c)}}, want{quit + c.Path + quitRebase, "check out another branch in " + b.Path}},
-		"back on it beside a checkout": {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(b)}}, want{quit + b.Path + quitRebase, "check out another branch in " + b.Path}},
-		"back on it, and it stays":     {gitx.BranchUse{At: at{a, b}, Rebasing: reb{own(a)}}, want{quit + a.Path + quitRebase, "check out another branch in " + b.Path}},
-		"the same, and away":           {gitx.BranchUse{At: at{a, away}, Rebasing: reb{own(away)}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and run 'git rebase --quit' there and check out another branch there" + unlock}},
+		"a rebase":                     {gitx.BranchUse{Rebasing: at{a}}, want{}},
+		"a rebase, gone":               {gitx.BranchUse{Rebasing: at{gone}}, want{"the directory of " + gone.Path + " is missing: " + prune}},
+		"a rebase, back on it":         {gitx.BranchUse{At: at{a}, Rebasing: at{a}}, want{}},
+		"two rebases":                  {gitx.BranchUse{Rebasing: at{a, b}}, want{}},
+		"two rebases, one away":        {gitx.BranchUse{Rebasing: at{a, away}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive" + unlock}},
+		"a checkout and a rebase":      {gitx.BranchUse{At: at{a}, Rebasing: at{b}}, want{}},
+		"two checkouts and a rebase":   {gitx.BranchUse{At: at{a, b}, Rebasing: at{c}}, want{"check out another branch in " + b.Path}},
+		"back on it beside a checkout": {gitx.BranchUse{At: at{a, b}, Rebasing: at{b}}, want{"check out another branch in " + b.Path}},
+		"back on it, and it stays":     {gitx.BranchUse{At: at{a, b}, Rebasing: at{a}}, want{"check out another branch in " + b.Path}},
+		"the same, and away":           {gitx.BranchUse{At: at{a, away}, Rebasing: at{away}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and check out another branch there" + unlock}},
 	} {
 		got := ""
 		if b := blockerOf(c.use); b != nil {
 			got = b.todo
 		}
-		if want := strings.Join(c.todo, "; "); got != want {
+		want := strings.Join(c.todo, "; ")
+		if len(c.use.Rebasing) > 0 {
+			if want != "" {
+				want = ". Also: " + want
+			}
+			want = endRebase + want
+		}
+		if got != want {
 			t.Errorf("%s:\n got %s\nwant %s", name, got, want)
 		}
-	}
-}
-
-// The ordinary case keeps its advice.
-func TestLocalLandDuringPlainRebase(t *testing.T) {
-	ctx, root := aliasWorkspace(t, workspace.StrategyLocal)
-	_, opt := aliasSession(t, ctx, root, workspace.StrategyLocal)
-	stopRebase(t, ctx, root)
-	if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "a rebase of it is in progress \u2014 finish or abort the rebase there, then re-run") {
-		t.Errorf("it says:\n%s", said)
 	}
 }
 
@@ -373,7 +340,8 @@ func TestLandNoteNamesARebaseBesideTwoCheckouts(t *testing.T) {
 			}
 			stopRebase(t, ctx, filepath.Join(folder, "third"))
 			said := landUnmoved(t, ctx, root, opt)
-			if !regexp.MustCompile(`run 'git rebase --quit' in \S+third .*; check out another branch in \S+second\b`).MatchString(said) {
+			if !regexp.MustCompile(`in progress in \S+third\s`).MatchString(said) || !strings.Contains(said, endRebase+". Also: check out another branch in ") ||
+				!regexp.MustCompile(`another branch in \S+second\b`).MatchString(said) {
 				t.Errorf("it says:\n%s", said)
 			}
 		})
@@ -392,7 +360,7 @@ func TestLandDuringRebaseInAWorktreeAway(t *testing.T) {
 			if err := os.RemoveAll(second); err != nil {
 				t.Fatal(err)
 			}
-			if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "a rebase of it") || !strings.Contains(said, "second is missing: it is locked, so connect its drive and run 'git rebase --quit' there, or, if") {
+			if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, endRebase+". Also: the directory of ") || !strings.Contains(said, "second is missing: it is locked, so connect its drive, or, if") {
 				t.Errorf("it says:\n%s", said)
 			}
 		})
@@ -742,17 +710,15 @@ func TestLandOnAliasCheckedOutNowhere(t *testing.T) {
 }
 
 // A rename keeps ignored files that are in the way. A pull would replace them.
-func TestRebaseNoteOfARenameKeepsFiles(t *testing.T) {
+func TestNoteOfARenameKeepsFiles(t *testing.T) {
 	ctx, root := aliasWorkspace(t, workspace.StrategyDirectToMain)
 	_, opt := aliasSession(t, ctx, root, workspace.StrategyDirectToMain)
-	if _, err := gitx.RunEnv(ctx, root, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1", "main"); err == nil {
-		t.Fatal("expected the rebase to stop")
-	}
+	mustGit(t, ctx, root, "worktree", "add", "--quiet", filepath.Join(t.TempDir(), "second"), "main")
 	landUnmoved(t, ctx, root, opt) // so that origin is ahead
 	var log bytes.Buffer
 	syncLandingCheckout(ctx, root, "main", true, []string{"--no-overwrite-ignore"}, neutralLogf(&log))
 	if said := log.String(); strings.Contains(said, "git pull") ||
-		!strings.Contains(said, "Then check out trunk and run 'git merge --ff-only --quiet --no-overwrite-ignore FETCH_HEAD' there after a 'git fetch origin refs/heads/main'") {
+		!strings.Contains(said, ": run 'git merge --ff-only --quiet --no-overwrite-ignore FETCH_HEAD' there after a 'git fetch origin refs/heads/main'") {
 		t.Errorf("it says:\n%s", said)
 	}
 }

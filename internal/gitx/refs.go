@@ -111,15 +111,7 @@ type BranchUse struct {
 	At []Worktree
 	// Rebasing are the worktrees that are in the middle of a rebase of it. One is in
 	// At too when the branch was checked out again there meanwhile.
-	Rebasing []RebaseOf
-}
-
-// RebaseOf is a rebase of a branch in progress, and the worktree it is in.
-type RebaseOf struct {
-	Worktree
-	// ByAlias is set when it was started by an alias of the branch. When it
-	// finishes, git makes the alias a branch of its own.
-	ByAlias bool
+	Rebasing []Worktree
 }
 
 // UseOf looks for branch, which is no alias, in every worktree of dir's
@@ -153,7 +145,7 @@ func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
 		if err != nil {
 			return use, err
 		}
-		yes, byAlias, err := leadsTo(ctx, dir, name, branch)
+		yes, err := leadsTo(ctx, dir, name, branch)
 		if err != nil {
 			return use, err
 		}
@@ -172,7 +164,7 @@ func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
 				w = trees[i]
 			}
 		}
-		use.Rebasing = append(use.Rebasing, RebaseOf{Worktree: w, ByAlias: byAlias})
+		use.Rebasing = append(use.Rebasing, w)
 	}
 	return use, nil
 }
@@ -224,23 +216,22 @@ func rebaseName(folder string) (string, error) {
 }
 
 // leadsTo reports whether the whole ref name is branch, or an alias of it.
-func leadsTo(ctx context.Context, dir, ref, branch string) (yes, byAlias bool, err error) {
+func leadsTo(ctx context.Context, dir, ref, branch string) (bool, error) {
 	name, ok := strings.CutPrefix(ref, headsPrefix)
 	if !ok {
-		return false, false, nil
+		return false, nil
 	}
 	if same, err := SameBranch(ctx, dir, name, branch); same || err != nil {
-		return same, false, err
+		return same, err
 	}
 	to, err := LocalBranch(ctx, dir, name)
 	if errors.Is(err, errNoBranch) {
-		return false, false, nil
+		return false, nil
 	}
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
-	same, err := SameBranch(ctx, dir, to, branch)
-	return same, same, err
+	return SameBranch(ctx, dir, to, branch)
 }
 
 // PlainBranchName reports whether name is a branch name git accepts as is

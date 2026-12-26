@@ -569,6 +569,9 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 		switch {
 		case local == "" || remote == "" || local == remote:
 			return // nothing to do, or nothing safe to compare
+		case len(use.Rebasing) > 0: // the next landing catches up
+			skip(blocker.at, blocker.why, blocker.todo)
+			return
 		case blocker != nil:
 			skip(blocker.at, blocker.why, blocker.todo+". Then, for "+w.Path+": "+later)
 			return
@@ -628,14 +631,7 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 		return
 	}
 	if blocker != nil {
-		logf("note: local %s was not moved to %s: a rebase of it is in progress in %s\n", landingBranch, shown, blocker.at)
-		if blocker.todo != finishOrAbort {
-			later := pullRebase(" origin " + landingWord(landingBranch))
-			if len(merge) > 0 {
-				later = mergeFetched(landingBranch, merge)
-			}
-			logf("  %s. Then check out %s and %s\n", blocker.todo, branch, later)
-		}
+		logf("note: local %s was not moved to %s: %s\n  %s\n", landingBranch, shown, blocker.why, blocker.todo)
 		return
 	}
 	move := []string{"-c", gitx.WholeName, "branch", "-f"}
@@ -653,16 +649,11 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 // it is, why, and what to do about it.
 type blocker struct{ at, why, todo string }
 
-// finishOrAbort is offered only for a single rebase that was started by the
-// branch's own name while the branch is checked out nowhere. In any other state,
-// finishing can move the branch without the files of a worktree that has it, or
-// make the alias a branch of its own, and aborting sets the branch back to where it
-// was when the rebase began.
-const (
-	finishOrAbort = "finish or abort the rebase there"
-	quitRebase    = " (it leaves the branch and the files as they are, and the worktree on no branch unless the branch was checked out there again; " +
-		"finishing or aborting the rebase could take commits off the branch, leave another worktree with old files, or make an alias a branch of its own)"
-)
+// endRebase is the same for every rebase. How one is best ended depends on who has
+// the branch, what was committed since and whether there are conflicts, so this says
+// only what is true in every state.
+const endRebase = "end it there first. 'git rebase --quit' ends it and keeps the branch as it is, without what the rebase had done so far; " +
+	"the files and any conflicts stay for you to settle. 'git rebase --abort' can take newer commits off the branch"
 
 // blockerOf returns nil when nothing is in the way: the branch isn't being rebased,
 // and one worktree at most has it, which is there.
@@ -671,13 +662,9 @@ func blockerOf(use gitx.BranchUse) *blocker {
 		return nil
 	}
 	all := slices.Clone(use.At)
-	var rebasing []gitx.Worktree // those that are there
 	for _, r := range use.Rebasing {
 		if !slices.ContainsFunc(all, func(w gitx.Worktree) bool { return w.Path == r.Path }) {
-			all = append(all, r.Worktree)
-		}
-		if isThere(r.Worktree) {
-			rebasing = append(rebasing, r.Worktree)
+			all = append(all, r)
 		}
 	}
 	b := &blocker{at: paths(all)}
@@ -695,27 +682,15 @@ func blockerOf(use gitx.BranchUse) *blocker {
 		if isThere(w) {
 			continue
 		}
-		var free []string // what it needs once it is back
-		if slices.ContainsFunc(use.Rebasing, func(r gitx.RebaseOf) bool { return r.Path == w.Path }) {
-			free = append(free, "run 'git rebase --quit' there")
-		}
+		back := "" // what to do once it is back
 		if i := slices.IndexFunc(use.At, func(a gitx.Worktree) bool { return a.Path == w.Path }); i >= 0 && i != keep {
-			free = append(free, "check out another branch there")
+			back = " and check out another branch there"
 		}
-		advice := missingAdvice(w, free)
+		advice := missingAdvice(w, back)
 		if len(use.Rebasing) > 0 || len(use.At) > 1 {
 			advice = "the directory of " + w.Path + " is missing: " + advice
 		}
 		todo = append(todo, advice)
-	}
-	switch {
-	case len(rebasing) == 0:
-	case len(use.Rebasing) == 1 && len(use.At) == 0 && !use.Rebasing[0].ByAlias:
-		todo = append(todo, finishOrAbort)
-	case len(all) == 1:
-		todo = append(todo, "run 'git rebase --quit' there"+quitRebase)
-	default:
-		todo = append(todo, "run 'git rebase --quit' in "+paths(rebasing)+quitRebase)
 	}
 	if len(others) > 0 {
 		todo = append(todo, "check out another branch in "+paths(others))
@@ -726,16 +701,15 @@ func blockerOf(use gitx.BranchUse) *blocker {
 	case len(use.Rebasing) == 0:
 		b.why = "they have the same branch checked out, and only one of them would get the files"
 	default:
-		b.why = "a rebase of it is in progress"
-		if len(all) > 1 {
-			trees := make([]gitx.Worktree, len(use.Rebasing))
-			for i, r := range use.Rebasing {
-				trees[i] = r.Worktree
-			}
-			b.why += " in " + paths(trees)
-		}
+		b.why = "a rebase of it is in progress in " + paths(use.Rebasing)
 	}
 	b.todo = strings.Join(todo, "; ")
+	switch {
+	case len(use.Rebasing) > 0 && b.todo != "":
+		b.todo = endRebase + ". Also: " + b.todo
+	case len(use.Rebasing) > 0:
+		b.todo = endRebase
+	}
 	return b
 }
 
@@ -749,10 +723,10 @@ func isThere(w gitx.Worktree) bool {
 
 // missingAdvice is what to do about a worktree whose directory isn't there. One
 // whose directory was deleted still lists, as prunable. git doesn't prune a locked
-// one: it can be on a drive that is away. free is what to do there when it is back.
-func missingAdvice(w gitx.Worktree, free []string) string {
+// one: it can be on a drive that is away. back is what to do then.
+func missingAdvice(w gitx.Worktree, back string) string {
 	if w.Locked {
-		return "it is locked, so " + strings.Join(append([]string{"connect its drive"}, free...), " and ") +
+		return "it is locked, so connect its drive" + back +
 			", or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
 	}
 	return "run 'git worktree prune' to drop the stale entry"
@@ -915,9 +889,13 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 
 // blockedLanding says why the checkout at path keeps the landing branch from moving.
 func blockedLanding(path, landingBranch, why, advice, command string) error {
+	then := ", then"
+	if strings.Contains(advice, ". ") { // it has sentences of its own
+		then = ". Then"
+	}
 	return cgerr.New(cgerr.ExitLandingBlocked,
-		"%s (%s) cannot move to the landed commit: %s — %s, then re-run '%s'",
-		path, landingBranch, why, advice, command)
+		"%s (%s) cannot move to the landed commit: %s — %s%s re-run '%s'",
+		path, landingBranch, why, advice, then, command)
 }
 
 // movable returns the branch the local landing branch leads to and the worktree

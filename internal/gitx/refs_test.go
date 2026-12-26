@@ -281,9 +281,6 @@ func TestUseOf(t *testing.T) {
 		got := make([]string, 0, len(use.Rebasing))
 		for _, r := range use.Rebasing {
 			name := filepath.Base(r.Path)
-			if r.ByAlias {
-				name += " by alias"
-			}
 			if r.Locked {
 				name += ", locked"
 			}
@@ -306,18 +303,18 @@ func TestUseOf(t *testing.T) {
 	mustRun(t, ctx, dir, "worktree", "add", "--quiet", two, "alias")
 	check("three checkouts", 3)
 	rebase(one, "alias")
-	check("a rebase", 2, "one by alias")
+	check("a rebase", 2, "one")
 	rebase(two)
-	check("two rebases", 1, "one by alias", "two")
+	check("two rebases", 1, "one", "two")
 	mustRun(t, ctx, two, "checkout", "--quiet", "--ignore-other-worktrees", "main")
-	check("back on the branch", 2, "one by alias", "two")
+	check("back on the branch", 2, "one", "two")
 	mustRun(t, ctx, two, "rebase", "--quit")
 	mustRun(t, ctx, two, "switch", "--quiet", "--detach")
 	mustRun(t, ctx, dir, "worktree", "lock", one)
 	if err := os.RemoveAll(one); err != nil {
 		t.Fatal(err)
 	}
-	check("a folder that is away", 1, "one by alias, locked")
+	check("a folder that is away", 1, "one, locked")
 	mustRun(t, ctx, dir, "worktree", "unlock", one)
 	mustRun(t, ctx, dir, "worktree", "prune")
 	check("pruned", 1)
