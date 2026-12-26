@@ -552,12 +552,9 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 			from = " origin " + landingWord(landingBranch)
 		}
 		pull, rebase := "run 'git pull --ff-only"+from+"' there before reading its files", pullRebase(from)
-		if len(merge) > 0 { // a pull would replace the files that merge keeps
-			pull = "run 'git " + strings.Join(mergeArgs(merge, "FETCH_HEAD"), " ") + "' there after a 'git fetch origin " + landingWord(landingBranch) + "'"
-		}
 		later := rebase // when something may have been committed by then
 		if len(merge) > 0 {
-			later = pull
+			pull, later = mergeFetched(landingBranch, merge), mergeFetched(landingBranch, merge)
 		}
 		if gone, advice := missing(use.At); gone != "" {
 			skip(gone, "its directory is missing", advice)
@@ -634,7 +631,11 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 	if use.Rebasing != "" {
 		logf("note: local %s was not moved to %s: a rebase of it is in progress in %s\n", landingBranch, shown, use.Rebasing)
 		if use.ByAlias {
-			logf("  %s. Then %s\n", endRebase(use), pullRebase(" origin "+landingWord(landingBranch)))
+			later := pullRebase(" origin " + landingWord(landingBranch))
+			if len(merge) > 0 {
+				later = mergeFetched(landingBranch, merge)
+			}
+			logf("  %s. Then %s\n", endRebase(use), later)
 		}
 		return
 	}
@@ -700,6 +701,12 @@ func paths(trees []gitx.Worktree) string {
 // then: --ff-only would refuse that.
 // from says what to pull, for a branch that may not track it.
 func pullRebase(from string) string { return "run 'git pull --rebase" + from + "' there" }
+
+// mergeFetched catches up a checkout by a merge with options: a pull would replace
+// the files that they keep.
+func mergeFetched(landingBranch string, options []string) string {
+	return "run 'git " + strings.Join(mergeArgs(options, "FETCH_HEAD"), " ") + "' there after a 'git fetch origin " + landingWord(landingBranch) + "'"
+}
 
 // gitError reduces a git error to what a reader needs: from the first
 // "fatal:" or "error:" line on, so a leading hint is skipped but the detail

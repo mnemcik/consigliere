@@ -527,3 +527,19 @@ func TestLandOnAliasCheckedOutNowhere(t *testing.T) {
 		})
 	}
 }
+
+// A rename keeps ignored files that are in the way. A pull would replace them.
+func TestRebaseNoteOfARenameKeepsFiles(t *testing.T) {
+	ctx, root := aliasWorkspace(t, workspace.StrategyDirectToMain)
+	_, opt := aliasSession(t, ctx, root, workspace.StrategyDirectToMain)
+	if _, err := gitx.RunEnv(ctx, root, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1", "main"); err == nil {
+		t.Fatal("expected the rebase to stop")
+	}
+	landUnmoved(t, ctx, root, opt) // so that origin is ahead
+	var log bytes.Buffer
+	syncLandingCheckout(ctx, root, "main", true, []string{"--no-overwrite-ignore"}, neutralLogf(&log))
+	if said := log.String(); strings.Contains(said, "git pull") ||
+		!strings.Contains(said, "Then run 'git merge --ff-only --quiet --no-overwrite-ignore FETCH_HEAD' there after a 'git fetch origin refs/heads/main'") {
+		t.Errorf("it says:\n%s", said)
+	}
+}
