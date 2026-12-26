@@ -292,6 +292,9 @@ func TestStartCheckStopsWhenInterrupted(t *testing.T) {
 					t.Fatal("the new cg never ran")
 				}
 			}
+			if role == "leaves a program" {
+				time.Sleep(500 * time.Millisecond) // until the new cg has exited, well within startWaitDelay
+			}
 			self, err := os.FindProcess(os.Getpid())
 			if err != nil {
 				t.Fatal(err)
