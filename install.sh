@@ -212,7 +212,7 @@ mv "$TMP_DIR/cg" "$STAGE_DIR/cg"
 START_STATUS=0
 "$STAGE_DIR/cg" version </dev/null >/dev/null 2>"$TMP_DIR/start-error" || START_STATUS=$?
 if [[ $START_STATUS -ne 0 ]]; then
-  REASON="$(sed -n '/[^[:space:]]/{p;q;}' "$TMP_DIR/start-error" | LC_ALL=C tr -cd '[:print:]' | cut -c1-200)"
+  REASON="$(LC_ALL=C sed -n '/[^[:space:]]/{p;q;}' "$TMP_DIR/start-error" | LC_ALL=C tr -cd '[:print:]' | cut -c1-200 || true)"
   fail "cg $TAG doesn't start on this computer (exit status $START_STATUS${REASON:+: $REASON}), so it was not installed. It may need a newer operating system."
 fi
 ok "cg $TAG starts on this computer"

@@ -63,8 +63,9 @@ the new cg doesn't take itself for the background worker, and sets
 `CONSIGLIERE_AUTO_UPDATE=0` and `CONSIGLIERE_NO_UPDATE_NOTICE=1`, so it starts no
 update and doesn't use up the "updated" notice.
 
-If cg is killed during the check, a folder `.cg-update-…` can stay beside it. It
-is safe to delete.
+A folder `.cg-update-…` can stay beside cg when cg is killed during the check, or
+on Windows while a program that the new cg started still runs. It is safe to
+delete.
 
 A cg from before this check existed updates without it.
 

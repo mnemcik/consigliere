@@ -40,10 +40,28 @@ const (
 //
 // It runs from a temporary folder beside target, the installed cg, not from the
 // system's temporary folder, where some systems let no program run.
+//
+// An interrupt ends it with an error, once the folder is removed.
 func checkStarts(ctx context.Context, bin []byte, target, tag string) error {
-	// An interrupt ends the check here, so that its folder is still removed.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	err := startOnce(ctx, bin, target, tag)
+	if err != nil {
+		// Ctrl-C reaches the new cg too, which can end before cg notices its own.
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	// Interrupted, or the caller's own limit: no update, whatever the new cg did.
+	if ctx.Err() != nil {
+		return fmt.Errorf("the start check of cg %s was stopped: %w", tag, context.Cause(ctx))
+	}
+	return err
+}
+
+// startOnce is checkStarts without the interrupt.
+func startOnce(ctx context.Context, bin []byte, target, tag string) error {
 	installDir := filepath.Dir(target)
 	dir, err := os.MkdirTemp(installDir, ".cg-update-*")
 	if err != nil {
@@ -61,8 +79,6 @@ func checkStarts(ctx context.Context, bin []byte, target, tag string) error {
 	switch {
 	case err == nil:
 		return nil
-	case ctx.Err() != nil: // interrupted, or the caller's own limit: that says nothing about the new cg
-		return fmt.Errorf("the start check of cg %s was stopped: %w", tag, context.Cause(ctx))
 	case limited.Err() != nil:
 		err = fmt.Errorf("it didn't finish within %s", startLimit)
 	default:

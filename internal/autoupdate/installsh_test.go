@@ -66,7 +66,7 @@ func runInstallSh(t *testing.T, newCg string, args ...string) (out, dir string, 
 func TestInstallShKeepsCgWhenTheNewOneDoesNotStart(t *testing.T) {
 	for _, args := range [][]string{nil, {"--force"}} {
 		t.Run(strings.Join(args, ""), func(t *testing.T) {
-			out, dir, err := runInstallSh(t, "#!/bin/sh\nprintf '\\n  \\ndyld: no \\033[31msymbol\\n' >&2\nexit 3\n", args...)
+			out, dir, err := runInstallSh(t, "#!/bin/sh\nprintf '\\n  \\ndyld: no \\033[31m\\377symbol\\n' >&2\nexit 3\n", args...)
 			if err == nil {
 				t.Fatalf("install.sh succeeded:\n%s", out)
 			}

@@ -3,6 +3,7 @@ package autoupdate
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -260,36 +261,62 @@ func TestStartCheckEndsWithItsCaller(t *testing.T) {
 	}
 }
 
-func TestStartCheckRemovesItsFolderWhenInterrupted(t *testing.T) {
+// An interrupt stops the update and removes the check's folder, also when the
+// new cg has already exited with 0 and only a program it started still runs.
+func TestStartCheckStopsWhenInterrupted(t *testing.T) {
 	if runtime.GOOS == goosWindows {
 		t.Skip("a process can't send itself an interrupt on Windows")
 	}
-	shortStart(t, time.Minute)
-	t.Setenv(newCgEnv, "hangs")
-	target := filepath.Join(t.TempDir(), exeName())
-	done := make(chan error, 1)
 	bin := testBinary(t)
-	// The check catches the interrupt from its first line on; this keeps the
-	// test itself alive if it comes too late.
-	ignore := make(chan os.Signal, 1)
-	signal.Notify(ignore, os.Interrupt)
-	defer signal.Stop(ignore)
-	go func() { done <- checkStarts(context.Background(), bin, target, "v1.1.0") }()
-	for len(files(t, target)) == 0 {
-		time.Sleep(10 * time.Millisecond)
+	for _, role := range []string{"hangs", "leaves a program"} {
+		t.Run(role, func(t *testing.T) {
+			shortStart(t, time.Minute)
+			startWaitDelay = 3 * time.Second
+			target := serveRelease(t, bin)
+			log := filepath.Join(t.TempDir(), "log")
+			t.Setenv(newCgEnv, role)
+			t.Setenv(newCgLog, log)
+			// Keeps the test itself alive if the check no longer listens.
+			caught := make(chan os.Signal, 1)
+			signal.Notify(caught, os.Interrupt)
+			defer signal.Stop(caught)
+
+			done := make(chan error, 1)
+			go func() { done <- InstallRelease(context.Background(), "o/r", "v1.1.0", target) }()
+			ready := func() bool { return len(files(t, target)) > 1 } // the check's folder is there
+			if role == "leaves a program" {
+				ready = func() bool { _, err := os.Stat(log); return err == nil }
+			}
+			for deadline := time.Now().Add(time.Minute); !ready(); time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the new cg never ran")
+				}
+			}
+			self, err := os.FindProcess(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := self.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err == nil || !strings.Contains(err.Error(), "was stopped") {
+				t.Errorf("err = %v", err)
+			}
+			if got := read(t, target); got != "OLD" {
+				t.Errorf("the installed cg was changed: %d bytes", len(got))
+			}
+			if got := files(t, target); !slices.Equal(got, []string{exeName()}) {
+				t.Errorf("left in the install folder: %q", got)
+			}
+		})
 	}
-	self, err := os.FindProcess(os.Getpid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := self.Signal(os.Interrupt); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err == nil || strings.Contains(err.Error(), "doesn't start") {
-		t.Errorf("err = %v", err)
-	}
-	if got := files(t, target); len(got) != 0 {
-		t.Errorf("left in the install folder: %q", got)
+}
+
+func TestLogErrorWritesOneLine(t *testing.T) {
+	isolatedState(t)
+	logError("install", errors.New("mkdir /a\nb\x1b[31m: no"))
+	if got := read(t, ErrorLogPath()); strings.Count(got, "\n") != 1 || !strings.HasSuffix(got, "install: mkdir /a?b?[31m: no\n") {
+		t.Errorf("log = %q", got)
 	}
 }
 
