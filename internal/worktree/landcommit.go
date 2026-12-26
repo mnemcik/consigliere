@@ -20,6 +20,9 @@ var ErrMoved = errors.New("the landing branch has moved")
 
 // CommitLander lands a commit that was made without a checkout, on top of the
 // landing branch, the way the workspace lands. It never rebases or merges it.
+//
+// It moves a checkout too, so the caller holds the workspace's lock
+// (AcquireRenameLock).
 type CommitLander struct {
 	Dir           string // in the repository
 	Strategy      string
@@ -30,16 +33,20 @@ type CommitLander struct {
 }
 
 // LocalTip returns the last commit of the landing branch as git has it here,
-// or "" when there is none.
+// or "" when there is none. A local one can be an alias; origin's can't.
 func (l *CommitLander) LocalTip(ctx context.Context) (string, error) {
-	return gitx.RefCommit(ctx, l.Dir, l.ref())
+	if l.Strategy != workspace.StrategyLocal {
+		return gitx.RefCommit(ctx, l.Dir, l.ref())
+	}
+	branch, err := gitx.LocalBranch(ctx, l.Dir, l.LandingBranch)
+	if err != nil {
+		return "", err
+	}
+	return gitx.RefCommit(ctx, l.Dir, gitx.BranchRef(branch))
 }
 
 func (l *CommitLander) ref() string {
-	if l.Strategy == workspace.StrategyLocal {
-		return "refs/heads/" + l.LandingBranch
-	}
-	return "refs/remotes/origin/" + l.LandingBranch
+	return landingRef(l.LandingBranch, l.Strategy == workspace.StrategyLocal)
 }
 
 // Label is how a message names the landing branch.
@@ -47,7 +54,7 @@ func (l *CommitLander) Label() string {
 	if l.Strategy == workspace.StrategyLocal {
 		return "the landing branch " + session.QuotePath(l.LandingBranch)
 	}
-	return "the landing branch " + session.QuotePath("origin/"+l.LandingBranch)
+	return "the landing branch " + session.QuotePath(originLabel(l.LandingBranch))
 }
 
 // Tip returns the last commit of the landing branch, after a fetch when the
@@ -70,7 +77,7 @@ func (l *CommitLander) tip(ctx context.Context) (string, error) {
 				return "", err
 			}
 		}
-		if err := gitx.Fetch(ctx, l.Dir, "origin", l.LandingBranch); err != nil {
+		if err := gitx.Fetch(ctx, l.Dir, "origin", gitx.BranchRef(l.LandingBranch)); err != nil {
 			return "", remoteFailure(err)
 		}
 	}
@@ -181,13 +188,13 @@ func (l *CommitLander) landLocal(ctx context.Context, commit, parent string, log
 }
 
 func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, logf func(string, ...any)) (LandResult, error) {
-	err := gitx.Push(ctx, l.Dir, "origin", commit+":refs/heads/"+l.LandingBranch)
+	err := gitx.Push(ctx, l.Dir, "origin", commit, l.LandingBranch)
 	if err != nil {
 		if gitx.IsRemote(err) {
 			return LandResult{}, remoteFailure(fmt.Errorf("push to origin/%s failed: %w", l.LandingBranch, err))
 		}
 		// Rejected: because the branch moved, or for a reason of its own.
-		if ferr := gitx.Fetch(ctx, l.Dir, "origin", l.LandingBranch); ferr != nil {
+		if ferr := gitx.Fetch(ctx, l.Dir, "origin", gitx.BranchRef(l.LandingBranch)); ferr != nil {
 			// Neither worked, so it isn't known what origin took before it was lost.
 			return LandResult{}, cgerr.Wrap(cgerr.ExitRemote, ferr)
 		}
@@ -196,13 +203,13 @@ func (l *CommitLander) landDirect(ctx context.Context, commit, parent string, lo
 		}
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "push to origin/%s failed: %w", l.LandingBranch, err)
 	}
-	return confirmPushed(ctx, l.Dir, commit, l.LandingBranch, keepIgnored, logf)
+	return confirmPushed(ctx, l.Dir, commit, l.LandingBranch, true, keepIgnored, logf)
 }
 
 func (l *CommitLander) landPR(ctx context.Context, commit, title, body string) (LandResult, error) {
 	ref := "refs/heads/" + l.Branch
 	// An empty lease: the push fails when the branch has come to exist.
-	if _, err := gitx.Run(ctx, l.Dir, "push", "--quiet", "--force-with-lease="+ref+":", "origin", commit+":"+ref); err != nil {
+	if err := gitx.PushWith(ctx, l.Dir, "origin", commit, l.Branch, gitx.PushOptions{Lease: new(string)}); err != nil {
 		if gitx.IsRemote(err) {
 			return LandResult{}, remoteFailure(fmt.Errorf("pushing %s: %w", l.Branch, err))
 		}

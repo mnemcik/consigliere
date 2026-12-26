@@ -307,6 +307,80 @@ func TestRemoteStrategyWithoutOriginIsUsageError(t *testing.T) {
 	}
 }
 
+// Nor does a refused land of a detached HEAD leave a branch.
+func TestRefusedLandMakesNoBranch(t *testing.T) {
+	for strategy, says := range map[string]string{
+		workspace.StrategyDirectToMain: "needs an origin remote",
+		workspace.StrategyPR:           "needs an origin remote",
+		workspace.StrategyLocal:        "landing branch gone does not exist",
+		"other":                        "unknown landing strategy",
+	} {
+		t.Run(strategy, func(t *testing.T) {
+			ctx, root := setupLocalWorkspace(t)
+			var log bytes.Buffer
+			wt, err := Create(ctx, "loc11", localOpts(root), &log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, ctx, wt, "switch", "--quiet", "--detach")
+			mustGit(t, ctx, root, "branch", "-D", "session/loc11")
+			opt := landOpts(wt)
+			opt.Strategy, opt.LandingBranch = strategy, "gone"
+			_, err = Land(ctx, opt, &log)
+			wantExitMsg(t, err, cgerr.ExitUsage, says)
+			if gitx.RefExists(ctx, root, "refs/heads/session/loc11") {
+				t.Error("a refused land made the branch")
+			}
+		})
+	}
+}
+
+// Nor does a land that stops for one of these.
+func TestStoppedLandMakesNoBranch(t *testing.T) {
+	for name, says := range map[string]string{
+		"commit": "neither a commit reachable from HEAD",
+		"pause":  "pause cursor",
+		"no gh":  "requires the GitHub CLI",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRenamed(t, workspace.StrategyPR)
+			if name == "pause" {
+				r.commit(r.wt, "WIP", map[string]string{"projects/Old One/resume.md": "here\n"})
+			}
+			r.git(r.wt, "switch", "--quiet", "--detach")
+			r.git(r.root, "branch", "-D", "session/s")
+			opt := landOpts(r.wt)
+			opt.Strategy = workspace.StrategyPR
+			if name == "commit" {
+				opt.TargetSHA = "nope"
+			}
+			if name == "no gh" {
+				git, err := exec.LookPath("git")
+				if err != nil {
+					t.Fatal(err)
+				}
+				bin := filepath.Dir(git)
+				if _, err := exec.LookPath(filepath.Join(bin, "gh")); err == nil { // so use a folder without it
+					bin = t.TempDir()
+					if err := os.Symlink(git, filepath.Join(bin, filepath.Base(git))); err != nil {
+						t.Skipf("gh is next to git, and no link can be made: %v", err)
+					}
+				}
+				t.Setenv("PATH", bin)
+			} else {
+				ghList(t, noPR)
+			}
+			_, err := Land(r.ctx, opt, &r.log)
+			if err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("err = %v, want %q", err, says)
+			}
+			if gitx.RefExists(r.ctx, r.root, "refs/heads/session/s") {
+				t.Error("a stopped land made the branch")
+			}
+		})
+	}
+}
+
 // Sessions landing at the same moment: the land lock runs them one at a time,
 // each rebasing onto the landings before it, so every landing ends up on main
 // and the main checkout is left clean.

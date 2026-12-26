@@ -184,7 +184,7 @@ func cloneForPublish(ctx context.Context, repo gitx.Repo, branch, dest string) (
 	// from the share repo. The later commands in this clone need nothing it left
 	// out, given a server that honours the filter.
 	if branchExists {
-		if _, err := gitx.RunLimited(ctx, dest, env, "checkout", "--quiet", "-B", branch, "origin/"+branch); err != nil {
+		if _, err := gitx.RunLimited(ctx, dest, env, "-c", gitx.WholeName, "checkout", "--quiet", "-B", branch, gitx.OriginRef(branch)); err != nil {
 			return false, nil, fmt.Errorf("checking out %s: %s", session.Neutralise(branch), gitErrText(repo.RedactErr(err), repo.String(), branch))
 		}
 		return true, tips, nil
@@ -474,7 +474,8 @@ func (p *PublishPlan) Commit(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := gitx.RunEnv(ctx, p.Dir, readEnv(ctx), "-c", "core.hooksPath="+noHooks, "push", "--quiet", "origin", "HEAD:refs/heads/"+p.Branch); err != nil {
+	if err := gitx.PushWith(ctx, p.Dir, "origin", sha, p.Branch,
+		gitx.PushOptions{Env: readEnv(ctx), Config: []string{"-c", "core.hooksPath=" + noHooks}}); err != nil {
 		msg := gitErrText(p.Repo.RedactErr(err), p.Repo.String(), p.Branch)
 		if strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") || strings.Contains(msg, "[rejected]") {
 			return "", fmt.Errorf("pushing to %s was rejected: the share repo changed since it was read (someone published meanwhile?); run cg share status and retry", session.Neutralise(p.Repo.String()))

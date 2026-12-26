@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
@@ -29,6 +30,10 @@ const landLockName = "cg-land.lock"
 var (
 	LockWait     = 60 * time.Second // give up waiting for a lock
 	landLockPoll = 50 * time.Millisecond
+	// UpdateWait is how long a landing that has pushed waits to update the
+	// checkout. It is short: the landing has succeeded, and a caller with a time
+	// limit has to see that.
+	UpdateWait = 10 * time.Second
 )
 
 // acquireLandLock takes the land lock for the repository containing dir and
@@ -49,7 +54,9 @@ func acquireLandLock(ctx context.Context, dir string, logf func(string, ...any))
 // renameLockName is the workspace's lock. One run of `cg migrate names --apply`
 // holds it from beginning to end, and takes the land lock too while it lands. So
 // does every command that reads the workspace's files and writes them back
-// later, or one would undo what the other did in between (#499).
+// later, or one would undo what the other did in between (#499). A landing holds
+// it while it moves a checkout (#501). Who takes both takes this one first, or
+// two could wait for each other.
 const renameLockName = "cg-rename.lock"
 
 // envLockHeld is set for what cg starts while it holds the workspace's lock or
@@ -91,7 +98,7 @@ func TryLockWorkspace(ctx context.Context, dir string) (func(), error) {
 // (envLockHeld), it warns on logw and the command goes on without it.
 func LockWorkspace(ctx context.Context, dir string, logw io.Writer) (func(), error) {
 	lock := func() (func(), error) { return AcquireRenameLock(ctx, dir, logw) }
-	mayWait := os.Getenv(envLockHeld) == ""
+	mayWait := !setOffByHolder()
 	if !mayWait {
 		lock = func() (func(), error) { return TryLockWorkspace(ctx, dir) }
 	}
@@ -102,13 +109,58 @@ func LockWorkspace(ctx context.Context, dir string, logw io.Writer) (func(), err
 	if ctx.Err() != nil || mayWait && errors.Is(err, ErrBusy) {
 		return nil, err
 	}
-	neutralLogf(logw)("warning: this command isn't protected against a rename or another cg command at the same time: %v\n", err)
-	return func() {}, nil
+	return unprotected(neutralLogf(logw), err), nil
 }
+
+// unprotected warns that a command goes on without the workspace's lock.
+func unprotected(logf func(string, ...any), err error) (release func()) {
+	logf("warning: this command isn't protected against a rename or another cg command at the same time: %v\n", err)
+	return func() {}
+}
+
+// lockForLanding takes the workspace's lock for a landing in the repository git
+// takes dir to be in. It calls waiting once when it has to wait, and fails with
+// ErrBusy after wait, or at once when what holds the lock can be waiting for this
+// landing. When the lock can't be taken for another reason, it warns and the
+// landing goes on without it.
+func lockForLanding(ctx context.Context, dir string, wait time.Duration, waiting func(), logf func(string, ...any)) (func(), error) {
+	path, err := landFile(ctx, dir, renameLockName)
+	if err == nil {
+		var release func()
+		if setOffByHolder() {
+			release, err = tryLock(path)
+		} else {
+			release, err = pollLock(ctx, path, wait, waiting)
+		}
+		if err == nil {
+			return marked(release), nil
+		}
+	}
+	if ctx.Err() != nil || errors.Is(err, ErrBusy) {
+		return nil, err
+	}
+	return unprotected(logf, err), nil
+}
+
+// lockLocalLanding is lockForLanding for a landing that is the move of the
+// checkout itself, so without the lock it lands nothing.
+func lockLocalLanding(ctx context.Context, dir string, logf func(string, ...any)) (func(), error) {
+	release, err := lockForLanding(ctx, dir, LockWait, func() { sayWaiting(logf) }, logf)
+	if !errors.Is(err, ErrBusy) {
+		return release, err
+	}
+	if setOffByHolder() {
+		return unprotected(logf, err), nil
+	}
+	return nil, cgerr.New(cgerr.ExitPushFail, "%w: waited %s for it, and nothing has landed. "+
+		"Run this again once it has ended: its lock ends with it, and there is no file to delete", err, LockWait)
+}
+
+func sayWaiting(logf func(string, ...any)) { logf("%v; waiting for it to end\n", ErrBusy) }
 
 // waitForWorkspace is TryLockWorkspace that waits for the lock at path.
 func waitForWorkspace(ctx context.Context, path string, logf func(string, ...any)) (func(), error) {
-	release, err := pollLock(ctx, path, LockWait, func() { logf("%v; waiting for it to end\n", ErrBusy) })
+	release, err := pollLock(ctx, path, LockWait, func() { sayWaiting(logf) })
 	if errors.Is(err, ErrBusy) {
 		return nil, cgerr.New(cgerr.ExitPushFail, "%w: waited %s for it, and nothing was changed. "+
 			"Run this again once it has ended: its lock ends with it, and there is no file to delete", err, LockWait)
@@ -119,19 +171,49 @@ func waitForWorkspace(ctx context.Context, path string, logf func(string, ...any
 	return marked(release), nil
 }
 
-// marked sets envLockHeld until release is called.
+// marks is what envLockHeld was before this process set it, and how many of its
+// locks have it set.
+var marks struct {
+	sync.Mutex
+	held   int
+	before string
+	was    bool
+}
+
+// marked sets envLockHeld until release is called. With two locks held at once, the
+// mark stays until both are released.
 func marked(release func()) func() {
-	before, was := os.LookupEnv(envLockHeld)
+	marks.Lock()
+	defer marks.Unlock()
+	if marks.held == 0 {
+		marks.before, marks.was = os.LookupEnv(envLockHeld)
+	}
+	marks.held++
 	_ = os.Setenv(envLockHeld, "1")
 	return func() {
-		// A rename holds both locks for a while: the mark stays with the first.
-		if was {
-			_ = os.Setenv(envLockHeld, before)
-		} else {
-			_ = os.Unsetenv(envLockHeld)
+		marks.Lock()
+		marks.held--
+		if marks.held == 0 {
+			if marks.was {
+				_ = os.Setenv(envLockHeld, marks.before)
+			} else {
+				_ = os.Unsetenv(envLockHeld)
+			}
 		}
+		marks.Unlock()
 		release()
 	}
+}
+
+// setOffByHolder says whether this cg was started by one that holds a lock, a git
+// hook for example. The mark this process sets for its own locks doesn't count.
+func setOffByHolder() bool {
+	marks.Lock()
+	defer marks.Unlock()
+	if marks.held > 0 {
+		return marks.before != ""
+	}
+	return os.Getenv(envLockHeld) != ""
 }
 
 // AcquireRenameStateLock is held only while what the renames at session start

@@ -6,7 +6,7 @@ Thank you for considering contributing to Consigliere.
 
 ### Prerequisites
 
-- Go 1.25+ (`go version`) — matches `go.mod`
+- Go 1.26 or later (`go version`). The `toolchain` line in `go.mod` pins the version that CI and releases use, and by default an older Go downloads it by itself. Renovate (`renovate.json`) opens the pull requests that raise it. With `GOTOOLCHAIN=local` Go ignores that line, so install 1.26.5 or later yourself then. Don't pin a version below 1.26.5 either: with Go 1.26.0 to 1.26.4 on macOS, tests built with the race detector can crash or hang when they start another program ([#526](https://github.com/mnemcik/consigliere/issues/526))
 - golangci-lint at the version CI pins (the `version:` of the golangci-lint steps in `.github/workflows/ci.yml`). Another version can report different findings. Install that version with:
 
   ```bash

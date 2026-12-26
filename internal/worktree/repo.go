@@ -120,7 +120,7 @@ func gitFix(root, args, what string) string {
 // branch name: the remote sets refs/remotes/origin/HEAD, and the name reaches
 // git's and gh's argv.
 func checkLandingBranch(ctx context.Context, root, b, from, fix string) (string, error) {
-	if !plainBranchName(ctx, root, b) {
+	if !gitx.PlainBranchName(ctx, root, b) {
 		return "", cgerr.New(cgerr.ExitUsage,
 			"%s in %s names the branch %q, which is not a branch name cg accepts (a leading '-', or one `git check-ref-format --branch` changes) — "+
 				"%s, then re-run", from, session.Neutralise(root), b, fix)
@@ -132,24 +132,12 @@ func checkLandingBranch(ctx context.Context, root, b, from, fix string) (string,
 // .cg.json at root that isn't a plain branch name: that file can come with a
 // clone of someone else's repository, and the name reaches git's and gh's argv.
 func CheckConfiguredLandingBranch(ctx context.Context, root, b string) error {
-	if plainBranchName(ctx, root, b) {
+	if gitx.PlainBranchName(ctx, root, b) {
 		return nil
 	}
 	return cgerr.New(cgerr.ExitUsage,
 		"worktree.landingBranch in %s names the branch %q, which is not a branch name cg accepts (a leading '-', or one `git check-ref-format --branch` changes) — "+
 			"set it to the branch sessions land onto, then re-run", session.Neutralise(filepath.Join(root, workspace.ConfigFile)), b)
-}
-
-// plainBranchName reports whether name is a branch name git accepts as is
-// (`git check-ref-format --branch` prints it unchanged, so no `@{-1}`
-// shorthand) and doesn't start with '-'.
-func plainBranchName(ctx context.Context, dir, name string) bool {
-	if name == "" || strings.HasPrefix(name, "-") {
-		return false
-	}
-	// Raw: Run trims, and a name can begin or end with a Unicode space.
-	out, err := gitx.RunRaw(ctx, dir, "check-ref-format", "--branch", name)
-	return err == nil && string(out) == name+"\n"
 }
 
 // LinkedSlug returns the slug of dir's worktree when its top level is a linked
@@ -183,7 +171,7 @@ func ValidBranchName(ctx context.Context, dir, name, landingBranch string) error
 	if name == "" || strings.HasPrefix(name, "-") {
 		return cgerr.New(cgerr.ExitUsage, "invalid branch name %q", name)
 	}
-	if !plainBranchName(ctx, dir, name) {
+	if !gitx.PlainBranchName(ctx, dir, name) {
 		return cgerr.New(cgerr.ExitUsage, "invalid branch name %q (git check-ref-format --branch refuses it)", name)
 	}
 	if name == landingBranch {

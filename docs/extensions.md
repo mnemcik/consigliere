@@ -335,10 +335,14 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
    What runs the scripts is a cg dispatcher at `.git/hooks/<hook>`, which
    gives each script the hook's arguments and stdin (a script without the
    execute bit runs through `sh`) and exits non-zero if any script did,
-   which only matters for `pre-*` hooks. The dispatcher lives in the shared
-   git dir, so commits in every worktree run it, and it reads the scripts from
-   the main worktree: a script added in a session worktree takes effect once
-   it has landed.
+   which only matters for `pre-*` hooks. It needs no temporary folder: it keeps
+   the stdin in memory and passes it to each script through a pipe. As with a
+   plain git hook, git waits for a background process that a script starts and
+   that keeps this stdin open while more than about 64 KB of it is unread; start
+   such a process with `</dev/null`. The dispatcher lives in the shared git dir,
+   so commits in every worktree run it, and it reads the scripts from the main
+   worktree: a script added in a session worktree takes effect once it has
+   landed.
    - **Trust.** Git never versions hooks, so that a pull or a checkout cannot
      make code run. Versioned scripts would undo that, so a script runs only
      when it is *approved*: its content must match the same script in the
@@ -379,6 +383,15 @@ release: `v2.1.0-4-gabc1234` meets `2.1.0`. The registry schema accepts
      does the others.
    - A hook file that existed before cg is moved to `<hook>.pre-cg`, runs
      first, and is restored when the last approved script for that hook goes.
+     A hook that is a symbolic link to another hook keeps running your code,
+     whichever of the two cg takes over. Like every kept hook, it is started
+     under the name of the file it is kept as: a script that two hooks share
+     through a link and that looks at its own name can see `pre-commit.pre-cg`
+     when git started `pre-push`. Use a copy of the script instead of a link
+     then. If such a script starts itself again and again, cg stops it after 10
+     nested runs with a message and exit code 1 (it counts in the environment
+     variable `CG_LINKED_HOOKS`). A kept link that leads back to its own hook holds no code, so cg
+     deletes it instead of restoring it.
    - When `core.hooksPath` is set, cg installs and approves nothing and warns,
      rather than write into a directory that may be versioned or shared. It
      still takes scripts whose approval ended off the approved list, also when
@@ -455,10 +468,14 @@ start. So in a workspace that is a git repository, they take turns:
 - A command that finds another one at work says that it waits. After 60 seconds it ends with exit code 4 and has changed
   nothing: run it again later. The lock ends with the command that has it, also when that is killed, so there is never
   a file to delete.
+- `cg worktree land` takes part while it moves the main checkout. A land onto the local landing branch waits like the
+  commands, and after 60 seconds nothing has landed. A land that pushes waits only after the push, for up to 10 seconds.
+  Then it leaves the checkout as it is, says how to bring it up to date, and has succeeded. A land through a pull request
+  never waits.
 - The pull at session start doesn't wait. It is skipped, says so, and the next session start tries again.
 - When the lock can't be taken, for example because the `.git` folder isn't writable, the command warns that it isn't
   protected and does its work. So does a command in a git hook that another cg command set off, when that one has the
-  lock: it would wait for a command that waits for the hook.
+  lock: it would wait for a command that waits for the hook. A land that pushes leaves the checkout as it is there.
 
 Commands that only read, such as `cg extension list`, never wait.
 
@@ -576,7 +593,10 @@ cg doesn't rename any other extension. It refuses, and changes nothing, when
 When an install, an update or a restore by `cg init` fails, cg puts every file of
 that extension back, so the version you had keeps working. The error names any
 file it couldn't put back, for example on a full disk: restore those from git, and
-delete the ones it calls new. Extensions that the same run already finished stay,
+delete the ones it calls new. When it stops while it
+[gives files their new names](#renamed-files), before it has written anything, it
+takes back only the renames, so what another program changed meanwhile stays. This
+doesn't cover skill files, which cg renames later. Extensions that the same run already finished stay,
 and are recorded. One thing can be missing then: if the failed extension's entry
 records a source this run fetched, cg removes that source again. An extension of the run that was applied from the same source stays
 recorded, but its commands don't run until you have fixed the failure and run
@@ -629,7 +649,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 - **two files of one extension that are one file, or would be on some systems**:
   hook wrappers, git-hook scripts, notes, templates and skill files, in any
   combination, and a note or template inside the folder of one of the extension's
-  own skills. Letter case, composed or decomposed Unicode letters, invisible
+  own skills. Letter case (with `ß` the same as `ss`, and a ligature such as `ﬁ` the
+  same as its letters), composed or decomposed Unicode letters, invisible
   formatting characters, trailing spaces and dots, and what follows a colon don't
   count, and links are followed. The answer for two names is the same on every
   system, so an extension that installs for its author installs for everyone. An
@@ -653,8 +674,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   with hooks, now or before the update, when `.claude/settings.json` does.
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
-  content is identical. Paths are compared by where they lead, without regard
-  to letter case, since some file systems ignore it. A note or template may move
+  content is identical. Paths are compared by where they lead, and the
+  differences between names that don't count above don't count here. A note or template may move
   from one extension to another in one update; if its content changes with the
   move, or it was a skill file, first update the extension that drops it. Two
   extensions that already share a note or template, from an older cg, can still
@@ -675,26 +696,43 @@ reserved places and for links too; `--keep` leaves the file as it is.
 All three refuse when the ledger, which they update, leads outside or into
 `.git/`.
 
-A skill file that an update drops stays when a hard link or a symbolic link makes
-it one file with a file the extension still has. cg names both files and no longer
-manages the dropped one.
+A file that an update drops stays when a hard link or a symbolic link makes it one
+file with a file the extension still has. This holds for notes, templates, skill
+files, hook wrappers and git-hook scripts. cg names both files and no longer manages
+the dropped one. The same goes for a file that an update or a remove leaves because
+it is one file with another extension's: cg names that file and that extension. An
+extension that records the dropped file itself still has it, so there cg says to
+update that extension.
+
+A hard link counts only while the two are still one file after the update. Writing a
+file separates it from its hard links; cg always writes hook files, and writes any
+other file when its content is new. The dropped one is then handled like any
+[file the extension no longer ships](#files-you-change). A skill file stays even then,
+and so does a hook file whose name changed only by letter case.
+
+A skill can be installed for two targets whose folders are one place, for example
+with `.claude/skills` linked to `.agents/skills`. Each of its files is then written,
+renamed, deleted and named once, and recorded under both paths.
 
 ### Renamed files
 
 When a new version renames a hook wrapper, git-hook script, note or template only
-in one of the ways that don't count above, such as `Guide.md` to `guide.md`, both
-names are one file on macOS and Windows. `cg extension update` then treats it as
-the same file: your edits to a note or template are kept, one you deleted stays
+in one of the ways that don't count above, such as `Guide.md` to `guide.md`, the disk
+can take both names as one file. macOS and Windows do so for letter case, but for `ß`
+and `ss`, or a ligature and its letters, only macOS does. Where they are one file,
+`cg extension update` treats it as the same file: your edits to a note or template are kept, one you deleted stays
 deleted, and a hook is registered once, under its new name. cg also gives the file its new name on disk,
 as it does when the name on disk isn't the recorded one, for example after a clone
 in which git kept the old name. Folder names stay as they are. Where git still
 tracks the old name, cg prints the `git mv` command to run. If the update fails, the
 old name [comes back](#an-update-that-fails-or-is-cut-off).
 
-On Linux the two names are two files as long as the old one is there: the new one is
+Elsewhere, such as on Linux, the two names are two files as long as the old one is there: the new one is
 installed, and the old one is handled like any
 [file the extension no longer ships](#files-you-change). A note or template whose old
-file you deleted counts as renamed on Linux too, so it stays deleted.
+file you deleted counts as renamed there too, so it stays deleted. When you
+made one of the two names a link to the other, the new name takes over the record, so
+your edits are kept, and the old one is a file the extension no longer ships.
 
 ### Credentials in repo and registry URLs
 

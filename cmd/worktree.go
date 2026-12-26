@@ -303,7 +303,7 @@ func recordRepoWorktree(ctx context.Context, errw io.Writer, t *worktreeTarget, 
 		_, _ = fmt.Fprintln(errw, "note: the worktree is not recorded for the session: no session workspace (CG_WORKSPACE, or run from the workspace with --repo)")
 		return
 	}
-	branch, _ := gitx.SymbolicRefShort(ctx, path) // "" when detached
+	branch, _ := gitx.HeadBranch(ctx, path) // "" when detached
 	if err := session.AddRepoWorktree(badge, id, session.RepoWorktree{Repo: repo, Path: recordPath(path), Branch: branch}); err != nil {
 		_, _ = fmt.Fprintf(errw, "warning: could not record the worktree for session %s: %v\n", id, err)
 	}
@@ -347,8 +347,16 @@ request via 'gh'; prints the PR URL. Outside a workspace a worktree at
 local (no remote): rebases onto the local landing branch if needed and
 fast-forwards it to HEAD, together with the worktree that has it checked out
 (usually the main one). If that checkout cannot fast-forward — a file in the
-way, or a rebase in progress — the land fails with exit 6. This is the default
-when .cg.json sets no strategy and the repository has no origin remote.
+way, or a rebase in progress — the land fails with exit 6, and also when the
+landing branch is an alias (a symbolic ref) that doesn't lead to a branch, or is
+checked out in more than one worktree. This is the default when .cg.json sets no
+strategy and the repository has no origin remote.
+
+While another cg command changes the workspace (cg extension install, cg sync
+--apply, a rename), a land doesn't move the main checkout. local waits for it,
+and after 60 seconds exits 4 with nothing landed. direct-to-main waits only
+after the push, up to 10 seconds; then it leaves the checkout, says how to bring
+it up to date, and exits 0.
 
 Refuses (exit 2) while HEAD carries a /wrap pause cursor (a
 projects/*/resume.md that is not on the landing branch): landing it would mark
@@ -368,7 +376,7 @@ that commit is reachable from HEAD before landing. As a convenience, passing
 this worktree's own slug (or 'session/<slug>') is tolerated and lands HEAD.
 
 Exit codes: 1 usage, 2 uncommitted changes, pause cursor on HEAD or files in the
-way of new names, 3 rebase conflict, 4 push (or local move) failed after retries, 5 assertion failed, 6 landing checkout blocked (local), 7 remote
+way of new names, 3 rebase conflict, 4 push (or local move) failed after retries or another cg command kept it waiting (local), 5 assertion failed, 6 landing checkout blocked (local), 7 remote
 unreachable or credentials refused.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runWorktreeLand,

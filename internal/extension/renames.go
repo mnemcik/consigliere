@@ -17,9 +17,9 @@ import (
 )
 
 // An extension's new version can have a file under a name that differs from the
-// recorded one only in ways destKey ignores, such as letter case. On macOS and
-// Windows both names are one file, so handling the old one as dropped would
-// delete the new one. SettleRenames settles this once, before anything is
+// recorded one only in ways destKey ignores, such as letter case. Where the disk
+// ignores them too, as macOS and Windows do for letter case, both names are one
+// file, so handling the old one as dropped would delete the new one. SettleRenames settles this once, before anything is
 // planned: it gives the old ledger the new names, so no later step sees a rename.
 
 // diskRename is a file whose directory entry gets the name the extension now
@@ -55,7 +55,7 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 	}
 	s := &settler{at: at, old: opts.Old.clone(), legacy: maps.Clone(opts.LegacyBases)}
 	var recorded []string // destinations the old ledger has too, by their new names
-	settle := func(dests, olds []string, rename func(from, to string)) {
+	settle := func(dests, olds []string, rename func(from, to string, both bool)) {
 		byKey := map[string][]string{}
 		for _, o := range olds {
 			k := destKey(CleanDest(o))
@@ -68,7 +68,7 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 			}
 			recorded = append(recorded, dest)
 			if from != "" {
-				rename(from, dest)
+				rename(from, dest, twoEntries(root, from, dest))
 			}
 		}
 	}
@@ -77,7 +77,10 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 	for i, h := range s.old.Hooks {
 		oldHooks[i] = h.Wrapper
 	}
-	settle(hooks, oldHooks, func(from, to string) {
+	settle(hooks, oldHooks, func(from, to string, both bool) {
+		if both {
+			s.old.linked = append(s.old.linked, linkedFile{path: from, hook: true, with: to})
+		}
 		for i := range s.old.Hooks {
 			if s.old.Hooks[i].Wrapper == from {
 				s.old.Hooks[i].Wrapper = to
@@ -85,7 +88,12 @@ func SettleRenames(root, manifestDir string, m *Manifest, opts *ApplyOptions) {
 		}
 		opts.renamedHooks = append(opts.renamedHooks, from)
 	})
-	settle(gitHooks, s.old.GitHooks, func(from, to string) { replaceDest(s.old.GitHooks, from, to) })
+	settle(gitHooks, s.old.GitHooks, func(from, to string, both bool) {
+		if both {
+			s.old.linked = append(s.old.linked, linkedFile{path: from, hook: true, with: to})
+		}
+		replaceDest(s.old.GitHooks, from, to)
+	})
 
 	copies := slices.Concat(s.old.Notes, s.old.Templates)
 	settle(copyDests(m), slices.Concat(copies, slices.Sorted(maps.Keys(oldSkillFiles(s.old)))), s.renameFile)
@@ -142,6 +150,15 @@ func hasEntry(root string, rels []string, dest string) bool {
 		f, d, err := entry(rel)
 		return err == nil && os.SameFile(file, f) && os.SameFile(dir, d) && !separateNames(root, rel, dest)
 	})
+}
+
+// twoEntries reports whether a is there as an entry that isn't b's: b has its own,
+// or a is a link to b, which isn't there.
+func twoEntries(root, a, b string) bool {
+	if !onDisk(root, b) {
+		return isLink(filepath.Join(root, filepath.FromSlash(CleanDest(a))))
+	}
+	return onDisk(root, a) && !hasEntry(root, []string{a}, b)
 }
 
 // separateNames reports whether the folder that a and b are both in, by whatever
@@ -201,8 +218,20 @@ func (ps *places) renamed(old, dest string) bool {
 }
 
 // renameFile gives a copied file, or a skill file that becomes one, its new name
-// in the old ledger.
-func (s *settler) renameFile(from, to string) {
+// in the old ledger. With both, each name has an entry on disk, one a link to the
+// other that the user made: the new name gets the old one's record, and the old
+// one stays recorded, so that it is handled as dropped.
+func (s *settler) renameFile(from, to string, both bool) {
+	if both {
+		s.old.Templates = append(s.old.Templates, to)
+		if id := lookupDest(s.old.Files, from); id != "" {
+			s.old.Files[to] = id
+		}
+		if id := lookupDest(s.legacy, from); id != "" {
+			s.legacy[to] = id
+		}
+		return
+	}
 	replaceDest(s.old.Notes, from, to)
 	replaceDest(s.old.Templates, from, to)
 	for i := range s.old.Skills {
@@ -305,7 +334,13 @@ func (r diskRename) undo(root string) error {
 	if entryName(root, r.from) == path.Base(r.to) {
 		return renameFile(root, r.to, r.from)
 	}
-	return nil
+	// In a folder that can't be read, the names can't be told.
+	from := filepath.Join(root, filepath.FromSlash(r.from))
+	if _, err := os.Lstat(from); err != nil && !missing(err) {
+		return err
+	}
+	_, err := os.ReadDir(filepath.Dir(from))
+	return err
 }
 
 // reportRenames says for which files in rs git still has the old name, and how

@@ -1050,7 +1050,7 @@ func prGate(ctx context.Context, targetCwd, command, slug string) string {
 	target := destRef(args)
 	if target == "" {
 		// No explicit refspec → push uses current HEAD.
-		if b, err := gitx.SymbolicRefShort(ctx, targetCwd); err == nil {
+		if b, err := gitx.HeadBranch(ctx, targetCwd); err == nil {
 			target = b
 		}
 	}

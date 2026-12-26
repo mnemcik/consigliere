@@ -675,7 +675,7 @@ var safeWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 // ShellWord quotes p for a POSIX shell when it holds anything but plain path
 // characters, so a command shown to the agent can be run as printed.
 func ShellWord(p string) string {
-	if safeWord.MatchString(p) {
+	if safeWord.MatchString(p) && p[0] != '=' { // zsh reads =name as a program's path
 		return p
 	}
 	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"

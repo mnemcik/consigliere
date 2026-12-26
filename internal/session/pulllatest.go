@@ -35,9 +35,25 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 		return PullResult{} // not in a git repo — nothing to do
 	}
 
-	branch, err := gitx.SymbolicRefShort(ctx, root)
-	if err != nil || branch != landingBranch {
-		return PullResult{} // detached or not on the landing branch
+	branch, err := gitx.LocalBranch(ctx, root, landingBranch)
+	if err != nil {
+		return PullResult{} // an alias of no branch
+	}
+	// Not when the checkout is on another branch, or on none. And with another
+	// worktree on the branch, or a rebase of it, the pull would move it under those.
+	onlyHere := func() bool {
+		head, err := gitx.HeadBranch(ctx, root)
+		if err != nil {
+			return false
+		}
+		if same, err := gitx.SameBranch(ctx, root, head, branch); err != nil || !same {
+			return false
+		}
+		use, err := gitx.UseOf(ctx, root, branch)
+		return err == nil && len(use.At) == 1 && len(use.Rebasing) == 0
+	}
+	if !onlyHere() {
+		return PullResult{}
 	}
 	if !gitx.IsClean(ctx, root) {
 		return PullResult{} // dirty tree — leave it alone
@@ -45,13 +61,12 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 
 	fetchCtx, cancel := context.WithTimeout(ctx, pullFetchTimeout)
 	defer cancel()
-	if err := gitx.Fetch(fetchCtx, root, "origin", landingBranch); err != nil {
+	if err := gitx.Fetch(fetchCtx, root, "origin", gitx.BranchRef(landingBranch)); err != nil {
 		return PullResult{SystemMessage: fetchFailureMessage(err, fetchCtx.Err(), root)}
 	}
 
-	remoteRef := "origin/" + landingBranch
 	local, lerr := gitx.RevParse(ctx, root, "HEAD")
-	remote, rerr := gitx.RevParse(ctx, root, remoteRef)
+	remote, rerr := gitx.RefTip(ctx, root, gitx.OriginRef(landingBranch))
 	if lerr != nil || rerr != nil || local == "" || remote == "" {
 		return PullResult{}
 	}
@@ -60,10 +75,13 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	}
 
 	// The root path and the configured branch are printed neutralised.
-	shownRoot, shownBranch, shownRef := Neutralise(root), Neutralise(landingBranch), Neutralise(remoteRef)
+	shownRoot, shownBranch, shownRef := Neutralise(root), Neutralise(landingBranch), Neutralise("origin/"+landingBranch)
 	switch {
 	case gitx.IsAncestor(ctx, root, local, remote):
-		// Clean fast-forward available.
+		// Clean fast-forward available. The fetch can have taken a while.
+		if !onlyHere() {
+			return PullResult{}
+		}
 		if err := gitx.MergeFFOnly(ctx, root, remote); err != nil {
 			return PullResult{SystemMessage: fmt.Sprintf(
 				"Auto-pull: fast-forward of %s in %s failed (%v). Resolve manually.", shownBranch, shownRoot, err)}

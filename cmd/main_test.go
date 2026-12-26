@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 			time.Sleep(d)
 		}
 		if d, err := time.ParseDuration(os.Getenv(envTestLockWait)); err == nil {
-			worktree.LockWait = d
+			worktree.LockWait, worktree.UpdateWait = d, d
 		}
 		// As main does.
 		err := Execute()

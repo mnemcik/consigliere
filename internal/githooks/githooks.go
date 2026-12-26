@@ -18,7 +18,8 @@
 // only scripts listed there with matching content and warns about any other.
 //
 // A hook file that was there before cg is kept as <hook>.pre-cg; the
-// dispatcher runs it first, and Ensure puts it back when the dispatcher goes.
+// dispatcher runs it first, and Ensure puts it back when the dispatcher goes. A
+// kept link that only leads back to the hook is deleted instead.
 package githooks
 
 import (
@@ -78,9 +79,11 @@ func Valid(hook string) bool {
 // rather than write into a directory that may be versioned or shared.
 var ErrHooksPath = errors.New("core.hooksPath is set")
 
-// dispatcher runs <hook>.pre-cg, then every approved script in the
-// workspace's .cg/git-hooks/<hook>.d/, each with the hook's arguments and its
-// stdin (buffered once, since several scripts read it). The workspace root and
+// dispatcher runs the user's own hook (<hook>.pre-cg, also when links to other
+// hooks lead to it, #511), then every approved script in the workspace's
+// .cg/git-hooks/<hook>.d/, each with the hook's arguments and its stdin (read once, since several scripts need it, and piped to each). It writes
+// no file and uses no here-document, for which some shells write one, so it needs
+// no writable folder (#500). The workspace root and
 // the approved scripts come from cg-hooks.allow. A script that is not listed,
 // or whose content changed, is skipped with a warning, and so is one with a
 // control character in its name: a line break in it would match the list's line
@@ -92,12 +95,80 @@ const dispatcher = header + `# Installed by cg: runs the approved scripts extens
 # .cg/git-hooks/<hook>.d/. cg rewrites or removes this file; a hook that was
 # here before cg is kept as <hook>.pre-cg and runs first.
 hook=$(basename "$0")
-input=$(mktemp) || exit 1
-trap 'rm -f "$input"' EXIT
-cat > "$input"
+# The hook's input, kept in memory: a temporary folder may not be writable. The
+# x keeps the line ends at its end, which $(...) would drop.
+# Bash takes options such as allexport and pipefail from an exported SHELLOPTS.
+set +a
+unset input
+input=$(cat; echo x)
+input=${input%x}
+# feed runs a command with that input. A command that doesn't read it is fine, so
+# a closed pipe neither shows a message nor counts as a failure.
+feed() {
+	if [ -n "$input" ]; then
+		{ trap '' PIPE; printf '%s' "$input" 2>/dev/null || :; } | "$@"
+	else
+		"$@" </dev/null
+	fi
+}
+# kept prints where the user's own hook is: <hook>.pre-cg, or when there is none and
+# this hook is a link to one that cg took over, that one's .pre-cg. The kept hook
+# may be such a link too. Nothing is printed when the links only lead back here.
+kept() (
+	own=$0
+	dispatchers=0
+	if [ -e "$0.pre-cg" ] || [ -L "$0.pre-cg" ]; then
+		own=$0.pre-cg
+		dispatchers=1
+	fi
+	n=0
+	while [ "$n" -lt 40 ]; do
+		n=$((n + 1))
+		file=$own
+		while [ -L "$file" ] && [ "$n" -lt 40 ]; do
+			n=$((n + 1))
+			to=$(readlink "$file") || break
+			case "$to" in
+			/*) file=$to ;;
+			*) file=$(dirname "$file")/$to ;;
+			esac
+		done
+		if [ "$dispatchers" -gt 0 ]; then
+			first=''
+			second=''
+			if [ -f "$file" ] && [ -r "$file" ]; then
+				{ IFS= read -r first && IFS= read -r second; } <"$file" || :
+			fi
+			if [ "$first" != "#!/bin/sh" ] || [ "$second" != "` + marker + `" ]; then
+				printf '%s\n' "$own"
+				return
+			fi
+		fi
+		dispatchers=$((dispatchers + 1))
+		own=$file.pre-cg
+	done
+)
 status=0
-if [ -x "$0.pre-cg" ]; then
-	"$0.pre-cg" "$@" < "$input" || status=$?
+cg_own=$(kept)
+if [ -x "$cg_own" ] && [ "$cg_own" = "$0.pre-cg" ]; then
+	feed "$cg_own" "$@" || status=$?
+elif [ -x "$cg_own" ]; then
+	# Reached through a link, the user's hook sees the name of another hook. If it
+	# goes by its name to start this one, it would do so without end. Only what it
+	# starts gets the count, not the scripts below.
+	case "${CG_LINKED_HOOKS-}" in
+	[1-9]) cg_runs=$CG_LINKED_HOOKS ;;
+	10)
+		printf '%s\n' "cg: not running your $hook hook: it is a link to another hook and has started itself 10 times; use a copy of the script instead of the link" >&2
+		exit 1
+		;;
+	*) cg_runs=0 ;;
+	esac
+	(
+		CG_LINKED_HOOKS=$((cg_runs + 1))
+		export CG_LINKED_HOOKS
+		feed "$cg_own" "$@"
+	) || status=$?
 fi
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit $status
 allow="$common/` + AllowFile + `"
@@ -127,9 +198,9 @@ for script in "$root/.cg/git-hooks/$hook.d"/*; do
 		continue
 	fi
 	if [ -x "$script" ]; then
-		"$script" "$@" < "$input" || status=$?
+		feed "$script" "$@" || status=$?
 	else
-		sh "$script" "$@" < "$input" || status=$?
+		feed sh "$script" "$@" || status=$?
 	fi
 done
 exit $status
@@ -527,6 +598,50 @@ func isSymlink(path string) bool {
 	return err == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
+// leadsTo reports whether the symbolic link at link leads to path, directly or
+// through other links. What is at path can be a link itself, or nothing. The system
+// looks each step up, so linked folders count as they do for git; letter case does
+// only when there is something at path.
+func leadsTo(link, path string) bool {
+	end, endErr := os.Lstat(path)
+	if endErr != nil && !errors.Is(endErr, fs.ErrNotExist) {
+		return false
+	}
+	for i := 0; i < 40; i++ { // links can go round in a circle
+		to, err := os.Readlink(link)
+		if err != nil || to == "" {
+			return false
+		}
+		if !filepath.IsAbs(to) && !os.IsPathSeparator(to[0]) {
+			// Not filepath.Join: it drops "x/..", also when x is a link.
+			dir, _ := filepath.Split(link)
+			to = dir + to
+		}
+		link = to
+		if endErr != nil {
+			if samePlace(link, path) {
+				return true
+			}
+		} else if at, err := os.Lstat(link); err == nil && os.SameFile(at, end) {
+			return true
+		}
+	}
+	return false
+}
+
+// samePlace reports whether a and b are the same name in the same folder. Nothing
+// has to be there.
+func samePlace(a, b string) bool {
+	aDir, aName := filepath.Split(a)
+	bDir, bName := filepath.Split(b)
+	if aName != bName {
+		return false
+	}
+	x, xErr := os.Stat(aDir + ".")
+	y, yErr := os.Stat(bDir + ".")
+	return xErr == nil && yErr == nil && os.SameFile(x, y)
+}
+
 // cutOff reports whether a and b are one regular file under two names, and neither
 // a symbolic link: a move of the user's hook that didn't finish. Without the lock,
 // it can be one that another run is in the middle of.
@@ -664,7 +779,9 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		err = removeFile(pre)
 		return err == nil, err
 	case ownHook:
-		if was == ownHook { // no hook of the user's to restore
+		// No hook of the user's to restore. Put back, a link that leads here would be
+		// one to itself.
+		if was == ownHook || leadsTo(pre, path) {
 			if err := removeFile(pre); err != nil {
 				return false, err
 			}
@@ -681,8 +798,22 @@ func uninstall(path string, locked bool) (changed bool, err error) {
 		return err == nil, err
 	}
 	if isSymlink(pre) {
-		err = renameFile(pre, path)
-		return err == nil, err
+		if leadsTo(pre, path) { // it keeps no hook
+			err = removeFile(pre)
+			return err == nil, err
+		}
+		if err := renameFile(pre, path); err != nil {
+			return false, err
+		}
+		// Only now does it show when the link gives path in other letter case.
+		if leadsTo(path, path) {
+			if err := removeFile(path); err != nil {
+				// Back, so that the next run tries again.
+				back := renameFile(path, pre)
+				return back != nil, errors.Join(err, back)
+			}
+		}
+		return true, nil
 	}
 	// Link, not rename: never overwrite a hook another run just wrote.
 	if err = os.Link(pre, path); err != nil {

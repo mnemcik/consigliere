@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -138,8 +139,15 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 		strategy = workspace.DefaultLandingStrategy
 	}
 
-	// Resolve the current branch, lazy-converting a detached HEAD.
-	branch, err := ensureSessionBranch(ctx, dir, branchPrefix, landingBranch, opt.AnyBranch, logf)
+	// A detached HEAD gets a branch below, once the checks up to there pass.
+	detached := gitx.IsDetached(ctx, dir)
+	if detached {
+		if err := checkStrategy(ctx, dir, strategy, landingBranch); err != nil {
+			return LandResult{}, err
+		}
+	}
+
+	branch, err := sessionBranch(ctx, dir, branchPrefix, landingBranch, detached, opt.AnyBranch)
 	if err != nil {
 		return LandResult{}, err
 	}
@@ -183,11 +191,11 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 	// A /wrap pause cursor must never land: on the landing branch it would
 	// mark the project paused from every checkout, for good. The session that
 	// resumed the project deletes it, and the deletion has to be committed.
-	landingRef := "origin/" + landingBranch
-	if strategy == workspace.StrategyLocal {
-		landingRef = "refs/heads/" + landingBranch
+	landing, err := gitx.RefTip(ctx, dir, landingRef(landingBranch, strategy == workspace.StrategyLocal))
+	if err != nil {
+		landing = "" // every cursor counts then
 	}
-	if cursors := pause.OnRev(ctx, dir, "HEAD", landingRef); len(cursors) > 0 {
+	if cursors := pause.OnRev(ctx, dir, "HEAD", landing); len(cursors) > 0 {
 		// The cursor paths are tree entries on the branch, which can name any
 		// directory: the message prints them neutralised. ":(top,literal)" makes
 		// each path top-level relative and a "*" in it no wildcard, so the suggested command works from any
@@ -216,6 +224,13 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 			names, fix)
 	}
 
+	if detached {
+		logf("detached HEAD detected; creating %s at HEAD\n", branch)
+		if err := gitx.CheckoutNewBranch(ctx, dir, branch); err != nil {
+			return LandResult{}, err
+		}
+	}
+
 	retries := opt.MaxRetries
 	if retries <= 0 {
 		retries = defaultMaxRetries
@@ -239,32 +254,70 @@ func land(ctx context.Context, opt *LandOptions, logw io.Writer) (res LandResult
 	case workspace.StrategyLocal:
 		return landLocal(ctx, dir, branch, landingBranch, retries, names, logf)
 	default:
-		return LandResult{}, cgerr.New(cgerr.ExitUsage,
-			"unknown landing strategy %q (want %q, %q or %q)",
-			strategy, workspace.StrategyDirectToMain, workspace.StrategyPR, workspace.StrategyLocal)
+		return LandResult{}, unknownStrategy(strategy)
 	}
 }
 
-// ensureSessionBranch returns the current branch, converting a detached HEAD to
+func unknownStrategy(strategy string) error {
+	return cgerr.New(cgerr.ExitUsage,
+		"unknown landing strategy %q (want %q, %q or %q)",
+		strategy, workspace.StrategyDirectToMain, workspace.StrategyPR, workspace.StrategyLocal)
+}
+
+// checkStrategy fails when the repository lacks what the strategy lands on.
+func checkStrategy(ctx context.Context, dir, strategy, landingBranch string) error {
+	switch strategy {
+	case workspace.StrategyDirectToMain, workspace.StrategyPR:
+		if err := requireOrigin(ctx, dir, fmt.Sprintf("%q", strategy)); err != nil {
+			return err
+		}
+		if strategy == workspace.StrategyPR {
+			return requireGH() // it needs no copy of the landing branch
+		}
+		return fetchCopy(ctx, dir, landingBranch)
+	case workspace.StrategyLocal:
+		return checkLocalLanding(ctx, dir, landingBranch)
+	}
+	return unknownStrategy(strategy)
+}
+
+// checkLocalLanding fails when the local landing branch doesn't exist, or is an
+// alias that doesn't lead to a branch.
+func checkLocalLanding(ctx context.Context, dir, landingBranch string) error {
+	local, err := gitx.LocalBranch(ctx, dir, landingBranch)
+	if err != nil {
+		return cgerr.Wrap(cgerr.ExitLandingBlocked, err)
+	}
+	if !gitx.RefExists(ctx, dir, gitx.BranchRef(local)) {
+		return noLanding(dir, landingBranch, true)
+	}
+	return nil
+}
+
+func requireGH() error {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return cgerr.New(cgerr.ExitUsage,
+			"pr landing strategy requires the GitHub CLI (gh) on PATH: %v", err)
+	}
+	return nil
+}
+
+// sessionBranch returns the current branch, or for a detached HEAD the one to make,
 // "<branchPrefix><slug>" (slug derived from the worktree dir name), and refuses
 // to land from a non-session branch. With anyBranch, a branch without the
 // prefix is a session branch too when dir is a linked worktree at
 // "<repo>--<slug>" and the branch is not landingBranch.
-func ensureSessionBranch(ctx context.Context, dir, branchPrefix, landingBranch string, anyBranch bool, logf func(string, ...any)) (string, error) {
-	if gitx.IsDetached(ctx, dir) {
+func sessionBranch(ctx context.Context, dir, branchPrefix, landingBranch string, detached, anyBranch bool) (string, error) {
+	if detached {
 		slug := slugFromWorktree(ctx, dir)
 		branch := branchPrefix + slug
 		if branch == landingBranch {
 			return "", cgerr.New(cgerr.ExitUsage,
 				"HEAD is detached in a worktree whose session branch would be %q, the landing branch — refusing", branch)
 		}
-		logf("detached HEAD detected; creating %s at HEAD\n", branch)
-		if err := gitx.CheckoutNewBranch(ctx, dir, branch); err != nil {
-			return "", err
-		}
 		return branch, nil
 	}
-	branch, err := gitx.SymbolicRefShort(ctx, dir)
+	branch, err := gitx.HeadBranch(ctx, dir)
 	if err != nil {
 		return "", err
 	}
@@ -299,22 +352,39 @@ func slugFromWorktree(ctx context.Context, dir string) string {
 	return base
 }
 
-func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
-	landingRef := "origin/" + landingBranch
-	refspec := "HEAD:" + landingBranch
-
-	if err := gitx.Fetch(ctx, dir, "origin", landingBranch); err != nil {
-		return LandResult{}, remoteFailure(err)
+// fetchCopy fetches the landing branch, and fails when this clone keeps no copy of it.
+func fetchCopy(ctx context.Context, dir, landingBranch string) error {
+	if err := gitx.Fetch(ctx, dir, "origin", gitx.BranchRef(landingBranch)); err != nil {
+		return remoteFailure(err)
 	}
+	tip, err := gitx.RefTip(ctx, dir, gitx.OriginRef(landingBranch))
+	if err == nil && tip == "" {
+		err = noLanding(dir, landingBranch, false)
+	}
+	return err
+}
 
-	if _, err := names.rebase(ctx, landingRef, landingRef); err != nil {
+func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
+	landingRef, shown := gitx.OriginRef(landingBranch), originLabel(landingBranch)
+
+	if err := fetchCopy(ctx, dir, landingBranch); err != nil {
 		return LandResult{}, err
 	}
 
-	pushed := false
+	if _, err := names.rebase(ctx, landingRef, shown); err != nil {
+		return LandResult{}, err
+	}
+
+	landed, pushed := "", false
 	for attempt := 1; attempt <= maxRetries+1; attempt++ {
-		logf("attempt %d: pushing %s → %s\n", attempt, branch, landingRef)
-		err := gitx.Push(ctx, dir, "origin", refspec)
+		// Read before each push, and pushed by its ID: what is checked below, and
+		// what the hints name, is the commit that was pushed.
+		var err error
+		if landed, err = resolveLanded(ctx, dir, "HEAD"); err != nil {
+			return LandResult{}, fmt.Errorf("could not read the commit to land, so it was not pushed: %w", err)
+		}
+		logf("attempt %d: pushing %s → %s\n", attempt, branch, shown)
+		err = gitx.Push(ctx, dir, "origin", landed, landingBranch)
 		if err == nil {
 			logf("push succeeded\n")
 			pushed = true
@@ -323,17 +393,17 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		// An unreachable remote or refused credentials is not a non-ff
 		// rejection: a rebase cannot fix it, so stop and say what to check.
 		if gitx.IsRemote(err) {
-			return LandResult{}, remoteFailure(fmt.Errorf("push to %s failed: %w", landingRef, err))
+			return LandResult{}, remoteFailure(fmt.Errorf("push to %s failed: %w", shown, err))
 		}
 		if attempt >= maxRetries+1 {
 			return LandResult{}, cgerr.Wrap(cgerr.ExitPushFail,
 				fmt.Errorf("push failed after %d retries: %w", maxRetries, err))
 		}
-		logf("push rejected (non-ff); fetching and rebasing onto %s\n", landingRef)
-		if err := gitx.Fetch(ctx, dir, "origin", landingBranch); err != nil {
+		logf("push rejected (non-ff); fetching and rebasing onto %s\n", shown)
+		if err := gitx.Fetch(ctx, dir, "origin", gitx.BranchRef(landingBranch)); err != nil {
 			return LandResult{}, remoteFailure(err)
 		}
-		if done, err := names.rebase(ctx, landingRef, landingRef); err != nil {
+		if done, err := names.rebase(ctx, landingRef, shown); err != nil {
 			return LandResult{}, err
 		} else if done {
 			continue
@@ -348,23 +418,15 @@ func landDirect(ctx context.Context, dir, branch, landingBranch string, maxRetri
 		return LandResult{}, cgerr.New(cgerr.ExitPushFail, "push did not complete")
 	}
 
-	// The commit just pushed, resolved while ctx is still live: the hints below
-	// name it rather than HEAD, because they are run later, often from another
-	// directory once the worktree is removed.
-	landed, err := resolveLanded(ctx, dir, "HEAD")
-	if err != nil {
-		return LandResult{}, cgerr.Wrap(cgerr.ExitAssertFail,
-			fmt.Errorf("push succeeded; could not read the landed commit: %w", err))
-	}
-
-	return confirmPushed(ctx, dir, landed, landingBranch, nil, logf)
+	return confirmPushed(ctx, dir, landed, landingBranch, false, nil, logf)
 }
 
 // confirmPushed checks that the commit landed, which was just pushed, is on
 // the landing branch at origin, and brings the local landing branch up to it.
-// merge has more options for git merge, as in advanceLanding.
-func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge []string, logf func(string, ...any)) (LandResult, error) {
-	landingRef := "origin/" + landingBranch
+// locked says that the caller has the workspace's lock. merge has more options
+// for git merge, as in advanceLanding.
+func confirmPushed(ctx context.Context, dir, landed, landingBranch string, locked bool, merge []string, logf func(string, ...any)) (LandResult, error) {
+	landingRef, shown := gitx.OriginRef(landingBranch), originLabel(landingBranch)
 	// Defense-in-depth: confirm the commit actually landed on the remote branch. The
 	// push has already succeeded, so a failure here must not read as a failed
 	// land: it means only that the remote could not be re-read.
@@ -374,7 +436,7 @@ func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge
 		// The landing branch (from .cg.json) is shell-quoted in the command,
 		// and one that neutralising changed or that starts with "-" gets no
 		// command.
-		confirm := landConfirmText(landingBranch, landed, landingRef)
+		confirm := landConfirmText(landingBranch, landed)
 		// A cancelled land (Ctrl-C during a retry) takes this path too: it
 		// still says the push succeeded, and git cannot run on a dead ctx.
 		if !errors.Is(err, gitx.ErrRemoteUnreachable) || ctx.Err() != nil {
@@ -385,20 +447,20 @@ func confirmPushed(ctx context.Context, dir, landed, landingBranch string, merge
 		// read-back is missing. Report success with a warning, not a failure.
 		logf("warning: push succeeded; could not verify — the remote was still unreachable after %d retries: %v\n  %s\n",
 			verifyRetries, err, confirm)
-		syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
+		syncLandingCheckout(ctx, dir, landingBranch, locked, merge, logf)
 		return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed, Unverified: true}, nil
 	}
 	if !gitx.IsAncestor(ctx, dir, landed, landingRef) {
 		return LandResult{}, cgerr.New(cgerr.ExitAssertFail,
-			"post-push assertion failed: %s is NOT on %s", landed, landingRef)
+			"post-push assertion failed: %s is NOT on %s", landed, shown)
 	}
-	logf("assertion passed: %s is on %s\n", landed, landingRef)
-	syncLandingCheckout(ctx, dir, landingBranch, merge, logf)
+	logf("assertion passed: %s is on %s\n", landed, shown)
+	syncLandingCheckout(ctx, dir, landingBranch, locked, merge, logf)
 	return LandResult{Strategy: workspace.StrategyDirectToMain, SHA: landed}, nil
 }
 
-// resolveLanded reads the commit a push just landed. A variable so tests can
-// make it fail after a push that succeeded.
+// resolveLanded reads the commit a push is to land. A variable so tests can
+// make it fail.
 var resolveLanded = gitx.RevParse
 
 // verifyFetch is the post-push verification fetch. A variable so tests can make
@@ -443,7 +505,7 @@ func fetchToVerify(ctx context.Context, dir, landingBranch string, logf func(str
 func verifyAttempt(ctx context.Context, dir, landingBranch string) error {
 	attemptCtx, cancel := context.WithTimeout(ctx, verifyAttemptTimeout)
 	defer cancel()
-	err := verifyFetch(attemptCtx, dir, "origin", landingBranch)
+	err := verifyFetch(attemptCtx, dir, "origin", gitx.BranchRef(landingBranch))
 	if err != nil && ctx.Err() == nil && errors.Is(attemptCtx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%w\n%w: no answer within %s", err, gitx.ErrRemoteUnreachable, verifyAttemptTimeout)
 	}
@@ -464,49 +526,82 @@ func verifyAttempt(ctx context.Context, dir, landingBranch string) error {
 // why and how to catch up rather than failing. The fast-forward briefly holds
 // that checkout's index.lock, so a git command another session runs at the
 // same instant can fail once with "index.lock exists".
-func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge []string, logf func(string, ...any)) {
-	landingRef := "origin/" + landingBranch
-	branchRef := "refs/heads/" + landingBranch
-	trees, err := gitx.WorktreeList(ctx, dir)
+//
+// Another cg command can be about to write back what it read in that checkout.
+// So unless the caller has the workspace's lock (locked), this takes it before
+// it judges and moves a checkout that is behind (#501).
+func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked bool, merge []string, logf func(string, ...any)) {
+	landingRef, shown := gitx.OriginRef(landingBranch), originLabel(landingBranch)
+	branch, err := gitx.LocalBranch(ctx, dir, landingBranch)
 	if err != nil {
-		logf("note: could not list worktrees to update %s: %v\n", landingBranch, err)
+		logf("note: local %s was not moved to %s: %v\n", landingBranch, shown, err)
 		return
 	}
-	pull := "run 'git pull --ff-only' there before reading its files"
-	if len(merge) > 0 { // a pull would replace the files that merge keeps
-		pull = "run 'git " + strings.Join(mergeArgs(merge, "FETCH_HEAD"), " ") + "' there after a 'git fetch origin " + landingWord(landingBranch) + "'"
+	branchRef := gitx.BranchRef(branch)
+	use, err := gitx.UseOf(ctx, dir, branch)
+	if err != nil {
+		logf("note: could not look for the worktrees to update %s: %v\n", landingBranch, err)
+		return
 	}
 	skip := func(path, why, advice string) {
-		logf("note: %s (%s) was not updated to %s: %s\n  %s\n", path, landingBranch, landingRef, why, advice)
+		logf("note: %s (%s) was not updated to %s: %s\n  %s\n", path, landingBranch, shown, why, advice)
 	}
-	for _, w := range trees {
-		if w.Branch != landingBranch {
-			continue
+	blocker := blockerOf(use)
+	if len(use.At) > 0 {
+		w := use.At[max(0, slices.IndexFunc(use.At, isThere))]
+		from := ""
+		if w.Branch != landingBranch { // it can track another branch, or none
+			from = " origin " + landingWord(landingBranch)
 		}
-		if _, serr := os.Stat(w.Path); serr != nil {
-			// A worktree whose directory was deleted still lists, as prunable.
-			skip(w.Path, "its directory is missing", "run 'git worktree prune' to drop the stale entry")
+		pull, rebase := "run 'git pull --ff-only"+from+"' there before reading its files", pullRebase(from)
+		later := rebase // when something may have been committed by then
+		if len(merge) > 0 {
+			pull, later = mergeFetched(landingBranch, merge), mergeFetched(landingBranch, merge)
+		}
+		if !isThere(w) {
+			skip(blocker.at, blocker.why, blocker.todo)
 			return
 		}
 		local, remote := w.Head, ""
-		if r, rerr := gitx.RevParse(ctx, dir, landingRef); rerr == nil {
+		if r, rerr := gitx.RefTip(ctx, dir, landingRef); rerr == nil {
 			remote = r
 		}
 		switch {
 		case local == "" || remote == "" || local == remote:
 			return // nothing to do, or nothing safe to compare
+		case len(use.Rebasing) > 0: // the next landing catches up
+			skip(blocker.at, blocker.why, blocker.todo)
+			return
+		case blocker != nil:
+			skip(blocker.at, blocker.why, blocker.todo+". Then, for "+w.Path+": "+later)
+			return
 		case !gitx.IsAncestor(ctx, dir, local, remote):
-			skip(w.Path, "it has commits that are not on "+landingRef,
+			skip(w.Path, "it has commits that are not on "+shown,
 				"push or rebase those commits; a pull --ff-only would fail too")
 			return
+		case !locked:
+			// Uncommitted changes are no reason yet: they can be of the command
+			// that has the lock, and gone when it ends.
+			release, err := lockForLanding(ctx, dir, UpdateWait, func() {
+				logf("the push succeeded; %v, so updating %s waits for it, up to %s\n", ErrBusy, w.Path, UpdateWait)
+			}, logf)
+			if err != nil {
+				if !gitx.IsAncestor(ctx, dir, landingRef, branchRef) {
+					skip(w.Path, err.Error(), "once that command has ended and its changes, if there are any, are committed or stashed, "+rebase)
+				}
+				return
+			}
+			syncLandingCheckout(ctx, dir, landingBranch, true, merge, logf)
+			release()
+			return
 		case !gitx.IsClean(ctx, w.Path):
-			skip(w.Path, "it has uncommitted changes", pull+" once they are committed or stashed")
+			skip(w.Path, "it has uncommitted changes", later+" once they are committed or stashed")
 			return
 		}
 		var before string
 		var errBefore error
 		if len(merge) > 0 {
-			if lock := branchLock(ctx, w.Path, landingBranch); lock != "" {
+			if lock := branchLock(ctx, w.Path, branch); lock != "" {
 				skip(w.Path, lockedBy(lock), "once that is cleared up, "+pull)
 				return
 			}
@@ -524,21 +619,137 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, merge [
 			skip(w.Path, why, pull)
 			return
 		}
-		logf("updated %s to %s\n", w.Path, landingRef)
+		logf("updated %s to %s\n", w.Path, shown)
 		return
 	}
 	// Checked out nowhere, or only mid-rebase (a rebasing worktree lists as
 	// detached). Move the branch with `git branch -f`, which refuses while any
 	// worktree has it checked out or is rebasing it, and only when the move is
-	// a fast-forward.
+	// a fast-forward. git compares names, so it doesn't see a rebase that was
+	// started by an alias of the branch.
 	if !gitx.RefExists(ctx, dir, branchRef) || !gitx.IsAncestor(ctx, dir, branchRef, landingRef) {
 		return
 	}
-	if _, err := gitx.RunEnv(ctx, dir, englishGit, "branch", "-f", "--end-of-options", landingBranch, landingRef); err != nil {
-		logf("note: local %s was not moved to %s: %s\n", landingBranch, landingRef, gitError(err))
+	if blocker != nil {
+		logf("note: local %s was not moved to %s: %s\n  %s\n", landingBranch, shown, blocker.why, blocker.todo)
 		return
 	}
-	logf("moved local %s to %s\n", landingBranch, landingRef)
+	move := []string{"-c", gitx.WholeName, "branch", "-f"}
+	if branch != landingBranch { // what it tracks is the user's
+		move = append(move, "--no-track")
+	}
+	if _, err := gitx.RunEnv(ctx, dir, englishGit, append(move, "--end-of-options", branch, landingRef)...); err != nil {
+		logf("note: local %s was not moved to %s: %s\n", landingBranch, shown, gitError(err))
+		return
+	}
+	logf("moved local %s to %s\n", landingBranch, shown)
+}
+
+// blocker is what keeps the landing branch from being moved with its files: where
+// it is, why, and what to do about it.
+type blocker struct{ at, why, todo string }
+
+// endRebase is the same for every rebase. How one is best ended depends on who has
+// the branch, what was committed since and whether there are conflicts, so this says
+// only what is true in every state.
+const endRebase = "end it there first. 'git rebase --quit' ends it and keeps the branch as it is, without what the rebase had done so far; " +
+	"the files and any conflicts stay for you to settle. 'git rebase --abort' can take newer commits off the branch"
+
+// blockerOf returns nil when nothing is in the way: the branch isn't being rebased,
+// and one worktree at most has it, which is there.
+func blockerOf(use gitx.BranchUse) *blocker {
+	if len(use.Rebasing) == 0 && (len(use.At) == 0 || len(use.At) == 1 && isThere(use.At[0])) {
+		return nil
+	}
+	all := slices.Clone(use.At)
+	for _, r := range use.Rebasing {
+		if !slices.ContainsFunc(all, func(w gitx.Worktree) bool { return w.Path == r.Path }) {
+			all = append(all, r)
+		}
+	}
+	b := &blocker{at: paths(all)}
+	// One checkout keeps the branch, and the others have to give it back: git would
+	// move it with the files of only one.
+	keep := max(0, slices.IndexFunc(use.At, isThere))
+	var others []gitx.Worktree
+	for i, w := range use.At {
+		if i != keep && isThere(w) {
+			others = append(others, w)
+		}
+	}
+	var todo []string
+	for _, w := range all {
+		if isThere(w) {
+			continue
+		}
+		back := "" // what to do once it is back
+		if i := slices.IndexFunc(use.At, func(a gitx.Worktree) bool { return a.Path == w.Path }); i >= 0 && i != keep {
+			back = " and check out another branch there"
+		}
+		advice := missingAdvice(w, back)
+		if len(use.Rebasing) > 0 || len(use.At) > 1 {
+			advice = "the directory of " + w.Path + " is missing: " + advice
+		}
+		todo = append(todo, advice)
+	}
+	if len(others) > 0 {
+		todo = append(todo, "check out another branch in "+paths(others))
+	}
+	switch {
+	case len(use.Rebasing) == 0 && len(use.At) == 1:
+		b.why = "its directory is missing"
+	case len(use.Rebasing) == 0:
+		b.why = "they have the same branch checked out, and only one of them would get the files"
+	default:
+		b.why = "a rebase of it is in progress in " + paths(use.Rebasing)
+	}
+	b.todo = strings.Join(todo, "; ")
+	switch {
+	case len(use.Rebasing) > 0 && b.todo != "":
+		b.todo = endRebase + ". Also: " + b.todo
+	case len(use.Rebasing) > 0:
+		b.todo = endRebase
+	}
+	return b
+}
+
+func isThere(w gitx.Worktree) bool {
+	if w.Prunable {
+		return false
+	}
+	_, err := os.Stat(w.Path)
+	return err == nil
+}
+
+// missingAdvice is what to do about a worktree whose directory isn't there. One
+// whose directory was deleted still lists, as prunable. git doesn't prune a locked
+// one: it can be on a drive that is away. back is what to do then.
+func missingAdvice(w gitx.Worktree, back string) string {
+	if w.Locked {
+		return "it is locked, so connect its drive" + back +
+			", or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
+	}
+	return "run 'git worktree prune' to drop the stale entry"
+}
+
+// paths names the worktrees in a message.
+func paths(trees []gitx.Worktree) string {
+	all := make([]string, len(trees))
+	for i, w := range trees {
+		all[i] = w.Path
+	}
+	return strings.Join(all, " and ")
+}
+
+// pullRebase catches up a checkout in which something may have been committed by
+// then: --ff-only would refuse that.
+// from says what to pull, for a branch that may not track it.
+func pullRebase(from string) string { return "run 'git pull --rebase" + from + "' there" }
+
+// mergeFetched catches up a checkout by a merge with options: a pull would replace
+// the files that they keep.
+func mergeFetched(landingBranch string, options []string) string {
+	return "run 'git " + strings.Join(mergeArgs(options, "FETCH_HEAD"), " ") + "' there after a 'git fetch origin " + landingWord(landingBranch) + "'"
 }
 
 // gitError reduces a git error to what a reader needs: from the first
@@ -589,21 +800,38 @@ var landRetryDelay = 200 * time.Millisecond
 // when the checkout that holds it cannot fast-forward, the land fails
 // (ExitLandingBlocked) rather than reporting success over a stale checkout.
 //
+// It holds the workspace's lock, so that no command that is at work in that
+// checkout writes back what it read before the move (#501).
+//
 // Lands are serialised by acquireLandLock. Each attempt rebases onto the
 // landing branch if HEAD does not already contain it, then advances the
 // branch. Something outside cg moving the branch, or holding the checkout's
 // index.lock, shows up as a rejected fast-forward; it backs off, rebases and
 // retries, up to maxRetries.
 func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetries int, names *redoer, logf func(string, ...any)) (LandResult, error) {
-	branchRef := "refs/heads/" + landingBranch
-	if !gitx.RefExists(ctx, dir, branchRef) {
-		return LandResult{}, cgerr.New(cgerr.ExitUsage, "landing branch %s does not exist", landingBranch)
+	// Before anything is rebased or waited for.
+	if err := checkLocalLanding(ctx, dir, landingBranch); err != nil {
+		return LandResult{}, err
 	}
+	branchRef := gitx.BranchRef(landingBranch)
+	unlock, err := lockLocalLanding(ctx, dir, logf)
+	if err != nil {
+		return LandResult{}, err
+	}
+	defer unlock()
 	release, err := acquireLandLock(ctx, dir, logf)
 	if err != nil {
 		return LandResult{}, err
 	}
 	defer release()
+	// The alias can have changed during the wait. advanceLanding asks both once
+	// more, right before it moves the branch; here, nothing has been rebased yet.
+	if err := checkLocalLanding(ctx, dir, landingBranch); err != nil {
+		return LandResult{}, err
+	}
+	if _, _, err := movable(ctx, dir, landingBranch, "cg worktree land"); err != nil {
+		return LandResult{}, err
+	}
 
 	for attempt := 1; ; attempt++ {
 		if _, err := names.rebase(ctx, branchRef, landingBranch); err != nil {
@@ -659,6 +887,39 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 	return LandResult{Strategy: workspace.StrategyLocal, SHA: landed}, nil
 }
 
+// blockedLanding says why the checkout at path keeps the landing branch from moving.
+func blockedLanding(path, landingBranch, why, advice, command string) error {
+	then := ", then"
+	if strings.Contains(advice, ". ") { // it has sentences of its own
+		then = ". Then"
+	}
+	return cgerr.New(cgerr.ExitLandingBlocked,
+		"%s (%s) cannot move to the landed commit: %s — %s%s re-run '%s'",
+		path, landingBranch, why, advice, then, command)
+}
+
+// movable returns the branch the local landing branch leads to and the worktree
+// that has it checked out, if one has. It fails when the branch can't be moved
+// together with its files, whatever the commit: it is an alias of no branch, more
+// than one worktree has it, the one that has it is missing, or it is being rebased.
+func movable(ctx context.Context, dir, landingBranch, command string) (branch string, at *gitx.Worktree, err error) {
+	branch, err = gitx.LocalBranch(ctx, dir, landingBranch)
+	if err != nil {
+		return "", nil, cgerr.Wrap(cgerr.ExitLandingBlocked, err)
+	}
+	use, err := gitx.UseOf(ctx, dir, branch)
+	if err != nil {
+		return "", nil, fmt.Errorf("can't tell which worktrees use %s: %w", landingBranch, err)
+	}
+	if b := blockerOf(use); b != nil {
+		return "", nil, blockedLanding(b.at, landingBranch, b.why, b.todo, command)
+	}
+	if len(use.At) == 1 {
+		at = &use.At[0]
+	}
+	return branch, at, nil
+}
+
 // advanceLanding fast-forwards the local landing branch to sha.
 //
 // Checked out in a worktree (normally the main one): `merge --ff-only` there,
@@ -671,59 +932,49 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 // worktree is mid-rebase of the branch. A checked-out branch is never moved
 // with update-ref, which would leave its checkout silently stale.
 //
+// Checked out in more than one: refused, because only one would get the files.
+//
 // command is what the user runs again after a refusal. merge has more options
 // for git merge; with them, a refusal is a refusedUpdateError.
 func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, merge []string, logf func(string, ...any)) error {
-	branchRef := "refs/heads/" + landingBranch
-	trees, err := gitx.WorktreeList(ctx, dir)
+	branch, at, err := movable(ctx, dir, landingBranch, command)
 	if err != nil {
 		return err
 	}
+	branchRef := gitx.BranchRef(branch)
 	blocked := func(path, why, advice string) error {
-		return cgerr.New(cgerr.ExitLandingBlocked,
-			"%s (%s) cannot move to the landed commit: %s — %s, then re-run '%s'",
-			path, landingBranch, why, advice, command)
+		return blockedLanding(path, landingBranch, why, advice, command)
 	}
-	for _, w := range trees {
-		if w.Branch == landingBranch {
-			if _, serr := os.Stat(w.Path); serr != nil {
-				return blocked(w.Path, "its directory is missing", "run 'git worktree prune' to drop the stale entry")
+	if at != nil {
+		w := *at
+		if !gitx.IsAncestor(ctx, dir, w.Head, sha) {
+			return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
+		}
+		var before string
+		var errBefore error
+		if len(merge) > 0 {
+			if lock := branchLock(ctx, w.Path, branch); lock != "" {
+				return refusedUpdateError{blocked(w.Path, lockedBy(lock), "let that command finish")}
 			}
-			if gitx.RebasingBranch(ctx, w.Path) == branchRef {
-				return blocked(w.Path, "a rebase of it is in progress", "finish or abort the rebase there")
-			}
-			if !gitx.IsAncestor(ctx, dir, w.Head, sha) {
-				return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
-			}
-			var before string
-			var errBefore error
+			before, errBefore = checkoutStatus(ctx, w.Path)
+		}
+		// LC_ALL=C keeps git's messages in English, which gitError parses.
+		if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
 			if len(merge) > 0 {
-				if lock := branchLock(ctx, w.Path, landingBranch); lock != "" {
-					return refusedUpdateError{blocked(w.Path, lockedBy(lock), "let that command finish")}
+				const advice = "move the files away or let that command finish"
+				if !unchangedSince(ctx, w.Path, before, errBefore) {
+					return blocked(w.Path, mergeRefused+mergeLeft, advice)
 				}
-				before, errBefore = checkoutStatus(ctx, w.Path)
+				return refusedUpdateError{blocked(w.Path, mergeRefused, advice)}
 			}
-			// LC_ALL=C keeps git's messages in English, which gitError parses.
-			if _, err := gitx.RunEnv(ctx, w.Path, englishGit, mergeArgs(merge, sha)...); err != nil {
-				if len(merge) > 0 {
-					const advice = "move the files away or let that command finish"
-					if !unchangedSince(ctx, w.Path, before, errBefore) {
-						return blocked(w.Path, mergeRefused+mergeLeft, advice)
-					}
-					return refusedUpdateError{blocked(w.Path, mergeRefused, advice)}
-				}
-				msg := gitError(err)
-				if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
-					return fmt.Errorf("%w: %s", errLandRaced, msg)
-				}
-				return blocked(w.Path, msg, "commit, stash or move the files in the way")
+			msg := gitError(err)
+			if strings.Contains(msg, "index.lock") || strings.Contains(msg, "cannot lock ref") || strings.Contains(err.Error(), "Not possible to fast-forward") {
+				return fmt.Errorf("%w: %s", errLandRaced, msg)
 			}
-			logf("fast-forwarded %s in %s\n", landingBranch, w.Path)
-			return nil
+			return blocked(w.Path, msg, "commit, stash or move the files in the way")
 		}
-		if w.Detached && gitx.RebasingBranch(ctx, w.Path) == branchRef {
-			return blocked(w.Path, "a rebase of it is in progress", "finish or abort the rebase there")
-		}
+		logf("fast-forwarded %s in %s\n", landingBranch, w.Path)
+		return nil
 	}
 	old, err := gitx.RevParse(ctx, dir, branchRef)
 	if err != nil {
@@ -732,7 +983,7 @@ func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string
 	if !gitx.IsAncestor(ctx, dir, old, sha) {
 		return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
 	}
-	if _, err := gitx.Run(ctx, dir, "update-ref", "-m", command, branchRef, sha, old); err != nil {
+	if _, err := gitx.Run(ctx, dir, "update-ref", "--no-deref", "-m", command, branchRef, sha, old); err != nil {
 		return fmt.Errorf("%w: %s", errLandRaced, gitError(err))
 	}
 	logf("moved local %s to %s\n", landingBranch, short(sha))
@@ -790,7 +1041,7 @@ func landingWord(branch string) string {
 	if !session.CommandArg(branch) {
 		return "<the landing branch>"
 	}
-	return session.ShellWord(branch)
+	return session.ShellWord(gitx.BranchRef(branch))
 }
 
 func mergeArgs(options []string, commit string) []string {
@@ -806,11 +1057,14 @@ func short(sha string) string {
 }
 
 func landPR(ctx context.Context, dir, branch, landingBranch string, names *redoer, logf func(string, ...any)) (LandResult, error) {
-	if _, err := exec.LookPath("gh"); err != nil {
-		return LandResult{}, cgerr.New(cgerr.ExitUsage,
-			"pr landing strategy requires the GitHub CLI (gh) on PATH: %v", err)
+	if err := requireGH(); err != nil {
+		return LandResult{}, err
 	}
 	replace, err := names.beforePR(ctx, landingBranch)
+	if err != nil {
+		return LandResult{}, err
+	}
+	head, err := gitx.RevParse(ctx, dir, "HEAD")
 	if err != nil {
 		return LandResult{}, err
 	}
@@ -818,9 +1072,9 @@ func landPR(ctx context.Context, dir, branch, landingBranch string, names *redoe
 	logf("pushing %s → origin/%s\n", branch, branch)
 	if replace != "" {
 		logf("replacing its earlier commits there, the last of which was %s\n", replace)
-		err = gitx.PushReplacing(ctx, dir, "origin", branch, replace)
+		err = gitx.PushWith(ctx, dir, "origin", head, branch, gitx.PushOptions{Lease: &replace})
 	} else {
-		err = gitx.Push(ctx, dir, "origin", "HEAD:refs/heads/"+branch)
+		err = gitx.Push(ctx, dir, "origin", head, branch)
 	}
 	if err != nil {
 		if gitx.IsRemote(err) {
@@ -885,11 +1139,11 @@ func ghStderr(err error) string {
 // landConfirmText tells the user how to confirm a land whose push succeeded
 // but couldn't be verified. The landing branch comes from .cg.json, so the
 // command is given only when it prints unchanged and doesn't start with "-".
-func landConfirmText(landingBranch, landed, landingRef string) string {
+func landConfirmText(landingBranch, landed string) string {
 	if !session.CommandArg(landingBranch) {
 		return "once the remote is reachable, confirm with git fetch origin and git merge-base --is-ancestor " +
 			"(the landing branch holds characters cg doesn't print, shown as ?, or starts with -, so no command is given)"
 	}
 	return fmt.Sprintf("once the remote is reachable, confirm with `git fetch origin %s && git merge-base --is-ancestor %s %s`",
-		session.ShellWord(landingBranch), landed, session.ShellWord(landingRef))
+		session.ShellWord(gitx.BranchRef(landingBranch)), landed, session.ShellWord(gitx.OriginRef(landingBranch)))
 }

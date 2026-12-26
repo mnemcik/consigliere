@@ -35,10 +35,23 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 	if err != nil {
 		return err
 	}
+	branch, err := gitx.LocalBranch(ctx, root, landingBranch)
+	if err != nil {
+		return fmt.Errorf("%w, so nothing was changed", err)
+	}
 	for i := range list {
 		w := &list[i]
-		if w.Bare || i > 0 && w.Branch != landingBranch {
+		if w.Bare {
 			continue
+		}
+		if i > 0 {
+			same, err := gitx.SameBranch(ctx, root, w.Branch, branch)
+			if err != nil {
+				return errors.New("cg can't tell which worktrees have the landing branch, so nothing was changed")
+			}
+			if !same {
+				continue
+			}
 		}
 		if w.Prunable {
 			// Deleted, or no worktree any more: no update reaches it. git also
