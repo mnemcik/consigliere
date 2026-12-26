@@ -117,19 +117,26 @@ echo cg version 1.1.0
 }
 
 // What a cg prints as its version can't change the terminal or installed.json.
-func TestInstallShCleansTheVersion(t *testing.T) {
-	const cg = "#!/bin/sh\nprintf 'cg version 1.1.0\\033[31m\\377\", \"tag\": \"x\\\\\\n'\n"
-	out, dir, err := runInstallSh(t, cg, "--force")
-	if err != nil {
-		t.Fatalf("%v:\n%s", err, out)
-	}
-	const want = "1.1.0[31m, tag: x"
-	if !strings.Contains(out, "cg "+want+" is ready") {
-		t.Errorf("output:\n%q", out)
-	}
-	state := read(t, filepath.Join(filepath.Dir(dir), ".config", "consigliere", "installed.json"))
-	var got struct{ Version, Tag string }
-	if err := json.Unmarshal([]byte(state), &got); err != nil || got.Version != want || got.Tag != "v1.1.0" {
-		t.Errorf("%v: %+v from\n%s", err, got, state)
+func TestInstallShVersion(t *testing.T) {
+	for name, c := range map[string]struct{ cg, want string }{
+		"unclean":       {`printf 'cg version 1.1.0\033[31m\377", "tag": "x\\\n'`, "1.1.0[31m, tag: x"},
+		"none":          {`:`, "v1.1.0"},
+		"then it fails": {`echo cg version 1.1.0; case $0 in */.cg-install.*) ;; *) exit 3 ;; esac`, "1.1.0"},
+		"many lines":    {`i=0; while [ $i -lt 20000 ]; do echo cg version 1.1.0; i=$((i+1)); done; exit 0`, "1.1.0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, dir, err := runInstallSh(t, "#!/bin/sh\n"+c.cg+"\n", "--force")
+			if err != nil {
+				t.Fatalf("%v:\n%s", err, out)
+			}
+			if !strings.Contains(out, "cg "+c.want+" is ready\n") {
+				t.Errorf("output:\n%q", out)
+			}
+			state := read(t, filepath.Join(filepath.Dir(dir), ".config", "consigliere", "installed.json"))
+			var got struct{ Version, Tag string }
+			if err := json.Unmarshal([]byte(state), &got); err != nil || got.Version != c.want || got.Tag != "v1.1.0" {
+				t.Errorf("%v: %+v from\n%s", err, got, state)
+			}
+		})
 	}
 }

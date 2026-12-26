@@ -50,11 +50,13 @@ fail() { printf '%s✗%s %s\n' "${C_RED}" "${C_OFF}" "$*" >&2; exit 1; }
 # What a cg prints, fit for the terminal: printable ASCII only, and not too long.
 clean() { LC_ALL=C tr -cd '[:print:]' | cut -c1-200; }
 
-# The version that the cg at $1 prints, without its "cg version " and without the
-# characters that would end or escape a JSON string. stdin is the script itself
+# The version that the cg at $1 prints, or $2 if it prints none: without its
+# "cg version " and the characters that would end or escape a JSON string. stdin is the script itself
 # under `curl … | bash`, so cg must not get it.
 version_of() {
-  "$1" version </dev/null 2>/dev/null | head -n1 | LC_ALL=C sed -E 's/^cg version //' | clean | tr -d "\"\\\\"
+  local v
+  v="$("$1" version </dev/null 2>/dev/null | head -n1 | LC_ALL=C sed -E 's/^cg version //' | clean | tr -d "\"\\\\" || true)"
+  printf '%s\n' "${v:-$2}"
 }
 
 # Under `curl … | bash`, stdin is the script pipe, so [[ -t 0 ]] is false.
@@ -228,7 +230,7 @@ fi
 ok "cg $TAG starts on this computer"
 
 if [[ -e "$TARGET" && $FORCE -eq 0 ]]; then
-  EXISTING_VERSION="$(version_of "$TARGET" || echo "unknown")"
+  EXISTING_VERSION="$(version_of "$TARGET" "unknown")"
   warn "$TARGET already exists ($EXISTING_VERSION)."
   if ! confirm "Overwrite with $TAG?"; then
     fail "Aborted by user. Re-run with --force to skip this prompt."
@@ -243,7 +245,7 @@ ok "Installed $TARGET"
 # `cg version` prints `cg version X.Y.Z` (full line). Strip the prefix so
 # $INSTALLED_VERSION holds just the version token, both for the log line
 # below and for the state file's `version` field.
-INSTALLED_VERSION="$(version_of "$TARGET" || echo "$TAG")"
+INSTALLED_VERSION="$(version_of "$TARGET" "$TAG")"
 ok "cg $INSTALLED_VERSION is ready"
 
 # ----- 9. state file -----
