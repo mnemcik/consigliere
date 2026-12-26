@@ -47,6 +47,16 @@ ok()   { printf '%s✓%s %s\n' "${C_GREEN}" "${C_OFF}" "$*"; }
 warn() { printf '%s⚠%s %s\n' "${C_YELLOW}" "${C_OFF}" "$*" >&2; }
 fail() { printf '%s✗%s %s\n' "${C_RED}" "${C_OFF}" "$*" >&2; exit 1; }
 
+# What a cg prints, fit for the terminal: printable ASCII only, and not too long.
+clean() { LC_ALL=C tr -cd '[:print:]' | cut -c1-200; }
+
+# The version that the cg at $1 prints, without its "cg version " and without the
+# characters that would end or escape a JSON string. stdin is the script itself
+# under `curl … | bash`, so cg must not get it.
+version_of() {
+  "$1" version </dev/null 2>/dev/null | head -n1 | LC_ALL=C sed -E 's/^cg version //' | clean | tr -d "\"\\\\"
+}
+
 # Under `curl … | bash`, stdin is the script pipe, so [[ -t 0 ]] is false.
 # /dev/tty is the controlling terminal — readable when run interactively,
 # unavailable in headless CI, which is the behaviour we want.
@@ -212,13 +222,13 @@ mv "$TMP_DIR/cg" "$STAGE_DIR/cg"
 START_STATUS=0
 "$STAGE_DIR/cg" version </dev/null >/dev/null 2>"$TMP_DIR/start-error" || START_STATUS=$?
 if [[ $START_STATUS -ne 0 ]]; then
-  REASON="$(LC_ALL=C sed -n '/[^[:space:]]/{p;q;}' "$TMP_DIR/start-error" | LC_ALL=C tr -cd '[:print:]' | cut -c1-200 || true)"
+  REASON="$(LC_ALL=C sed -n '/[^[:space:]]/{p;q;}' "$TMP_DIR/start-error" | clean || true)"
   fail "cg $TAG doesn't start on this computer (exit status $START_STATUS${REASON:+: $REASON}), so it was not installed. It may need a newer operating system."
 fi
 ok "cg $TAG starts on this computer"
 
 if [[ -e "$TARGET" && $FORCE -eq 0 ]]; then
-  EXISTING_VERSION="$("$TARGET" version </dev/null 2>/dev/null | head -n1 | sed -E 's/^cg version //' || echo "unknown")"
+  EXISTING_VERSION="$(version_of "$TARGET" || echo "unknown")"
   warn "$TARGET already exists ($EXISTING_VERSION)."
   if ! confirm "Overwrite with $TAG?"; then
     fail "Aborted by user. Re-run with --force to skip this prompt."
@@ -233,7 +243,7 @@ ok "Installed $TARGET"
 # `cg version` prints `cg version X.Y.Z` (full line). Strip the prefix so
 # $INSTALLED_VERSION holds just the version token, both for the log line
 # below and for the state file's `version` field.
-INSTALLED_VERSION="$("$TARGET" version </dev/null 2>/dev/null | head -n1 | sed -E 's/^cg version //' || echo "$TAG")"
+INSTALLED_VERSION="$(version_of "$TARGET" || echo "$TAG")"
 ok "cg $INSTALLED_VERSION is ready"
 
 # ----- 9. state file -----

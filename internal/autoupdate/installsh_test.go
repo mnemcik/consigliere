@@ -2,6 +2,7 @@ package autoupdate
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,5 +113,23 @@ echo cg version 1.1.0
 	}
 	if got := files(t, filepath.Join(dir, "cg")); !slices.Equal(got, []string{"cg"}) {
 		t.Errorf("left in the install folder: %q", got)
+	}
+}
+
+// What a cg prints as its version can't change the terminal or installed.json.
+func TestInstallShCleansTheVersion(t *testing.T) {
+	const cg = "#!/bin/sh\nprintf 'cg version 1.1.0\\033[31m\\377\", \"tag\": \"x\\\\\\n'\n"
+	out, dir, err := runInstallSh(t, cg, "--force")
+	if err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	const want = "1.1.0[31m, tag: x"
+	if !strings.Contains(out, "cg "+want+" is ready") {
+		t.Errorf("output:\n%q", out)
+	}
+	state := read(t, filepath.Join(filepath.Dir(dir), ".config", "consigliere", "installed.json"))
+	var got struct{ Version, Tag string }
+	if err := json.Unmarshal([]byte(state), &got); err != nil || got.Version != want || got.Tag != "v1.1.0" {
+		t.Errorf("%v: %+v from\n%s", err, got, state)
 	}
 }

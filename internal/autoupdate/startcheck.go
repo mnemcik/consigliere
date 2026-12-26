@@ -62,7 +62,11 @@ func checkStarts(ctx context.Context, bin []byte, target, tag string) error {
 
 // startOnce is checkStarts without the interrupt.
 func startOnce(ctx context.Context, bin []byte, target, tag string) error {
-	installDir := filepath.Dir(target)
+	// Absolute, because the new cg runs in that folder.
+	installDir, err := filepath.Abs(filepath.Dir(target))
+	if err != nil {
+		return fmt.Errorf("prepare the start check: %w", err)
+	}
 	dir, err := os.MkdirTemp(installDir, ".cg-update-*")
 	if err != nil {
 		return fmt.Errorf("prepare the start check: %w", err)
@@ -90,7 +94,8 @@ func startOnce(ctx context.Context, bin []byte, target, tag string) error {
 	if reason != "" {
 		reason = ": " + reason
 	}
-	return fmt.Errorf("cg %s doesn't start on this computer (%w%s), so the installed cg stays; the new version may need a newer operating system", tag, err, reason)
+	// Only err's text: main would exit with the exit status that err carries.
+	return fmt.Errorf("cg %s doesn't start on this computer (%s%s), so the installed cg stays; the new version may need a newer operating system", tag, err.Error(), reason)
 }
 
 // runVersion runs `<exe> version` and returns the first line of its error

@@ -199,6 +199,11 @@ func TestInstallReleaseKeepsCgWhenTheNewOneDoesNotStart(t *testing.T) {
 					t.Errorf("error %q doesn't say %q", err, want)
 				}
 			}
+			// main exits with the status of an error that has one.
+			var coded interface{ ExitCode() int }
+			if errors.As(err, &coded) {
+				t.Errorf("the error carries the new cg's exit status %d", coded.ExitCode())
+			}
 			if strings.ContainsAny(err.Error(), "\n\x1b") || strings.Contains(err.Error(), ".cg-update-") {
 				t.Errorf("error isn't one clean line, or names the temporary folder: %q", err)
 			}
@@ -216,6 +221,22 @@ func TestInstallReleaseKeepsCgWhenTheNewOneDoesNotStart(t *testing.T) {
 				t.Errorf("left in the install folder: %q", got)
 			}
 		})
+	}
+}
+
+func TestStartCheckOfARelativeTarget(t *testing.T) {
+	isolatedState(t)
+	shortStart(t, time.Minute)
+	target := serveRelease(t, testBinary(t))
+	t.Setenv(newCgEnv, "starts")
+	t.Setenv(newCgLog, filepath.Join(t.TempDir(), "log"))
+	t.Chdir(filepath.Dir(filepath.Dir(target)))
+	rel := filepath.Join(filepath.Base(filepath.Dir(target)), exeName())
+	if err := InstallRelease(context.Background(), "o/r", "v1.1.0", rel); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, target); got == "OLD" {
+		t.Error("the new cg wasn't installed")
 	}
 }
 
