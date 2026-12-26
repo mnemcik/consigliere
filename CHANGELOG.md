@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.12.4](https://github.com/mnemcik/consigliere/compare/v2.12.3...v2.12.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* find or report every pause in another worktree ([#551](https://github.com/mnemcik/consigliere/issues/551)) ([15ad9d3](https://github.com/mnemcik/consigliere/commit/15ad9d3b6837238e58d65ba43ea775b9339ee6af))
+* JSON errors can't print a line from the file that was read ([#555](https://github.com/mnemcik/consigliere/issues/555)) ([b65da59](https://github.com/mnemcik/consigliere/commit/b65da59e3f880ebcbf0f43c9ed6f67ae866af914))
+* keep the installed cg when a new version doesn't start ([#547](https://github.com/mnemcik/consigliere/issues/547)) ([b33c281](https://github.com/mnemcik/consigliere/commit/b33c281b5707629de84ba1c156cdf5bf94cd0b4f))
+
 ## [2.12.3](https://github.com/mnemcik/consigliere/compare/v2.12.2...v2.12.3) (2026-12-26)
 
 
