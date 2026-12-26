@@ -35,6 +35,8 @@ type aliases struct {
 	// proposed are the paused projects that are only in worktrees other than the
 	// main checkout. They are in no record: cg renames what has landed.
 	proposed map[string]string
+	// problems are the records that can't be used, so names can be missing.
+	problems []string
 }
 
 type renamedItem struct{ kind, old string }
@@ -83,8 +85,12 @@ func aliasesOf(cs []Checkout) *aliases {
 		if !in[i].real {
 			continue
 		}
-		data := readRenames(in[i].Dir)
-		if len(data) == 0 {
+		data, err := readRenames(in[i].Dir)
+		if err != nil {
+			a.problems = append(a.problems, cantRead(filepath.Join(in[i].Dir, RenamesFile)))
+			continue
+		}
+		if data == nil {
 			continue
 		}
 		if same, ok := read[string(data)]; ok {
@@ -92,11 +98,12 @@ func aliasesOf(cs []Checkout) *aliases {
 			continue
 		}
 		in[i].renames = map[string]string{}
-		read[string(data)] = in[i].renames
 		r, err := ParseRenames(data)
 		if err != nil {
+			a.problems = append(a.problems, "can't use "+QuotePath(filepath.Join(in[i].Dir, RenamesFile))+": "+err.Error())
 			continue
 		}
+		read[string(data)] = in[i].renames
 		for _, e := range r.Entries {
 			if e.Kind == RenameProject {
 				in[i].renames[e.Old] = e.New
@@ -208,7 +215,7 @@ func (a *aliases) propose(in []folders) {
 	for p, names := range users {
 		for name := range names {
 			if len(names) == 1 && name != p && ValidName(p) && !in[0].holds(name) && a.recorded[renamedItem{RenameProject, name}] == "" &&
-				slices.ContainsFunc(in, func(f folders) bool { return f.real && f.has[name] && HoldsPaused(f.Checkout, name) }) {
+				slices.ContainsFunc(in, func(f folders) bool { return f.real && f.has[name] && mayHoldPaused(f.Checkout, name) }) {
 				a.proposed[name] = p
 			}
 		}
@@ -278,19 +285,18 @@ func (a *aliases) others(name string) []string {
 	return out
 }
 
-// readRenames returns a checkout's record of renames, nil when it has none that
-// can be read. The file can come with a cloned workspace: no link is followed.
-func readRenames(dir string) []byte {
+// readRenames returns a checkout's record of renames, nil when it has none.
+// The file can come with a cloned workspace: no link is followed.
+func readRenames(dir string) ([]byte, error) {
 	f, err := nofollow.OpenUnder(dir, RenamesFile)
 	if err != nil {
-		return nil
+		if absent(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, MaxRenamesBytes+1))
-	if err != nil {
-		return nil
-	}
-	return data // ParseRenames refuses one over the limit
+	return io.ReadAll(io.LimitReader(f, MaxRenamesBytes+1)) // ParseRenames refuses one over the limit
 }
 
 // projectFolders returns the names in a checkout's projects folder, as they are

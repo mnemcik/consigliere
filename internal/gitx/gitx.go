@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -708,15 +709,13 @@ func LogOneline(ctx context.Context, dir, revRange string) (string, error) {
 // WorktreePaths returns the absolute paths of every worktree registered for the
 // repository containing dir, parsed from `git worktree list --porcelain`.
 func WorktreePaths(ctx context.Context, dir string) ([]string, error) {
-	out, err := Run(ctx, dir, "worktree", "list", "--porcelain")
+	list, err := WorktreeList(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	var paths []string
-	for _, line := range strings.Split(out, "\n") {
-		if rest, found := strings.CutPrefix(line, "worktree "); found {
-			paths = append(paths, OSPath(strings.TrimSpace(rest)))
-		}
+	paths := make([]string, 0, len(list))
+	for i := range list {
+		paths = append(paths, list[i].Path)
 	}
 	return paths, nil
 }
@@ -731,8 +730,8 @@ type Worktree struct {
 	Prunable bool // git finds no worktree there: usually deleted, but it can also be out of reach
 	Locked   bool // it can be on a drive that isn't mounted
 	// Misread is set when Path isn't all of the worktree's path, and so can be
-	// another folder's: git prints a path as it is, and this one has a line
-	// break or ends in a space.
+	// another folder's: git before 2.36 can only list the paths by line, and
+	// this one has a line break or ends in a space.
 	Misread bool
 }
 
@@ -741,10 +740,66 @@ type Worktree struct {
 // `git worktree list --porcelain`.
 func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 	// Raw: Run trims, and a branch's name can end in a Unicode space.
-	out, err := RunRaw(ctx, dir, "worktree", "list", "--porcelain")
-	if err != nil {
+	out, err := RunRaw(ctx, dir, "worktree", "list", "--porcelain", "-z")
+	if err == nil {
+		return worktreeFields(string(out)), nil
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != usageExit {
 		return nil, err
 	}
+	// git before 2.36 has no -z.
+	if out, err = RunRaw(ctx, dir, "worktree", "list", "--porcelain"); err != nil {
+		return nil, err
+	}
+	return worktreeLines(string(out)), nil
+}
+
+// usageExit is git's exit code for an option it doesn't know.
+const usageExit = 129
+
+// worktreeFields reads git's list with -z: each field ends in a NUL and an empty
+// one ends an entry, so a path is all of it, whatever is in it.
+func worktreeFields(out string) []Worktree {
+	var list []Worktree
+	inside := false
+	for _, field := range strings.Split(out, "\x00") {
+		if path, found := strings.CutPrefix(field, "worktree "); found && !inside {
+			list = append(list, Worktree{Path: OSPath(path)})
+			inside = true
+			continue
+		}
+		if field == "" {
+			inside = false
+		}
+		if inside {
+			list[len(list)-1].set(field)
+		}
+	}
+	return list
+}
+
+// set reads what git prints about a worktree after its path.
+func (w *Worktree) set(line string) {
+	switch {
+	case line == "bare":
+		w.Bare = true
+	case strings.HasPrefix(line, "HEAD "):
+		w.Head = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
+	case strings.HasPrefix(line, "branch "):
+		w.Branch = strings.TrimPrefix(trimLine(strings.TrimPrefix(line, "branch ")), headsPrefix)
+	case line == "detached":
+		w.Detached = true
+	case line == "prunable", strings.HasPrefix(line, "prunable "):
+		w.Prunable = true
+	case line == "locked", strings.HasPrefix(line, "locked "):
+		w.Locked = true
+	}
+}
+
+// worktreeLines reads git's list without -z, where a path with a line break can't
+// be told from what follows it.
+func worktreeLines(out string) []Worktree {
 	var (
 		list []Worktree
 		cur  *Worktree
@@ -759,7 +814,7 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 			cur = nil
 		}
 	}
-	for _, line := range strings.Split(strings.TrimRight(string(out), "\r\n"), "\n") {
+	for _, line := range strings.Split(strings.TrimRight(out, "\r\n"), "\n") {
 		if path, found := strings.CutPrefix(line, "worktree "); found {
 			flush()
 			cur = &Worktree{Path: OSPath(strings.TrimSpace(path)), Misread: strings.TrimSpace(path) != path}
@@ -773,26 +828,15 @@ func WorktreeList(ctx context.Context, dir string) ([]Worktree, error) {
 			}
 			started, ended = started || first, ended || line == ""
 			if first { // what came before it was still the path
-				cur.Bare, cur.Prunable, cur.Locked = line == "bare", false, false
+				cur.Bare, cur.Prunable, cur.Locked = false, false, false
 			}
 		}
-		switch {
-		case cur == nil:
-			// ignore lines before the first worktree block
-		case strings.HasPrefix(line, "HEAD "):
-			cur.Head = strings.TrimSpace(strings.TrimPrefix(line, "HEAD "))
-		case strings.HasPrefix(line, "branch "):
-			cur.Branch = strings.TrimPrefix(trimLine(strings.TrimPrefix(line, "branch ")), headsPrefix)
-		case line == "detached":
-			cur.Detached = true
-		case line == "prunable", strings.HasPrefix(line, "prunable "):
-			cur.Prunable = true
-		case line == "locked", strings.HasPrefix(line, "locked "):
-			cur.Locked = true
+		if cur != nil { // else before the first entry
+			cur.set(line)
 		}
 	}
 	flush()
-	return list, nil
+	return list
 }
 
 // WorktreeRemove removes the worktree at path (with --force when force is set).
@@ -883,11 +927,22 @@ func branchUnused(ctx context.Context, dir, ref string) error {
 // ShowToplevel returns the top-level directory of the working tree containing
 // dir, or "" when dir is not inside a git repository.
 func ShowToplevel(ctx context.Context, dir string) string {
-	out, err := Run(ctx, dir, "rev-parse", "--show-toplevel")
+	out, err := RunRaw(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return ""
 	}
-	return OSPath(out)
+	return OSPath(strings.TrimSuffix(string(out), "\n"))
+}
+
+// IsBare reports whether the repository at dir, a git folder, is bare. In its list
+// of worktrees git before 2.49 doesn't always say so. The setting lets git answer
+// also when the user's own says to use only a named bare repository.
+func IsBare(ctx context.Context, dir string) (bool, error) {
+	out, err := Run(ctx, dir, "-c", "safe.bareRepository=all", revParse, "--is-bare-repository")
+	if err != nil {
+		return false, err
+	}
+	return strconv.ParseBool(out)
 }
 
 // OSPath converts a path git printed to the OS's form. Git for Windows prints

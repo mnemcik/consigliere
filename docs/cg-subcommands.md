@@ -843,9 +843,9 @@ claim them. How to rename one: [Renaming projects and areas](renaming-projects-a
   in double quotes, with `\"` for a quote and `\\` for a backslash in it; so is a path with a space or another
   uncommon character.
 - **Not searched:** links on disk, files over 4 MiB, folders more than 64 deep, frontmatter over 64 KiB, a second
-  `areas:` field in one frontmatter, files that can't be read or parsed, a worktree that can't be read, a worktree
-  whose path ends in a space or has a line break, a worktree whose folder isn't found although git doesn't mark it as
-  prunable (deleted) or locked, and a main worktree without the workspace where git lists it. That is so, for example,
+  `areas:` field in one frontmatter, files that can't be read or parsed, a worktree that can't be read, with git
+  before 2.36 a worktree whose path ends in a space or has a line break, a worktree whose folder isn't found although
+  git doesn't mark it as prunable (deleted) or locked, and a main worktree without the workspace where git lists it. That is so, for example,
   from another worktree of a submodule, or of a repository made with `--separate-git-dir`: git names only the git
   folder, so run the command in the main checkout too. The listing names each one (at most 1000, with the number left
   out; whole worktrees always), and then doesn't claim that every name is valid.
@@ -1139,11 +1139,22 @@ session started in the main checkout finds it there. The session-start gate
 lists every paused project with the path of its `resume.md`, whatever gate
 template the workspace uses.
 
-cg can fail to look everywhere: git doesn't answer in time (the limit is 5 s for
-`cg session set-context` and `cg active`, and 400 ms for the two hooks, `cg
-session start-gate` and `cg session end`), git fails, or a folder in another
-worktree can't be read. Such a worktree is skipped, and what was found elsewhere
-is used, but cg doesn't take the project for not paused:
+Whatever cg reads for this gives an answer, isn't there, or means that cg couldn't
+look everywhere. That is so when:
+
+- git doesn't answer in time (the limit is 5 s for `cg session set-context` and
+  `cg active`, and 400 ms for the two hooks, `cg session start-gate` and `cg
+  session end`), or git fails;
+- a `projects` folder, or a paused project's folder, can't be read;
+- `.cg/renames.json` in one of the checkouts can't be used, for example because it
+  has a merge conflict: cg may then not know a renamed project's other name;
+- the main checkout isn't where git lists it, and the command runs in another
+  worktree. That is so in a submodule and after `git init --separate-git-dir`, so
+  the message comes each time there;
+- git is older than 2.36 and a worktree's path ends in a space or has a line break.
+  When such a worktree is deleted, `git worktree prune` ends the message.
+
+What was found elsewhere is used, but cg doesn't take the project for not paused:
 
 - `cg session set-context` warns on stderr and gives the reason. The claim is
   recorded, but no other session's claim is released. Run it again before
@@ -1154,9 +1165,9 @@ is used, but cg doesn't take the project for not paused:
 - `cg session end` keeps a badge with the pause marker, without a message.
 
 A workspace outside git has no other worktrees, so none of this applies there. A
-worktree whose folder is missing counts as having no pause. An error in the
-caller's own checkout still fails `cg session set-context`, and `cg active` when
-it concerns a listed badge's project.
+worktree whose folder is missing counts as having no pause. When the `resume.md` of
+the project asked for can't be read in the caller's own checkout, `cg session
+set-context` still fails, and so does `cg active` for a listed badge's project.
 
 A renamed project is one project under both names, for `cg session set-context`,
 `cg session end`, `cg active` and the gate; `cg active` and the gate show the
