@@ -260,10 +260,14 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if trees[0].Misread { // git before 2.36: the list has the path without the space at its end
-		common = strings.TrimSpace(common)
+	main := trees[0].Path
+	if trees[0].Misread { // git before 2.36: made the way git makes it for its list
+		main = common
+		if filepath.Base(common) == ".git" {
+			main = filepath.Dir(common)
+		}
 	}
-	if filepath.Clean(common) == filepath.Clean(trees[0].Path) {
+	if filepath.Clean(common) == filepath.Clean(main) {
 		top, err := revParsePath(ctx, dir, "--show-toplevel")
 		if err != nil {
 			// Because there is no work tree, or because git failed?
@@ -274,7 +278,7 @@ func MainWorktree(ctx context.Context, dir string) (string, error) {
 		}
 		return gitx.OSPath(top), nil
 	}
-	return trees[0].Path, nil
+	return main, nil
 }
 
 func commonDir(ctx context.Context, dir string) (string, error) {
