@@ -357,6 +357,10 @@ func TestUseOfCannotTell(t *testing.T) {
 
 // What git left over of a worktree has no path, and git prunes it.
 func TestUseOfLeftoverFolder(t *testing.T) {
+	// The maintenance that git starts in the background after a commit prunes too.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "maintenance.auto")
+	t.Setenv("GIT_CONFIG_VALUE_0", "false")
 	ctx, dir := initRepo(t)
 	folder := filepath.Join(dir, ".git", "worktrees", "left")
 	if err := os.MkdirAll(filepath.Join(folder, "rebase-merge"), 0o700); err != nil {
