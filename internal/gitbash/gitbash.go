@@ -5,12 +5,13 @@
 package gitbash
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 // EnvVar is the variable Claude Code reads for the path of Git Bash when it
@@ -73,7 +74,7 @@ func configured(getenv func(string) string, settings []string) string {
 		var s struct {
 			Env map[string]any `json:"env"`
 		}
-		if json.Unmarshal(data, &s) != nil {
+		if jsonx.Unmarshal(data, &s) != nil {
 			continue
 		}
 		if p, ok := s.Env[EnvVar].(string); ok && p != "" {

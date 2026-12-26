@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/namecheck"
 	"github.com/mnemcik/consigliere/internal/session"
 )
@@ -579,7 +580,7 @@ func removes[E comparable](left []E, parents []recordFile, list func(*recordFile
 // compact is a value of the record, which is valid JSON, without blanks.
 func compact(raw json.RawMessage) string {
 	var b bytes.Buffer
-	_ = json.Compact(&b, raw)
+	_ = jsonx.Compact(&b, raw)
 	return b.String()
 }
 

@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/minio/selfupdate"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -114,7 +115,7 @@ func readInstalledState() (installedState, error) {
 	if err != nil {
 		return st, err
 	}
-	if err := json.Unmarshal(raw, &st); err != nil {
+	if err := jsonx.Unmarshal(raw, &st); err != nil {
 		return st, err
 	}
 	return st, nil

@@ -3,7 +3,6 @@ package cmd
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/autoupdate"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/manifest"
 	"github.com/mnemcik/consigliere/internal/session"
 	syncpkg "github.com/mnemcik/consigliere/internal/sync"
@@ -189,7 +189,7 @@ func unwiredHookWrappers(dir string, report syncpkg.Report) []string {
 				} `json:"hooks"`
 			} `json:"hooks"`
 		}
-		if json.Unmarshal(data, &settings) != nil {
+		if jsonx.Unmarshal(data, &settings) != nil {
 			return nil
 		}
 		for _, groups := range settings.Hooks {

@@ -2,7 +2,6 @@ package extension
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -123,7 +123,7 @@ func fetchRawIndex(ctx context.Context, url gitx.Repo) (*Index, error) {
 		return nil, fmt.Errorf("fetching registry %s: status %d: %s", session.Neutralise(url.String()), resp.StatusCode, session.Neutralise(url.RedactIn(strings.TrimSpace(string(body)))))
 	}
 	var idx Index
-	if err := json.NewDecoder(resp.Body).Decode(&idx); err != nil {
+	if err := jsonx.NewDecoder(resp.Body).Decode(&idx); err != nil {
 		return nil, fmt.Errorf("decoding registry %s: %w", session.Neutralise(url.String()), err)
 	}
 	return &idx, nil
@@ -148,7 +148,7 @@ func cloneAndReadIndex(ctx context.Context, repo gitx.Repo) (*Index, error) {
 		return nil, fmt.Errorf("reading index.json from registry %s: %w", session.Neutralise(repo.String()), err)
 	}
 	var idx Index
-	if err := json.Unmarshal(data, &idx); err != nil {
+	if err := jsonx.Unmarshal(data, &idx); err != nil {
 		return nil, fmt.Errorf("decoding index.json from registry %s: %w", session.Neutralise(repo.String()), err)
 	}
 	return &idx, nil

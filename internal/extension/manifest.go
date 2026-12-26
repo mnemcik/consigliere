@@ -11,7 +11,6 @@
 package extension
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -20,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/githooks"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -188,7 +188,7 @@ type LauncherContribution struct {
 // ParseManifest decodes manifest bytes. It does not validate; call Validate.
 func ParseManifest(data []byte) (*Manifest, error) {
 	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := jsonx.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", ManifestFile, err)
 	}
 	return &m, nil

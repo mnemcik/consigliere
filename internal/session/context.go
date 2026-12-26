@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 // isWindows selects Windows rules (case-insensitive paths, the upstream
@@ -248,7 +250,7 @@ func readBadgeFile(path string) ([]byte, time.Time, error) {
 // parseContext decodes the content of a badge state file.
 func parseContext(data []byte) (*Context, error) {
 	var c Context
-	if err := json.Unmarshal(data, &c); err != nil {
+	if err := jsonx.Unmarshal(data, &c); err != nil {
 		return nil, err
 	}
 	c.Worktree = filepath.FromSlash(c.Worktree)
@@ -263,17 +265,17 @@ func parseRepoWorktrees(data []byte) []RepoWorktree {
 	var f struct {
 		R json.RawMessage `json:"repoWorktrees"`
 	}
-	if json.Unmarshal(data, &f) != nil || len(f.R) == 0 {
+	if jsonx.Unmarshal(data, &f) != nil || len(f.R) == 0 {
 		return nil
 	}
 	var raw []json.RawMessage
-	if json.Unmarshal(f.R, &raw) != nil {
+	if jsonx.Unmarshal(f.R, &raw) != nil {
 		return nil
 	}
 	var out []RepoWorktree
 	for _, r := range raw {
 		var e RepoWorktree
-		if json.Unmarshal(r, &e) != nil || e.Path == "" {
+		if jsonx.Unmarshal(r, &e) != nil || e.Path == "" {
 			continue
 		}
 		e.Repo, e.Path = filepath.FromSlash(e.Repo), filepath.FromSlash(e.Path)
@@ -345,7 +347,7 @@ func readContextMapAt(path string) (map[string]any, time.Time, error) {
 		return nil, time.Time{}, err
 	}
 	var m map[string]any
-	dec := json.NewDecoder(bytes.NewReader(data))
+	dec := jsonx.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := dec.Decode(&m); err != nil {
 		return nil, time.Time{}, err

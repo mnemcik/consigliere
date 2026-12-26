@@ -7,10 +7,12 @@ linters:
   default: standard
   enable:
     - bodyclose
+    - depguard
     - dupl
     - errname
     - errorlint
     - exhaustive
+    - forbidigo
     - goconst
     - gocritic
     - gosec
@@ -22,6 +24,24 @@ linters:
     - unparam
     - whitespace
   settings:
+    # cg reads JSON through internal/jsonx only, which cleans the errors: from Go
+    # 1.27 on they can quote a file's text as it is, line breaks included (#540).
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^json\.(Unmarshal|NewDecoder|Compact|Indent)$
+          pkg: ^encoding/json$
+          msg: read JSON through internal/jsonx, which cleans the errors
+    depguard:
+      rules:
+        json:
+          files:
+            - "!$test"
+          deny:
+            - pkg: encoding/json/v2
+              desc: read JSON through internal/jsonx, which cleans the errors
+            - pkg: encoding/json/jsontext
+              desc: read JSON through internal/jsonx, which cleans the errors
     goconst:
       min-len: 3
       min-occurrences: 3
@@ -47,6 +67,10 @@ linters:
         - G306
   exclusions:
     rules:
+      # The one package that may read with encoding/json, and tests.
+      - path: (^|/)internal/jsonx/|_test\.go$
+        linters:
+          - forbidigo
       # goconst on test files flags repeated fixture/table literals (e.g. tag
       # and slug inputs), which hurts test readability more than it helps. Scope
       # goconst to non-test code — its useful domain, and the behavior before
