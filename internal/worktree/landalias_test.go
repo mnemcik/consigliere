@@ -154,12 +154,17 @@ func landUnmoved(t *testing.T, ctx context.Context, root string, opt *LandOption
 	return said
 }
 
-// A2: git records the name a rebase was started by, here the alias. The rebase
-// can be in the main checkout, or in a worktree listed after it.
-func TestLandDuringRebaseByAlias(t *testing.T) {
+// A2: git records the name a rebase was started by, which can be the alias. The
+// rebase can be in the main checkout, or in a worktree listed after it. Finishing
+// it isn't safe in any of these cases, and nothing says to.
+func TestLandDuringRebaseOfAliased(t *testing.T) {
 	for _, strategy := range landStrategies {
-		for _, second := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, in a second worktree %v", strategy, second), func(t *testing.T) {
+		for _, c := range []struct {
+			by     string
+			second bool
+		}{{"main", false}, {"main", true}, {"trunk", true}} {
+			second := c.second
+			t.Run(fmt.Sprintf("%s, by %s, in a second worktree %v", strategy, c.by, second), func(t *testing.T) {
 				ctx, root := aliasWorkspace(t, strategy)
 				_, opt := aliasSession(t, ctx, root, strategy)
 				at := root
@@ -167,19 +172,22 @@ func TestLandDuringRebaseByAlias(t *testing.T) {
 					at = filepath.Join(t.TempDir(), "second")
 					mustGit(t, ctx, root, "worktree", "add", "--quiet", at, "main")
 				}
-				if _, err := gitx.RunEnv(ctx, at, []string{"GIT_SEQUENCE_EDITOR=true"}, "rebase", "-i", "--exec", "false", "HEAD~1", "main"); err == nil {
+				var onto []string // without a name, git takes the branch HEAD is on
+				if c.by == "main" {
+					onto = []string{"main"}
+				}
+				if _, err := gitx.RunEnv(ctx, at, []string{"GIT_SEQUENCE_EDITOR=true"}, append([]string{"rebase", "-i", "--exec", "false", "HEAD~1"}, onto...)...); err == nil {
 					t.Fatal("expected the rebase to stop")
 				}
-				if got := gitx.RebasingBranch(ctx, at); got != "refs/heads/main" {
+				if got := gitx.RebasingBranch(ctx, at); got != "refs/heads/"+c.by {
 					t.Fatalf("git recorded %q", got)
 				}
 				said := landUnmoved(t, ctx, root, opt)
 				if !strings.Contains(said, "a rebase of it") || !strings.Contains(said, filepath.Base(at)) {
 					t.Errorf("it says:\n%s", said)
 				}
-				// What it says to do helps. Finished, the rebase would leave main a
-				// branch of its own; aborted, it gives the branch back to its worktree.
-				if !strings.Contains(said, "abort the rebase (finishing it would make the alias a branch of its own)") {
+				// What it says to do helps.
+				if !strings.Contains(said, "abort the rebase there (finishing it ") || strings.Contains(said, "finish or abort") {
 					t.Errorf("it says:\n%s", said)
 				}
 				mustGit(t, ctx, at, "rebase", "--abort")
@@ -197,7 +205,7 @@ func TestLandDuringRebaseByAlias(t *testing.T) {
 					wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", "refs/heads/main"))
 				} else {
 					pull := []string{"pull", "--rebase", "origin", "refs/heads/main"}
-					if second && !strings.Contains(said, "run 'git "+strings.Join(pull, " ")+"' there") {
+					if !strings.Contains(said, "run 'git "+strings.Join(pull, " ")+"' there") {
 						t.Errorf("no command in the note:\n%s", said)
 					}
 					mustGit(t, ctx, root, pull...)
