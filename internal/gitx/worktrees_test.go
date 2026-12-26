@@ -136,6 +136,8 @@ func TestIsBare(t *testing.T) {
 	}
 	// Another user's repository, trusted by a setting in the environment.
 	t.Setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull) // it can trust every folder
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	if _, err := IsBare(ctx, bare); err == nil {
 		t.Error("git trusts another user's repository")
 	}

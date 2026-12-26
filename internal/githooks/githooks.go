@@ -235,7 +235,7 @@ func BlobID(ctx context.Context, dir, file string) (string, error) {
 // ErrNoRepository reports that git finds no repository at a folder.
 var ErrNoRepository = errors.New("not a git repository")
 
-var errRootName = errors.New("the path of the main worktree has a control character, so no git-hook script is approved and no hook is installed")
+var errRootName = errors.New("the path of the main worktree has a control character, so cg approves no git-hook script and installs no hook")
 
 // ErrBusy reports that another process works on the git hooks.
 var ErrBusy = errors.New("another cg command is working on the git hooks, so they were left as they are; the next session start checks them again")
