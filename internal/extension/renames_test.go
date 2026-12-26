@@ -1,13 +1,20 @@
 package extension
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 // ignoresCase reports whether the file system at root takes names that differ
@@ -612,6 +619,11 @@ func TestFoldNameOfLettersWithMarks(t *testing.T) {
 		{"\u1fbc", "\u0391\u0345"},
 		{"\u0130", "i\u0307"}, // capital I with dot above
 		{"caf\u00c9", "cafe\u0301"},
+		{"\u03b1\u0345\u0301", "\u03ac\u0345"}, // two marks, in either order
+		{"stra\u00dfe", "STRASSE"},
+		{"\u1e9e", "\u00df"}, // capital and small sharp s
+		{"\ufb01", "fi"},     // a ligature
+		{"\u0149", "\u02bcn"},
 	} {
 		if a, b := foldName(tt[0]), foldName(tt[1]); a != b {
 			t.Errorf("%+q folds to %+q, %+q to %+q", tt[0], a, tt[1], b)
@@ -619,6 +631,128 @@ func TestFoldNameOfLettersWithMarks(t *testing.T) {
 	}
 	if foldName("\u03b1") == foldName("\u1fb3") {
 		t.Error("a letter and the same with a mark are one")
+	}
+}
+
+// #476 R1: names that count as one by letter case, by full case folding or by
+// composition have one key, for every character.
+func TestFoldNameOfEveryCharacter(t *testing.T) {
+	full := cases.Fold()
+	for r := rune(1); r <= unicode.MaxRune; r++ {
+		if !utf8.ValidRune(r) {
+			continue
+		}
+		s := "x" + string(r) + "y"
+		key := foldName(s)
+		for _, same := range []string{full.String(s), strings.ToUpper(s), norm.NFD.String(s), "x" + string(unicode.SimpleFold(r)) + "y"} {
+			if same != s && foldName(same) != key {
+				t.Errorf("%+q folds to %+q, %+q to %+q", s, key, same, foldName(same))
+			}
+		}
+	}
+}
+
+// #476 AC2: the answer is the same on every system, before anything is written.
+func TestTwoNotesThatFullFoldingMakesOne(t *testing.T) {
+	root := t.TempDir()
+	m := noteManifest("demo", "notes/stra\u00dfe.md", "notes/strasse.md")
+	_, err := Apply(root, copiesClone(t, m, "v1"), m)
+	wantErr(t, err, "are one file, or are on some systems")
+	if onDisk(root, "notes") {
+		t.Error("the refused install wrote something")
+	}
+}
+
+// oneName reports whether the file system at root takes "ß" and "ss" as one.
+func oneName(t *testing.T, root string) bool {
+	t.Helper()
+	p := putFile(t, root, "probe-\u00df", "")
+	defer func() { _ = os.Remove(p) }()
+	return onDisk(root, "probe-ss")
+}
+
+// #476 AC3: a rename that full case folding ignores is one by letter case.
+func TestRenameThatFullFoldingIgnores(t *testing.T) {
+	root := t.TempDir()
+	if !oneName(t, root) {
+		t.Skip("the two names are two files on this file system")
+	}
+	m := noteManifest("demo", "notes/strasse.md")
+	l := mustApply(t, root, copiesClone(t, m, "v1"), m)
+	putFile(t, root, "notes/strasse.md", "mine")
+	m = noteManifest("demo", "notes/stra\u00dfe.md")
+	next := updateFrom(t, root, copiesClone(t, m, "v1"), m, &ApplyOptions{Old: l})
+	if got := names(t, root, "notes"); len(got) != 1 || norm.NFC.String(got[0]) != "stra\u00dfe.md" {
+		t.Errorf("on disk: %+q", got)
+	}
+	if got := readText(t, filepath.Join(root, filepath.FromSlash("notes/stra\u00dfe.md"))); got != "mine" {
+		t.Errorf("the edit is gone: %q", got)
+	}
+	if !reflect.DeepEqual(next.files(), []string{"notes/stra\u00dfe.md"}) {
+		t.Errorf("recorded: %+q", next.files())
+	}
+
+	l = mustApply(t, root, skillClone(t, "s", map[string]string{"strasse/a.md": "v1"}), oneSkill("s"))
+	report := &SkillReport{}
+	updateFrom(t, root, skillClone(t, "s", map[string]string{"stra\u00dfe/a.md": "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillReport: report})
+	if got := joined(report); strings.Count(got, "git mv --force") != 1 || !strings.Contains(got, "changed only the spelling of its name") {
+		t.Errorf("notices: %q", report.Notices)
+	}
+}
+
+// #476 AC4: a run that stops while it renames files takes back its renames, and
+// leaves what another program wrote since cg copied the files.
+func TestStoppedRenameKeepsAnotherProgramsEdit(t *testing.T) {
+	for _, tt := range []struct {
+		name, want string
+		// second is what happens to the second file, notes/B.md, after the first rename.
+		second func(t *testing.T, root string)
+		// fail makes the second rename itself fail.
+		fail bool
+	}{
+		{"replaced", "notes/B.md changed while cg was running", func(t *testing.T, root string) {
+			t.Helper()
+			if err := os.Rename(putFile(t, root, "notes/other", "theirs"), filepath.Join(root, "notes", "B.md")); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"rename fails", "renaming notes/B.md to notes/b.md: no", func(t *testing.T, root string) {
+			t.Helper()
+			putFile(t, root, "notes/B.md", "theirs") // the same file, with new content
+		}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			if !ignoresCase(t, root) {
+				t.Skip("case-sensitive file system: nothing is renamed")
+			}
+			m := noteManifest("demo", "notes/A.md", "notes/B.md")
+			l := mustApply(t, root, copiesClone(t, m, "v1"), m)
+			m = noteManifest("demo", "notes/a.md", "notes/b.md")
+			clone, opts := copiesClone(t, m, "v2"), &ApplyOptions{Old: l}
+			SettleRenames(root, clone, m, opts)
+			defer func() { AfterWrite = nil }()
+			AfterWrite = func(rel string) error {
+				switch {
+				case rel == "notes/a.md":
+					tt.second(t, root)
+				case rel == "notes/b.md" && tt.fail:
+					return errors.New("no")
+				}
+				return nil
+			}
+			_, err := ApplyWith(root, clone, m, *opts)
+			wantErr(t, err, tt.want)
+			if got := readText(t, filepath.Join(root, "notes", "B.md")); got != "theirs" {
+				t.Errorf("B.md = %q", got)
+			}
+			if got := names(t, root, "notes"); !slices.Contains(got, "A.md") {
+				t.Errorf("on disk: %v", got)
+			}
+			if got := readText(t, filepath.Join(root, "notes", "A.md")); got != "v1" {
+				t.Errorf("A.md = %q", got)
+			}
+		})
 	}
 }
 

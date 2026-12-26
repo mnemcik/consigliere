@@ -593,7 +593,9 @@ cg doesn't rename any other extension. It refuses, and changes nothing, when
 When an install, an update or a restore by `cg init` fails, cg puts every file of
 that extension back, so the version you had keeps working. The error names any
 file it couldn't put back, for example on a full disk: restore those from git, and
-delete the ones it calls new. Extensions that the same run already finished stay,
+delete the ones it calls new. When it stops because another program changed a file
+that cg was about to rename, it takes back only its renames, and that program's
+change stays. This doesn't cover skill files, which cg renames later. Extensions that the same run already finished stay,
 and are recorded. One thing can be missing then: if the failed extension's entry
 records a source this run fetched, cg removes that source again. An extension of the run that was applied from the same source stays
 recorded, but its commands don't run until you have fixed the failure and run
@@ -646,7 +648,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 - **two files of one extension that are one file, or would be on some systems**:
   hook wrappers, git-hook scripts, notes, templates and skill files, in any
   combination, and a note or template inside the folder of one of the extension's
-  own skills. Letter case, composed or decomposed Unicode letters, invisible
+  own skills. Letter case (with `ß` the same as `ss`, and a ligature such as `ﬁ` the
+  same as its letters), composed or decomposed Unicode letters, invisible
   formatting characters, trailing spaces and dots, and what follows a colon don't
   count, and links are followed. The answer for two names is the same on every
   system, so an extension that installs for its author installs for everyone. An

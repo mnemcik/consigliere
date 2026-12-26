@@ -486,8 +486,9 @@ type skillPathPlan struct {
 	next    string // content id of data
 	op      skillOp
 	missing bool // the file was absent on disk
-	// renameFrom is the old path of a rename that only changes case, on a
-	// file system that ignores case: the file is renamed to dest first.
+	// renameFrom is the old path of a rename that changes only what destKey
+	// ignores, such as case, on a file system that ignores it too: the file is
+	// renamed to dest first.
 	renameFrom string
 	// clearDir says dest is now a directory, every file in it dropped: it is
 	// removed (once emptied) before the file is written.
@@ -824,8 +825,8 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			// A case-only rename: give the file the new name. The old one may be
 			// recorded under another target.
 			own := path.Dir(skillDirOf(dest)) + from[len(path.Dir(skillDirOf(from))):]
-			if !strings.EqualFold(own, dest) || !hasEntry(root, []string{own}, dest) {
-				own = dest // another spelling than by case, or a link leads from one name to the other
+			if destKey(own) != destKey(dest) || !hasEntry(root, []string{own}, dest) {
+				own = dest // a link leads from one name to the other
 			}
 			if name := entryName(root, dest); name != "" {
 				p.renameFrom = besideName(own, name)
@@ -1423,13 +1424,17 @@ func applySkillPath(root string, p *skillPathPlan, l *Ledger, snap *snapshot, re
 				from, to = path.Join(dir, from[len(both):]), path.Join(dir, to[len(both):])
 			}
 		}
+		what := "its case"
+		if !strings.EqualFold(from, to) { // "ß" to "ss", for example
+			what = "the spelling of its name"
+		}
 		if session.Printable(from) && session.Printable(to) {
-			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so run `git mv --force -- %s %s` from the workspace root before you commit",
-				from, to, gitMvWord(from), gitMvWord(to))
+			report.notice("renamed %s to %s (the extension changed only %s); git may keep the old spelling, so run `git mv --force -- %s %s` from the workspace root before you commit",
+				from, to, what, gitMvWord(from), gitMvWord(to))
 		} else {
-			report.notice("renamed %s to %s (the extension changed only its case); git may keep the old spelling, so rename it with git mv --force "+
+			report.notice("renamed %s to %s (the extension changed only %s); git may keep the old spelling, so rename it with git mv --force "+
 				"from the workspace root before you commit (its path holds characters cg doesn't print, shown as ?, so no command is given)",
-				session.Neutralise(from), session.Neutralise(to))
+				session.Neutralise(from), session.Neutralise(to), what)
 		}
 	}
 	record := func() {
