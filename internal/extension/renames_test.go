@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -691,13 +693,74 @@ func TestRenameThatFullFoldingIgnores(t *testing.T) {
 	if !reflect.DeepEqual(next.files(), []string{"notes/stra\u00dfe.md"}) {
 		t.Errorf("recorded: %+q", next.files())
 	}
+}
 
-	l = mustApply(t, root, skillClone(t, "s", map[string]string{"strasse/a.md": "v1"}), oneSkill("s"))
-	report := &SkillReport{}
-	updateFrom(t, root, skillClone(t, "s", map[string]string{"stra\u00dfe/a.md": "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillReport: report})
-	if got := joined(report); strings.Count(got, "git mv --force") != 1 || !strings.Contains(got, "changed only the spelling of its name") {
-		t.Errorf("notices: %q", report.Notices)
+// #476 AC3: a skill's file is renamed on disk, with a command for git. Its folder
+// keeps its name on disk, so git gets no command, which would make it two folders.
+func TestSkillRenameThatFullFoldingIgnores(t *testing.T) {
+	const dir = ".claude/skills/s/"
+	for _, tt := range []struct{ from, to, onDisk, command string }{
+		{"strasse.md", "stra\u00dfe.md", "stra\u00dfe.md", "git mv --force"},
+		{"strasse/a.md", "stra\u00dfe/a.md", "strasse/a.md", ""},
+	} {
+		root := t.TempDir()
+		if !oneName(t, root) {
+			t.Skip("the two names are two files on this file system")
+		}
+		git(t, root, "init", "-q")
+		git(t, root, "config", "user.name", "t")
+		git(t, root, "config", "user.email", "t@example.com")
+		l := mustApply(t, root, skillClone(t, "s", map[string]string{tt.from: "v1"}), oneSkill("s"))
+		commitAll(t, root)
+		report := &SkillReport{}
+		next := updateFrom(t, root, skillClone(t, "s", map[string]string{tt.to: "v2"}), oneSkill("s"), &ApplyOptions{Old: l, SkillReport: report})
+		if !containsDest(next.files(), dir+tt.to) || readText(t, filepath.Join(root, filepath.FromSlash(dir+tt.to))) != "v2" {
+			t.Errorf("%+q: recorded %+q", tt.to, next.files())
+		}
+		if got := joined(report); tt.command == "" && strings.Contains(got, "git mv") || !strings.Contains(got, tt.command) {
+			t.Errorf("%+q: %q", tt.to, got)
+		}
+		if tt.command != "" {
+			git(t, root, "mv", "--force", "--", dir+tt.from, dir+tt.to)
+			if got := joined(report); !strings.Contains(got, "changed only the spelling of its name") {
+				t.Errorf("notices: %q", got)
+			}
+		}
+		commitAll(t, root)
+		if got := names(t, root, dir+"."); len(got) != 2 {
+			t.Errorf("on disk: %+q", got)
+		}
+		if got := gitFiles(t, root); len(got) != 2 || !slices.Contains(got, dir+tt.onDisk) {
+			t.Errorf("git has %+q, want %+q", got, dir+tt.onDisk)
+		}
 	}
+}
+
+// gitFiles are the files git tracks at root.
+func gitFiles(t *testing.T, root string) []string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "git", "-C", root, "ls-files", "-z").Output() //nolint:gosec // a folder of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimRight(norm.NFC.String(string(out)), "\x00"), "\x00")
+}
+
+// #476 R2: a renamed file whose old name can't be looked for is named.
+func TestUndoNamesARenameItCantTakeBack(t *testing.T) {
+	root := t.TempDir()
+	if runtime.GOOS == osWindows || os.Geteuid() == 0 {
+		t.Skip("needs a folder that can't be listed: not on Windows, nor as root")
+	}
+	putFile(t, root, "notes/a.md", "v1")
+	dir := filepath.Join(root, "notes")
+	if err := os.Chmod(dir, 0o300); err != nil { //nolint:gosec // a folder of the test
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(dir, 0o700) }() //nolint:gosec // a folder of the test
+	snap := newSnapshot(root)
+	snap.renames = []diskRename{{from: "notes/A.md", to: "notes/a.md"}}
+	wantErr(t, snap.undoRenames(errors.New("stopped")), "stopped", "couldn't be put back", "notes/A.md")
 }
 
 // #476 AC4: a run that stops while it renames files takes back its renames, and

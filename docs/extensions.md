@@ -593,9 +593,10 @@ cg doesn't rename any other extension. It refuses, and changes nothing, when
 When an install, an update or a restore by `cg init` fails, cg puts every file of
 that extension back, so the version you had keeps working. The error names any
 file it couldn't put back, for example on a full disk: restore those from git, and
-delete the ones it calls new. When it stops because another program changed a file
-that cg was about to rename, it takes back only its renames, and that program's
-change stays. This doesn't cover skill files, which cg renames later. Extensions that the same run already finished stay,
+delete the ones it calls new. When it stops while it
+[gives files their new names](#renamed-files), before it has written anything, it
+takes back only the renames, so what another program changed meanwhile stays. This
+doesn't cover skill files, which cg renames later. Extensions that the same run already finished stay,
 and are recorded. One thing can be missing then: if the failed extension's entry
 records a source this run fetched, cg removes that source again. An extension of the run that was applied from the same source stays
 recorded, but its commands don't run until you have fixed the failure and run
@@ -673,8 +674,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   with hooks, now or before the update, when `.claude/settings.json` does.
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
-  content is identical. Paths are compared by where they lead, without regard
-  to letter case, since some file systems ignore it. A note or template may move
+  content is identical. Paths are compared by where they lead, and the
+  differences between names that don't count above don't count here. A note or template may move
   from one extension to another in one update; if its content changes with the
   move, or it was a skill file, first update the extension that drops it. Two
   extensions that already share a note or template, from an older cg, can still

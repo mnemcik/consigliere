@@ -334,7 +334,9 @@ func (r diskRename) undo(root string) error {
 	if entryName(root, r.from) == path.Base(r.to) {
 		return renameFile(root, r.to, r.from)
 	}
-	return nil
+	// In a folder that can't be listed, the names can't be told.
+	_, err := os.ReadDir(filepath.Dir(filepath.Join(root, filepath.FromSlash(r.from))))
+	return err
 }
 
 // reportRenames says for which files in rs git still has the old name, and how

@@ -825,8 +825,11 @@ func planSkills(root, manifestDir string, m *Manifest, opts *ApplyOptions, repor
 			// A case-only rename: give the file the new name. The old one may be
 			// recorded under another target.
 			own := path.Dir(skillDirOf(dest)) + from[len(path.Dir(skillDirOf(from))):]
-			if destKey(own) != destKey(dest) || !hasEntry(root, []string{own}, dest) {
-				own = dest // a link leads from one name to the other
+			if !strings.EqualFold(own, dest) || !hasEntry(root, []string{own}, dest) {
+				// Another spelling than by case, or a link leads from one name to the
+				// other. A folder's name stays on disk, and git, which ignores only
+				// case, would take the old one for a second folder (#476).
+				own = dest
 			}
 			if name := entryName(root, dest); name != "" {
 				p.renameFrom = besideName(own, name)
