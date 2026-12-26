@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mnemcik/consigliere/internal/session"
 )
 
 const (
@@ -196,7 +198,8 @@ func writeUpdatedMarker(from, to string) {
 }
 
 func logError(msg string, err error) {
-	line := fmt.Sprintf("[%s] %s: %v\n", nowISO(), msg, err)
+	// One line, whatever the error quotes: a path, or what a new cg printed.
+	line := session.Neutralise(fmt.Sprintf("[%s] %s: %v", nowISO(), msg, err)) + "\n"
 	f, e := os.OpenFile(ErrorLogPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if e != nil {
 		return // best-effort; the log itself must never break the worker
