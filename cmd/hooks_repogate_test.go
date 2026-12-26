@@ -84,6 +84,9 @@ func externalClone(t *testing.T, slug string) string {
 		{"init", "--quiet", "--initial-branch=main", dir},
 		{"-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "init"},
 		{"-C", dir, "remote", "add", "origin", "git@github.com:" + slug + ".git"},
+		{"-C", dir, "branch", "feature"},
+		{"-C", dir, "update-ref", "refs/remotes/origin/main", "refs/heads/main"},
+		{"-C", dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"},
 	} {
 		if _, err := gitx.RunClean(ctx, "", args...); err != nil {
 			t.Fatalf("git %v: %v", args, err)
@@ -105,18 +108,18 @@ func TestPushGateSessionWorkspace(t *testing.T) {
 	}
 	t.Setenv("CLAUDE_PROJECT_DIR", ws)
 	for cmd, want := range map[string]string{
-		"git push origin HEAD:main":                   "deny",
-		"git push origin feature":                     "allow",
-		"cg worktree land --strategy direct-to-main":  "deny",
-		"cg worktree land":                            "",
-		"cd " + ext + " && git push origin HEAD:main": "deny",
+		"git push origin HEAD:main":                                     "deny",
+		"git push origin feature":                                       "allow",
+		"cg worktree land --strategy direct-to-main":                    "deny",
+		"cg worktree land":                                              "",
+		"cd " + filepath.ToSlash(ext) + " && git push origin HEAD:main": "deny",
 	} {
 		if got := decision(pushGate(t, "", ext, cmd)); got != want {
 			t.Errorf("%q with CLAUDE_PROJECT_DIR: got %q, want %q", cmd, got, want)
 		}
 	}
 	// A cwd inside another workspace: the session's tables still win (Q15).
-	if got := decision(pushGate(t, "", direct, "cd "+ext+" && git push origin HEAD:main")); got != "deny" {
+	if got := decision(pushGate(t, "", direct, "cd "+filepath.ToSlash(ext)+" && git push origin HEAD:main")); got != "deny" {
 		t.Errorf("cwd in another workspace: got %q, want deny", got)
 	}
 	// CG_WORKSPACE takes precedence over CLAUDE_PROJECT_DIR.
@@ -136,7 +139,7 @@ func TestPushGateSessionWorkspace(t *testing.T) {
 	// Without CLAUDE_PROJECT_DIR, the cwd's workspace (one a clone could
 	// plant) doesn't stand in for it: its allow is not given.
 	t.Setenv("CLAUDE_PROJECT_DIR", "")
-	if got := decision(pushGate(t, "", direct, "cd "+ext+" && git push origin HEAD:main")); got == "allow" {
+	if got := decision(pushGate(t, "", direct, "cd "+filepath.ToSlash(ext)+" && git push origin HEAD:main")); got == "allow" {
 		t.Errorf("broken CG_WORKSPACE, cwd in another workspace: got the cwd workspace's allow")
 	}
 }
@@ -161,7 +164,7 @@ func TestPushGateRunsRepoGateFirst(t *testing.T) {
 	}
 
 	pr := externalClone(t, "org/pr-repo")
-	if _, err := gitx.Run(context.Background(), pr, "checkout", "--quiet", "-b", "feature"); err != nil {
+	if _, err := gitx.Run(context.Background(), pr, "checkout", "--quiet", "feature"); err != nil {
 		t.Fatal(err)
 	}
 	if out := pushGate(t, "s1", pr, cmd); decision(out) != "deny" || !strings.Contains(out, "primary clone") {

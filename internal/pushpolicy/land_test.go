@@ -34,6 +34,30 @@ func gitRepo(t *testing.T, dir, slug string) string {
 	return dir
 }
 
+// A `cd` before a land is read as written: `cd -P` follows a link before `..`.
+func TestLandFolderKeepsLinks(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(base, "x") + string(filepath.Separator) + "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "r"
+	if got := (cdArgs{first: path}).target(base); got != path {
+		t.Errorf("target = %q, want %q", got, path)
+	}
+}
+
+// knowDefaultBranch gives the clone at dir what `git clone` records about
+// origin's default branch, main, and a branch feature.
+func knowDefaultBranch(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{
+		{"branch", "feature"},
+		{"update-ref", "refs/remotes/origin/main", "refs/heads/main"},
+		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"},
+	} {
+		if _, err := gitx.RunClean(context.Background(), dir, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+}
+
 func landAreas(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -70,6 +94,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := gitRepo(t, filepath.Join(base, "ext"), "org/pr-repo")
+	knowDefaultBranch(t, outside)
 	direct := gitRepo(t, filepath.Join(base, "dir"), "org/direct-repo")
 	undeclared := gitRepo(t, filepath.Join(base, "und"), "org/other")
 	configured := gitRepo(t, filepath.Join(base, "cfg"), "org/pr-repo")

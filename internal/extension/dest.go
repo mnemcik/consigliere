@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/mnemcik/consigliere/internal/githooks"
@@ -503,9 +504,11 @@ func destKey(p string) string {
 // ledger spells it, with others: equal for two names that some system takes as one.
 func DestKey(dest string) string { return destKey(CleanDest(dest)) }
 
-// foldName maps names that strings.EqualFold calls equal to one string, in
-// composed form (NFC), without the invisible formatting characters HFS+ ignores.
-// It folds the decomposed form, since a letter and its mark can fold on their own.
+// foldName maps names that strings.EqualFold or full Unicode case folding calls
+// equal to one string, in composed form (NFC), without the invisible formatting
+// characters HFS+ ignores. Full folding, as APFS does it, also makes "ß" and "ss"
+// one (#476). It folds the decomposed form, since a letter and its mark can fold
+// on their own.
 func foldName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Cf, r) {
@@ -513,7 +516,8 @@ func foldName(s string) string {
 		}
 		return r
 	}, s)
-	return norm.NFC.String(strings.ToLower(strings.ToUpper(norm.NFD.String(s))))
+	s = cases.Fold().String(norm.NFD.String(s))
+	return norm.NFC.String(strings.ToLower(strings.ToUpper(s)))
 }
 
 // keyWithin reports whether key p is key dir or below it.

@@ -593,7 +593,10 @@ cg doesn't rename any other extension. It refuses, and changes nothing, when
 When an install, an update or a restore by `cg init` fails, cg puts every file of
 that extension back, so the version you had keeps working. The error names any
 file it couldn't put back, for example on a full disk: restore those from git, and
-delete the ones it calls new. Extensions that the same run already finished stay,
+delete the ones it calls new. When it stops while it
+[gives files their new names](#renamed-files), before it has written anything, it
+takes back only the renames, so what another program changed meanwhile stays. This
+doesn't cover skill files, which cg renames later. Extensions that the same run already finished stay,
 and are recorded. One thing can be missing then: if the failed extension's entry
 records a source this run fetched, cg removes that source again. An extension of the run that was applied from the same source stays
 recorded, but its commands don't run until you have fixed the failure and run
@@ -646,7 +649,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
 - **two files of one extension that are one file, or would be on some systems**:
   hook wrappers, git-hook scripts, notes, templates and skill files, in any
   combination, and a note or template inside the folder of one of the extension's
-  own skills. Letter case, composed or decomposed Unicode letters, invisible
+  own skills. Letter case (with `ß` the same as `ss`, and a ligature such as `ﬁ` the
+  same as its letters), composed or decomposed Unicode letters, invisible
   formatting characters, trailing spaces and dots, and what follows a colon don't
   count, and links are followed. The answer for two names is the same on every
   system, so an extension that installs for its author installs for everyone. An
@@ -670,8 +674,8 @@ every extension of the run. `--force` doesn't skip the check. They refuse:
   with hooks, now or before the update, when `.claude/settings.json` does.
 - **a note, template or skill** where another extension's ledger, or another
   extension of the same run, has a note, template or skill file, also when the
-  content is identical. Paths are compared by where they lead, without regard
-  to letter case, since some file systems ignore it. A note or template may move
+  content is identical. Paths are compared by where they lead, and the
+  differences between names that don't count above don't count here. A note or template may move
   from one extension to another in one update; if its content changes with the
   move, or it was a skill file, first update the extension that drops it. Two
   extensions that already share a note or template, from an older cg, can still
@@ -713,19 +717,20 @@ renamed, deleted and named once, and recorded under both paths.
 ### Renamed files
 
 When a new version renames a hook wrapper, git-hook script, note or template only
-in one of the ways that don't count above, such as `Guide.md` to `guide.md`, both
-names are one file on macOS and Windows. `cg extension update` then treats it as
-the same file: your edits to a note or template are kept, one you deleted stays
+in one of the ways that don't count above, such as `Guide.md` to `guide.md`, the disk
+can take both names as one file. macOS and Windows do so for letter case, but for `ß`
+and `ss`, or a ligature and its letters, only macOS does. Where they are one file,
+`cg extension update` treats it as the same file: your edits to a note or template are kept, one you deleted stays
 deleted, and a hook is registered once, under its new name. cg also gives the file its new name on disk,
 as it does when the name on disk isn't the recorded one, for example after a clone
 in which git kept the old name. Folder names stay as they are. Where git still
 tracks the old name, cg prints the `git mv` command to run. If the update fails, the
 old name [comes back](#an-update-that-fails-or-is-cut-off).
 
-On Linux the two names are two files as long as the old one is there: the new one is
+Elsewhere, such as on Linux, the two names are two files as long as the old one is there: the new one is
 installed, and the old one is handled like any
 [file the extension no longer ships](#files-you-change). A note or template whose old
-file you deleted counts as renamed on Linux too, so it stays deleted. When you
+file you deleted counts as renamed there too, so it stays deleted. When you
 made one of the two names a link to the other, the new name takes over the record, so
 your edits are kept, and the old one is a file the extension no longer ships.
 
