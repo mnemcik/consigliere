@@ -34,6 +34,15 @@ func gitRepo(t *testing.T, dir, slug string) string {
 	return dir
 }
 
+// A `cd` before a land is read as written: `cd -P` follows a link before `..`.
+func TestLandFolderKeepsLinks(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(base, "x") + string(filepath.Separator) + "link" + string(filepath.Separator) + ".." + string(filepath.Separator) + "r"
+	if got := (cdArgs{first: path}).target(base); got != path {
+		t.Errorf("target = %q, want %q", got, path)
+	}
+}
+
 // knowDefaultBranch gives the clone at dir what `git clone` records about
 // origin's default branch, main, and a branch feature.
 func knowDefaultBranch(t *testing.T, dir string) {
@@ -642,7 +651,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	// is added. Slashes, so that each word has only one reading on Windows too.
 	target := filepath.ToSlash(direct)
 	atCap := strings.Repeat("echo cd "+target+"; ", maxLandReadings)
-	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, filepath.Clean(target)}) {
+	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, target}) {
 		t.Errorf("%d cd words: capped = %v, directories = %q; want them read", maxLandReadings, capped, out)
 	}
 	if out, capped := landTargets(atCap+"echo cd "+target+"; ", GateInput{SessionCWD: base}); !capped || !slices.Equal(out, []string{base}) {

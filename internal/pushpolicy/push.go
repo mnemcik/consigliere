@@ -138,8 +138,12 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 	if !ok {
 		return nil, false
 	}
-	base := hookCwd(in)
-	states, seen := []shellState{{base, true}}, []string{base}
+	states, seen := []shellState{}, []string{}
+	for i, dir := range startFolders(hookCwd(in)) {
+		if i == 0 || slices.ContainsFunc(cmds, func(c shellCommand) bool { return c.words[0].text == "cd" && len(c.words) == 2 && climbs(c.words[1]) }) {
+			states, seen = append(states, shellState{dir, true}), append(seen, dir)
+		}
+	}
 	for i, c := range cmds {
 		name := c.words[0].text
 		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words) || c.after == "|" && !lineFilter(name, c.words[1:]) {
@@ -240,6 +244,11 @@ func entersFolder(words []shellWord, base string) (dirs []string, certain bool) 
 	}
 	if dir, found := folderFrom(w, base); found {
 		dirs = append(dirs, dir)
+	} else if climbs(w) && !w.home {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(base, p)
+		}
+		return []string{filepath.Clean(p)}, false // dash gets past `missing/..`
 	}
 	if !w.home {
 		for _, d := range cdPath(p, base) {
@@ -249,6 +258,32 @@ func entersFolder(words []shellWord, base string) (dirs []string, certain bool) 
 		}
 	}
 	return dirs, len(dirs) > 0
+}
+
+// climbs reports whether `cd w` goes up from the folder it starts in.
+func climbs(w shellWord) bool { return strings.Contains(w.text, "..") }
+
+// startFolders are the paths by which the shell may know the folder it starts
+// in, the given one first. Through a link, `..` leads elsewhere from each.
+func startFolders(cwd string) []string {
+	dirs := []string{cwd}
+	direct, err := filepath.EvalSymlinks(cwd)
+	if pwd := shellPath(os.Getenv("PWD")); filepath.IsAbs(pwd) && sameFolder(pwd, cwd) {
+		dirs = append(dirs, filepath.Clean(pwd))
+	}
+	if err == nil && !slices.Contains(dirs, direct) {
+		dirs = append(dirs, direct)
+	}
+	return dirs
+}
+
+func sameFolder(a, b string) bool {
+	fa, err := os.Stat(a) //nolint:gosec // only looks, as the shell would
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
 }
 
 // planPush reads the whole command: the folder it runs in and the arguments
@@ -274,6 +309,12 @@ func planPush(in GateInput) (dir string, pushes [][]string, ok bool) {
 		case name == "cd":
 			if i == 0 && len(args) == 1 && !args[0].status && (len(cmds) == 1 || cmds[1].after != "|" && cmds[1].after != "||") {
 				dir, known = existingFolder(args[0], dir)
+				if climbs(args[0]) {
+					for _, start := range startFolders(hookCwd(in))[1:] {
+						other, found := existingFolder(args[0], start)
+						known = known && found && sameFolder(dir, other)
+					}
+				}
 			}
 		case name == "echo":
 			known = !slices.ContainsFunc(args, func(w shellWord) bool { return w.home })
@@ -391,8 +432,8 @@ func cdPath(p, base string) []string {
 	return dirs
 }
 
-// enters reports whether the shell gets past every `..` in p on its way from
-// base: it refuses `missing/..`, which cleaning the path would drop.
+// enters reports whether every shell gets past each `..` in p on its way from
+// base: most refuse `missing/..`, which cleaning the path would drop.
 func enters(p, base string) bool {
 	if filepath.IsAbs(p) {
 		vol := filepath.VolumeName(p)
@@ -523,6 +564,9 @@ func (r *commandReader) step() bool {
 			r.add(escaped)
 		}
 	case c == '$' && r.next() == '?':
+		if !r.endsAt(r.pos + 2) {
+			return false
+		}
 		r.add(c)
 		r.pos++
 		r.add('?')
@@ -592,6 +636,28 @@ func (r *commandReader) operator(c rune) bool {
 	return true
 }
 
+// zsh reads some characters right after `$?` as a part of it (`$?[…]`, `$?:h`),
+// and runs what stands in them. So `$?` is read only where its word ends, or
+// before a blank in quotes.
+
+// pastBreaks skips the escaped line breaks at a position.
+func (r *commandReader) pastBreaks(at int) int {
+	for at+1 < len(r.src) && r.src[at] == '\\' && r.src[at+1] == '\n' {
+		at += 2
+	}
+	return at
+}
+
+func (r *commandReader) blankAt(at int) bool {
+	return at < len(r.src) && strings.ContainsRune(" \t\n", r.src[at])
+}
+
+// endsAt reports whether an unquoted word ends at a position.
+func (r *commandReader) endsAt(at int) bool {
+	at = r.pastBreaks(at)
+	return at >= len(r.src) || r.blankAt(at) || strings.ContainsRune(";&|", r.src[at])
+}
+
 func (r *commandReader) single() bool {
 	r.inWord = true
 	for r.pos++; r.pos < len(r.src); r.pos++ {
@@ -622,6 +688,14 @@ func (r *commandReader) double() bool {
 			if r.next() != '?' {
 				return false
 			}
+			at := r.pastBreaks(r.pos + 2)
+			if at < len(r.src) && r.src[at] == '"' {
+				if !r.endsAt(at + 1) {
+					return false
+				}
+			} else if !r.blankAt(at) {
+				return false
+			}
 			r.word.status = true
 		case c == '\\' && r.next() == '\n':
 			r.pos++
@@ -643,13 +717,27 @@ func printable(c rune) bool { return c >= ' ' && c != 0x7f || c == '\n' || c == 
 type pushRepos struct {
 	areasDir string
 	byDir    map[string]*pushRepo
+	asked    askedNames
+}
+
+// askedNames counts the names git was asked about in one command, over all its
+// folders: as branches, as branches of origin and as sources.
+type askedNames struct{ branches, atOrigin, sources int }
+
+// more counts one more name, unless there were maxPushNames.
+func (rs *pushRepos) more(n *int) bool {
+	if *n >= maxPushNames {
+		return false
+	}
+	*n++
+	return true
 }
 
 func (rs *pushRepos) at(ctx context.Context, dir string) *pushRepo {
 	if r, ok := rs.byDir[dir]; ok {
 		return r
 	}
-	r := &pushRepo{dir: dir, policy: Unknown, aliases: map[string]string{}, local: map[string]bool{}, origin: map[string]bool{}, tags: map[string]bool{}}
+	r := &pushRepo{all: rs, dir: dir, policy: Unknown, aliases: map[string]string{}, local: map[string]bool{}, origin: map[string]bool{}, tags: map[string]bool{}}
 	rs.byDir[dir] = r
 	remote, err := gitx.RemoteURL(ctx, dir, originRemote)
 	if err != nil || remote == "" {
@@ -674,6 +762,7 @@ const (
 
 // pushRepo is what decides where a push from a folder goes.
 type pushRepo struct {
+	all               *pushRepos
 	dir, slug, policy string
 	def               string // the default branch, "" when declared direct
 	current           string // the current branch, "" when HEAD is detached
@@ -748,7 +837,6 @@ func (r *pushRepo) pushesSubmodules() bool {
 type verdict struct {
 	deny     string   // the reason, when it goes to the default branch
 	unsure   bool     // a part of it isn't clear
-	plain    bool     // it names no target
 	branches []string // the other branches it goes to
 }
 
@@ -824,7 +912,6 @@ func (r *pushRepo) judge(ctx context.Context, args []string) verdict {
 	}
 	v.unsure = v.unsure || remote != originRemote
 	if len(words) < 2 {
-		v.plain = true
 		v.unsure = v.unsure || how.deletes
 		r.noTarget(ctx, &v)
 		return v
@@ -895,6 +982,11 @@ func (r *pushRepo) target(ctx context.Context, v *verdict, ref string, how pushK
 		short, found := strings.CutPrefix(name, gitx.BranchRef(""))
 		if !found {
 			short = strings.TrimPrefix(name, "heads/")
+			if short != name && name == r.def { // origin may have both
+				r.name(ctx, v, name, false)
+				return
+			}
+			v.unsure = v.unsure || short != name && gitx.SameName(name, r.def)
 			// By a short name that isn't known to be a branch at origin, git
 			// may delete or move a tag there. A new one becomes what its source
 			// is: a branch or a tag.
@@ -978,7 +1070,7 @@ func (r *pushRepo) mayBeTag(ctx context.Context, source string) bool {
 	if is, ok := r.tags[source]; ok {
 		return is
 	}
-	if len(r.tags) >= maxPushNames || strings.HasPrefix(source, "-") {
+	if strings.HasPrefix(source, "-") || !r.all.more(&r.all.asked.sources) {
 		return true
 	}
 	// The ref that git finds by this name, after any link: "" for a commit.
@@ -990,7 +1082,7 @@ func (r *pushRepo) mayBeTag(ctx context.Context, source string) bool {
 // atOrigin reports whether this clone has a copy of origin's branch name.
 func (r *pushRepo) atOrigin(ctx context.Context, name string) bool {
 	has, ok := r.origin[name]
-	if !ok && len(r.origin) < maxPushNames && branchNameRe.MatchString(name) {
+	if !ok && branchNameRe.MatchString(name) && r.all.more(&r.all.asked.atOrigin) {
 		has = gitx.RefExists(ctx, r.dir, gitx.OriginRef(name))
 		r.origin[name] = has
 	}
@@ -1005,7 +1097,7 @@ func (r *pushRepo) leadsTo(ctx context.Context, name string) string {
 	if to, ok := r.aliases[name]; ok {
 		return to
 	}
-	if len(r.aliases) >= maxPushNames {
+	if !r.all.more(&r.all.asked.branches) {
 		return ""
 	}
 	to := ""

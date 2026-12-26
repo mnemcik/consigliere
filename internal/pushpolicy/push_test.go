@@ -2,7 +2,9 @@ package pushpolicy
 
 import (
 	"context"
+	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -159,7 +161,7 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			"git push origin feat && git push origin main", "git push origin feat\ngit push origin main", "git push origin feat || git push origin main",
 			"make test && git push origin main", "git push origin \\\nmain", "sudo git push origin main", "timeout 60 git push -u origin main", "git submodule foreach git push origin main",
 			"make test 2>&1 | tail -5; git push origin main; make clean", "cd " + slashed(f.pr) + " && make test && git push origin main", "make test; cd ../pr2 && git push origin main",
-			"cd " + slashed(f.base, "pr2") + " && git push", "cd ../pr2 && git push origin main", "cd ../missing; git push origin main",
+			"cd " + slashed(f.base, "pr2") + " && git push", "cd ../pr2 && git push origin main", "cd ../missing; git push origin main", "cd ../direct && cd missing/../../pr2 && git push origin main",
 			"cd ../direct && git push && cd ../pr2 && git push origin main",
 		},
 		"": {
@@ -438,6 +440,53 @@ func TestPushOddFolders(t *testing.T) {
 	}
 }
 
+// The shell may know the folder it starts in by another path, and then `..`
+// leads elsewhere.
+func TestPushStartsBehindLink(t *testing.T) {
+	f := newPushFixture(t)
+	other := filepath.Join(f.base, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(other, "in")
+	if err := os.Symlink(filepath.Join(f.base, "direct"), link); err != nil {
+		t.Skipf("no links here: %v", err)
+	}
+	knowDefaultBranch(t, gitRepo(t, filepath.Join(other, "pr"), "org/pr-two")) // on main, and base/pr on feat
+	in := filepath.Join(f.base, "direct")
+	allowed := []string{"cd ../pr && git push", "cd ../pr; git push origin HEAD"}
+	f.check(in, map[string][]string{"allow": allowed})
+	for _, tc := range [][2]string{{in, link}, {link, in}, {link, ""}} {
+		t.Setenv("PWD", tc[1])
+		f.check(tc[0], map[string][]string{
+			"deny":  {"cd ../pr && git push", "cd ../pr && make test && git push origin main", "cd . && cd ../pr; git push"},
+			"":      {"cd ../pr && git push origin feat"},
+			"allow": {"cd " + slashed(f.pr) + " && git push", "git push origin main"},
+		})
+	}
+	t.Setenv("PWD", f.base) // another folder: the shell doesn't take it over
+	f.check(in, map[string][]string{"allow": allowed})
+}
+
+// A default branch whose own name starts with `heads/`, or that differs from a
+// target only in how an accent is written.
+func TestPushOddDefaultBranch(t *testing.T) {
+	t.Parallel()
+	for def, cases := range map[string]map[string][]string{
+		"heads/dev": {
+			"deny":  {"git push origin HEAD:heads/dev", "git push origin heads/dev", "git push origin HEAD:refs/heads/heads/dev", "git push origin :heads/dev", "make test && git push origin feat:heads/dev"},
+			"":      {"git push origin HEAD:heads/Dev"},
+			"allow": {"git push origin feat", "git push origin HEAD:refs/heads/dev"},
+		},
+		"caf\u00e9": {"deny": {"git push origin HEAD:caf\u00e9"}, "": {"git push origin HEAD:cafe\u0301", "git push origin HEAD:CAF\u00c9"}, "allow": {"git push origin HEAD:cafe"}},
+	} {
+		f := newPushFixture(t)
+		f.git(f.pr, "update-ref", "refs/remotes/origin/"+def, "main")
+		f.git(f.pr, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+def)
+		f.check(f.pr, cases)
+	}
+}
+
 // The hook has a time limit, so a long command must not cost much more.
 func TestPushLongCommand(t *testing.T) {
 	f := newPushFixture(t)
@@ -579,6 +628,27 @@ func TestPushManyBranches(t *testing.T) {
 	if len(repo.aliases) > maxPushNames {
 		t.Errorf("git was asked about %d names, want at most %d", len(repo.aliases), maxPushNames)
 	}
+	// The cap counts over all folders, and for sources too.
+	all := &pushRepos{areasDir: f.areas, byDir: map[string]*pushRepo{}}
+	names, sources := 0, 0
+	for i := range 3 {
+		repo := all.at(context.Background(), filepath.Join(f.pr, "sub"+strconv.Itoa(i)))
+		var args strings.Builder
+		for j := range maxPushNames - 1 {
+			args.WriteString(" s" + strconv.Itoa(i) + "x" + strconv.Itoa(j) + ":other")
+		}
+		repo.judge(context.Background(), strings.Fields("origin"+args.String()))
+		names, sources = names+len(repo.aliases), sources+len(repo.tags)
+	}
+	if names > maxPushNames || sources > maxPushNames {
+		t.Errorf("git was asked about %d names and %d sources, want at most %d each", names, sources, maxPushNames)
+	}
+	// A command that goes through more folders than cg follows.
+	chain := func(n int) string { return "make x; " + strings.Repeat("cd deep; ", n) + "git push origin main" }
+	if err := os.MkdirAll(filepath.Join(f.pr, strings.Repeat("deep/", maxPushFolders+1)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.check(f.pr, map[string][]string{"deny": {chain(5)}, "": {chain(maxPushFolders + 1)}})
 }
 
 // An origin that only a file of older gits describes.
@@ -635,6 +705,71 @@ func TestPushShellPath(t *testing.T) {
 		"deny":  {"cd '" + posix(f.pr) + "' && make test && git push origin main"},
 	})
 	f.check(filepath.Join(f.base, "pr2"), map[string][]string{"": {"cd /tmp && git push", "cd /tmp && make test && git push"}, "deny": {"cd /tmp; git push"}})
+}
+
+// What the reader accepts, every shell must read the same way, and run nothing
+// in it.
+func TestReadCommandsAsShells(t *testing.T) {
+	t.Parallel()
+	pieces := []string{
+		"$?", "$?", `"$?"`, `"$?`, `"`, "'", " ", " ", "[", "]", "[path[", "]]", ":", ":h", ":F:", `\$(echo RAN >&2; echo 1)`, "\\`echo RAN >&2\\`", `\`, "\\\n", "\n",
+		"a", "1", "=", "~", "~/", "!", "#", "^", "*", "?", "{a,b}", "(", ")", "%", "@", "+", "-", ",", ".", "/", "é", "$", `\"`, `\$`, "$$", "${?}", "<", ">", "\t",
+	}
+	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // the same words in every run
+	texts := []string{
+		`"$?[path[\$(echo RAN >&2; echo 1)]]"`, `"$?:F:path[\$(echo RAN >&2; echo 1)]:h"`, `$?"[path[\$(echo RAN >&2; echo 1)]]"`, `"$?""[path[\$(echo RAN >&2; echo 1)]]"`,
+		"\"$?\\\n[path[\\$(echo RAN >&2; echo 1)]]\"", "\"$?\"\\\n\"[path[\\$(echo RAN >&2; echo 1)]]\"", "$?'[path[$(echo RAN >&2; echo 1)]]'",
+	}
+	for _, s := range texts {
+		if cmds, ok := readCommands("p " + s); ok {
+			t.Errorf("readCommands(%q) = %v, want it refused", s, cmds)
+		}
+	}
+	texts = []string{`"exit $?"`, "$?", `"$? [path[\$(echo RAN >&2; echo 1)]]"`, `"$?" "[a"`, `a"$?"`}
+	for _, s := range texts {
+		if _, ok := readCommands("p " + s); !ok {
+			t.Errorf("readCommands(%q) is refused, want it read", s)
+		}
+	}
+	for tries := 0; len(texts) < 300 && tries < 200000; tries++ {
+		var s strings.Builder
+		for range 1 + random.IntN(7) {
+			s.WriteString(pieces[random.IntN(len(pieces))])
+		}
+		if cmds, ok := readCommands("p " + s.String()); ok && len(cmds) == 1 && strings.ContainsAny(s.String(), "$[:\\~\"") {
+			texts = append(texts, s.String())
+		}
+	}
+	for _, shell := range []string{"bash", "dash", "zsh"} {
+		path, err := exec.LookPath(shell)
+		if err != nil || runtime.GOOS == "windows" {
+			t.Logf("no %s here", shell)
+			continue
+		}
+		for _, s := range texts {
+			cmds, _ := readCommands("p " + s)
+			want := ""
+			for _, w := range cmds[0].words[1:] {
+				if w.home {
+					w.text = "/h" + strings.TrimPrefix(w.text, "~")
+				}
+				if w.status {
+					w.text = strings.ReplaceAll(w.text, "$?", "0")
+				}
+				want += "<" + w.text + ">"
+			}
+			if strings.Contains(s, `\$?`) || strings.Contains(s, "'") && strings.Contains(s, "$?") {
+				continue // the word keeps a `$?` that is text
+			}
+			cmd := exec.CommandContext(t.Context(), path, "-c", "p() { [ $# = 0 ] || printf '<%s>' \"$@\"; }\np "+s) //nolint:gosec // the test's own words
+			cmd.Env = []string{"HOME=/h", "PATH=" + os.Getenv("PATH"), "LC_ALL=C.UTF-8", "ZDOTDIR=/nonexistent"}
+			var out, errs strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &errs
+			if err := cmd.Run(); err != nil || out.String() != want || errs.Len() > 0 {
+				t.Errorf("%s reads %q as %q, want %q (%v, %s)", shell, s, out.String(), want, err, errs.String())
+			}
+		}
+	}
 }
 
 func TestReadCommands(t *testing.T) {

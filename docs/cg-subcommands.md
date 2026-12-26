@@ -475,11 +475,13 @@ run from a PR-only repository is denied; run the land as its own command.
   read, because a plain `sh` takes its `&` for "in the background".
 - **What may stand beside a push:** one `cd <folder>` at the start, to a folder
   that exists (a relative one is read from the hook's `cwd`; when `CDPATH` is
-  set, it must start with `./` or `../`); `git add` and
-  `git commit`; `echo` with plain text or `$?`; `| tail`, `| head` or `| cat`
-  with only a line count. An allow covers the whole command, so another
-  command in it leaves the decision to the normal permission flow. Run the push
-  as a command of its own to keep the allow.
+  set, it must start with `./` or `../`; one with `..` must lead to the same
+  folder by every path the shell may know the `cwd` by); `git add` and
+  `git commit`; `echo` with plain text or `$?`, which must end its word or stand
+  before a blank in quotes (`"exit $?"`), because zsh reads more after it;
+  `| tail`, `| head` or `| cat` with only a line count. An allow covers the whole
+  command, so another command in it leaves the decision to the normal
+  permission flow. Run the push as a command of its own to keep the allow.
 - **Where a push goes** is read as git reads it, for every target: from the
   branch name (`x`, `heads/x`, `refs/heads/x`), the current branch, and git's
   settings (`push.default`, the upstream branch, the remote a plain push goes
@@ -535,7 +537,10 @@ run from a PR-only repository is denied; run the land as its own command.
   words in quotes or a redirection between them. cg sees `CDPATH` only when the
   hook's environment has it: one that a shell sets without exporting it, or
   that the command sets itself, isn't taken into account. It takes `chdir`,
-  zsh's other name for `cd`, for a command that changes no folder.
+  zsh's other name for `cd`, for a command that changes no folder. When the
+  clone's record of a branch of `origin` is out of date and `origin` has only a
+  tag of that name, a push that deletes or overwrites the short name (`:x`,
+  `+main:x`) gets an allow and changes the tag.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of

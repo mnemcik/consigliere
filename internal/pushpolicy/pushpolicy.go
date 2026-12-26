@@ -738,11 +738,10 @@ func (a cdArgs) target(base string) string {
 		}
 		p = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(p, "~"), "/"))
 	}
-	p = shellPath(p)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	return filepath.Clean(p) // `..` as the shell reads it: by name, not through a link
+	return p
 }
 
 // cdArgTarget is the directory `cd` goes to from base when rest is the text
