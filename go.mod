@@ -2,7 +2,7 @@ module github.com/mnemcik/consigliere
 
 go 1.26.0
 
-toolchain go1.26.12
+toolchain go1.27.5
 
 require (
 	github.com/charmbracelet/huh v1.0.1
