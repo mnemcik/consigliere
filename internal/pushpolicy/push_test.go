@@ -712,6 +712,10 @@ func TestPushShellPath(t *testing.T) {
 	f.check(filepath.Join(f.base, "pr2"), map[string][]string{"": {"cd /tmp && git push", "cd /tmp && make test && git push"}, "deny": {"cd /tmp; git push"}})
 }
 
+func allNamed(cmds []shellCommand, name string) bool {
+	return !slices.ContainsFunc(cmds, func(c shellCommand) bool { return c.words[0].text != name || c.after == "|" })
+}
+
 // What the reader accepts, every shell must read the same way, and run nothing
 // in it.
 func TestReadCommandsAsShells(t *testing.T) {
@@ -720,17 +724,22 @@ func TestReadCommandsAsShells(t *testing.T) {
 		"$?", "$?", `"$?"`, `"$?`, `"`, "'", " ", " ", "[", "]", "[path[", "]]", ":", ":h", ":F:", `\$(echo RAN >&2; echo 1)`, "\\`echo RAN >&2\\`", `\`, "\\\n", "\n",
 		"a", "1", "=", "~", "~/", "!", "#", "^", "*", "?", "{a,b}", "(", ")", "%", "@", "+", "-", ",", ".", "/", "é", "$", `\"`, `\$`, "$$", "${?}", "<", ">", "\t",
 	}
+	pieces = append(pieces, `""`, "''", `""=`, "''=", `""~/`, ">/dev/null", "2>/dev/null", " 2>&1", ">&2", "; p ", " && p ", "\np ", "\r", "\u00a0", "\u2028")
+	for c := ' '; c <= '~'; c++ { // no character is left out
+		pieces = append(pieces, string(c))
+	}
 	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // the same words in every run
 	texts := []string{
 		`"$?[path[\$(echo RAN >&2; echo 1)]]"`, `"$?:F:path[\$(echo RAN >&2; echo 1)]:h"`, `$?"[path[\$(echo RAN >&2; echo 1)]]"`, `"$?""[path[\$(echo RAN >&2; echo 1)]]"`,
 		"\"$?\\\n[path[\\$(echo RAN >&2; echo 1)]]\"", "\"$?\"\\\n\"[path[\\$(echo RAN >&2; echo 1)]]\"", "$?'[path[$(echo RAN >&2; echo 1)]]'",
+		`""=git`, "''=git", `""''=git`, "\"\"\\\n=git",
 	}
 	for _, s := range texts {
 		if cmds, ok := readCommands("p " + s); ok {
 			t.Errorf("readCommands(%q) = %v, want it refused", s, cmds)
 		}
 	}
-	texts = []string{`"exit $?"`, "$?", `"$? [path[\$(echo RAN >&2; echo 1)]]"`, `"$?" "[a"`, `a"$?"`}
+	texts = []string{`""a=b`, `"exit $?"`, "$?", `"$? [path[\$(echo RAN >&2; echo 1)]]"`, `"$?" "[a"`, `a"$?"`}
 	for _, s := range texts {
 		if _, ok := readCommands("p " + s); !ok {
 			t.Errorf("readCommands(%q) is refused, want it read", s)
@@ -741,7 +750,7 @@ func TestReadCommandsAsShells(t *testing.T) {
 		for range 1 + random.IntN(7) {
 			s.WriteString(pieces[random.IntN(len(pieces))])
 		}
-		if cmds, ok := readCommands("p " + s.String()); ok && len(cmds) == 1 && strings.ContainsAny(s.String(), "$[:\\~\"") {
+		if cmds, ok := readCommands("p " + s.String()); ok && allNamed(cmds, "p") && strings.ContainsAny(s.String(), "$[:\\~\"") {
 			texts = append(texts, s.String())
 		}
 	}
@@ -754,19 +763,22 @@ func TestReadCommandsAsShells(t *testing.T) {
 		for _, s := range texts {
 			cmds, _ := readCommands("p " + s)
 			want := ""
-			for _, w := range cmds[0].words[1:] {
-				if w.home {
-					w.text = "/h" + strings.TrimPrefix(w.text, "~")
+			for _, c := range cmds {
+				for _, w := range c.words[1:] {
+					if w.home {
+						w.text = "/h" + strings.TrimPrefix(w.text, "~")
+					}
+					if w.status {
+						w.text = strings.ReplaceAll(w.text, "$?", "0")
+					}
+					want += "<" + w.text + ">"
 				}
-				if w.status {
-					w.text = strings.ReplaceAll(w.text, "$?", "0")
-				}
-				want += "<" + w.text + ">"
+				want += "."
 			}
 			if strings.Contains(s, `\$?`) || strings.Contains(s, "'") && strings.Contains(s, "$?") {
 				continue // the word keeps a `$?` that is text
 			}
-			cmd := exec.CommandContext(t.Context(), path, "-c", "p() { [ $# = 0 ] || printf '<%s>' \"$@\"; }\np "+s) //nolint:gosec // the test's own words
+			cmd := exec.CommandContext(t.Context(), path, "-c", "exec 3>&1; p() { [ $# = 0 ] || printf '<%s>' \"$@\" >&3; printf . >&3; }\np "+s) //nolint:gosec // the test's own words
 			cmd.Env = []string{"HOME=/h", "PATH=" + os.Getenv("PATH"), "LC_ALL=C.UTF-8", "ZDOTDIR=/nonexistent"}
 			var out, errs strings.Builder
 			cmd.Stdout, cmd.Stderr = &out, &errs

@@ -579,8 +579,8 @@ func (r *commandReader) step() bool {
 	case c == '~' && !r.inWord && r.next() == '/':
 		r.add(c)
 		r.word.home = true
-	case c == '=' && !r.inWord:
-		return false // zsh reads `=name` as a path
+	case c == '=' && len(r.text) == 0:
+		return false // zsh reads `=name` as a path, after empty quotes too
 	case unicode.IsLetter(c) || unicode.IsDigit(c) || strings.ContainsRune(plainUnquoted, c):
 		r.add(c)
 	case strings.ContainsRune(";\n&|", c):
