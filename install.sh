@@ -16,8 +16,9 @@
 #   1. Detects OS + arch and resolves the matching GoReleaser artefact.
 #   2. Downloads the archive and `checksums.txt` from the release.
 #   3. Verifies the SHA-256 checksum.
-#   4. Extracts the `cg` binary into $CG_INSTALL_DIR (default ~/.local/bin).
-#   5. Confirms before overwriting an existing install (skip with --force).
+#   4. Extracts the `cg` binary and checks that it starts on this computer.
+#   5. Confirms before overwriting an existing install (skip with --force) and
+#      puts `cg` into $CG_INSTALL_DIR (default ~/.local/bin).
 #   6. Records install state at ${XDG_CONFIG_HOME:-$HOME/.config}/consigliere/installed.json.
 #   7. Warns if the install dir isn't on PATH.
 
@@ -27,6 +28,11 @@ REPO="mnemcik/consigliere"
 STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/consigliere"
 STATE_FILE="$STATE_DIR/installed.json"
 DEFAULT_INSTALL_DIR="$HOME/.local/bin"
+
+# For every cg this script runs: it must not start an update of its own, and
+# must leave the "cg updated" notice for the user.
+unset CONSIGLIERE_AUTO_UPDATE_WORKER
+export CONSIGLIERE_AUTO_UPDATE=0 CONSIGLIERE_NO_UPDATE_NOTICE=1
 
 # ----- logging helpers -----
 if [[ -t 1 ]]; then
@@ -163,7 +169,8 @@ BASE_URL="https://github.com/$REPO/releases/download/$TAG"
 
 # ----- 4. download archive + checksums -----
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cg-install.XXXXXX")"
-trap 'rm -rf "$TMP_DIR"' EXIT
+STAGE_DIR=""
+trap 'rm -rf "$TMP_DIR" ${STAGE_DIR:+"$STAGE_DIR"}' EXIT
 
 info "Downloading $ARCHIVE"
 curl -fsSL -o "$TMP_DIR/$ARCHIVE"      "$BASE_URL/$ARCHIVE" \
@@ -191,20 +198,34 @@ ok "SHA-256 verified"
 tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR" cg || fail "Archive did not contain a \`cg\` binary at the top level."
 [[ -x "$TMP_DIR/cg" ]] || chmod +x "$TMP_DIR/cg"
 
-# ----- 7. install dir + confirm overwrite -----
+# ----- 7. check that it starts, then confirm overwrite -----
 TARGET="$INSTALL_DIR/cg"
 
 mkdir -p "$INSTALL_DIR" || fail "Could not create $INSTALL_DIR. Pass --dir <path> to install somewhere else."
 
+# Run the new cg before it replaces anything: it may need a newer operating
+# system, for example. It runs from the install dir, because some systems let no
+# program run from the temporary folder. stdin is the script itself under
+# `curl … | bash`, so cg must not get it.
+STAGE_DIR="$(mktemp -d "$INSTALL_DIR/.cg-install.XXXXXX")" || fail "Could not write to $INSTALL_DIR. Pass --dir <path> to install somewhere else."
+mv "$TMP_DIR/cg" "$STAGE_DIR/cg"
+START_STATUS=0
+"$STAGE_DIR/cg" version </dev/null >/dev/null 2>"$TMP_DIR/start-error" || START_STATUS=$?
+if [[ $START_STATUS -ne 0 ]]; then
+  REASON="$(head -n1 "$TMP_DIR/start-error" | LC_ALL=C tr -cd '[:print:]' | cut -c1-200)"
+  fail "cg $TAG doesn't start on this computer (exit status $START_STATUS${REASON:+: $REASON}), so it was not installed. It may need a newer operating system."
+fi
+ok "cg $TAG starts on this computer"
+
 if [[ -e "$TARGET" && $FORCE -eq 0 ]]; then
-  EXISTING_VERSION="$("$TARGET" version 2>/dev/null | head -n1 | sed -E 's/^cg version //' || echo "unknown")"
+  EXISTING_VERSION="$("$TARGET" version </dev/null 2>/dev/null | head -n1 | sed -E 's/^cg version //' || echo "unknown")"
   warn "$TARGET already exists ($EXISTING_VERSION)."
   if ! confirm "Overwrite with $TAG?"; then
     fail "Aborted by user. Re-run with --force to skip this prompt."
   fi
 fi
 
-mv -f "$TMP_DIR/cg" "$TARGET"
+mv -f "$STAGE_DIR/cg" "$TARGET"
 chmod +x "$TARGET"
 ok "Installed $TARGET"
 
@@ -212,7 +233,7 @@ ok "Installed $TARGET"
 # `cg version` prints `cg version X.Y.Z` (full line). Strip the prefix so
 # $INSTALLED_VERSION holds just the version token, both for the log line
 # below and for the state file's `version` field.
-INSTALLED_VERSION="$("$TARGET" version 2>/dev/null | head -n1 | sed -E 's/^cg version //' || echo "$TAG")"
+INSTALLED_VERSION="$("$TARGET" version </dev/null 2>/dev/null | head -n1 | sed -E 's/^cg version //' || echo "$TAG")"
 ok "cg $INSTALLED_VERSION is ready"
 
 # ----- 9. state file -----

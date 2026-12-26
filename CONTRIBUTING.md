@@ -68,7 +68,7 @@ After changing a slash command, skill, hook wrapper or the status line, run `go 
 
 ## Supported platforms
 
-cg supports **Linux, macOS and Windows**, and CI runs the tests on all three. A change isn't done until it works on each, and the Windows test check is required to merge. On Windows, cg's hooks and status line need Git for Windows; `cg init` and `cg sync` warn when Git Bash isn't found (`internal/gitbash`). Things that differ on Windows:
+cg supports **Linux, macOS and Windows**, and CI runs the tests on all three. The oldest supported macOS is the oldest one that the Go version in `go.mod` supports: macOS 12 with Go 1.26, and macOS 13 from the first release that is built with Go 1.27. A Go version that raises it needs the README changed too. A change isn't done until it works on each, and the Windows test check is required to merge. On Windows, cg's hooks and status line need Git for Windows; `cg init` and `cg sync` warn when Git Bash isn't found (`internal/gitbash`). Things that differ on Windows:
 
 - **Paths.** Build disk paths with `filepath`. Paths written to files cg stores or compares (`.cg.json`, ledgers, manifests) use `/`; convert with `filepath.ToSlash` / `FromSlash` at the boundary. Don't assume a path starts with `/`: Windows paths have a drive letter.
 - **Line endings.** Git on Windows checks files out with CRLF by default (`core.autocrlf`). Code that hashes, compares or parses text must not depend on the line ending (`manifest.HashContent` and `manifest.LF` normalise), and tests that compare file content must not either. A workspace's shell scripts are checked out with LF through cg's `.gitattributes` block ([workspace sync](docs/workspace-sync.md#line-endings)).

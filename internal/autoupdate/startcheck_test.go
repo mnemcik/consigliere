@@ -1,0 +1,287 @@
+package autoupdate
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// newCgEnv makes this test binary, started again by the start check, behave as
+// a newly downloaded cg; newCgLog names the file it notes its run in.
+const (
+	newCgEnv = "CG_TEST_NEW_CG"
+	newCgLog = "CG_TEST_NEW_CG_LOG"
+)
+
+func TestMain(m *testing.M) {
+	role := os.Getenv(newCgEnv)
+	if role == "" {
+		os.Exit(m.Run())
+	}
+	switch role {
+	case "starts", "leaves a program":
+		// As cmd.Execute and the root command do.
+		if IsWorkerInvocation() {
+			note("worker")
+			os.Exit(0)
+		}
+		PrintUpdatedNoticeIfAny(os.Stderr)
+		note(strings.Join(os.Args[1:], " "))
+		if role == "leaves a program" {
+			startSleeper()
+		}
+	case "fails":
+		fmt.Fprintln(os.Stderr, "dyld: Symbol not found:\x1b[31m _new\nmore")
+		os.Exit(3)
+	case "hangs":
+		time.Sleep(time.Minute)
+	case "hangs with a program":
+		startSleeper()
+		time.Sleep(time.Minute)
+	case "sleeper":
+		time.Sleep(20 * time.Second)
+	}
+	os.Exit(0)
+}
+
+func note(s string) {
+	_ = os.WriteFile(os.Getenv(newCgLog), []byte(s), 0o600) //nolint:gosec // the test says where
+}
+
+// startSleeper starts a program that holds this one's error output open.
+func startSleeper() {
+	exe, _ := os.Executable()
+	cmd := exec.CommandContext(context.Background(), exe) //nolint:gosec // the test binary itself
+	cmd.Env = append(os.Environ(), newCgEnv+"=sleeper")
+	cmd.Stderr = os.Stderr
+	_ = cmd.Start()
+}
+
+// shortStart shortens the limits of the start check. A cg that is meant to
+// start gets its time in full.
+func shortStart(t *testing.T, limit time.Duration) {
+	t.Helper()
+	oldLimit, oldDelay := startLimit, startWaitDelay
+	t.Cleanup(func() { startLimit, startWaitDelay = oldLimit, oldDelay })
+	startLimit, startWaitDelay = limit, 200*time.Millisecond
+}
+
+// serveRelease serves bin as the release v1.1.0 of this platform, as the latest
+// one, and returns an installed cg to update.
+func serveRelease(t *testing.T, bin []byte) (target string) {
+	t.Helper()
+	name := fmt.Sprintf("consigliere_1.1.0_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	archive := []byte(nil)
+	if runtime.GOOS == goosWindows {
+		name = strings.TrimSuffix(name, ".tar.gz") + ".zip"
+		archive = makeZip(t, exeName(), bin)
+	} else {
+		archive = makeTarGz(t, exeName(), bin)
+	}
+	sums := fmt.Sprintf("%s  %s\n", sha256hex(archive), name)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch filepath.Base(r.URL.Path) {
+		case name:
+			_, _ = w.Write(archive)
+		case "checksums.txt":
+			_, _ = w.Write([]byte(sums))
+		case "latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v1.1.0"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("CONSIGLIERE_GITHUB_DOWNLOAD_BASE", srv.URL)
+	t.Setenv("CONSIGLIERE_GITHUB_API_BASE", srv.URL)
+
+	target = filepath.Join(t.TempDir(), exeName())
+	if err := os.WriteFile(target, []byte("OLD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+func testBinary(t *testing.T) []byte {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// files lists the names in the folder of path.
+func files(t *testing.T, path string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestInstallReleaseKeepsCgWhenTheNewOneDoesNotStart(t *testing.T) {
+	bin := testBinary(t)
+	for _, c := range []struct {
+		role  string
+		bin   []byte
+		limit time.Duration
+		want  string // in the error
+	}{
+		{"fails", bin, time.Minute, "(exit status 3: dyld: Symbol not found:?[31m _new)"},
+		{"not a program", []byte("\x00\x01 no program"), time.Minute, "("},
+		{"hangs", bin, time.Second, "(it didn't finish within 1s)"},
+		{"hangs with a program", bin, 2 * time.Second, "(it didn't finish within 2s)"},
+	} {
+		t.Run(c.role, func(t *testing.T) {
+			isolatedState(t)
+			shortStart(t, c.limit)
+			target := serveRelease(t, c.bin)
+			t.Setenv(newCgEnv, c.role)
+
+			start := time.Now()
+			err := InstallRelease(context.Background(), "o/r", "v1.1.0", target)
+			if err == nil {
+				t.Fatal("a cg that doesn't start was installed")
+			}
+			for _, want := range []string{"cg v1.1.0 doesn't start on this computer", c.want, "the installed cg stays", "newer operating system"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q doesn't say %q", err, want)
+				}
+			}
+			if strings.ContainsAny(err.Error(), "\n\x1b") {
+				t.Errorf("error isn't one clean line: %q", err)
+			}
+			// The program that the hanging one started runs for 20 seconds.
+			if d := time.Since(start); c.limit < time.Minute && d > 15*time.Second {
+				t.Errorf("took %s with a limit of %s", d, c.limit)
+			}
+			if got := read(t, target); got != "OLD" {
+				t.Errorf("the installed cg was changed: %d bytes", len(got))
+			}
+			if c.role == "hangs with a program" && runtime.GOOS == goosWindows {
+				return // that program still runs from the temporary folder
+			}
+			if got := files(t, target); !slices.Equal(got, []string{exeName()}) {
+				t.Errorf("left in the install folder: %q", got)
+			}
+		})
+	}
+}
+
+func TestInstallReleaseInstallsACgThatStarts(t *testing.T) {
+	bin := testBinary(t)
+	for _, role := range []string{"starts", "leaves a program"} {
+		t.Run(role, func(t *testing.T) {
+			isolatedState(t)
+			shortStart(t, time.Minute)
+			target := serveRelease(t, bin)
+			log := filepath.Join(t.TempDir(), "log")
+			t.Setenv(newCgEnv, role)
+			t.Setenv(newCgLog, log)
+			// As in the background worker, with a notice nobody has seen yet.
+			t.Setenv(workerEnvFlag, "1")
+			writeUpdatedMarker("v0.9.0", "v1.0.0")
+
+			if err := InstallRelease(context.Background(), "o/r", "v1.1.0", target); err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal([]byte(read(t, target)), bin) {
+				t.Error("the new cg wasn't installed")
+			}
+			if got := read(t, log); got != "version" {
+				t.Errorf("the new cg ran %q, want version", got)
+			}
+			if _, err := os.Stat(UpdatedMarkerPath()); err != nil {
+				t.Errorf("the start check used up the notice: %v", err)
+			}
+		})
+	}
+}
+
+// The caller's own time limit isn't blamed on the new cg.
+func TestStartCheckEndsWithItsCaller(t *testing.T) {
+	shortStart(t, time.Minute)
+	t.Setenv(newCgEnv, "hangs")
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	err := checkStarts(ctx, testBinary(t), filepath.Join(t.TempDir(), exeName()), "v1.1.0")
+	if err == nil || strings.Contains(err.Error(), "doesn't start") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestWorkerLogsACgThatDoesNotStart(t *testing.T) {
+	writeInstalledState(t, methodInstallSh)
+	state := read(t, InstalledStatePath())
+	serveRelease(t, []byte("\x00\x01 no program"))
+	// The worker replaces the running program, this test binary, so a broken
+	// check would show there.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doCheckAndInstall("v1.0.0")
+
+	after, err := os.Stat(exe)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("the running cg was replaced (%v)", err)
+	}
+	if log := read(t, ErrorLogPath()); !strings.Contains(log, "install v1.1.0: cg v1.1.0 doesn't start on this computer") {
+		t.Errorf("log = %q", log)
+	}
+	if got := read(t, InstalledStatePath()); got != state {
+		t.Errorf("installed.json changed: %s", got)
+	}
+	if _, err := os.Stat(UpdatedMarkerPath()); err == nil {
+		t.Error("an update was announced")
+	}
+}
+
+func TestHeadBuffer(t *testing.T) {
+	var h headBuffer
+	for range 3 {
+		if n, err := h.Write(bytes.Repeat([]byte("é"), maxStartOutput/2-1)); n != maxStartOutput-2 || err != nil {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+	}
+	if len(h.b) != maxStartOutput {
+		t.Errorf("kept %d bytes", len(h.b))
+	}
+	if got := h.firstLine(); got != strings.Repeat("é", maxStartReason)+"…" {
+		t.Errorf("firstLine = %q", got)
+	}
+}
