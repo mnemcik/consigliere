@@ -31,7 +31,8 @@ func TestMainWorktreeSpaceAtTheEnd(t *testing.T) {
 	}
 	// Git before 2.36 doesn't know -z for the list of worktrees.
 	old := t.TempDir()
-	script := "#!/bin/sh\ncase \" $* \" in *' worktree list '*' -z '*) exit 129;; esac\nexec '" + gitPath + "' \"$@\"\n"
+	t.Setenv("CG_TEST_GIT", gitPath)
+	script := "#!/bin/sh\ncase \" $* \" in *' worktree list '*' -z '*) exit 129;; esac\nexec \"$CG_TEST_GIT\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(old, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // it has to run
 		t.Fatal(err)
 	}

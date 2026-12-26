@@ -1077,9 +1077,9 @@ What was found elsewhere is used, but cg doesn't take the project for not paused
 - `cg session end` keeps a badge with the pause marker, without a message.
 
 A workspace outside git has no other worktrees, so none of this applies there. A
-worktree whose folder is missing counts as having no pause. An error in the
-caller's own checkout still fails `cg session set-context`, and `cg active` when
-it concerns a listed badge's project.
+worktree whose folder is missing counts as having no pause. When the `resume.md` of
+the project asked for can't be read in the caller's own checkout, `cg session
+set-context` still fails, and so does `cg active` for a listed badge's project.
 
 A renamed project is one project under both names, for `cg session set-context`,
 `cg session end`, `cg active` and the gate; `cg active` and the gate show the
