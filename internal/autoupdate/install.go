@@ -122,8 +122,8 @@ func readInstalledState() (installedState, error) {
 
 // InstallRelease downloads the platform archive for version from repo's GitHub
 // release, verifies its SHA-256 against the release checksums.txt, extracts the
-// cg binary, and atomically replaces the executable at targetPath. version may
-// be given with or without a leading "v". A non-nil error leaves the existing
+// cg binary, checks that it starts (checkStarts), and atomically replaces the
+// executable at targetPath. version may be given with or without a leading "v". A non-nil error leaves the existing
 // binary untouched (selfupdate.Apply rolls back on failure).
 func InstallRelease(ctx context.Context, repo, version, targetPath string) error {
 	tag := Normalize(version)
@@ -153,11 +153,15 @@ func InstallRelease(ctx context.Context, repo, version, targetPath string) error
 		return fmt.Errorf("extract %s from %s: %w", exeName(), archiveName, err)
 	}
 
-	opts := selfupdate.Options{}
-	if targetPath != "" {
-		opts.TargetPath = targetPath
+	if targetPath == "" {
+		if targetPath, err = os.Executable(); err != nil {
+			return fmt.Errorf("find the installed cg: %w", err)
+		}
 	}
-	if err := selfupdate.Apply(bytes.NewReader(bin), opts); err != nil {
+	if err := checkStarts(ctx, bin, targetPath, tag); err != nil {
+		return err
+	}
+	if err := selfupdate.Apply(bytes.NewReader(bin), selfupdate.Options{TargetPath: targetPath}); err != nil {
 		return fmt.Errorf("apply update: %w", err)
 	}
 	return nil
