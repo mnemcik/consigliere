@@ -391,7 +391,7 @@ func TestPushSearchedFolder(t *testing.T) {
 	t.Setenv("CDPATH", f.pr)
 	f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {`cd "" && git push origin main`}})
 	t.Setenv("CDPATH", f.base)
-	f.check(t.TempDir(), map[string][]string{"deny": {"cd pr && git push", "make test; cd pr2 && git push"}})
+	f.check(t.TempDir(), map[string][]string{"deny": {"cd pr && git push", "make test; cd pr2 && git push", "cd direct/../pr2 && git push", "cd missing/../pr2 && git push origin main"}})
 }
 
 // A command that cg can't read in full gets no answer, also when it pushes to
@@ -478,6 +478,11 @@ func TestPushOddDefaultBranch(t *testing.T) {
 			"":      {"git push origin HEAD:heads/Dev"},
 			"allow": {"git push origin feat", "git push origin HEAD:refs/heads/dev"},
 		},
+		"refs/heads/dev": {
+			"deny":  {"git push origin HEAD:refs/heads/dev", "git push origin HEAD:heads/refs/heads/dev", "git push origin refs/heads/dev"},
+			"":      {"git push origin HEAD:refs/heads/Dev"},
+			"allow": {"git push origin feat"},
+		},
 		"caf\u00e9": {"deny": {"git push origin HEAD:caf\u00e9"}, "": {"git push origin HEAD:cafe\u0301", "git push origin HEAD:CAF\u00c9"}, "allow": {"git push origin HEAD:cafe"}},
 	} {
 		f := newPushFixture(t)
@@ -510,7 +515,7 @@ func TestPushHomeFolder(t *testing.T) {
 	t.Setenv("HOME", f.base)
 	t.Setenv("USERPROFILE", t.TempDir()) // Git Bash goes by HOME
 	f.check(t.TempDir(), map[string][]string{
-		"deny":  {"cd ~/pr2; cd '~/direct'; git push", "cd ~/pr2; cd \\~/direct; git push", "cd ~/pr2/../pr && make test && git push origin main", "cd ~/pr2 && make test && git push", "cd ~/pr/../pr2; make test; git push"},
+		"deny":  {"cd ~/pr2; cd '~/direct'; git push", "cd ~/pr2; cd \\~/direct; git push", "cd ~/pr2/../pr && make test && git push origin main", "cd ~/pr2 && make test && git push", "cd ~/pr/../pr2; make test; git push", "cd ~/missing/../pr2 && git push", "cd ~/missing/../pr2; make test; git push origin main", "cd ~//pr2 && git push"},
 		"allow": {"cd ~/pr/../direct && git push", "cd ~/pr && git push"},
 		"":      {"cd ~/missing/../direct && git push"},
 	})

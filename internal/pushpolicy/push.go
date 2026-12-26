@@ -242,22 +242,19 @@ func entersFolder(words []shellWord, base string) (dirs []string, certain bool) 
 	if unknownRoot(p) {
 		return []string{p}, true // no folder cg knows
 	}
-	if dir, found := folderFrom(w, base); found {
-		dirs = append(dirs, dir)
-	} else if climbs(w) && !w.home {
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(base, p)
+	add := func(dir string, entered bool) {
+		if canEnter(dir) {
+			dirs = append(dirs, dir)
+			certain = certain || entered // only dash gets past `missing/..`
 		}
-		return []string{filepath.Clean(p)}, false // dash gets past `missing/..`
 	}
+	add(namedFolder(w, base))
 	if !w.home {
 		for _, d := range cdPath(p, base) {
-			if dir := filepath.Join(d, p); enters(p, d) && canEnter(dir) {
-				dirs = append(dirs, dir)
-			}
+			add(filepath.Join(d, p), enters(p, d))
 		}
 	}
-	return dirs, len(dirs) > 0
+	return dirs, certain
 }
 
 // climbs reports whether `cd w` goes up from the folder it starts in.
@@ -385,12 +382,17 @@ func existingFolder(w shellWord, base string) (string, bool) {
 	return folderFrom(w, base)
 }
 
-// folderFrom is the folder named by w, from base, if there is one.
+// folderFrom is the folder named by w, from base, if there is one that every
+// shell enters.
 func folderFrom(w shellWord, base string) (string, bool) {
+	dir, entered := namedFolder(w, base)
+	return dir, entered && canEnter(dir)
+}
+
+// namedFolder is the path that w names from base, "" when cg doesn't know it.
+// entered is false when only some shells get to it.
+func namedFolder(w shellWord, base string) (dir string, entered bool) {
 	p := shellPath(w.text)
-	if !w.home && !enters(p, base) {
-		return "", false
-	}
 	switch {
 	case p == "" || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "+") || unknownRoot(p):
 		return "", false // `cd +1` is a folder the shell was in before
@@ -402,16 +404,16 @@ func folderFrom(w shellWord, base string) (string, bool) {
 				return "", false
 			}
 		}
-		p = strings.TrimPrefix(p, "~/")
-		if !filepath.IsAbs(home) || !enters(p, home) {
+		if !filepath.IsAbs(home) {
 			return "", false
 		}
-		p = filepath.Join(home, p)
-	case !filepath.IsAbs(p):
+		p, base = strings.TrimLeft(strings.TrimPrefix(p, "~/"), "/"), home
+	}
+	entered = enters(p, base)
+	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	p = filepath.Clean(p) // `..` as the shell reads it: by name, not through a link
-	return p, canEnter(p)
+	return filepath.Clean(p), entered // `..` as the shell reads it: by name, not through a link
 }
 
 // cdPath returns the folders where the shell looks for p before base, or
@@ -979,14 +981,14 @@ func (r *pushRepo) target(ctx context.Context, v *verdict, ref string, how pushK
 	case name == headName || name == "@" || at < 0 && name == "tag":
 		v.unsure = true
 	default:
+		if name == r.def { // as written, whatever it starts with
+			r.name(ctx, v, name, false)
+			return
+		}
+		v.unsure = v.unsure || gitx.SameName(name, r.def)
 		short, found := strings.CutPrefix(name, gitx.BranchRef(""))
 		if !found {
 			short = strings.TrimPrefix(name, "heads/")
-			if short != name && name == r.def { // origin may have both
-				r.name(ctx, v, name, false)
-				return
-			}
-			v.unsure = v.unsure || short != name && gitx.SameName(name, r.def)
 			// By a short name that isn't known to be a branch at origin, git
 			// may delete or move a tag there. A new one becomes what its source
 			// is: a branch or a tag.
