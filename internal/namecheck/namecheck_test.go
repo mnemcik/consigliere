@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/owntime"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -410,9 +411,7 @@ func TestHostileContentIsFast(t *testing.T) {
 	}
 	write(t, root, "directives.md", "---\n"+tags.String()+"\n---\n")
 	write(t, other, ".cg.json", strings.Repeat("[", 1<<20))
-	start := time.Now()
-	find(nil, root, other)
-	if d := time.Since(start); d > 20*time.Second {
+	if d := owntime.Of(t, func() { find(nil, root, other) }); d > 20*time.Second {
 		t.Errorf("took %s", d)
 	}
 }
@@ -429,9 +428,7 @@ func TestManyNamesAreFast(t *testing.T) {
 		c.items[Project][name] = it
 		c.entries[Project] = append(c.entries[Project], name)
 	}
-	start := time.Now()
-	propose(items, []*checkout{c})
-	if d := time.Since(start); d > 20*time.Second {
+	if d := owntime.Of(t, func() { propose(items, []*checkout{c}) }); d > 20*time.Second {
 		t.Errorf("took %s", d)
 	}
 	if got := items[n-1].Proposal; got != "p-49999" {

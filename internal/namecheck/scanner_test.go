@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/owntime"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -271,10 +272,11 @@ func TestHostileFilesAreRewrittenFast(t *testing.T) {
 	} {
 		sc := scanner()
 		sc.Entries[Project] = append(sc.Entries[Project], long+"b", long+"c")
-		start := time.Now()
-		sc.Rewrite("notes/a.md", []byte(in))
-		Links([]byte(in))
-		if d := time.Since(start); d > 5*time.Second {
+		d := owntime.Of(t, func() {
+			sc.Rewrite("notes/a.md", []byte(in))
+			Links([]byte(in))
+		})
+		if d > 5*time.Second {
 			t.Errorf("%s: %s", name, d)
 		}
 	}
