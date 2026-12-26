@@ -11,6 +11,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // applyWorkspace is namesWorkspace with a committer. With origin, it is on the
@@ -672,5 +673,81 @@ func TestMigrateNamesApplyNeutralisesOutput(t *testing.T) {
 		if strings.Contains(l, "cg migrate") && strings.ContainsAny(l, "$#?") {
 			t.Errorf("a command with a name in it: %q", l)
 		}
+	}
+}
+
+// aliasLanding makes the landing branch main an alias of trunk, which is checked out.
+func aliasLanding(t *testing.T, repo string) {
+	t.Helper()
+	mustGit(t, context.Background(), repo, "branch", "-m", "main", "trunk")
+	mustGit(t, context.Background(), repo, "symbolic-ref", "refs/heads/main", "refs/heads/trunk")
+}
+
+// #520: a rename lands on the branch that the landing branch is an alias of.
+func TestMigrateNamesApplyOnAlias(t *testing.T) {
+	for _, strategy := range []string{"", workspace.StrategyDirectToMain} {
+		t.Run("strategy "+strategy, func(t *testing.T) {
+			repo, origin := applyWorkspace(t, strategy)
+			aliasLanding(t, repo)
+			if _, _, err := runCgSplit(t, repo, "migrate", "names", "--apply"); err != nil {
+				t.Fatal(err)
+			}
+			wantRenamed(t, repo, "HEAD")
+			if origin != "" {
+				wantRenamed(t, origin, "main")
+			}
+			if got := gitOut(t, repo, "status", "--porcelain"); got != "" {
+				t.Errorf("status:\n%s", got)
+			}
+			if got := gitOut(t, repo, "symbolic-ref", "HEAD"); got != "refs/heads/trunk" {
+				t.Errorf("HEAD is on %s", got)
+			}
+		})
+	}
+}
+
+// #520: a file in the way counts in every checkout of that branch.
+func TestMigrateNamesApplyOnAliasBlocked(t *testing.T) {
+	ctx := context.Background()
+	for _, strategy := range []string{"", workspace.StrategyDirectToMain} {
+		t.Run("strategy "+strategy, func(t *testing.T) {
+			repo, _ := applyWorkspace(t, strategy)
+			aliasLanding(t, repo)
+			mustGit(t, ctx, repo, "switch", "--quiet", "-c", "side")
+			other := filepath.Join(filepath.Dir(repo), "other")
+			mustGit(t, ctx, repo, "worktree", "add", "--quiet", other, "trunk")
+			writeFile(t, other, "projects/mine/README.md", "kept\n")
+			refs := gitOut(t, repo, "for-each-ref")
+			_, _, err := runCgSplit(t, repo, "migrate", "names", "--apply", "--name", "p-51e3=mine")
+			if exitCode(err) != cgerr.ExitLandingBlocked || !strings.Contains(err.Error(), "projects/mine/README.md") {
+				t.Errorf("err %v, code %d", err, exitCode(err))
+			}
+			if gitOut(t, repo, "for-each-ref") != refs {
+				t.Error("something moved")
+			}
+		})
+	}
+}
+
+// #520: with an alias of a tag, nothing is renamed, whatever the strategy.
+func TestMigrateNamesApplyOnAliasOfTag(t *testing.T) {
+	for _, strategy := range []string{"", workspace.StrategyDirectToMain, workspace.StrategyPR} {
+		t.Run("strategy "+strategy, func(t *testing.T) {
+			if strategy == workspace.StrategyPR {
+				cgFakeGh(t)
+			}
+			repo, _ := applyWorkspace(t, strategy)
+			aliasLanding(t, repo)
+			mustGit(t, context.Background(), repo, "tag", "v1")
+			mustGit(t, context.Background(), repo, "symbolic-ref", "refs/heads/main", "refs/tags/v1")
+			refs := gitOut(t, repo, "for-each-ref")
+			_, _, err := runCgSplit(t, repo, "migrate", "names", "--apply")
+			if exitCode(err) != cgerr.ExitUsage || !strings.Contains(err.Error(), "which is not a branch") {
+				t.Errorf("err %v, code %d", err, exitCode(err))
+			}
+			if gitOut(t, repo, "for-each-ref") != refs || gitOut(t, repo, "status", "--porcelain") != "" {
+				t.Error("something changed")
+			}
+		})
 	}
 }

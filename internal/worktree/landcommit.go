@@ -33,9 +33,16 @@ type CommitLander struct {
 }
 
 // LocalTip returns the last commit of the landing branch as git has it here,
-// or "" when there is none.
+// or "" when there is none. A local one can be an alias; origin's can't.
 func (l *CommitLander) LocalTip(ctx context.Context) (string, error) {
-	return gitx.RefCommit(ctx, l.Dir, l.ref())
+	if l.Strategy != workspace.StrategyLocal {
+		return gitx.RefCommit(ctx, l.Dir, l.ref())
+	}
+	branch, err := gitx.LocalBranch(ctx, l.Dir, l.LandingBranch)
+	if err != nil {
+		return "", err
+	}
+	return gitx.RefCommit(ctx, l.Dir, gitx.BranchRef(branch))
 }
 
 func (l *CommitLander) ref() string {

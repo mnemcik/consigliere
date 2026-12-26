@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // BranchRef is the full ref name of a branch, here or on a remote. By a short
@@ -67,6 +68,182 @@ func RefTarget(ctx context.Context, dir, ref string) (string, error) {
 		return ref, nil
 	}
 	return "", fmt.Errorf("can't tell which ref %s leads to: %w", ref, errors.Join(err, stepErr))
+}
+
+// LocalBranch returns the branch that the local branch name leads to: another one
+// when it is an alias (a symbolic ref, as after a rename), else name itself, also
+// when there is no such branch. git calls a checkout by that branch, never by the
+// alias. An alias of anything but a branch is an error.
+func LocalBranch(ctx context.Context, dir, name string) (string, error) {
+	ref := BranchRef(name)
+	to, err := RefTarget(ctx, dir, ref)
+	if err != nil || to == ref {
+		return name, err
+	}
+	branch, ok := strings.CutPrefix(to, headsPrefix)
+	if !ok || !PlainBranchName(ctx, dir, branch) {
+		return "", fmt.Errorf("%s is an alias of %q, which is %w", ref, to, errNoBranch)
+	}
+	return branch, nil
+}
+
+// SameBranch reports whether two names mean the same local branch: they are equal,
+// or both open the same file on a disk that ignores case or how accented letters
+// are encoded. git calls a checkout by the name it was checked out by, so that can
+// be another one than the ref is listed by. An error means that it can't tell.
+func SameBranch(ctx context.Context, dir, a, b string) (bool, error) {
+	if a == b {
+		return true, nil
+	}
+	if !sameName(a, b) {
+		return false, nil
+	}
+	return sameRefFile(ctx, dir, BranchRef(a), BranchRef(b))
+}
+
+var errNoBranch = errors.New("not a branch")
+
+// BranchUse is where a local branch is in use.
+type BranchUse struct {
+	// At are the worktrees that have it checked out. Usually there is one at most:
+	// git refuses a second one, but not when it is asked for by an alias of the
+	// branch, or with --force.
+	At []Worktree
+	// Rebasing are the worktrees that are in the middle of a rebase of it. One is in
+	// At too when the branch was checked out again there meanwhile.
+	Rebasing []Worktree
+}
+
+// UseOf looks for branch, which is no alias, in every worktree of dir's
+// repository, also in those whose folder is missing: git keeps what they are at in
+// its own folder.
+func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
+	var use BranchUse
+	trees, err := WorktreeList(ctx, dir)
+	if err != nil {
+		return use, err
+	}
+	for _, w := range trees {
+		same, err := SameBranch(ctx, dir, w.Branch, branch)
+		if err != nil {
+			return use, err
+		}
+		if same {
+			use.At = append(use.At, w)
+		}
+	}
+	common, err := commonDir(ctx, dir)
+	if err != nil {
+		return use, err
+	}
+	folders, err := worktreeFolders(common)
+	if err != nil {
+		return use, err
+	}
+	for _, f := range folders {
+		name, err := rebaseName(f)
+		if err != nil {
+			return use, err
+		}
+		yes, err := leadsTo(ctx, dir, name, branch)
+		if err != nil {
+			return use, err
+		}
+		if !yes {
+			continue
+		}
+		// A folder that names no worktree is left over: git drops it when it prunes.
+		w := Worktree{Path: f, Prunable: true}
+		if f == common && len(trees) > 0 {
+			w = trees[0]
+		} else if path, err := worktreeOf(f); err != nil {
+			return use, err
+		} else if path != "" {
+			w = Worktree{Path: path}
+			if i := slices.IndexFunc(trees, func(t Worktree) bool { return t.Path == path }); i >= 0 {
+				w = trees[i]
+			}
+		}
+		use.Rebasing = append(use.Rebasing, w)
+	}
+	return use, nil
+}
+
+// worktreeFolders are the folders where git keeps the state of each worktree: the
+// common one for the main checkout, and one below it for each linked worktree.
+func worktreeFolders(common string) ([]string, error) {
+	linked, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	folders := []string{common}
+	for _, e := range linked {
+		folders = append(folders, filepath.Join(common, "worktrees", e.Name()))
+	}
+	return folders, nil
+}
+
+// worktreeOf returns the path of the worktree whose state git keeps in folder, or
+// "" when git recorded none.
+func worktreeOf(folder string) (string, error) {
+	link, err := os.ReadFile(filepath.Join(folder, "gitdir")) // #nosec G304 -- git's own file
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	path := OSPath(strings.TrimRight(string(link), "\r\n"))
+	if path == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(folder, path)
+	}
+	return filepath.Dir(path), nil
+}
+
+// rebaseName returns the whole ref name of the branch that a rebase in progress
+// was started by, from the folder where git keeps the worktree's state, or "".
+func rebaseName(folder string) (string, error) {
+	for _, state := range []string{"rebase-merge", "rebase-apply"} {
+		name, err := os.ReadFile(filepath.Join(folder, state, "head-name")) // #nosec G304 -- git's own file
+		if err == nil {
+			return trimLine(string(name)), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+// leadsTo reports whether the whole ref name is branch, or an alias of it.
+func leadsTo(ctx context.Context, dir, ref, branch string) (bool, error) {
+	name, ok := strings.CutPrefix(ref, headsPrefix)
+	if !ok {
+		return false, nil
+	}
+	if same, err := SameBranch(ctx, dir, name, branch); same || err != nil {
+		return same, err
+	}
+	to, err := LocalBranch(ctx, dir, name)
+	if errors.Is(err, errNoBranch) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return SameBranch(ctx, dir, to, branch)
+}
+
+// PlainBranchName reports whether name is a branch name git accepts as is
+// (`git check-ref-format --branch` prints it unchanged, so no `@{-1}`
+// shorthand) and doesn't start with '-'.
+func PlainBranchName(ctx context.Context, dir, name string) bool {
+	if name == "" || strings.HasPrefix(name, "-") {
+		return false
+	}
+	// Raw: Run trims, and a name can begin or end with a Unicode space.
+	out, err := RunRaw(ctx, dir, "check-ref-format", "--branch", name)
+	return err == nil && string(out) == name+"\n"
 }
 
 // hasNextStep reports whether ref is an alias, also one that git can't follow.

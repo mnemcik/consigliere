@@ -193,3 +193,188 @@ func TestCommitsAsRecorded(t *testing.T) {
 		t.Errorf("TreeIndex = %v, %v, %v", list, err, lerr)
 	}
 }
+
+func TestLocalBranch(t *testing.T) {
+	ctx, dir := initRepo(t)
+	mustRun(t, ctx, dir, "tag", "v1")
+	for _, a := range [][2]string{
+		{"one", "refs/heads/main"}, {"two", "refs/heads/one"}, {"dangling", "refs/heads/gone"}, {"tagged", "refs/tags/v1"},
+	} {
+		mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/"+a[0], a[1])
+	}
+	for from, to := range map[string]string{"here": "there", "there": "here"} {
+		if err := os.WriteFile(filepath.Join(dir, ".git", "refs", "heads", from), []byte("ref: refs/heads/"+to+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{"main": "main", "one": "main", "two": "main", "dangling": "gone", "none": "none"} {
+		if got, err := LocalBranch(ctx, dir, name); err != nil || got != want {
+			t.Errorf("LocalBranch(%s) = %q, %v, want %q", name, got, err, want)
+		}
+	}
+	for name, says := range map[string]string{"tagged": "which is not a branch", "here": "can't tell which ref"} {
+		if got, err := LocalBranch(ctx, dir, name); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("LocalBranch(%s) = %q, %v, want an error with %q", name, got, err, says)
+		}
+	}
+}
+
+// Two spellings are one branch where the disk opens one file by both.
+func TestSameBranch(t *testing.T) {
+	ctx, dir := initRepo(t)
+	const composed, decomposed = "caf\u00e9", "cafe\u0301"
+	mustRun(t, ctx, dir, "branch", "other")
+	mustRun(t, ctx, dir, "branch", composed)
+	opens := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, ".git", "refs", "heads", name))
+		return err == nil
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"main", "main", true},
+		{"gone", "gone", true},
+		{"main", "other", false},
+		{"", "main", false},
+		{"Main", "main", opens("Main")},
+		{composed, decomposed, opens(composed) && opens(decomposed)},
+		{"Gone", "gone", false},
+	} {
+		if got, err := SameBranch(ctx, dir, c.a, c.b); err != nil || got != c.want {
+			t.Errorf("SameBranch(%q, %q) = %v, %v, want %v", c.a, c.b, got, err, c.want)
+		}
+	}
+}
+
+// A file that can't be looked at is no answer.
+func TestSameBranchCannotTell(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't look into")
+	}
+	ctx, dir := initRepo(t)
+	mustRun(t, ctx, dir, "branch", "team/x")
+	folder := filepath.Join(dir, ".git", "refs", "heads", "team")
+	if err := os.Chmod(folder, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) }) //nolint:gosec // a folder
+	if same, err := SameBranch(ctx, dir, "team/X", "team/x"); err == nil || same {
+		t.Errorf("SameBranch = %v, %v, want an error", same, err)
+	}
+}
+
+// Every worktree counts: one that got the branch by an alias of it, one that is
+// rebasing it, by which name ever, and one whose folder is missing.
+func TestUseOf(t *testing.T) {
+	ctx, dir := initRepo(t)
+	mustRun(t, ctx, dir, "commit", "--quiet", "--allow-empty", "-m", "two")
+	mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main")
+	mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/dangling", "refs/tags/none")
+	folder := t.TempDir()
+	check := func(when string, at int, rebasing ...string) {
+		t.Helper()
+		use, err := UseOf(ctx, dir, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := make([]string, 0, len(use.Rebasing))
+		for _, r := range use.Rebasing {
+			name := filepath.Base(r.Path)
+			if r.Locked {
+				name += ", locked"
+			}
+			got = append(got, name)
+		}
+		slices.Sort(got)
+		if len(use.At) != at || !slices.Equal(got, rebasing) {
+			t.Errorf("%s: %d worktrees and rebases in %q, want %d and %q", when, len(use.At), got, at, rebasing)
+		}
+	}
+	rebase := func(at string, onto ...string) {
+		t.Helper()
+		if _, err := RunEnv(ctx, at, []string{"GIT_SEQUENCE_EDITOR=true"}, append([]string{"rebase", "-i", "--exec", "false", "HEAD~1"}, onto...)...); err == nil {
+			t.Fatal("expected the rebase to stop")
+		}
+	}
+	one, two := filepath.Join(folder, "one"), filepath.Join(folder, "two")
+	check("one checkout", 1)
+	mustRun(t, ctx, dir, "worktree", "add", "--quiet", one, "alias")
+	mustRun(t, ctx, dir, "worktree", "add", "--quiet", two, "alias")
+	check("three checkouts", 3)
+	rebase(one, "alias")
+	check("a rebase", 2, "one")
+	rebase(two)
+	check("two rebases", 1, "one", "two")
+	mustRun(t, ctx, two, "checkout", "--quiet", "--ignore-other-worktrees", "main")
+	check("back on the branch", 2, "one", "two")
+	mustRun(t, ctx, two, "rebase", "--quit")
+	mustRun(t, ctx, two, "switch", "--quiet", "--detach")
+	mustRun(t, ctx, dir, "worktree", "lock", one)
+	if err := os.RemoveAll(one); err != nil {
+		t.Fatal(err)
+	}
+	check("a folder that is away", 1, "one, locked")
+	mustRun(t, ctx, dir, "worktree", "unlock", one)
+	mustRun(t, ctx, dir, "worktree", "prune")
+	check("pruned", 1)
+}
+
+// A rebase that can't be told apart from one of the branch is an error, not "none".
+func TestUseOfCannotTell(t *testing.T) {
+	for name, c := range map[string]struct {
+		recorded string // the name the rebase was started by; "" makes it unreadable
+		fails    bool
+	}{
+		"unreadable":        {"", true},
+		"a circle":          {"refs/heads/circle", true},
+		"an alias of a tag": {"refs/heads/tagged", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, dir := initRepo(t)
+			mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/circle", "refs/heads/circle2")
+			mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/circle2", "refs/heads/circle")
+			mustRun(t, ctx, dir, "symbolic-ref", "refs/heads/tagged", "refs/tags/v1")
+			file := filepath.Join(dir, ".git", "rebase-merge", "head-name")
+			folder := filepath.Dir(file)
+			if c.recorded == "" {
+				folder = file // a folder where the file should be
+			}
+			if err := os.MkdirAll(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if c.recorded != "" {
+				if err := os.WriteFile(file, []byte(c.recorded+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if use, err := UseOf(ctx, dir, "main"); (err != nil) != c.fails || len(use.Rebasing) != 0 {
+				t.Errorf("got %+v, %v; want an error: %v", use, err, c.fails)
+			}
+		})
+	}
+}
+
+// What git left over of a worktree has no path, and git prunes it.
+func TestUseOfLeftoverFolder(t *testing.T) {
+	// The maintenance that git starts in the background after a commit prunes too.
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "maintenance.auto")
+	t.Setenv("GIT_CONFIG_VALUE_0", "false")
+	ctx, dir := initRepo(t)
+	folder := filepath.Join(dir, ".git", "worktrees", "left")
+	if err := os.MkdirAll(filepath.Join(folder, "rebase-merge"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "rebase-merge", "head-name"), []byte("refs/heads/main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	use, err := UseOf(ctx, dir, "main")
+	if err != nil || len(use.Rebasing) != 1 || !use.Rebasing[0].Prunable {
+		t.Fatalf("got %+v, %v; want one rebase, prunable", use, err)
+	}
+	mustRun(t, ctx, dir, "worktree", "prune")
+	if use, err := UseOf(ctx, dir, "main"); err != nil || len(use.Rebasing) != 0 {
+		t.Errorf("after git worktree prune: %+v, %v", use, err)
+	}
+}
