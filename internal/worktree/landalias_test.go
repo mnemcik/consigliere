@@ -280,6 +280,8 @@ func TestBlockerOf(t *testing.T) {
 	a, b, c := there("a"), there("b"), there("c")
 	gone := gitx.Worktree{Path: filepath.Join(t.TempDir(), "gone")}
 	away := gitx.Worktree{Path: filepath.Join(t.TempDir(), "away"), Locked: true}
+	left := there("left") // git's own folder for a worktree that is gone
+	left.Prunable = true
 	type (
 		at   = []gitx.Worktree
 		want = []string
@@ -302,6 +304,7 @@ func TestBlockerOf(t *testing.T) {
 		"two checkouts, second away":   {gitx.BranchUse{At: at{a, away}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive and check out another branch there" + unlock}},
 		"a rebase":                     {gitx.BranchUse{Rebasing: at{a}}, want{}},
 		"a rebase, gone":               {gitx.BranchUse{Rebasing: at{gone}}, want{"the directory of " + gone.Path + " is missing: " + prune}},
+		"a rebase, left over":          {gitx.BranchUse{Rebasing: at{left}}, want{"the directory of " + left.Path + " is missing: " + prune}},
 		"a rebase, back on it":         {gitx.BranchUse{At: at{a}, Rebasing: at{a}}, want{}},
 		"two rebases":                  {gitx.BranchUse{Rebasing: at{a, b}}, want{}},
 		"two rebases, one away":        {gitx.BranchUse{Rebasing: at{a, away}}, want{"the directory of " + away.Path + " is missing: it is locked, so connect its drive" + unlock}},

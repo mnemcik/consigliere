@@ -137,7 +137,7 @@ func TestFetchFailureMessageByClass(t *testing.T) {
 	}
 }
 
-// The landing branch can be an alias of the branch git has checked out (#520).
+// The fetch can take a while, and the checkout can change meanwhile.
 func TestPullLatestCheckoutChangedDuringFetch(t *testing.T) {
 	ctx, ws, ws2 := twoClones(t)
 	gitRun(t, ctx, ws2, "commit", "--allow-empty", "-m", "c2")
@@ -164,6 +164,7 @@ func TestPullLatestCheckoutChangedDuringFetch(t *testing.T) {
 	}
 }
 
+// The landing branch can be an alias of the branch git has checked out (#520).
 func TestPullLatestOnAlias(t *testing.T) {
 	ctx, ws, ws2 := twoClones(t)
 	gitRun(t, ctx, ws, "branch", "-m", "main", "trunk")
