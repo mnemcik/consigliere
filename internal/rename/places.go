@@ -47,7 +47,7 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 		if i > 0 {
 			same, err := gitx.SameBranch(ctx, root, w.Branch, branch)
 			if err != nil {
-				return fmt.Errorf("cg can't tell which worktrees have the landing branch (%w), so nothing was changed", bare(err))
+				return errors.New("cg can't tell which worktrees have the landing branch, so nothing was changed")
 			}
 			if !same {
 				continue

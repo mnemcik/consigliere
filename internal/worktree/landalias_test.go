@@ -177,20 +177,35 @@ func TestLandDuringRebaseByAlias(t *testing.T) {
 				if !strings.Contains(said, "a rebase of it") || !strings.Contains(said, filepath.Base(at)) {
 					t.Errorf("it says:\n%s", said)
 				}
-				if !second || strategy == workspace.StrategyLocal {
-					mustGit(t, ctx, at, "rebase", "--continue")
-					return
-				}
-				// Aborted, the second worktree has the branch again: what the note
-				// says to do keeps the pull from moving it there.
-				pull := regexp.MustCompile(`finish or abort that rebase and check out another branch; then, in .*, run 'git (pull [^']+)' there`).FindStringSubmatch(said)
-				if pull == nil {
-					t.Fatalf("no command in the note:\n%s", said)
+				// What it says to do helps. Finished, the rebase would leave main a
+				// branch of its own; aborted, it gives the branch back to its worktree.
+				if !strings.Contains(said, "abort the rebase (finishing it would make the alias a branch of its own)") {
+					t.Errorf("it says:\n%s", said)
 				}
 				mustGit(t, ctx, at, "rebase", "--abort")
-				mustGit(t, ctx, at, "switch", "--quiet", "-c", "elsewhere")
-				mustGit(t, ctx, root, strings.Fields(pull[1])...)
-				wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", "refs/remotes/origin/main"))
+				if second {
+					if !strings.Contains(said, "check out another branch") {
+						t.Errorf("it says:\n%s", said)
+					}
+					mustGit(t, ctx, at, "switch", "--quiet", "-c", "elsewhere")
+				}
+				if strategy == workspace.StrategyLocal {
+					var log bytes.Buffer
+					if _, err := Land(ctx, opt, &log); err != nil {
+						t.Fatalf("Land: %v\nlog: %s", err, log.String())
+					}
+					wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", "refs/heads/main"))
+				} else {
+					pull := []string{"pull", "--rebase", "origin", "refs/heads/main"}
+					if second && !strings.Contains(said, "run 'git "+strings.Join(pull, " ")+"' there") {
+						t.Errorf("no command in the note:\n%s", said)
+					}
+					mustGit(t, ctx, root, pull...)
+					wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", "refs/remotes/origin/main"))
+				}
+				if got := gitText(t, ctx, root, "symbolic-ref", "refs/heads/main"); got != "refs/heads/trunk" {
+					t.Errorf("main leads to %s", got)
+				}
 				if got := gitText(t, ctx, at, "status", "--porcelain"); got != "" {
 					t.Errorf("status of the second:\n%s", got)
 				}

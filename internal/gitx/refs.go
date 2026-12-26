@@ -109,6 +109,9 @@ type BranchUse struct {
 	// Rebasing is a worktree with a detached HEAD that is in the middle of a rebase
 	// of the branch, or "".
 	Rebasing string
+	// ByAlias is set when that rebase was started by an alias of the branch. When
+	// it finishes, git makes the alias a branch of its own.
+	ByAlias bool
 }
 
 // UseOf looks for branch, which is no alias, in every worktree of dir's repository.
@@ -127,12 +130,12 @@ func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
 			use.At = append(use.At, w)
 		}
 		if w.Detached && use.Rebasing == "" {
-			rebasing, err := Rebasing(ctx, w.Path, branch)
+			rebasing, byAlias, err := Rebasing(ctx, w.Path, branch)
 			if err != nil {
 				return use, err
 			}
 			if rebasing {
-				use.Rebasing = w.Path
+				use.Rebasing, use.ByAlias = w.Path, byAlias
 			}
 		}
 	}
@@ -140,20 +143,22 @@ func UseOf(ctx context.Context, dir, branch string) (BranchUse, error) {
 }
 
 // Rebasing reports whether a rebase of branch is in progress in the worktree at
-// dir. git records the name the rebase was started by, which can be an alias.
-func Rebasing(ctx context.Context, dir, branch string) (bool, error) {
+// dir, and whether it was started by an alias of the branch: git records the name
+// it was started by.
+func Rebasing(ctx context.Context, dir, branch string) (yes, byAlias bool, err error) {
 	name, ok := strings.CutPrefix(RebasingBranch(ctx, dir), headsPrefix)
 	if !ok {
-		return false, nil
+		return false, false, nil
 	}
 	if same, err := SameBranch(ctx, dir, name, branch); same || err != nil {
-		return same, err
+		return same, false, err
 	}
 	to, err := LocalBranch(ctx, dir, name)
 	if err != nil {
-		return false, ctx.Err() // it leads to no branch, so not to this one
+		return false, false, ctx.Err() // it leads to no branch, so not to this one
 	}
-	return SameBranch(ctx, dir, to, branch)
+	same, err := SameBranch(ctx, dir, to, branch)
+	return same, same, err
 }
 
 // PlainBranchName reports whether name is a branch name git accepts as is
