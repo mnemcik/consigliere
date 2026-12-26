@@ -57,9 +57,14 @@ system, for example.
 
 **`cg version` must keep exiting with 0 in every release,** without needing a
 workspace, a terminal or a network: installed versions rely on it to accept an
-update. What it prints isn't checked. The check sets `CONSIGLIERE_AUTO_UPDATE=0`
-and `CONSIGLIERE_NO_UPDATE_NOTICE=1` for that run, so the new cg starts no update
-and doesn't use up the "updated" notice.
+update. What it prints isn't checked, and neither is a program it started that
+still runs. For that run, the check removes `CONSIGLIERE_AUTO_UPDATE_WORKER`, so
+the new cg doesn't take itself for the background worker, and sets
+`CONSIGLIERE_AUTO_UPDATE=0` and `CONSIGLIERE_NO_UPDATE_NOTICE=1`, so it starts no
+update and doesn't use up the "updated" notice.
+
+If cg is killed during the check, a folder `.cg-update-…` can stay beside it. It
+is safe to delete.
 
 A cg from before this check existed updates without it.
 

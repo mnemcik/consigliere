@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -17,10 +18,12 @@ import (
 )
 
 // newCgEnv makes this test binary, started again by the start check, behave as
-// a newly downloaded cg; newCgLog names the file it notes its run in.
+// a newly downloaded cg; newCgLog names the file it notes its run in, and
+// newCgStop the one that ends the program it leaves running.
 const (
-	newCgEnv = "CG_TEST_NEW_CG"
-	newCgLog = "CG_TEST_NEW_CG_LOG"
+	newCgEnv  = "CG_TEST_NEW_CG"
+	newCgLog  = "CG_TEST_NEW_CG_LOG"
+	newCgStop = "CG_TEST_NEW_CG_STOP"
 )
 
 func TestMain(m *testing.M) {
@@ -49,7 +52,12 @@ func TestMain(m *testing.M) {
 		startSleeper()
 		time.Sleep(time.Minute)
 	case "sleeper":
-		time.Sleep(20 * time.Second)
+		for range 400 { // 20 seconds
+			if _, err := os.Stat(os.Getenv(newCgStop)); err == nil { //nolint:gosec // the test says where
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 	os.Exit(0)
 }
@@ -109,6 +117,19 @@ func serveRelease(t *testing.T, bin []byte) (target string) {
 	if err := os.WriteFile(target, []byte("OLD"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	stop := filepath.Join(t.TempDir(), "stop")
+	t.Setenv(newCgStop, stop)
+	// Windows can't remove the install folder while a program from it runs, so
+	// end that one before t.TempDir's own cleanup.
+	t.Cleanup(func() {
+		_ = os.WriteFile(stop, nil, 0o600)
+		for range 200 {
+			if os.RemoveAll(filepath.Dir(target)) == nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	return target
 }
 
@@ -177,8 +198,8 @@ func TestInstallReleaseKeepsCgWhenTheNewOneDoesNotStart(t *testing.T) {
 					t.Errorf("error %q doesn't say %q", err, want)
 				}
 			}
-			if strings.ContainsAny(err.Error(), "\n\x1b") {
-				t.Errorf("error isn't one clean line: %q", err)
+			if strings.ContainsAny(err.Error(), "\n\x1b") || strings.Contains(err.Error(), ".cg-update-") {
+				t.Errorf("error isn't one clean line, or names the temporary folder: %q", err)
 			}
 			// The program that the hanging one started runs for 20 seconds.
 			if d := time.Since(start); c.limit < time.Minute && d > 15*time.Second {
@@ -236,6 +257,39 @@ func TestStartCheckEndsWithItsCaller(t *testing.T) {
 	err := checkStarts(ctx, testBinary(t), filepath.Join(t.TempDir(), exeName()), "v1.1.0")
 	if err == nil || strings.Contains(err.Error(), "doesn't start") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestStartCheckRemovesItsFolderWhenInterrupted(t *testing.T) {
+	if runtime.GOOS == goosWindows {
+		t.Skip("a process can't send itself an interrupt on Windows")
+	}
+	shortStart(t, time.Minute)
+	t.Setenv(newCgEnv, "hangs")
+	target := filepath.Join(t.TempDir(), exeName())
+	done := make(chan error, 1)
+	bin := testBinary(t)
+	// The check catches the interrupt from its first line on; this keeps the
+	// test itself alive if it comes too late.
+	ignore := make(chan os.Signal, 1)
+	signal.Notify(ignore, os.Interrupt)
+	defer signal.Stop(ignore)
+	go func() { done <- checkStarts(context.Background(), bin, target, "v1.1.0") }()
+	for len(files(t, target)) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := self.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || strings.Contains(err.Error(), "doesn't start") {
+		t.Errorf("err = %v", err)
+	}
+	if got := files(t, target); len(got) != 0 {
+		t.Errorf("left in the install folder: %q", got)
 	}
 }
 

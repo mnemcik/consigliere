@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -39,6 +41,9 @@ const (
 // It runs from a temporary folder beside target, the installed cg, not from the
 // system's temporary folder, where some systems let no program run.
 func checkStarts(ctx context.Context, bin []byte, target, tag string) error {
+	// An interrupt ends the check here, so that its folder is still removed.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	installDir := filepath.Dir(target)
 	dir, err := os.MkdirTemp(installDir, ".cg-update-*")
 	if err != nil {
@@ -56,10 +61,15 @@ func checkStarts(ctx context.Context, bin []byte, target, tag string) error {
 	switch {
 	case err == nil:
 		return nil
-	case ctx.Err() != nil: // the caller's own limit, which says nothing about the new cg
-		return fmt.Errorf("start check of cg %s: %w", tag, ctx.Err())
+	case ctx.Err() != nil: // interrupted, or the caller's own limit: that says nothing about the new cg
+		return fmt.Errorf("the start check of cg %s was stopped: %w", tag, context.Cause(ctx))
 	case limited.Err() != nil:
 		err = fmt.Errorf("it didn't finish within %s", startLimit)
+	default:
+		var pathErr *fs.PathError // it couldn't be run at all
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err // without the path, which is gone by now
+		}
 	}
 	if reason != "" {
 		reason = ": " + reason
