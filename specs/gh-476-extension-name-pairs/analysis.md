@@ -20,7 +20,10 @@ A letter that folds to several, such as `ß` to `ss`, stays as it is. Unicode ca
 other extensions, the reserved places, renames, the approval of older git-hook paths and the lookup of shipped notes in
 `cg migrate` compare. Changing `foldName` corrects them all. Before cg deletes a file, it also asks the disk whether two
 names are one file, so a coarser comparison deletes nothing more. One place compares by `strings.EqualFold` instead: a
-folder inside a skill that the new version renames (`planSkills` in `internal/extension/skills.go`). It has to change too.
+folder inside a skill that the new version renames (`planSkills` in `internal/extension/skills.go`). It stays so. For a
+folder renamed by letter case, cg prints a `git mv` command and leaves the folder's name on disk, which works because git
+ignores case there. Git doesn't take `ß` and `ss` as one: after such a command it sees the folder on disk as a second,
+untracked one, and the next commit of everything has both. Tried on macOS.
 
 **Options.**
 
@@ -39,6 +42,7 @@ that way on Linux. The effects, all needing two such names:
   too and isn't installed. If the user has a file of their own under the new name, cg keeps it and reports the
   extension's version as pending, instead of refusing the update. If that file is an exact copy of the old version, cg
   updates it.
+- Two extensions, one with `strasse.md` and the other with `straße.md` in one folder, can't be installed together.
 - `cg migrate` leaves out a note of the user's own when an extension has one under the other name.
 
 None of them deletes a file or overwrites the user's own content.

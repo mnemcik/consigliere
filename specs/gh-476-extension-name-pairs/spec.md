@@ -6,8 +6,8 @@ See [analysis.md](analysis.md). Size **S**: this spec only, plan: none. Written 
 
 - **R1** Wherever cg compares the names of files that extensions install, two names that differ only by full Unicode case
   folding count as one, on every system: `straße.md` and `strasse.md`, or a name with the ligature `ﬁ` and the same name
-  with `fi`. Names that count as one today still do. This includes a folder inside a skill that a new version renames, which
-  is then treated like one renamed by letter case.
+  with `fi`. Names that count as one today still do. A folder inside a skill that a new version renames this way keeps its
+  old name on disk and in git, as today, and cg prints no `git mv` command for it.
 - **R2** When an install, update or restore stops at the step that gives files their new names on disk, because another
   program changed one of them or because a rename fails, cg takes back the renames it made and changes no file's content.
   The error is the same as today, and names a file whose old name couldn't be put back. The step covers notes, templates,
@@ -33,8 +33,9 @@ fails or is cut off" says what R2 leaves alone.
 - **AC2** (R1) An extension that ships `straße.md` and `strasse.md` as notes is refused on every system, before anything
   is written.
 - **AC3** (R1) An update that renames a note from `strasse.md` to `straße.md` keeps the user's edit under the new name where
-  the disk takes both as one file (skipped elsewhere). There, an update that renames a folder inside a skill from `strasse`
-  to `straße` prints the `git mv` command, as for letter case, and its text doesn't say that only the case changed.
+  the disk takes both as one file (skipped elsewhere). There, an update that renames a skill file the same way
+  prints a `git mv` command that works, and its text doesn't say that only the case changed. One that renames a folder
+  inside a skill prints none, and git still has each file once after everything is committed.
 - **AC4** (R2) Another program replaces a file after cg copied it and before cg renames it. cg stops, the file holds the
   other program's content, and a file renamed earlier in the same step has its old name again. The same when the second
   rename fails instead: another program's edit made since the copy stays. Both run where the disk ignores letter case.
