@@ -717,19 +717,20 @@ renamed, deleted and named once, and recorded under both paths.
 ### Renamed files
 
 When a new version renames a hook wrapper, git-hook script, note or template only
-in one of the ways that don't count above, such as `Guide.md` to `guide.md`, both
-names are one file on macOS and Windows. `cg extension update` then treats it as
-the same file: your edits to a note or template are kept, one you deleted stays
+in one of the ways that don't count above, such as `Guide.md` to `guide.md`, the disk
+can take both names as one file. macOS and Windows do so for letter case, but for `ß`
+and `ss`, or a ligature and its letters, only macOS does. Where they are one file,
+`cg extension update` treats it as the same file: your edits to a note or template are kept, one you deleted stays
 deleted, and a hook is registered once, under its new name. cg also gives the file its new name on disk,
 as it does when the name on disk isn't the recorded one, for example after a clone
 in which git kept the old name. Folder names stay as they are. Where git still
 tracks the old name, cg prints the `git mv` command to run. If the update fails, the
 old name [comes back](#an-update-that-fails-or-is-cut-off).
 
-On Linux the two names are two files as long as the old one is there: the new one is
+Elsewhere, such as on Linux, the two names are two files as long as the old one is there: the new one is
 installed, and the old one is handled like any
 [file the extension no longer ships](#files-you-change). A note or template whose old
-file you deleted counts as renamed on Linux too, so it stays deleted. When you
+file you deleted counts as renamed there too, so it stays deleted. When you
 made one of the two names a link to the other, the new name takes over the record, so
 your edits are kept, and the old one is a file the extension no longer ships.
 

@@ -748,19 +748,24 @@ func gitFiles(t *testing.T, root string) []string {
 
 // #476 R2: a renamed file whose old name can't be looked for is named.
 func TestUndoNamesARenameItCantTakeBack(t *testing.T) {
-	root := t.TempDir()
 	if runtime.GOOS == osWindows || os.Geteuid() == 0 {
-		t.Skip("needs a folder that can't be listed: not on Windows, nor as root")
+		t.Skip("needs a folder that can't be read: not on Windows, nor as root")
 	}
-	putFile(t, root, "notes/a.md", "v1")
-	dir := filepath.Join(root, "notes")
-	if err := os.Chmod(dir, 0o300); err != nil { //nolint:gosec // a folder of the test
-		t.Fatal(err)
+	for _, mode := range []os.FileMode{0o300, 0o600} { // can't be listed, can't be entered
+		root := t.TempDir()
+		putFile(t, root, "notes/a.md", "v1")
+		dir := filepath.Join(root, "notes")
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		snap := newSnapshot(root)
+		snap.renames = []diskRename{{from: "notes/A.md", to: "notes/a.md"}}
+		err := snap.undoRenames(errors.New("stopped"))
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder of the test
+			t.Fatal(err)
+		}
+		wantErr(t, err, "stopped", "couldn't be put back", "notes/A.md")
 	}
-	defer func() { _ = os.Chmod(dir, 0o700) }() //nolint:gosec // a folder of the test
-	snap := newSnapshot(root)
-	snap.renames = []diskRename{{from: "notes/A.md", to: "notes/a.md"}}
-	wantErr(t, snap.undoRenames(errors.New("stopped")), "stopped", "couldn't be put back", "notes/A.md")
 }
 
 // #476 AC4: a run that stops while it renames files takes back its renames, and

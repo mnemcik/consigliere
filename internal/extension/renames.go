@@ -17,9 +17,9 @@ import (
 )
 
 // An extension's new version can have a file under a name that differs from the
-// recorded one only in ways destKey ignores, such as letter case. On macOS and
-// Windows both names are one file, so handling the old one as dropped would
-// delete the new one. SettleRenames settles this once, before anything is
+// recorded one only in ways destKey ignores, such as letter case. Where the disk
+// ignores them too, as macOS and Windows do for letter case, both names are one
+// file, so handling the old one as dropped would delete the new one. SettleRenames settles this once, before anything is
 // planned: it gives the old ledger the new names, so no later step sees a rename.
 
 // diskRename is a file whose directory entry gets the name the extension now
@@ -334,8 +334,12 @@ func (r diskRename) undo(root string) error {
 	if entryName(root, r.from) == path.Base(r.to) {
 		return renameFile(root, r.to, r.from)
 	}
-	// In a folder that can't be listed, the names can't be told.
-	_, err := os.ReadDir(filepath.Dir(filepath.Join(root, filepath.FromSlash(r.from))))
+	// In a folder that can't be read, the names can't be told.
+	from := filepath.Join(root, filepath.FromSlash(r.from))
+	if _, err := os.Lstat(from); err != nil && !missing(err) {
+		return err
+	}
+	_, err := os.ReadDir(filepath.Dir(from))
 	return err
 }
 
