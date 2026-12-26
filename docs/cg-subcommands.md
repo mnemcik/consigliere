@@ -67,7 +67,7 @@ these. Defined in `internal/cgerr`:
 | 3 | `ExitConflict` | rebase conflict; a rebase is left in progress |
 | 4 | `ExitPushFail` | push to the remote (or, under `local`, the move of the landing branch) failed after retries. Also when another cg command kept a lock for over 60 seconds: `cg extension install`, `update`, `remove` and `resolve`, `cg init`, `cg sync --apply`, `cg migrate --apply` and `cg migrate names --apply` [take turns](extensions.md#one-command-at-a-time), also with `cg worktree land` under `local`. Nothing was changed or landed then: run it again |
 | 5 | `ExitAssertFail` | a post-operation assertion failed |
-| 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress). `cg migrate names --apply`, with any strategy: also files in the way of the rename |
+| 6 | `ExitLandingBlocked` | `local` land only: the checkout holding the landing branch cannot fast-forward (a file in the way, or a rebase in progress), or the landing branch is [an alias](#a-landing-branch-that-is-an-alias) that doesn't lead to a branch, or more than one worktree has that branch checked out. `cg migrate names --apply`, with any strategy: also files in the way of the rename |
 | 7 | `ExitRemote` | a fetch or push against `origin` failed because the remote could not be reached or did not accept the credentials (`cg worktree create`, `remove`, `land`). From `land` the push was never accepted or git reported it as failed: usually nothing landed, but a connection that drops mid-push can leave the remote updated, and re-running is safe either way |
 
 `cg worktree create` exits **2** when the target branch/worktree has unlanded
@@ -124,6 +124,31 @@ case $out in
   *unverified*) echo "pushed $sha, not yet confirmed on the remote" ;;
 esac
 ```
+
+### A landing branch that is an alias
+
+The local landing branch can be an alias of another branch (a symbolic ref), for
+example after a rename: `git symbolic-ref refs/heads/main refs/heads/trunk`. It
+then counts as the branch it leads to. `cg worktree land`, a rename of projects
+and areas, and the pull at session start update the checkout of `trunk`, and
+`cg worktree remove` never removes that branch. cg still fetches and pushes the
+configured name at `origin`. `trunk` may track another branch there, or none, so
+cg names what to pull when it says how to catch up:
+`git pull --rebase origin refs/heads/main`.
+
+An alias that leads to something else than a branch, or in a circle, is never
+moved. A `local` land stops with exit code **6** before it changes anything. A
+land that pushes has succeeded by then, and says in a note why the local branch
+wasn't moved.
+
+git refuses to check out one branch in two worktrees, but not when the second one
+is made by the alias. cg would move the branch with the files of only one, so then
+it moves nothing: a `local` land stops with exit code **6**, and a land that
+pushes leaves the branch and says so in a note. Both name the worktrees. Check out
+another branch in all but one. The pull at session start does nothing meanwhile.
+
+On a disk that ignores case, a landing branch written in another letter case than
+the branch counts as that branch too.
 
 ### When a branch has landed (`remove`)
 

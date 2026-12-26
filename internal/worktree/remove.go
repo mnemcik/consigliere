@@ -111,7 +111,7 @@ func removeWith(ctx context.Context, slug string, opt *RemoveOptions, logw io.Wr
 	if branch == "" {
 		branch = opt.branch(slug)
 	}
-	if !plainBranchName(ctx, opt.Root, branch) {
+	if !gitx.PlainBranchName(ctx, opt.Root, branch) {
 		return cgerr.New(cgerr.ExitUsage, "%q is not a branch name cg accepts", branch)
 	}
 	branchRef := gitx.BranchRef(branch)

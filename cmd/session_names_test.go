@@ -703,3 +703,24 @@ func TestFailureTexts(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// #520: the automatic rename also runs when the landing branch is an alias.
+func TestSessionStartRenamesOnAlias(t *testing.T) {
+	for _, strategy := range []string{"", workspace.StrategyDirectToMain} {
+		t.Run("strategy "+strategy, func(t *testing.T) {
+			repo, origin := applyWorkspace(t, strategy)
+			aliasLanding(t, repo)
+			if user, _ := startSession(t, repo); user != renamedLine {
+				t.Errorf("it says %q", user)
+			}
+			wantRenamed(t, repo, "HEAD")
+			if origin != "" {
+				wantRenamed(t, origin, "main")
+			}
+			if got := gitOut(t, repo, "status", "--porcelain"); got != "" {
+				t.Errorf("status:\n%s", got)
+			}
+			silent(t, repo)
+		})
+	}
+}
