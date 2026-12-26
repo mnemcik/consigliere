@@ -95,7 +95,7 @@ func SameBranch(ctx context.Context, dir, a, b string) (bool, error) {
 	if a == b {
 		return true, nil
 	}
-	if !sameName(a, b) {
+	if !SameName(a, b) {
 		return false, nil
 	}
 	return sameRefFile(ctx, dir, BranchRef(a), BranchRef(b))
