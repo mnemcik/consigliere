@@ -559,9 +559,8 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 		if len(merge) > 0 {
 			later = pull
 		}
-		if gone := missing(use.At); gone != "" {
-			// A worktree whose directory was deleted still lists, as prunable.
-			skip(gone, "its directory is missing", "run 'git worktree prune' to drop the stale entry")
+		if gone, advice := missing(use.At); gone != "" {
+			skip(gone, "its directory is missing", advice)
 			return
 		}
 		local, remote := w.Head, ""
@@ -576,10 +575,10 @@ func syncLandingCheckout(ctx context.Context, dir, landingBranch string, locked 
 				"push or rebase those commits; a pull --ff-only would fail too")
 			return
 		case len(use.At) > 1:
-			skip(paths(use.At), checkedOutTwice, otherBranch+", then "+later)
+			skip(paths(use.At), checkedOutTwice, otherBranch+", then, in that one, "+later)
 			return
 		case use.Rebasing != "":
-			skip(w.Path, "a rebase of its branch is in progress in "+use.Rebasing, "finish or abort that rebase, then "+later)
+			skip(w.Path, "a rebase of its branch is in progress in "+use.Rebasing, "in "+use.Rebasing+", finish or abort that rebase and check out another branch; then, in "+w.Path+", "+later)
 			return
 		case !locked:
 			// Uncommitted changes are no reason yet: they can be of the command
@@ -654,14 +653,21 @@ const (
 	otherBranch     = "check out another branch in all but one of them"
 )
 
-// missing is the first of the worktrees whose directory isn't there, or "".
-func missing(trees []gitx.Worktree) string {
+// missing is the first of the worktrees whose directory isn't there, or "", and
+// what to do about it. A worktree whose directory was deleted still lists, as
+// prunable. git doesn't prune a locked one: it can be on a drive that is away.
+func missing(trees []gitx.Worktree) (path, advice string) {
 	for _, w := range trees {
-		if _, err := os.Stat(w.Path); err != nil {
-			return w.Path
+		if _, err := os.Stat(w.Path); err == nil {
+			continue
 		}
+		advice = "run 'git worktree prune' to drop the stale entry"
+		if w.Locked {
+			advice = "it is locked, so connect its drive, or, if it is gone for good, run 'git worktree unlock' with its path and then 'git worktree prune'"
+		}
+		return w.Path, advice
 	}
-	return ""
+	return "", ""
 }
 
 // paths names the worktrees in a message.
@@ -750,9 +756,12 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 		return LandResult{}, err
 	}
 	defer release()
-	// The alias can have changed during the wait. advanceLanding follows it once
-	// more, right before it moves the branch.
+	// The alias can have changed during the wait. advanceLanding asks both once
+	// more, right before it moves the branch; here, nothing has been rebased yet.
 	if err := checkLocalLanding(ctx, dir, landingBranch); err != nil {
+		return LandResult{}, err
+	}
+	if _, _, err := movable(ctx, dir, landingBranch, "cg worktree land"); err != nil {
 		return LandResult{}, err
 	}
 
@@ -810,6 +819,53 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 	return LandResult{Strategy: workspace.StrategyLocal, SHA: landed}, nil
 }
 
+// blockedLanding says why the checkout at path keeps the landing branch from moving.
+func blockedLanding(path, landingBranch, why, advice, command string) error {
+	return cgerr.New(cgerr.ExitLandingBlocked,
+		"%s (%s) cannot move to the landed commit: %s — %s, then re-run '%s'",
+		path, landingBranch, why, advice, command)
+}
+
+// movable returns the branch the local landing branch leads to and the worktree
+// that has it checked out, if one has. It fails when the branch can't be moved
+// together with its files, whatever the commit: it is an alias of no branch, more
+// than one worktree has it, the one that has it is missing, or it is being rebased.
+func movable(ctx context.Context, dir, landingBranch, command string) (branch string, at *gitx.Worktree, err error) {
+	branch, err = gitx.LocalBranch(ctx, dir, landingBranch)
+	if err != nil {
+		return "", nil, cgerr.Wrap(cgerr.ExitLandingBlocked, err)
+	}
+	use, err := gitx.UseOf(ctx, dir, branch)
+	if err != nil {
+		return "", nil, fmt.Errorf("can't tell which worktrees use %s: %w", landingBranch, err)
+	}
+	blocked := func(path, why, advice string) (string, *gitx.Worktree, error) {
+		return "", nil, blockedLanding(path, landingBranch, why, advice, command)
+	}
+	const rebasing, endIt = "a rebase of it is in progress", "finish or abort the rebase there"
+	if gone, advice := missing(use.At); gone != "" {
+		return blocked(gone, "its directory is missing", advice)
+	}
+	switch {
+	case use.Rebasing != "" && len(use.At) > 0: // it would have the branch again
+		return blocked(use.Rebasing, rebasing, endIt+" and check out another branch")
+	case use.Rebasing != "":
+		return blocked(use.Rebasing, rebasing, endIt)
+	case len(use.At) > 1:
+		return blocked(paths(use.At), checkedOutTwice, otherBranch)
+	case len(use.At) == 0:
+		return branch, nil, nil
+	}
+	at = &use.At[0]
+	switch yes, err := gitx.Rebasing(ctx, at.Path, branch); {
+	case err != nil:
+		return "", nil, fmt.Errorf("can't tell which worktrees use %s: %w", landingBranch, err)
+	case yes:
+		return blocked(at.Path, rebasing, endIt)
+	}
+	return branch, at, nil
+}
+
 // advanceLanding fast-forwards the local landing branch to sha.
 //
 // Checked out in a worktree (normally the main one): `merge --ff-only` there,
@@ -827,40 +883,16 @@ func landLocal(ctx context.Context, dir, branch, landingBranch string, maxRetrie
 // command is what the user runs again after a refusal. merge has more options
 // for git merge; with them, a refusal is a refusedUpdateError.
 func advanceLanding(ctx context.Context, dir, landingBranch, sha, command string, merge []string, logf func(string, ...any)) error {
-	branch, err := gitx.LocalBranch(ctx, dir, landingBranch)
+	branch, at, err := movable(ctx, dir, landingBranch, command)
 	if err != nil {
-		return cgerr.Wrap(cgerr.ExitLandingBlocked, err)
+		return err
 	}
 	branchRef := gitx.BranchRef(branch)
-	cantTell := func(err error) error {
-		return cgerr.New(cgerr.ExitLandingBlocked, "can't tell which worktrees use %s: %v", landingBranch, err)
-	}
-	use, err := gitx.UseOf(ctx, dir, branch)
-	if err != nil {
-		return cantTell(err)
-	}
 	blocked := func(path, why, advice string) error {
-		return cgerr.New(cgerr.ExitLandingBlocked,
-			"%s (%s) cannot move to the landed commit: %s — %s, then re-run '%s'",
-			path, landingBranch, why, advice, command)
+		return blockedLanding(path, landingBranch, why, advice, command)
 	}
-	if gone := missing(use.At); gone != "" {
-		return blocked(gone, "its directory is missing", "run 'git worktree prune' to drop the stale entry")
-	}
-	if use.Rebasing != "" {
-		return blocked(use.Rebasing, "a rebase of it is in progress", "finish or abort the rebase there")
-	}
-	if len(use.At) > 1 {
-		return blocked(paths(use.At), checkedOutTwice, otherBranch)
-	}
-	if len(use.At) == 1 {
-		w := use.At[0]
-		switch rebasing, err := gitx.Rebasing(ctx, w.Path, branch); {
-		case err != nil:
-			return cantTell(err)
-		case rebasing:
-			return blocked(w.Path, "a rebase of it is in progress", "finish or abort the rebase there")
-		}
+	if at != nil {
+		w := *at
 		if !gitx.IsAncestor(ctx, dir, w.Head, sha) {
 			return fmt.Errorf("%w: %s moved", errLandRaced, landingBranch)
 		}

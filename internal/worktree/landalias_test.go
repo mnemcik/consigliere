@@ -173,10 +173,27 @@ func TestLandDuringRebaseByAlias(t *testing.T) {
 				if got := gitx.RebasingBranch(ctx, at); got != "refs/heads/main" {
 					t.Fatalf("git recorded %q", got)
 				}
-				if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "a rebase of it") || !strings.Contains(said, filepath.Base(at)) {
+				said := landUnmoved(t, ctx, root, opt)
+				if !strings.Contains(said, "a rebase of it") || !strings.Contains(said, filepath.Base(at)) {
 					t.Errorf("it says:\n%s", said)
 				}
-				mustGit(t, ctx, at, "rebase", "--continue")
+				if !second || strategy == workspace.StrategyLocal {
+					mustGit(t, ctx, at, "rebase", "--continue")
+					return
+				}
+				// Aborted, the second worktree has the branch again: what the note
+				// says to do keeps the pull from moving it there.
+				pull := regexp.MustCompile(`finish or abort that rebase and check out another branch; then, in .*, run 'git (pull [^']+)' there`).FindStringSubmatch(said)
+				if pull == nil {
+					t.Fatalf("no command in the note:\n%s", said)
+				}
+				mustGit(t, ctx, at, "rebase", "--abort")
+				mustGit(t, ctx, at, "switch", "--quiet", "-c", "elsewhere")
+				mustGit(t, ctx, root, strings.Fields(pull[1])...)
+				wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", "refs/remotes/origin/main"))
+				if got := gitText(t, ctx, at, "status", "--porcelain"); got != "" {
+					t.Errorf("status of the second:\n%s", got)
+				}
 			})
 		}
 	}
@@ -187,10 +204,17 @@ func TestLandOnBranchCheckedOutTwice(t *testing.T) {
 	for _, strategy := range landStrategies {
 		t.Run(strategy, func(t *testing.T) {
 			ctx, root := aliasWorkspace(t, strategy)
-			_, opt := aliasSession(t, ctx, root, strategy)
+			wt, opt := aliasSession(t, ctx, root, strategy)
+			if strategy == workspace.StrategyLocal { // so that a land would rebase
+				commitFile(t, ctx, root, "later", "x\n", "later")
+			}
 			second := filepath.Join(t.TempDir(), "second")
 			mustGit(t, ctx, root, "worktree", "add", "--quiet", second, "main")
+			session := headSHA(t, ctx, wt)
 			said := landUnmoved(t, ctx, root, opt)
+			if headSHA(t, ctx, wt) != session {
+				t.Error("the session's branch moved")
+			}
 			if !strings.Contains(said, filepath.Base(root)+" and ") || !strings.Contains(said, "second (main)") || !strings.Contains(said, "check out another branch in all but one of them") {
 				t.Errorf("it says:\n%s", said)
 			}
@@ -214,6 +238,33 @@ func TestLandOnBranchCheckedOutTwice(t *testing.T) {
 			}
 			mustGit(t, ctx, root, strings.Fields(pull[1])...)
 			wantLandedIn(t, ctx, root, gitText(t, ctx, root, "rev-parse", "refs/remotes/origin/main"))
+		})
+	}
+}
+
+// A second worktree that is away and locked: git worktree prune alone keeps it.
+func TestLandWithALockedWorktreeAway(t *testing.T) {
+	for _, strategy := range landStrategies {
+		t.Run(strategy, func(t *testing.T) {
+			ctx, root := aliasWorkspace(t, strategy)
+			wt, opt := aliasSession(t, ctx, root, strategy)
+			second := filepath.Join(t.TempDir(), "second")
+			mustGit(t, ctx, root, "worktree", "add", "--quiet", "--lock", second, "main")
+			if err := os.RemoveAll(second); err != nil {
+				t.Fatal(err)
+			}
+			if said := landUnmoved(t, ctx, root, opt); !strings.Contains(said, "its directory is missing") || !strings.Contains(said, "'git worktree unlock' with its path and then 'git worktree prune'") {
+				t.Errorf("it says:\n%s", said)
+			}
+			mustGit(t, ctx, root, "worktree", "unlock", second)
+			mustGit(t, ctx, root, "worktree", "prune")
+			commitFile(t, ctx, wt, "h", "h\n", "add h")
+			var log bytes.Buffer
+			res, err := Land(ctx, opt, &log)
+			if err != nil {
+				t.Fatalf("Land: %v\nlog: %s", err, log.String())
+			}
+			wantLandedIn(t, ctx, root, res.SHA)
 		})
 	}
 }

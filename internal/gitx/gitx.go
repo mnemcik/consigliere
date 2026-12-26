@@ -502,7 +502,7 @@ func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
 		return true, nil
 	}
 	same, err := sameRefFile(ctx, dir, a, b)
-	if errors.As(err, new(*fs.PathError)) {
+	if errors.Is(err, errRefFile) {
 		return false, nil // a file it can't open by one name isn't the other's
 	}
 	return same, err
@@ -526,12 +526,14 @@ func sameRefFile(ctx context.Context, dir, a, b string) (bool, error) {
 	return os.SameFile(fa, fb), nil
 }
 
-// unlessAbsent is err, or nil when it says that there is no such file.
+var errRefFile = errors.New("can't look at a file git keeps a ref in")
+
+// unlessAbsent is an errRefFile, or nil when err says that there is no such file.
 func unlessAbsent(err error) error {
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil
 	}
-	return err
+	return fmt.Errorf("%w: %w", errRefFile, err)
 }
 
 // sameName reports whether two names differ at most in case and in how accented

@@ -37,6 +37,14 @@ func TestRefAbsent(t *testing.T) {
 	}
 }
 
+// A git that can't run is no answer.
+func TestSameRefCannotTell(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	if same, err := SameRef(context.Background(), gone, "refs/heads/one", "refs/heads/two"); err == nil {
+		t.Errorf("SameRef = %v, want an error", same)
+	}
+}
+
 // Two names are the same ref when git can open one by the other.
 func TestSameRef(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()
