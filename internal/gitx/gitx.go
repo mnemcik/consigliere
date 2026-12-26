@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -501,16 +502,39 @@ func SameRef(ctx context.Context, dir, a, b string) (bool, error) {
 	if sameName(a, b) {
 		return true, nil
 	}
+	same, err := sameRefFile(ctx, dir, a, b)
+	if errors.Is(err, errRefFile) {
+		return false, nil // a file it can't open by one name isn't the other's
+	}
+	return same, err
+}
+
+// sameRefFile reports whether two whole ref names open the same file. A name
+// without a file, as for a packed ref, opens none.
+func sameRefFile(ctx context.Context, dir, a, b string) (bool, error) {
 	common, err := commonDir(ctx, dir)
 	if err != nil {
 		return false, err
 	}
 	fa, err := os.Stat(filepath.Join(common, filepath.FromSlash(a)))
 	if err != nil {
-		return false, nil
+		return false, unlessAbsent(err)
 	}
 	fb, err := os.Stat(filepath.Join(common, filepath.FromSlash(b)))
-	return err == nil && os.SameFile(fa, fb), nil
+	if err != nil {
+		return false, unlessAbsent(err)
+	}
+	return os.SameFile(fa, fb), nil
+}
+
+var errRefFile = errors.New("can't look at a file git keeps a ref in")
+
+// unlessAbsent is an errRefFile, or nil when err says that there is no such file.
+func unlessAbsent(err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", errRefFile, err)
 }
 
 // sameName reports whether two names differ at most in case and in how accented
@@ -880,13 +904,9 @@ func branchUnused(ctx context.Context, dir, ref string) error {
 	if err != nil {
 		return err
 	}
-	gitDirs := []string{common}
-	linked, err := os.ReadDir(filepath.Join(common, "worktrees"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	gitDirs, err := worktreeFolders(common)
+	if err != nil {
 		return err
-	}
-	for _, e := range linked {
-		gitDirs = append(gitDirs, filepath.Join(common, "worktrees", e.Name()))
 	}
 	for _, d := range gitDirs {
 		for _, f := range []string{"rebase-merge/head-name", "rebase-merge/update-refs", "rebase-apply/head-name", "BISECT_START"} {

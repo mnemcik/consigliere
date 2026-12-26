@@ -35,9 +35,25 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 		return PullResult{} // not in a git repo — nothing to do
 	}
 
-	branch, err := gitx.HeadBranch(ctx, root)
-	if err != nil || branch != landingBranch {
-		return PullResult{} // detached or not on the landing branch
+	branch, err := gitx.LocalBranch(ctx, root, landingBranch)
+	if err != nil {
+		return PullResult{} // an alias of no branch
+	}
+	// Not when the checkout is on another branch, or on none. And with another
+	// worktree on the branch, or a rebase of it, the pull would move it under those.
+	onlyHere := func() bool {
+		head, err := gitx.HeadBranch(ctx, root)
+		if err != nil {
+			return false
+		}
+		if same, err := gitx.SameBranch(ctx, root, head, branch); err != nil || !same {
+			return false
+		}
+		use, err := gitx.UseOf(ctx, root, branch)
+		return err == nil && len(use.At) == 1 && len(use.Rebasing) == 0
+	}
+	if !onlyHere() {
+		return PullResult{}
 	}
 	if !gitx.IsClean(ctx, root) {
 		return PullResult{} // dirty tree — leave it alone
@@ -62,7 +78,10 @@ func PullLatest(ctx context.Context, dir, landingBranch string) PullResult {
 	shownRoot, shownBranch, shownRef := Neutralise(root), Neutralise(landingBranch), Neutralise("origin/"+landingBranch)
 	switch {
 	case gitx.IsAncestor(ctx, root, local, remote):
-		// Clean fast-forward available.
+		// Clean fast-forward available. The fetch can have taken a while.
+		if !onlyHere() {
+			return PullResult{}
+		}
 		if err := gitx.MergeFFOnly(ctx, root, remote); err != nil {
 			return PullResult{SystemMessage: fmt.Sprintf(
 				"Auto-pull: fast-forward of %s in %s failed (%v). Resolve manually.", shownBranch, shownRoot, err)}

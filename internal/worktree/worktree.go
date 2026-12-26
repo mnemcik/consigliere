@@ -142,15 +142,11 @@ func (o Options) landingCommit(ctx context.Context, localRef string) (string, er
 // its name says when it is an alias (a symbolic ref, as after a rename). An alias
 // of anything but a branch is an error.
 func (o Options) localLandingRef(ctx context.Context) (string, error) {
-	ref := gitx.BranchRef(o.LandingBranch)
-	to, err := gitx.RefTarget(ctx, o.Root, ref)
-	if err != nil || to == ref {
-		return to, err
+	branch, err := gitx.LocalBranch(ctx, o.Root, o.LandingBranch)
+	if err != nil {
+		return "", err
 	}
-	if name, ok := strings.CutPrefix(to, "refs/heads/"); !ok || !plainBranchName(ctx, o.Root, name) {
-		return "", fmt.Errorf("%s is an alias of %q, which is not a branch", ref, to)
-	}
-	return to, nil
+	return gitx.BranchRef(branch), nil
 }
 
 // remoteFailure gives a remote failure gitx classified (unreachable, or the
