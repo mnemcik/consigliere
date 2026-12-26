@@ -138,12 +138,8 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 	if !ok {
 		return nil, false
 	}
-	states, seen := []shellState{}, []string{}
-	for i, dir := range startFolders(hookCwd(in)) {
-		if i == 0 || slices.ContainsFunc(cmds, func(c shellCommand) bool { return c.words[0].text == "cd" && len(c.words) == 2 && climbs(c.words[1]) }) {
-			states, seen = append(states, shellState{dir, true}), append(seen, dir)
-		}
-	}
+	start := hookCwd(in)
+	states, seen := []shellState{{start, true}}, []string{start}
 	for i, c := range cmds {
 		name := c.words[0].text
 		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words) || c.after == "|" && !lineFilter(name, c.words[1:]) {
@@ -167,14 +163,14 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 			if isPush {
 				pushes = append(pushes, placedPush{st.dir, args})
 			}
-			to, certain := entersFolder(c.words, st.dir)
-			for _, dir := range to {
-				add(dir, true)
+			to, entered := entersFolder(c.words, st.dir)
+			if entered {
+				add(to, true)
 			}
-			if !certain || i+1 < len(cmds) && cmds[i+1].after == "|" { // in a pipe, in a shell of its own
+			if !entered || i+1 < len(cmds) && cmds[i+1].after == "|" { // in a pipe, in a shell of its own
 				add(st.dir, true)
 				add(st.dir, false)
-			} else if slices.ContainsFunc(to, unknownRoot) {
+			} else if unknownRoot(to) {
 				add(st.dir, false)
 			}
 		}
@@ -208,7 +204,8 @@ func pushArgs(words []shellWord) ([]string, bool) {
 }
 
 // oddFolderChange reports whether a command may change the folder in a way cg
-// doesn't read: it reads only `cd` and `cd <folder>`.
+// doesn't read: it reads only `cd` and `cd <folder>`, to a folder that every
+// shell finds in the same place.
 func oddFolderChange(words []shellWord) bool {
 	name, args := words[0].text, words[1:]
 	switch name {
@@ -220,67 +217,49 @@ func oddFolderChange(words []shellWord) bool {
 		}
 		return slices.ContainsFunc(args, func(w shellWord) bool { return w.text == "cd" || w.text == "pushd" || w.text == "popd" })
 	case "cd":
-		return len(args) > 1 || len(args) == 1 && (args[0].status || strings.HasPrefix(args[0].text, "-") || strings.HasPrefix(args[0].text, "+"))
+		return len(args) > 1 || len(args) == 1 && (args[0].status || strings.HasPrefix(args[0].text, "-") || strings.HasPrefix(args[0].text, "+")) ||
+			shellsDiffer(cdFolder(words))
 	}
 	return false
 }
 
-// entersFolder returns the folders a command may leave the shell in when it
-// works, from base. certain is false when the shell may also stay in base.
-func entersFolder(words []shellWord, base string) (dirs []string, certain bool) {
-	if words[0].text != "cd" {
-		return nil, false
-	}
-	w := shellWord{text: "~/", home: true}
+// cdFolder is the folder that `cd` names: the home folder when it names none.
+func cdFolder(words []shellWord) shellWord {
 	if len(words) > 1 {
-		w = words[1]
+		return words[1]
 	}
-	p := shellPath(w.text)
-	if p == "" {
-		return cdPath(p, base), false
-	}
-	if unknownRoot(p) {
-		return []string{p}, true // no folder cg knows
-	}
-	add := func(dir string, entered bool) {
-		if canEnter(dir) {
-			dirs = append(dirs, dir)
-			certain = certain || entered // only dash gets past `missing/..`
-		}
-	}
-	add(namedFolder(w, base))
-	if !w.home {
-		for _, d := range cdPath(p, base) {
-			add(filepath.Join(d, p), enters(p, d))
-		}
-	}
-	return dirs, certain
+	return shellWord{text: "~/", home: true}
 }
 
-// climbs reports whether `cd w` goes up from the folder it starts in.
-func climbs(w shellWord) bool { return strings.Contains(w.text, "..") }
-
-// startFolders are the paths by which the shell may know the folder it starts
-// in, the given one first. Through a link, `..` leads elsewhere from each.
-func startFolders(cwd string) []string {
-	dirs := []string{cwd}
-	direct, err := filepath.EvalSymlinks(cwd)
-	if pwd := shellPath(os.Getenv("PWD")); filepath.IsAbs(pwd) && sameFolder(pwd, cwd) {
-		dirs = append(dirs, filepath.Clean(pwd))
+// shellsDiffer reports whether shells may look for a folder in different
+// places: with `..`, which goes by the path they came by, or with CDPATH.
+func shellsDiffer(w shellWord) bool {
+	switch {
+	case hasParent(w.text):
+		return true
+	case w.home:
+		home, _ := homeFolder()
+		return hasParent(home)
 	}
-	if err == nil && !slices.Contains(dirs, direct) {
-		dirs = append(dirs, direct)
-	}
-	return dirs
+	p := filepath.ToSlash(shellPath(w.text))
+	return os.Getenv("CDPATH") != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "./")
 }
 
-func sameFolder(a, b string) bool {
-	fa, err := os.Stat(a) //nolint:gosec // only looks, as the shell would
-	if err != nil {
-		return false
+func hasParent(p string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..")
+}
+
+// entersFolder returns the folder a command leaves the shell in, from base.
+// entered is false when it stays in base.
+func entersFolder(words []shellWord, base string) (dir string, entered bool) {
+	if words[0].text != "cd" {
+		return "", false
 	}
-	fb, err := os.Stat(b)
-	return err == nil && os.SameFile(fa, fb)
+	w := cdFolder(words)
+	if p := shellPath(w.text); unknownRoot(p) {
+		return p, true // no folder cg knows
+	}
+	return existingFolder(w, base)
 }
 
 // planPush reads the whole command: the folder it runs in and the arguments
@@ -304,14 +283,8 @@ func planPush(in GateInput) (dir string, pushes [][]string, ok bool) {
 		case c.after == "|":
 			known = lineFilter(name, args)
 		case name == "cd":
-			if i == 0 && len(args) == 1 && !args[0].status && (len(cmds) == 1 || cmds[1].after != "|" && cmds[1].after != "||") {
+			if i == 0 && len(args) == 1 && !oddFolderChange(c.words) && (len(cmds) == 1 || cmds[1].after != "|" && cmds[1].after != "||") {
 				dir, known = existingFolder(args[0], dir)
-				if climbs(args[0]) {
-					for _, start := range startFolders(hookCwd(in))[1:] {
-						other, found := existingFolder(args[0], start)
-						known = known && found && sameFolder(dir, other)
-					}
-				}
 			}
 		case name == "echo":
 			known = !slices.ContainsFunc(args, func(w shellWord) bool { return w.home })
@@ -360,11 +333,6 @@ func drivePath(p string) string {
 // on Windows, `/tmp` is a folder of Git Bash's own.
 func unknownRoot(p string) bool { return strings.HasPrefix(p, "/") && !filepath.IsAbs(p) }
 
-func isDir(path string) bool {
-	fi, err := os.Stat(path) //nolint:gosec // only looks, on the way to the folder the shell would enter
-	return err == nil && fi.IsDir()
-}
-
 // canEnter reports whether path is a folder the shell can enter.
 func canEnter(path string) bool {
 	if path == "" {
@@ -376,81 +344,35 @@ func canEnter(path string) bool {
 
 // existingFolder is the folder `cd w` goes to from base, if there is one.
 func existingFolder(w shellWord, base string) (string, bool) {
-	if !w.home && len(cdPath(shellPath(w.text), base)) > 0 {
-		return "", false // the shell may look it up elsewhere
-	}
-	return folderFrom(w, base)
-}
-
-// folderFrom is the folder named by w, from base, if there is one that every
-// shell enters.
-func folderFrom(w shellWord, base string) (string, bool) {
-	dir, entered := namedFolder(w, base)
-	return dir, entered && canEnter(dir)
-}
-
-// namedFolder is the path that w names from base, "" when cg doesn't know it.
-// entered is false when only some shells get to it.
-func namedFolder(w shellWord, base string) (dir string, entered bool) {
 	p := shellPath(w.text)
-	switch {
-	case p == "" || strings.HasPrefix(p, "-") || strings.HasPrefix(p, "+") || unknownRoot(p):
-		return "", false // `cd +1` is a folder the shell was in before
-	case w.home:
-		home := shellPath(os.Getenv("HOME")) // on Windows too, in Git Bash
-		if home == "" {
-			var err error
-			if home, err = os.UserHomeDir(); err != nil {
-				return "", false
-			}
-		}
-		if !filepath.IsAbs(home) {
-			return "", false
-		}
-		p, base = strings.TrimLeft(strings.TrimPrefix(p, "~/"), "/"), home
-		if filepath.VolumeName(p) != "" || filepath.IsAbs(p) {
+	if p == "" || unknownRoot(p) {
+		return "", false
+	}
+	if w.home {
+		home, ok := homeFolder()
+		p = strings.TrimLeft(strings.TrimPrefix(p, "~/"), "/")
+		if !ok || filepath.VolumeName(p) != "" || filepath.IsAbs(p) {
 			return "", false // `~/C:/x` is no folder
 		}
+		base = home
 	}
-	entered = enters(p, base)
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	return filepath.Clean(p), entered // `..` as the shell reads it: by name, not through a link
+	p = filepath.Clean(p)
+	return p, canEnter(p)
 }
 
-// cdPath returns the folders where the shell looks for p before base, or
-// beside it, when CDPATH is set: for a relative p that doesn't start with `.`
-// or `..`.
-func cdPath(p, base string) []string {
-	list := os.Getenv("CDPATH")
-	first, _, _ := strings.Cut(filepath.ToSlash(p), "/")
-	if list == "" || filepath.IsAbs(p) || first == "." || first == ".." {
-		return nil
-	}
-	dirs := filepath.SplitList(list)
-	for i, d := range dirs {
-		if dirs[i] = shellPath(d); !filepath.IsAbs(dirs[i]) {
-			dirs[i] = filepath.Join(base, dirs[i])
+// homeFolder is the folder that the shell's `~` stands for, if cg knows it.
+func homeFolder() (string, bool) {
+	home := shellPath(os.Getenv("HOME")) // on Windows too, in Git Bash
+	if home == "" {
+		var err error
+		if home, err = os.UserHomeDir(); err != nil {
+			return "", false
 		}
 	}
-	return dirs
-}
-
-// enters reports whether every shell gets past each `..` in p on its way from
-// base: most refuse `missing/..`, which cleaning the path would drop.
-func enters(p, base string) bool {
-	if filepath.IsAbs(p) {
-		vol := filepath.VolumeName(p)
-		base, p = vol+string(filepath.Separator), p[len(vol):]
-	}
-	for _, part := range strings.Split(filepath.ToSlash(p), "/") {
-		if part == ".." && !isDir(base) {
-			return false
-		}
-		base = filepath.Join(base, part)
-	}
-	return true
+	return home, filepath.IsAbs(home)
 }
 
 var lineCountRe = regexp.MustCompile(`^(-n ?|-)\d+$`)

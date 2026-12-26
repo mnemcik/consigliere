@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -89,6 +90,9 @@ func (f *pushFixture) commit(dir string) {
 // slashed writes a path so that every shell reads it as it is.
 func slashed(elem ...string) string { return "'" + filepath.ToSlash(filepath.Join(elem...)) + "'" }
 
+// siblingRe matches `@/x`, which check writes out as the folder x beside pr.
+var siblingRe = regexp.MustCompile(`@/([\w/]+)`)
+
 // check compares the decisions on the commands of each answer. They run side by
 // side, as each starts several git processes, and are done when it returns.
 func (f *pushFixture) check(cwd string, cases map[string][]string) {
@@ -99,6 +103,7 @@ func (f *pushFixture) check(cwd string, cases map[string][]string) {
 				t.Run("want "+want, func(t *testing.T) {
 					t.Parallel()
 					for _, c := range part {
+						c = siblingRe.ReplaceAllString(c, "'"+strings.ReplaceAll(filepath.ToSlash(f.base), "$", "$$$$")+"/$1'")
 						wantDecision(t, gate(t, f.areas, cwd, c), want, c)
 					}
 				})
@@ -146,7 +151,7 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			"git push \\\n  origin feat", "git push origin feat\ngit push origin other\n",
 			"git add a && git commit -m 'x' && git push", `git add a b && git commit -m "fix: x (y); z" -m "it's" && git push -u origin HEAD`,
 			"git add -A\ngit commit -m \"two\nlines\"\ngit push",
-			"cd " + slashed(f.pr) + " && git push", "cd .; git push", "cd ../pr && git push -u origin feat",
+			"cd " + slashed(f.pr) + " && git push", "cd .; git push", "cd @/pr && git push -u origin feat",
 			`git push origin feat && echo "next: git push origin main"`,
 		},
 		"deny": {
@@ -160,9 +165,9 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			"git push origin main 2>&1", "git push origin main > /dev/null", "git push origin main 2>&1 | tail -5",
 			"git push origin feat && git push origin main", "git push origin feat\ngit push origin main", "git push origin feat || git push origin main",
 			"make test && git push origin main", "git push origin \\\nmain", "sudo git push origin main", "timeout 60 git push -u origin main", "git submodule foreach git push origin main",
-			"make test 2>&1 | tail -5; git push origin main; make clean", "cd " + slashed(f.pr) + " && make test && git push origin main", "make test; cd ../pr2 && git push origin main",
-			"cd " + slashed(f.base, "pr2") + " && git push", "cd ../pr2 && git push origin main", "cd ../missing; git push origin main", "cd ../direct && cd missing/../../pr2 && git push origin main",
-			"cd ../direct && git push && cd ../pr2 && git push origin main",
+			"make test 2>&1 | tail -5; git push origin main; make clean", "cd " + slashed(f.pr) + " && make test && git push origin main", "make test; cd @/pr2 && git push origin main",
+			"cd " + slashed(f.base, "pr2") + " && git push", "cd @/pr2 && git push origin main", "cd @/missing; git push origin main", "cd @/direct && cd @/pr2 && git push origin main",
+			"cd @/direct && git push && cd @/pr2 && git push origin main",
 		},
 		"": {
 			// Another command, or a pipe that does more than pass lines on.
@@ -215,10 +220,10 @@ func TestPushFromDefaultBranch(t *testing.T) {
 		"deny": {
 			"git push", "git push origin", "git push -u origin HEAD", "git push origin @", "git push 2>&1 | tail -5", "git push --force-with-lease", "git push;",
 			"git add a && git commit -m x && git push", "make test && git push", "git push --tags",
-			"git switch -c x && git push", "git switch -c x && git push origin HEAD main", "git worktree add ../wt -b wt && cd ../wt && git push origin main",
-			"cd missing && git push", "git worktree add ../wt -b wt && cd ../wt && git push", "make test && git push origin HEAD:main",
+			"git switch -c x && git push", "git switch -c x && git push origin HEAD main", "git worktree add ../wt -b wt && cd @/wt && git push origin main",
+			"cd missing && git push", "git worktree add ../wt -b wt && cd @/wt && git push", "make test && git push origin HEAD:main",
 			"git add a && git commit -m x && git push origin HEAD", "cd missing; git push",
-			"cd missing/..; git push", "cd " + slashed(f.base) + "/missing/../direct; git push",
+			"cd missing; git push", "cd @/missing; git push", "cd v1..2; git push", "cd ...; git push",
 			"make test && git push ../elsewhere",
 			// One word is no branch, whatever it names.
 			"git remote add up ../o.git; git push up", "./setup; timeout 9 git push up",
@@ -226,18 +231,18 @@ func TestPushFromDefaultBranch(t *testing.T) {
 			"git push pushonly", "make test && git push pushonly", "git push nosuch",
 			// The session's folder, unless the shell certainly left it.
 			`cd ""; git push`, `cd "" && make test && git push`,
-			`echo "cd ../direct"; make test; git push`,
-			"make test && cd ../direct; git push", "make test && cd ../direct\ngit push", "make test && cd ../direct;git push", "make test && cd ../direct && x ||git push",
-			`"x"; echo cd ../direct; make test; git push`,
-			`cd ../direct | cat; "echo" x; git push`, "make test || cd ../direct; cd sub/only; git push",
-			`make test; cd "../direct;x"; git push`, `make test; cd "../direct #x"; git push`,
-			"make test || cd ../direct; git push", "cd ../direct | cat; git push", "echo cd ../direct; make test; git push",
+			`echo "cd @/direct"; make test; git push`,
+			"make test && cd @/direct; git push", "make test && cd @/direct\ngit push", "make test && cd @/direct;git push", "make test && cd @/direct && x ||git push",
+			`"x"; echo cd @/direct; make test; git push`,
+			`cd @/direct | cat; "echo" x; git push`, "make test || cd @/direct; cd sub/only; git push",
+			`make test; cd "./direct;x"; git push`, `make test; cd "./direct #x"; git push`,
+			"make test || cd @/direct; git push", "cd @/direct | cat; git push", "echo cd @/direct; make test; git push",
 			"make test && git push origin ma\\\nin", "make test && git push origin \\\nmain",
 		},
 		"allow": {"git push origin feat", "git push origin HEAD:feat"},
 		"": {
 			// Certainly in another folder.
-			"make test; cd ../direct && git push", "make test && cd ../direct && x 2>&1 && git push", "make test 2>&1 | tail -5 && cd ../direct && make 2>&1 && git push", "cd ../direct\nmake > x.log; git push",
+			"make test; cd @/direct && git push", "make test && cd @/direct && x 2>&1 && git push", "make test 2>&1 | tail -5 && cd @/direct && make 2>&1 && git push", "cd @/direct\nmake > x.log; git push",
 			// A quoted value that holds the name.
 			`make test && git push -o "x main" origin feat`, `make test && git push origin feat --push-option "main x"`, `make test && git push -o title="x main y" origin feat`,
 			// A mention in a text.
@@ -245,9 +250,9 @@ func TestPushFromDefaultBranch(t *testing.T) {
 			"git commit -F - <<EOF\nImprove it.\n\ngit push hangs.\nEOF", `gh issue create --body "run 'git push' then"`, "grep -rn 'a git push x' .", `grep "git push" x`,
 			// Another command may go to another branch first.
 			"make test && git push origin HEAD", "if git switch -c x; then git push -u origin HEAD; fi", `bash -c "git switch -c x && git push -u origin HEAD"`,
-			"git worktree add ../wt -b wt && cd ../wt && make test 2>&1 | tail -5 && git push -u origin HEAD", "git checkout -- go.sum && git push origin @",
+			"git worktree add ../wt -b wt && cd @/wt && make test 2>&1 | tail -5 && git push -u origin HEAD", "git checkout -- go.sum && git push origin @",
 			"git switch -c x && git push -u origin HEAD", "git checkout -b x && git add a && git commit -m x && git push -u origin HEAD",
-			"git switch feat && git push origin @", "git worktree add ../wt -b wt && cd ../wt && git push -u origin HEAD",
+			"git switch feat && git push origin @", "git worktree add ../wt -b wt && cd @/wt && git push -u origin HEAD",
 		},
 	})
 	f.git(f.pr, "symbolic-ref", "HEAD", "refs/heads/alias")
@@ -331,21 +336,21 @@ func TestPushDirectRepository(t *testing.T) {
 		"allow": {
 			"git push", "git push origin", "git push origin main", "git push -u origin HEAD", "git push origin HEAD:main", "git push origin feat main", "git push --force origin main",
 			"git push origin main 2>&1 | tail -5", "git push; echo $?", "git add a && git commit -m x && git push", "git commit -C HEAD && git push",
-			"cd . && git push", `cd "../direct"; git push origin main`, `git commit -m "no cd here: git -C x push" && git push`,
+			"cd . && git push", `cd @/direct; git push origin main`, `git commit -m "no cd here: git -C x push" && git push`,
 		},
 		"deny": {
-			"git push && cd ../pr && git push origin main", "git push; cd ../pr2 && git push", "cd ../pr && git push origin main",
-			"c\\\nd ../pr && make test; git push origin main",
+			"git push && cd @/pr && git push origin main", "git push; cd @/pr2 && git push", "cd @/pr && git push origin main",
+			"c\\\nd @/pr && make test; git push origin main",
 		},
 		"": {
 			// Another command, or text cg can't read.
 			"make test && git push", heredocCommit, "git push | tee x.log", "git push > x.log", "git push origin $B", "cd . && make test && git push origin main",
 			"git remote set-url origin ../org/pr-repo.git; git push origin main", "git config remote.origin.url ../pr; git push",
 			// Another folder.
-			"git push && git -C ../pr push origin main", "cd . && git push && cd ../pr && git push", "pushd ../pr && git push", "git --git-dir=../pr/.git fetch && git push",
+			"git push && git -C ../pr push origin main", "cd . && git push && cd @/pr && git push", "pushd ../pr && git push", "git --git-dir=../pr/.git fetch && git push",
 			"GIT_DIR=../pr/.git git push origin main", "env -C ../pr git push origin main", "sudo -D ../pr git push origin main", `git push && bash -c "git -C ../pr push origin main"`,
 			`find ../pr/a -execdir git push origin main \;`, "git submodule foreach git push origin main", `env "-S-C ../pr git push origin main"`,
-			"GIT_\\\nDIR=../pr/.git git push origin main", "cd missing/../../direct && git push", "cd missing && git push",
+			"GIT_\\\nDIR=../pr/.git git push origin main", "cd missing && git push",
 			`cd "$ROOT/../pr" && git push origin main`, "cd . & git push", "cd . || git push", "cd - && git push", "cd; git push",
 			// Not a branch of origin.
 			"git push upstream main", "git push ../pr main", "git push https://example.invalid/org/pr-repo.git main", "git push --repo=../pr", "git push --receive-pack=x origin main",
@@ -353,9 +358,9 @@ func TestPushDirectRepository(t *testing.T) {
 		},
 	})
 	f.check(f.pr, map[string][]string{
-		"allow": {"cd ../direct && git push origin main", "cd " + slashed(direct) + " && git push"},
-		"deny":  {"git push origin main; cd ../direct && git push"},
-		"":      {"cd ../direct && make test && git push", "make test; cd ../direct && git push", "cd ../missing/../direct; git push"},
+		"allow": {"cd @/direct && git push origin main", "cd " + slashed(direct) + " && git push"},
+		"deny":  {"git push origin main; cd @/direct && git push"},
+		"":      {"cd @/direct && make test && git push", "make test; cd @/direct && git push", "cd ../direct && git push"},
 	})
 	for _, tc := range [][2]string{
 		{"remote.origin.pushurl", "https://example.invalid/org/pr-repo.git"}, {"remote.pushDefault", "upstream"},
@@ -369,29 +374,28 @@ func TestPushDirectRepository(t *testing.T) {
 	f.check(direct, map[string][]string{"allow": {"git push"}})
 }
 
-// With CDPATH, the shell may enter another folder than the one here.
+// With CDPATH, the shell may enter another folder than the one here, so cg
+// reads no relative folder but `./…`.
 func TestPushSearchedFolder(t *testing.T) {
 	f := newPushFixture(t)
-	there := filepath.Join(f.base, "there")
-	for _, dir := range []string{filepath.Join(f.base, "sub"), filepath.Join(f.pr, "sub"), filepath.Join(f.base, "direct", "only")} {
+	for _, dir := range []string{filepath.Join(f.base, "there"), filepath.Join(f.pr, "sub")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	gitRepo(t, filepath.Join(there, "sub"), "org/pr-two") // on main
-	f.check(f.pr, map[string][]string{"allow": {"cd sub && git push", "cd sub && git push origin HEAD"}})
-	t.Setenv("CDPATH", there)
-	f.check(f.pr, map[string][]string{
-		"allow": {"cd ./sub && git push", "cd ../pr && git push", "cd . && git push", "cd " + slashed(f.pr, "sub") + " && git push", "git push"},
-		"":      {"cd sub && git push origin HEAD", "cd sub && git push origin feat", "cd ../direct && make test && git push"},
-		"deny":  {"cd sub && git push", "cd sub && git push origin main", "cd sub && make test && git push origin main"},
-	})
-	f.git(f.pr, "switch", "--quiet", "main")
-	f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd ../pr && cd sub && git push"}})
-	t.Setenv("CDPATH", f.pr)
-	f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {`cd "" && git push origin main`}})
-	t.Setenv("CDPATH", f.base)
-	f.check(t.TempDir(), map[string][]string{"deny": {"cd pr && git push", "make test; cd pr2 && git push", "cd direct/../pr2 && git push", "cd missing/../pr2 && git push origin main"}})
+	gitRepo(t, filepath.Join(f.base, "there", "sub"), "org/pr-two") // on main
+	relative := []string{"cd sub && git push", "cd sub && git push origin HEAD", "cd 'sub'; git push"}
+	f.check(f.pr, map[string][]string{"allow": relative, "deny": {"cd sub && git push origin main"}})
+	for _, list := range []string{filepath.Join(f.base, "there"), "..", ":" + f.base} {
+		t.Setenv("CDPATH", list)
+		f.check(f.pr, map[string][]string{
+			"allow": {"cd ./sub && git push", "cd @/pr/sub && git push", "git push"},
+			"":      append([]string{"cd sub && git push origin main", "cd sub && make test && git push origin main", "make test; cd sub; git push origin main", `cd "" && git push origin main`}, relative...),
+			"deny":  {"cd ./sub && git push origin main", "cd @/pr2 && git push", "make test && git push origin main"},
+		})
+	}
+	t.Setenv("CDPATH", "") // as if it weren't set
+	f.check(f.pr, map[string][]string{"allow": relative})
 }
 
 // A command that cg can't read in full gets no answer, also when it pushes to
@@ -408,6 +412,9 @@ func TestPushUnreadable(t *testing.T) {
 		// Only `cd` and `cd <folder>` are read.
 		"cd -P . && git push origin main", "cd -L .; git push origin main", "cd -- .; git push origin main", "cd -; git push origin main", "cd -1; git push origin main", "cd +1; git push origin main",
 		"cd . .; git push origin main", "cd $?; git push origin main", "make test && cd -P .; git push origin main", "git push origin main; cd -", "pushd .; git push origin main", "pushd; git push origin main",
+		// Shells can differ in where `..` leads.
+		"cd ..; git push origin main", "cd ../pr && git push origin main", "cd ../pr && git push", "cd '../pr' && make test && git push origin main", "cd ./../pr && git push origin main",
+		"cd sub/..; git push origin main", "cd " + filepath.ToSlash(f.base) + "/pr2/../pr && git push origin main", "make test; cd ..; git push origin main", "git push origin main && cd ..",
 		"pushd ../direct; popd; git push origin main", "command cd .; git push origin main", "command -p cd .; git push origin main", "builtin cd .; git push origin main", "builtin pushd .; git push origin main",
 	}
 	for _, branch := range []string{"feat", "main"} {
@@ -436,36 +443,7 @@ func TestPushOddFolders(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(locked, "x", "y")); os.IsPermission(err) { // not on Windows, or as root
 		f.check(f.pr, map[string][]string{"deny": {"cd locked; git push", "cd locked; git push origin main"}})
-		f.check(filepath.Join(f.base, "direct"), map[string][]string{"deny": {"cd ../pr/locked/..; git push", "cd ../pr/locked/.. && git push origin main"}})
 	}
-}
-
-// The shell may know the folder it starts in by another path, and then `..`
-// leads elsewhere.
-func TestPushStartsBehindLink(t *testing.T) {
-	f := newPushFixture(t)
-	other := filepath.Join(f.base, "other")
-	if err := os.Mkdir(other, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(other, "in")
-	if err := os.Symlink(filepath.Join(f.base, "direct"), link); err != nil {
-		t.Skipf("no links here: %v", err)
-	}
-	knowDefaultBranch(t, gitRepo(t, filepath.Join(other, "pr"), "org/pr-two")) // on main, and base/pr on feat
-	in := filepath.Join(f.base, "direct")
-	allowed := []string{"cd ../pr && git push", "cd ../pr; git push origin HEAD"}
-	f.check(in, map[string][]string{"allow": allowed})
-	for _, tc := range [][2]string{{in, link}, {link, in}, {link, ""}} {
-		t.Setenv("PWD", tc[1])
-		f.check(tc[0], map[string][]string{
-			"deny":  {"cd ../pr && git push", "cd ../pr && make test && git push origin main", "cd . && cd ../pr; git push"},
-			"":      {"cd ../pr && git push origin feat"},
-			"allow": {"cd " + slashed(f.pr) + " && git push", "git push origin main"},
-		})
-	}
-	t.Setenv("PWD", f.base) // another folder: the shell doesn't take it over
-	f.check(in, map[string][]string{"allow": allowed})
 }
 
 // A default branch whose own name starts with `heads/`, or that differs from a
@@ -495,8 +473,8 @@ func TestPushOddDefaultBranch(t *testing.T) {
 func TestPushLongCommand(t *testing.T) {
 	f := newPushFixture(t)
 	for _, text := range []string{
-		strings.Repeat("cd . x"+strings.Repeat("y", 1500)+" git push z ", 64), "make x; " + strings.Repeat("cd sub; cd ..; ", 20000) + "git push",
-		"git push origin " + strings.Repeat("1", 200000), "make x; " + strings.Repeat("git push origin feat; ", 10000), strings.Repeat("make x || cd ../direct; make x && cd ../pr; git push origin feat; ", 2000),
+		strings.Repeat("cd . x"+strings.Repeat("y", 1500)+" git push z ", 64), "make x; " + strings.Repeat("cd sub; cd "+slashed(f.pr)+"; ", 20000) + "git push",
+		"git push origin " + strings.Repeat("1", 200000), "make x; " + strings.Repeat("git push origin feat; ", 10000), strings.Repeat("make x || cd "+slashed(f.base, "direct")+"; make x && cd "+slashed(f.pr)+"; git push origin feat; ", 2000),
 	} {
 		start := time.Now()
 		gate(t, f.areas, f.pr, text)
@@ -508,15 +486,21 @@ func TestPushLongCommand(t *testing.T) {
 	}
 }
 
-// A folder under the home folder, with `..` in it.
 func TestPushHomeFolder(t *testing.T) {
 	f := newPushFixture(t)
 	t.Setenv("HOME", f.base)
 	t.Setenv("USERPROFILE", t.TempDir()) // Git Bash goes by HOME
 	f.check(t.TempDir(), map[string][]string{
-		"deny":  {"cd ~/pr2; cd '~/direct'; git push", "cd ~/pr2; cd \\~/direct; git push", "cd ~/pr2/../pr && make test && git push origin main", "cd ~/pr2 && make test && git push", "cd ~/pr/../pr2; make test; git push", "cd ~/missing/../pr2 && git push", "cd ~/missing/../pr2; make test; git push origin main", "cd ~//pr2 && git push"},
-		"allow": {"cd ~/pr/../direct && git push", "cd ~/pr && git push"},
-		"":      {"cd ~/missing/../direct && git push"},
+		"deny":  {"cd ~/pr2; cd '~/direct'; git push", "cd ~/pr2; cd \\~/direct; git push", "cd ~/pr && make test && git push origin main", "cd ~/pr2 && make test && git push", "cd ~//pr2 && git push"},
+		"allow": {"cd ~/pr && git push"},
+		"":      {"cd ~/pr/../pr2 && git push", "cd ~/pr2/.. && git push origin main", "cd ~/../x; git push origin main"},
+	})
+	f.check(f.pr, map[string][]string{"": {"cd; git push origin main"}, "deny": {"cd ~/missing; git push origin main"}})
+	// Shells differ in where such a home folder is.
+	t.Setenv("HOME", filepath.ToSlash(f.base)+"/pr/..")
+	f.check(f.pr, map[string][]string{
+		"":     {"cd ~/pr && git push", "cd ~/pr2 && git push", "cd; git push origin main", "cd ~/ ; git push origin main"},
+		"deny": {"cd @/pr2 && git push"},
 	})
 }
 
@@ -581,24 +565,19 @@ func (f *pushFixture) gitTargets(args []string) (toDefault, toOther bool, out st
 	return toDefault, toOther, string(raw)
 }
 
-// `cd` reads `..` by name, git and the file system through a link.
+// A folder reached through a link is the one it leads to.
 func TestPushFolderBehindLink(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t)
-	// link/.. is base by name, and base/deep through the link. deep/pr is on
-	// feat, base/two on main.
-	deep := filepath.Join(f.base, "deep")
-	if err := os.MkdirAll(filepath.Join(deep, "in"), 0o755); err != nil {
-		t.Fatal(err)
+	for name, to := range map[string]string{"feat": f.pr, "main": filepath.Join(f.base, "pr2")} {
+		if err := os.Symlink(to, filepath.Join(f.base, name)); err != nil {
+			t.Skipf("no links here: %v", err)
+		}
 	}
-	if err := os.Symlink(filepath.Join(deep, "in"), filepath.Join(f.base, "link")); err != nil {
-		t.Skipf("no links here: %v", err)
-	}
-	if err := os.Rename(f.pr, filepath.Join(deep, "pr2")); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.ToSlash(f.base) + "/link/../pr2"
-	f.check(f.base, map[string][]string{"deny": {"cd '" + path + "' && git push", "cd link/../pr2 && git push", "cd " + path + " && make test && git push"}})
+	f.check(f.base, map[string][]string{
+		"allow": {"cd feat && git push", "cd @/feat && git push"},
+		"deny":  {"cd main && git push", "cd @/main && git push", "make test; cd main; git push"},
+	})
 }
 
 // The hook has a time limit: a push of many branches still names the default
@@ -632,20 +611,21 @@ func TestPushManyBranches(t *testing.T) {
 	if len(repo.aliases) > maxPushNames {
 		t.Errorf("git was asked about %d names, want at most %d", len(repo.aliases), maxPushNames)
 	}
-	// The cap counts over all folders, and for sources too.
+	// The cap counts over all folders, for sources and branches of origin too.
 	all := &pushRepos{areasDir: f.areas, byDir: map[string]*pushRepo{}}
-	names, sources := 0, 0
+	names, sources, atOrigin := 0, 0, 0
 	for i := range 3 {
 		repo := all.at(context.Background(), filepath.Join(f.pr, "sub"+strconv.Itoa(i)))
-		var args strings.Builder
 		for j := range maxPushNames - 1 {
-			args.WriteString(" s" + strconv.Itoa(i) + "x" + strconv.Itoa(j) + ":other")
+			name := "s" + strconv.Itoa(i) + "x" + strconv.Itoa(j)
+			repo.leadsTo(context.Background(), name)
+			repo.mayBeTag(context.Background(), name)
+			repo.atOrigin(context.Background(), name)
 		}
-		repo.judge(context.Background(), strings.Fields("origin"+args.String()))
-		names, sources = names+len(repo.aliases), sources+len(repo.tags)
+		names, sources, atOrigin = names+len(repo.aliases), sources+len(repo.tags), atOrigin+len(repo.origin)
 	}
-	if names > maxPushNames || sources > maxPushNames {
-		t.Errorf("git was asked about %d names and %d sources, want at most %d each", names, sources, maxPushNames)
+	if names != maxPushNames || sources != maxPushNames || atOrigin != maxPushNames {
+		t.Errorf("git was asked about %d names, %d sources and %d branches of origin, want %d each", names, sources, atOrigin, maxPushNames)
 	}
 	// A command that goes through more folders than cg follows.
 	chain := func(n int) string { return "make x; " + strings.Repeat("cd deep; ", n) + "git push origin main" }

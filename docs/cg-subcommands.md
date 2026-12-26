@@ -499,14 +499,13 @@ run from a PR-only repository is denied; run the land as its own command.
   to `/dev/null` and between output and error (`> /dev/null 2>&1`). `&>` isn't
   read, because a plain `sh` takes its `&` for "in the background".
 - **What may stand beside a push:** one `cd <folder>` at the start, to a folder
-  that exists (a relative one is read from the hook's `cwd`; when `CDPATH` is
-  set, it must start with `./` or `../`; one with `..` must lead to the same
-  folder by every path the shell may know the `cwd` by); `git add` and
-  `git commit`; `echo` with plain text or `$?`, which must end its word or stand
-  before a blank in quotes (`"exit $?"`), because zsh reads more after it;
-  `| tail`, `| head` or `| cat` with only a line count. An allow covers the whole
-  command, so another command in it leaves the decision to the normal
-  permission flow. Run the push as a command of its own to keep the allow.
+  that exists (a relative one is read from the hook's `cwd`; the forms cg can't
+  read are below); `git add` and `git commit`; `echo` with plain text or `$?`,
+  which must end its word or stand before a blank in quotes (`"exit $?"`),
+  because zsh reads more after it; `| tail`, `| head` or `| cat` with only a
+  line count. An allow covers the whole command, so another command in it
+  leaves the decision to the normal permission flow. Run the push as a command
+  of its own to keep the allow.
 - **Where a push goes** is read as git reads it, for every target: from the
   branch name (`x`, `heads/x`, `refs/heads/x`), the current branch, and git's
   settings (`push.default`, the upstream branch, the remote a plain push goes
@@ -538,15 +537,19 @@ run from a PR-only repository is denied; run the land as its own command.
   one cg can't read.
 - **A command cg can't read in full gets no answer**, no allow and no deny,
   also when it pushes to the default branch. That is any command with a
-  variable or `$(…)`, a heredoc, a redirection to a file, a comment, `&`,
-  `(…)` or `{…}`, a setting before the command (`A=b git push`), a shell keyword
-  such as `if`, `for` or `time`, or a pipe into anything but `tail`, `head` or
+  variable or `$(…)`, a heredoc, a redirection to a file, a comment, `&`, `(…)`
+  or `{…}`, a setting before the command (`A=b git push`), a shell keyword such
+  as `if`, `for` or `time`, or a pipe into anything but `tail`, `head` or
   `cat`: `git push origin main | grep x`, for example. Of the ways to change
-  folder, cg reads only `cd <folder>` and `cd` alone. `cd` with an option
-  (`-P`, `-L`, `--`), with `-` or `+` in front (`cd -`, `cd +1`) or with more
-  than one word, and `pushd`, `popd`, `command cd` and `builtin cd`, count as
-  something it can't read. A command in a quoted text (`bash -c "git push
-  origin main"`) isn't looked into either.
+  folder, cg reads only `cd <folder>` and `cd` alone, to a folder that every
+  shell finds in the same place. A folder with a `..` part (`cd ..`, `cd ../x`,
+  `cd /a/../b`, or the home folder when `HOME` has one), and, when `CDPATH` is
+  set, a relative folder that doesn't start with `./`, count as something it
+  can't read, so `cd ../x && git push origin main` gets no answer: write the
+  folder's full path. So does `cd` with an option (`-P`, `-L`, `--`), with `-`
+  or `+` in front (`cd -`, `cd +1`) or with more than one word, and so do
+  `pushd`, `popd`, `command cd` and `builtin cd`. A command in a quoted text
+  (`bash -c "git push origin main"`) isn't looked into either.
 - **cg isn't what protects the default branch.** Because of these commands, a
   push to it can get past the gate. Branch protection on the server is the
   barrier: turn it on for every repository declared `pr`.
