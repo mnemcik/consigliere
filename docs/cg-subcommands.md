@@ -659,7 +659,7 @@ a variant that names that repository and gives
 `cg worktree create --repo <repo> <slug>`. The badge file it names stays in the
 session's workspace. In the workspace's own main worktree the warning is
 unchanged. In the gate's [short form](#the-gates-short-form) each of the two
-warnings is one line.
+warnings is one line, and no badge file is named.
 
 ## `.cg.json` v1.1 schema
 
@@ -801,8 +801,9 @@ ships its content.
 
 The one exception is the **set-context block**: the session ID, the badge file
 path and the `cg session set-context` command that creates the badge. The binary
-adds it to every gate, whatever the template says, because the template is
-user-owned and never updated. A template places it with `{{set_context}}` (at
+adds it to the gate's whole text, whatever the template says, because the template is
+user-owned and never updated. Of the block, the [short form](#the-gates-short-form)
+has only the command, with the session ID in it. A template places it with `{{set_context}}` (at
 the first one, if there are several); without the placeholder it goes on its own
 lines before `{{worktree_warning}}`, or at the end. A template that contains
 `set-context --session-id` (the command with its flag, as the 2026-09-25 default
@@ -1103,7 +1104,8 @@ use the session's workspace.
   `area`, `project` and the `repoWorktrees` fields as data. Wherever cg prints
   them to a terminal (`cg active`'s text and `--slugs` output, the status
   line, `set-context`'s confirmation and resume notice, `cg worktree create`'s
-  warning about another session, `cg worktree list --session`), and where it
+  warning about another session, `cg worktree list --session`, the
+  session-start gate's short form), and where it
   prints a paused project's directory name (`cg active`, the session-start
   gate), it replaces each control character (C0, DEL, C1), each invisible or
   formatting character of the session-overview extension's list, and each
