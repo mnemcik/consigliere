@@ -43,7 +43,9 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
   deny goes by the repository and branch the command names: a setting such as `core.sshCommand` can still connect to
   another server.
 
-Every push that is denied today still is. Only words that are no push from the current folder lose a deny they got by mistake, and only where `git` is the first word of its command: `git -C <x> add git push`, or `git -C git push`, where `git` is the folder.
+Every push that is denied today still is. Only words that are no push from the current folder lose a deny they got by
+mistake, and only where `git` is the first word of its command: `git -C <x> add git push`, or `git -C git push`, where
+`git` is the folder.
 
 Not changed: how a push's arguments and the repository's settings are read, the land check, the repo-gate, and that a
 command cg can't read in full gets no answer.
