@@ -955,7 +955,8 @@ func IsBare(ctx context.Context, dir string) (bool, error) {
 // folder or file, there or in a folder above. It is false for one that git
 // finds without, such as a bare one, and when that can't be told. What git
 // found is compared with the nearest `.git`, because git before 2.38 doesn't
-// know the setting, which refuses the others.
+// know the setting, which refuses the others. There, a bare repository that the
+// `.git` file above it names counts as found by it.
 func FoundByDotGit(ctx context.Context, dir string) bool {
 	found, err := RunRaw(ctx, dir, "-c", "safe.bareRepository=explicit", revParse, "--absolute-git-dir")
 	if err != nil {

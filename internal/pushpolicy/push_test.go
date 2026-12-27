@@ -506,7 +506,15 @@ func TestPushLongCommand(t *testing.T) {
 	}
 	nested := "x " + strings.Repeat("git -C ", 50000) + "git push origin main"
 	followed := "make x; " + strings.Repeat("cd sub; cd ~/; ", 20000) + "git push origin main"
+	// Many folders the shell may be in, and as many missing ones from each.
+	f.pushFolder(strings.Repeat("d/", maxPushFolders-4))
+	missing := "make x; " + strings.Repeat("cd d; ", maxPushFolders-4)
+	for i := range 10000 {
+		missing += "git -C n" + strconv.Itoa(i) + " push; "
+	}
+	missing += "git push origin main"
 	for _, text := range []string{
+		missing,
 		strings.Repeat("cd . x"+strings.Repeat("y", 1500)+" git push z ", 64), followed,
 		"git push origin " + strings.Repeat("1", 200000), "make x; " + strings.Repeat("git push origin feat; ", 10000), strings.Repeat("make x || cd "+slashed(f.base, "direct")+"; make x && cd "+slashed(f.pr)+"; git push origin feat; ", 2000),
 		folders.String() + "git push origin main", nested,
@@ -518,7 +526,7 @@ func TestPushLongCommand(t *testing.T) {
 		if d > 10*time.Second { // leaves room for a slow CI machine
 			t.Errorf("%.20s…: %v", text, d)
 		}
-		if text == followed || text == nested || text == folders.String()+"git push origin main" {
+		if text == followed || text == nested || text == missing || text == folders.String()+"git push origin main" {
 			wantDecision(t, got, "deny", text[:20]) // so cg read it to the end
 		}
 	}

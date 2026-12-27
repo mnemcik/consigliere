@@ -47,6 +47,10 @@ const (
 // through more counts as a command cg can't read.
 const maxPushFolders = 64
 
+// maxGitFolders caps the `-C` folders cg looks for on disk, each from every
+// folder the command may be in.
+const maxGitFolders = 1000
+
 // pushGate decides the pushes in a command that pushRe matches.
 func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 	repos := &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}
@@ -57,7 +61,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	if len(pushes) == 0 {
 		return "", false // `git commit -m "… git push …"`
 	}
-	repo := repos.at(ctx, dir)
+	repo, options := repos.at(ctx, dir), false
 	switch repo.policy {
 	case Direct:
 		repo.load(ctx)
@@ -76,6 +80,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 			}
 			return permission("deny", v.deny), true
 		}
+		options = options || p.options
 		// A setting can name a program that git runs, so `-c` gets no allow.
 		sure = sure && !v.unsure && !p.settings
 		for _, b := range v.branches {
@@ -85,6 +90,9 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		}
 	}
 	if !sure || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
+		if options { // pushCalls has a second reading, with names of its own to ask about
+			return denyPush(ctx, &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}, in)
+		}
 		return "", false
 	}
 	if repo.policy == Direct {
@@ -177,9 +185,6 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 			for _, call := range calls {
 				if dir, ok := gitFolders.follow(call.folders, st.dir); ok {
 					pushes = append(pushes, placedPush{call, dir})
-				} else if plain, ok := plainPush(c.words); ok {
-					// The push may be a later one, in the command's own folder.
-					pushes = append(pushes, placedPush{plain, st.dir})
 				}
 			}
 			to, entered := enter(c.words, st.dir)
@@ -226,9 +231,13 @@ func (c folderCache) get(w shellWord, base string, ask func(shellWord, string) (
 }
 
 // follow is the folder that the `-C` options of a git command lead to from
-// base. ok is false when cg can't read one of them.
+// base. ok is false when cg can't read one of them, or has looked for
+// maxGitFolders already.
 func (c folderCache) follow(folders []shellWord, base string) (dir string, ok bool) {
 	for _, w := range folders {
+		if len(c) >= maxGitFolders {
+			return "", false
+		}
 		if base, ok = c.get(w, base, gitFolder); !ok {
 			return "", false
 		}
@@ -319,25 +328,23 @@ func readGit(words []shellWord) (c gitCall, end int, ok bool) {
 	return c, end, ok && (c.name == pushName || c.name == "add" || c.name == "commit")
 }
 
-// pushCalls returns the push in a command, also when another program runs it
-// (`sudo git push`, `git submodule foreach git push`). Then cg can't tell whose
-// options and words come before the push (`strace -u git -C git push`), so it
-// reads the command in two ways: the first `git push` without anything between
-// the two words, and the first one after skipping each git's options.
+// pushCalls returns the push in a command, read in two ways. The first is a
+// `git push` without anything between the two words, whatever stands before
+// it: another program may run it (`sudo git push`), with options and a user
+// `git` of its own (`strace -u git -C git push`). The second skips the options
+// of each `git`. It is judged after the others, so it takes no deny from them.
 func pushCalls(words []shellWord) (calls []gitCall) {
 	switch words[0].text {
 	case "echo":
 		return nil
 	case gitName:
-		if c, _, ok := readGit(words[1:]); ok {
-			if c.name != pushName {
-				return nil // what follows an add or a commit is text or files
-			}
-			return []gitCall{c}
+		if c, _, ok := readGit(words[1:]); ok && c.name != pushName {
+			return nil // what follows an add or a commit is text or files
 		}
 	}
-	if c, ok := plainPush(words); ok {
-		calls = append(calls, c)
+	plain := plainPush(words)
+	if plain >= 0 {
+		calls = append(calls, gitCall{name: pushName, args: words[plain+2:]})
 	}
 	for i := 0; i < len(words); i++ {
 		if words[i].text != gitName {
@@ -345,8 +352,8 @@ func pushCalls(words []shellWord) (calls []gitCall) {
 		}
 		c, end, ok := readGit(words[i+1:])
 		if ok {
-			if c.name == pushName {
-				c.options = true // judged after every push plainPush finds
+			if c.name == pushName && i != plain {
+				c.options = true
 				calls = append(calls, c)
 			}
 			break
@@ -356,20 +363,21 @@ func pushCalls(words []shellWord) (calls []gitCall) {
 	return calls
 }
 
-// plainPush returns the first `git push` without options between the two words.
-func plainPush(words []shellWord) (gitCall, bool) {
+// plainPush is where the first `git push` without options between the two words
+// starts, -1 when there is none.
+func plainPush(words []shellWord) int {
 	for i := range len(words) - 1 {
 		if words[i].text != gitName {
 			continue
 		}
 		switch words[i+1].text {
 		case "add", "commit":
-			return gitCall{}, false
+			return -1
 		case pushName:
-			return gitCall{name: pushName, args: words[i+2:]}, true
+			return i
 		}
 	}
-	return gitCall{}, false
+	return -1
 }
 
 // oddFolderChange reports whether a command may change the folder in a way cg

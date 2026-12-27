@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 // pushFolder makes a folder in the pr repository.
@@ -72,6 +74,7 @@ func TestPushWithOptions(t *testing.T) {
 			"x -u git -c git push origin alias git push x" + names.String(),
 			"git -C '' push origin git push origin main", "git -C ../pr push origin git push origin main", "git -C $? push origin git push origin main",
 			"git -C git push origin main", "mkdir git; git -C git push origin main",
+			"git -C . push origin" + names.String() + " git push origin alias",
 			"x -u git -c git add git push origin" + names.String() + "; git push origin alias"},
 		"": {"sudo git add git push origin main", "sudo git push origin feat git push origin"},
 	})
@@ -148,9 +151,9 @@ func TestPushOptionLimits(t *testing.T) {
 		"deny": {
 			folders.String() + "git push origin trunk", folders.String() + ninth + "feat; git push origin trunk",
 			"git -C . push origin" + names.String() + "; git push origin alias", "make test; git -C . push origin" + names.String() + "; git push origin alias",
-			ninth + "trunk; " + folders.String(),
+			ninth + "trunk; " + folders.String(), folders.String() + ninth + "git push origin trunk",
 		},
-		"": {folders.String() + ninth + "trunk", folders.String() + ninth + "main"},
+		"": {folders.String() + ninth + "feat", folders.String() + ninth + "trunk", folders.String() + ninth + "main"},
 	})
 }
 
@@ -211,6 +214,20 @@ func TestPushFoundByDotGit(t *testing.T) {
 				ask(dir, "allow", own)
 			}
 			ask(bare, "", toMain)
+
+			// A bare repository that the `.git` file above it names: only the
+			// setting tells it from the clone.
+			project := filepath.Join(f.base, "project")
+			inside := filepath.Join(project, ".bare")
+			f.git(f.base, "clone", "--quiet", "--bare", f.pr, inside)
+			known(inside)
+			if err := os.WriteFile(filepath.Join(project, ".git"), []byte("gitdir: ./.bare\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ask(project, "allow", own)
+			if _, err := gitx.Run(t.Context(), bare, "-c", "safe.bareRepository=explicit", "rev-parse", "--git-dir"); err != nil {
+				ask(inside, "", toMain) // git before 2.38 doesn't know the setting
+			}
 		})
 	}
 }

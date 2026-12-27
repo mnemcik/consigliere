@@ -517,7 +517,8 @@ run from a PR-only repository is denied; run the land as its own command.
     beside the other pushes.
   - cg judges the pushes without an option first. The folders named with `-C`
     count towards the 8 below, and a push with `-C` in a further one gets no
-    answer.
+    answer. Neither does one after cg has looked for 1,000 such folders in the
+    command.
 - **What may stand beside a push:** one `cd <folder>` at the start, to a folder
   that exists (a relative one is read from the hook's `cwd`; the forms cg can't
   read are below); `git add` and `git commit`, also with the options above other

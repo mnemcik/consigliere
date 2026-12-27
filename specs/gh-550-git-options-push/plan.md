@@ -1,6 +1,6 @@
 # Plan — the push check reads `git <options> push` (#550)
 
-One pull request, `feat:`. The change is in `internal/pushpolicy/push.go`, its tests and `docs/cg-subcommands.md`.
+One pull request, `feat:`. The change is in `internal/pushpolicy/push.go`, `internal/gitx/gitx.go`, the tests and `docs/cg-subcommands.md`.
 
 1. **Read the options.** One function takes the words of a command and finds its `git` (R7). It returns the subcommand,
    its arguments, the `-C` words, whether there was a `-c`, and whether every option was readable (R4). A second one
@@ -13,8 +13,11 @@ One pull request, `feat:`. The change is in `internal/pushpolicy/push.go`, its t
 3. **Widen `pushRe`**, which only decides whether a command is read at all: `git`, a blank or a `>`, then anything, and
    later `push` right after a blank. A `push` in quotes still doesn't match. A command it now also matches (`git commit
    -m "a push"`) is read, has no push and gets no answer, as before.
-4. **Tests** for A1 to A8, the changed expectation included. **Docs** (R8).
-5. **Compare the old and the new check** on a list of generated commands: no push loses its deny, and a command without
+4. **Ask git how it finds the repository** (R9), at the one place where a push gets an allow. A function in
+   `internal/gitx` compares the folder git found with the one that the nearest `.git` leads to, which works with every
+   version of git.
+5. **Tests** for A1 to A8 and A10, the changed expectation included. **Docs** (R8, R9).
+6. **Compare the old and the new check** on a list of generated commands: no push loses its deny, and a command without
    an option before the subcommand gets the same answer, unless it has a redirection between `git` and `push`, or a
-   `push` in quotes and another one after it.
-6. CI on Linux, macOS and Windows on the branch, then the own review, then the pull request.
+   `push` in quotes and another one after it, or loses an allow by R9.
+7. CI on Linux, macOS and Windows on the branch, then the own review, then the pull request.

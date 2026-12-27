@@ -30,14 +30,15 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
   add a && git -C <x> commit -m m && git -C <x> push` gets the allow that `cd <x> && git add a && …` gets.
 - **R6** cg judges the pushes without an option first, so that the others don't use up its limits (16 branch names and 8
   folders) before them. The folders that `-C` leads a push to, and that are there, share those 8 with the folders of the
-  other pushes. A push with `-C` in a further one isn't readable (R3).
-- **R7** The push of a command is the first word `git` that has readable options, or none, and then `push`. The search
-  ends at one that has `add` or `commit` there. It skips the options that follow a word `git`, with the values of `-C`
-  and `-c`, by how they are written and not by whether a folder is there. WHEN the first word of the command isn't
-  itself such a `git` with `push`, `add` or `commit`, another program may run the push, with options and a user `git` of
-  its own (`strace -u git -C git push`, `git submodule foreach …`). cg can't tell whose they are, so what today's check
-  takes for the push counts too, and the command is denied if either reading pushes to the default branch. The same goes
-  WHEN the push has a `-C` folder that isn't readable (R3): what today's check takes for the push still counts.
+  other pushes. A push with `-C` in a further one isn't readable (R3). Neither is one after cg has looked for 1,000 `-C`
+  folders in the command, counted from each folder the command may be in.
+- **R7** cg reads the push of a command in two ways, and denies the command if either one goes to the default branch.
+  The first is today's: the first `git push` without anything between the two words, whatever stands before it. Another
+  program may run it, with options and a user `git` of its own (`strace -u git -C git push`, `git submodule foreach …`).
+  The second is the first word `git` that has readable options, or none, and then `push`. It skips the options that
+  follow a word `git`, with the values of `-C` and `-c`, by how they are written and not by whether a folder is there.
+  Each search ends at a `git` that has `add` or `commit` there, and a command that is itself such an `add` or `commit`
+  has no push.
 - **R8** `docs/cg-subcommands.md` says which options cg reads, what it does with the others, and that `-c` gets no
   allow. "Not covered" no longer names `git -C <folder> push` and `git -c … push`, nor a redirection between `git` and
   `push`, which is now read like one elsewhere in the command. It keeps naming `git` or `push` in quotes. It says that a
@@ -79,7 +80,8 @@ Each is a Go test in `internal/pushpolicy`, except A9. A1, A2 and A4 fail withou
 - **A6** There is no allow for two pushes, or a commit and a push, in different folders. In a repository whose default
   branch is `trunk`, `git push origin trunk` is denied after pushes in 9 folders named with `-C`, and a push to `trunk`
   in the ninth gets no answer. An alias of the default branch is denied after `git -C . push` with 16 other branches.
-  The test with very long commands gets one with many `-C` folders.
+  The test with very long commands gets one with many `-C` folders, and one with many that aren't there, from many
+  folders.
 - **A7** These stay denied: `sudo -u git git push origin main`, `sudo -u git -H git push origin main`, `strace -c git
   push origin main`, `strace -u git -C git push origin main`, `sudo git -C git push origin main`, `git -C git push
   origin main` without a folder `git`, and `git -C '' push origin git push origin main`. These get no answer: `git -C
