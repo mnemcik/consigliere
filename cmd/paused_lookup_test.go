@@ -128,7 +128,8 @@ func TestNoPauseWarningOutsideGit(t *testing.T) {
 			t.Errorf("%v: %v, %q", args, err, errOut)
 		}
 	}
-	if out := runHook(t, ws, map[string]any{"prompt": "go on", "session_id": "s1", "cwd": ws}, "session", "start-gate"); strings.Contains(out, "couldn't check") {
+	// Another session: one that has recorded its project gets no lookup.
+	if out := runHook(t, ws, map[string]any{"prompt": "go on", "session_id": "s2", "cwd": ws}, "session", "start-gate"); !strings.Contains(out, "SESSION-START") || strings.Contains(out, "couldn't check") {
 		t.Errorf("gate:\n%s", out)
 	}
 	if out := runHook(t, ws, map[string]any{"session_id": "s1", "cwd": ws}, "session", "end"); out != "" {
