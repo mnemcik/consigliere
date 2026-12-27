@@ -504,11 +504,12 @@ func TestPushLongCommand(t *testing.T) {
 		}
 		folders.WriteString("git -C " + name + " push origin feat; ")
 	}
+	nested := "x " + strings.Repeat("git -C ", 50000) + "git push origin main"
 	followed := "make x; " + strings.Repeat("cd sub; cd ~/; ", 20000) + "git push origin main"
 	for _, text := range []string{
 		strings.Repeat("cd . x"+strings.Repeat("y", 1500)+" git push z ", 64), followed,
 		"git push origin " + strings.Repeat("1", 200000), "make x; " + strings.Repeat("git push origin feat; ", 10000), strings.Repeat("make x || cd "+slashed(f.base, "direct")+"; make x && cd "+slashed(f.pr)+"; git push origin feat; ", 2000),
-		folders.String() + "git push origin main",
+		folders.String() + "git push origin main", nested,
 	} {
 		start := time.Now()
 		got := gate(t, f.areas, f.pr, text)
@@ -517,7 +518,7 @@ func TestPushLongCommand(t *testing.T) {
 		if d > 10*time.Second { // leaves room for a slow CI machine
 			t.Errorf("%.20s…: %v", text, d)
 		}
-		if text == followed || text == folders.String()+"git push origin main" {
+		if text == followed || text == nested || text == folders.String()+"git push origin main" {
 			wantDecision(t, got, "deny", text[:20]) // so cg read it to the end
 		}
 	}

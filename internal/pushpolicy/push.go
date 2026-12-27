@@ -26,7 +26,7 @@ import (
 var (
 	// pushRe finds a text that may hold a `git push`, also with options between
 	// the two words, in quotes too. Only such a command is read.
-	pushRe = regexp.MustCompile("(?s)(^|[\\s;&|()\"'`{}])git\\s(.*\\s)?push([\\s;&|()<>\"'`{}]|$)")
+	pushRe = regexp.MustCompile("(?s)(^|[\\s;&|()\"'`{}])git[\\s>](.*\\s)?push([\\s;&|()<>\"'`{}]|$)")
 	// branchNameRe is a plain branch name: nothing git reads as an expression
 	// or a pattern.
 	branchNameRe = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./#%+=,@-]*$`)
@@ -159,7 +159,7 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words, hookCwd(in)) || c.after == "|" && !lineFilter(name, c.words[1:]) {
 			return nil, false
 		}
-		call, isPush := pushCall(c.words)
+		calls := pushCalls(c.words)
 		var next []shellState
 		add := func(dir string, ok bool) {
 			if st := (shellState{dir, ok}); !slices.Contains(next, st) {
@@ -174,7 +174,7 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 				add(st.dir, st.ok) // the shell skips it
 				continue
 			}
-			if isPush {
+			for _, call := range calls {
 				if dir, ok := gitFolders.follow(call.folders, st.dir); ok {
 					pushes = append(pushes, placedPush{call, dir})
 				}
@@ -251,6 +251,8 @@ func gitFolder(w shellWord, base string) (dir string, ok bool) {
 	return existingFolder(w, base)
 }
 
+const pushName = "push"
+
 // gitCall is a `git push`, `git add` or `git commit` with the options before
 // that word.
 type gitCall struct {
@@ -308,26 +310,43 @@ func readGit(words []shellWord) (c gitCall, end int, ok bool) {
 		return c, end, false
 	}
 	c.name, c.args = words[end].text, words[end+1:]
-	return c, end, ok && (c.name == "push" || c.name == "add" || c.name == "commit")
+	return c, end, ok && (c.name == pushName || c.name == "add" || c.name == "commit")
 }
 
-// pushCall returns the push in a command, also when another program runs it
-// (`sudo git push`).
-func pushCall(words []shellWord) (gitCall, bool) {
+// pushCalls returns the push in a command, also when another program runs it
+// (`sudo git push`). That program may have a user `git` and a `-C` of its own
+// (`strace -u git -C git push`), so then each `git` that may be the command
+// gives a push.
+func pushCalls(words []shellWord) (calls []gitCall) {
 	if words[0].text == "echo" {
-		return gitCall{}, false
+		return nil
 	}
-	for i := 0; i < len(words); i++ {
+	last, tried := len(words), 0
+	for i := 0; i < last; i++ {
 		if words[i].text != "git" {
 			continue
 		}
-		c, end, ok := readGit(words[i+1:])
-		if ok {
-			return c, c.name == "push" // what follows an add or a commit is text or files
+		// Each reading may take the rest of the words, so a few must do. A
+		// `git push` without options is always seen.
+		if i+1 < len(words) && strings.HasPrefix(words[i+1].text, "-") {
+			tried++
+			if tried > maxPushRepos {
+				continue
+			}
 		}
-		i += end
+		c, end, ok := readGit(words[i+1:])
+		if ok && c.name != pushName {
+			return calls // what follows an add or a commit is text or files
+		}
+		if ok {
+			calls = append(calls, c)
+			last = i + 1 + end // what follows the push is its own
+		}
+		if i == 0 { // surely git, so its options are its own
+			i += end
+		}
 	}
-	return gitCall{}, false
+	return calls
 }
 
 // oddFolderChange reports whether a command may change the folder in a way cg
@@ -419,7 +438,7 @@ func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
 			known = !slices.ContainsFunc(args, func(w shellWord) bool { return w.home })
 		case name == "git":
 			call, _, readable := readGit(args)
-			if !readable || call.settings && call.name != "push" || slices.ContainsFunc(call.args, shellWord.special) {
+			if !readable || call.settings && call.name != pushName || slices.ContainsFunc(call.args, shellWord.special) {
 				break
 			}
 			to, found := folders.follow(call.folders, dir)
@@ -429,7 +448,7 @@ func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
 			if known = found && (gitDir == "" || to == gitDir); known {
 				gitDir = to
 			}
-			if call.name == "push" {
+			if call.name == pushName {
 				pushes = append(pushes, call)
 			}
 		}

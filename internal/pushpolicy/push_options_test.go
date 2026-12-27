@@ -3,6 +3,7 @@ package pushpolicy
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func TestPushWithOptions(t *testing.T) {
 			"git -c credential.helper=x push origin main", "git -c HTTP.x=y push origin main", "git -c 'credential.helper=!x y' -C . push origin HEAD:main",
 			"git -c core.sshCommand=x push origin main", "git -c core.hooksPath push origin main", "git -c http.x=y push origin HEAD:main; echo $?",
 			"sudo git -C . push origin main", "sudo -u git git -C . push origin main", "make test && git -C . push origin main", "git -C . push origin main 2>&1 | tail -5",
-			"git -C @/pr2 push", "git -C sub -C deep push origin main", "git -C @/direct -C @/pr2 push", "git 2>/dev/null push origin main", "git \\\n -C . push origin main",
+			"git -C @/pr2 push", "git -C sub -C deep push origin main", "git -C @/direct -C @/pr2 push", "git 2>/dev/null push origin main", "git>/dev/null push origin main", "git \\\n -C . push origin main",
 			"git -C @/direct push && git -C @/pr2 push", "make test; cd sub; git -C deep push origin main", "cd @/direct && git -C @/pr push origin main",
 			// Not only the push of the current folder.
 			"git -C . push origin feat; git push origin main", "git push origin feat; git -C . push origin main",
@@ -37,7 +38,7 @@ func TestPushWithOptions(t *testing.T) {
 		"allow": {
 			"git -C . push origin feat", "git -C . push", "git --no-pager push", "git -P --no-advice push -u origin feat", "git -C @/pr -C sub push", "git -C @/pr/sub push",
 			"git -C @/pr add a && git -C @/pr commit -m m && git -C @/pr push", "git add a && git -C . commit -m m && git -C @/pr push", "git --no-pager commit -m m && git push",
-			"cd @/pr && git -C sub push", "git -C @/direct push origin main", "cd @/direct && git -C . push", "git -C . push origin feat 2>&1 | tail -5", "git 2>/dev/null push origin feat",
+			"cd @/pr && git -C sub push", "git -C @/direct push origin main", "cd @/direct && git -C . push", "git -C . push origin feat 2>&1 | tail -5", "git 2>/dev/null push origin feat", "git>/dev/null push origin feat",
 		},
 		"": {
 			// A setting never gets an allow.
@@ -59,8 +60,12 @@ func TestPushWithOptions(t *testing.T) {
 	})
 	// `-C` leads from where the shell is, and `sudo` may run git as a user git.
 	f.check(f.pr, map[string][]string{
-		"deny": {"sudo -u git git push origin main", "sudo -u git -H git push origin main", "strace -c git push origin main"},
+		"deny": {"sudo -u git git push origin main", "sudo -u git -H git push origin main", "strace -c git push origin main",
+			"strace -u git -C git push origin main", "strace -u git -c git push origin main", "strace -u git -C git -C . push origin main", "strace -u git -C git -C @/pr2 push"},
+		"": {"sudo git add git push origin main", "sudo git -C . commit git push origin main", "sudo git push origin feat git push origin"},
 	})
+	// The same folder, written in two ways.
+	f.check(f.pr+string(filepath.Separator), map[string][]string{"allow": {"git add a && git -C . push", "git -C @/pr add a && git push"}})
 	f.git(f.pr, "switch", "--quiet", "main")
 	f.check(f.pr, map[string][]string{
 		"deny": {"git -C . push", "git -c http.x=y push origin HEAD", "git --no-pager push origin HEAD"},
@@ -74,6 +79,9 @@ func TestPushUnreadableOptions(t *testing.T) {
 	t.Parallel()
 	f := newPushFixture(t)
 	f.pushFolder("sub")
+	if runtime.GOOS != "windows" { // which has no such names
+		f.pushFolder("$?")
+	}
 	for _, options := range []string{
 		"--git-dir=.git", "--git-dir .git", "--work-tree=.", "--work-tree .", "--namespace=x", "--bare", "--config-env=http.x=HOME", "--exec-path=x", "-p", "--paginate", "--no-page", "--",
 		"-c push.default=current", "-c remote.origin.url=x", "-c remote.origin.pushurl=x", "-c url.x.insteadOf=y", "-c core.worktree=x", "-c include.path=x", "-c alias.push=x", "-c http", "-c http.", "-c http.=x",
