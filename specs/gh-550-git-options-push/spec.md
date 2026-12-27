@@ -34,15 +34,16 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
 - **R7** WHEN a word `git` isn't followed by readable options and then `push`, `add` or `commit`, THEN cg looks for the
   next word `git` in the same command, as today (`sudo -u git -H git push`). It never takes the value of a `-C` or `-c`
   that belongs to such a `git` for that word. This goes by how the options are written, not by whether a folder is
-  there.
+  there. WHEN another program comes first (`strace -u git -C git push`), cg can't tell whose options and words those
+  are, so what today's check takes for a push there counts too, and a push that either reading sends to the default
+  branch is denied.
 - **R8** `docs/cg-subcommands.md` says which options cg reads, what it does with the others, and that `-c` gets no
   allow. "Not covered" no longer names `git -C <folder> push` and `git -c … push`, nor a redirection between `git` and
   `push`, which is now read like one elsewhere in the command. It keeps naming `git` or `push` in quotes. It says that a
   deny goes by the repository and branch the command names: a setting such as `core.sshCommand` can still connect to
   another server.
 
-Every push that is denied today still is. Only words that are no push from the current folder lose a deny they got by
-mistake: `git -C <x> add git push`, or `git -C git push`, where `git` is the folder.
+Every push that is denied today still is. Only words that are no push from the current folder lose a deny they got by mistake, and only where `git` is the first word of its command: `git -C <x> add git push`, or `git -C git push`, where `git` is the folder.
 
 Not changed: how a push's arguments and the repository's settings are read, the land check, the repo-gate, and that a
 command cg can't read in full gets no answer.
@@ -74,9 +75,10 @@ Each is a Go test in `internal/pushpolicy`, except A9. A1, A2 and A4 fail withou
   branch is `trunk`, `git push origin trunk` is denied after pushes in 9 folders named with `-C`, and a push to `trunk`
   in the ninth gets no answer. An alias of the default branch is denied after `git -C . push` with 16 other branches.
   The test with very long commands gets one with many `-C` folders.
-- **A7** These stay denied: `sudo -u git git push origin main`, `sudo -u git -H git push origin main` and `strace -c git
-  push origin main`. These get no answer: `git -C git push origin main` without a folder `git`, `git -C missing add git
-  push origin main`, `git -C . add git push origin main`, and `git "push" origin main`.
+- **A7** These stay denied: `sudo -u git git push origin main`, `sudo -u git -H git push origin main`, `strace -c git
+  push origin main`, `strace -u git -C git push origin main` and `sudo git -C git push origin main`. These get no
+  answer: `git -C git push origin main` without a folder `git`, `git -C missing add git push origin main`, `git -C . add
+  git push origin main`, and `git "push" origin main`.
 - **A8** The test that compares cg with `git push --dry-run` also runs with `-C <repository>`, from another folder: cg
   allows nothing that git would send to the default branch, and denies everything git sends there. The existing tests
   pass on Linux, macOS and Windows. The one expectation that changes is `git -C . push origin main`, from no answer to a

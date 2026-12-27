@@ -61,8 +61,9 @@ func TestPushWithOptions(t *testing.T) {
 	// `-C` leads from where the shell is, and `sudo` may run git as a user git.
 	f.check(f.pr, map[string][]string{
 		"deny": {"sudo -u git git push origin main", "sudo -u git -H git push origin main", "strace -c git push origin main",
-			"strace -u git -C git push origin main", "strace -u git -c git push origin main", "strace -u git -C git -C . push origin main", "strace -u git -C git -C @/pr2 push"},
-		"": {"sudo git add git push origin main", "sudo git -C . commit git push origin main", "sudo git push origin feat git push origin"},
+			"strace -u git -C git push origin main", "strace -u git -c git push origin main", "x -u git -P add git push origin main",
+			"x -u git -P push git push origin main", "sudo git -C . commit git push origin main", "sudo git -C git push origin main"},
+		"": {"sudo git add git push origin main", "sudo git push origin feat git push origin"},
 	})
 	// The same folder, written in two ways.
 	f.check(f.pr+string(filepath.Separator), map[string][]string{"allow": {"git add a && git -C . push", "git -C @/pr add a && git push"}})

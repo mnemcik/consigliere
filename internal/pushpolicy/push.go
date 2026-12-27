@@ -251,7 +251,10 @@ func gitFolder(w shellWord, base string) (dir string, ok bool) {
 	return existingFolder(w, base)
 }
 
-const pushName = "push"
+const (
+	gitName  = "git"
+	pushName = "push"
+)
 
 // gitCall is a `git push`, `git add` or `git commit` with the options before
 // that word.
@@ -314,36 +317,38 @@ func readGit(words []shellWord) (c gitCall, end int, ok bool) {
 }
 
 // pushCalls returns the push in a command, also when another program runs it
-// (`sudo git push`). That program may have a user `git` and a `-C` of its own
-// (`strace -u git -C git push`), so then each `git` that may be the command
-// gives a push.
+// (`sudo git push`). Then cg can't tell whose options and words come before the
+// push (`strace -u git -C git push`), so a `git push` without options between
+// the two words counts too.
 func pushCalls(words []shellWord) (calls []gitCall) {
 	if words[0].text == "echo" {
 		return nil
 	}
-	last, tried := len(words), 0
-	for i := 0; i < last; i++ {
-		if words[i].text != "git" {
+	for i := 0; i < len(words); i++ {
+		if words[i].text != gitName {
 			continue
 		}
-		// Each reading may take the rest of the words, so a few must do. A
-		// `git push` without options is always seen.
-		if i+1 < len(words) && strings.HasPrefix(words[i+1].text, "-") {
-			tried++
-			if tried > maxPushRepos {
-				continue
-			}
-		}
 		c, end, ok := readGit(words[i+1:])
-		if ok && c.name != pushName {
-			return calls // what follows an add or a commit is text or files
-		}
 		if ok {
-			calls = append(calls, c)
-			last = i + 1 + end // what follows the push is its own
+			if c.name == pushName {
+				calls = append(calls, c)
+			}
+			break // what follows an add or a commit is text or files
 		}
-		if i == 0 { // surely git, so its options are its own
-			i += end
+		i += end
+	}
+	if words[0].text == gitName {
+		return calls
+	}
+	for i := range len(words) - 1 {
+		if words[i].text != gitName {
+			continue
+		}
+		switch words[i+1].text {
+		case "add", "commit":
+			return calls
+		case pushName:
+			return append(calls, gitCall{name: pushName, args: words[i+2:]})
 		}
 	}
 	return calls
@@ -436,7 +441,7 @@ func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
 			}
 		case name == "echo":
 			known = !slices.ContainsFunc(args, func(w shellWord) bool { return w.home })
-		case name == "git":
+		case name == gitName:
 			call, _, readable := readGit(args)
 			if !readable || call.settings && call.name != pushName || slices.ContainsFunc(call.args, shellWord.special) {
 				break
