@@ -658,7 +658,8 @@ deny, and later calls there pass.
 a variant that names that repository and gives
 `cg worktree create --repo <repo> <slug>`. The badge file it names stays in the
 session's workspace. In the workspace's own main worktree the warning is
-unchanged.
+unchanged. In the gate's [short form](#the-gates-short-form) each of the two
+warnings is one line, and no badge file is named.
 
 ## `.cg.json` v1.1 schema
 
@@ -690,7 +691,9 @@ unchanged.
     "dirtyWindowMin": 2880,              // dirty-session liveness window (48h)
     "pruneDays": 7,                      // stale session-context cleanup age
     "gateTemplate": "",                  // path to a user-owned gate template;
-                                          //   "" = built-in framework-neutral text
+                                          //   "" = built-in framework-neutral text;
+                                          //   shown until the session has recorded
+                                          //   its area and project
     "statuslineUpstream": "",            // shell command (run via `bash -c`; Git Bash on Windows) whose
                                           //   stdout is prepended to the badge; `cg
                                           //   init` seeds it from the user's prior
@@ -754,7 +757,8 @@ Where badges are read and written doesn't change: the session commands root,
 which can be another workspace the session works in. In that case the session
 workspace's settings still apply there: `start-gate` prunes that workspace's
 stale badges after the session workspace's `session.pruneDays` and shows the
-session workspace's gate template.
+session workspace's gate template, until the session has recorded an area and a
+project there (the [short form](#the-gates-short-form)).
 
 ### Machine-local settings (`.cg.local.json`)
 
@@ -797,8 +801,9 @@ ships its content.
 
 The one exception is the **set-context block**: the session ID, the badge file
 path and the `cg session set-context` command that creates the badge. The binary
-adds it to every gate, whatever the template says, because the template is
-user-owned and never updated. A template places it with `{{set_context}}` (at
+adds it to the gate's whole text, whatever the template says, because the template is
+user-owned and never updated. Of the block, the [short form](#the-gates-short-form)
+has only the command, with the session ID in it. A template places it with `{{set_context}}` (at
 the first one, if there are several); without the placeholder it goes on its own
 lines before `{{worktree_warning}}`, or at the end. A template that contains
 `set-context --session-id` (the command with its flag, as the 2026-09-25 default
@@ -806,6 +811,26 @@ has it) and no `{{set_context}}` is left as it is; a mention of the command
 without that flag doesn't count. A template whose command puts `--session-id`
 after other flags gets the block as well, so the command appears twice. Otherwise, lines of the block the template already has are not
 repeated (a line counts as present only when its text matches exactly).
+
+### The gate's short form
+
+Once the session has recorded its area and project with `cg session
+set-context`, the gate prints this instead of its whole text:
+
+```text
+Session: area "platform", project "api-gateway". For other work, or to resume a paused project (cg active lists them), run:
+  cg session set-context --session-id <id> --area <area-slug> --project <project-slug>
+```
+
+- **In a main worktree** one line with the warning follows, for a workspace with
+  its own template only when that has `{{worktree_warning}}`.
+- **The badge file decides.** The whole text comes when the file is missing,
+  can't be read, has no area or no project, or carries the pause marker. So it
+  comes back after `cg session release` and `cg session pause`.
+- **A workspace's own template** (`session.gateTemplate`) is part of the whole
+  text, so a session sees it only until it has recorded its area and project.
+  Rules that always have to hold belong in the workspace's `CLAUDE.md`.
+- **Paused projects** aren't looked up or listed; `cg active` lists them.
 
 ## Names that break the name rule (`cg migrate names`)
 
@@ -1079,7 +1104,8 @@ use the session's workspace.
   `area`, `project` and the `repoWorktrees` fields as data. Wherever cg prints
   them to a terminal (`cg active`'s text and `--slugs` output, the status
   line, `set-context`'s confirmation and resume notice, `cg worktree create`'s
-  warning about another session, `cg worktree list --session`), and where it
+  warning about another session, `cg worktree list --session`, the
+  session-start gate's short form), and where it
   prints a paused project's directory name (`cg active`, the session-start
   gate), it replaces each control character (C0, DEL, C1), each invisible or
   formatting character of the session-overview extension's list, and each
@@ -1137,7 +1163,8 @@ directory of every other worktree of the repository (`git worktree list`). The
 pause-mode wrap leaves it in the session worktree on an unlanded branch, so a
 session started in the main checkout finds it there. The session-start gate
 lists every paused project with the path of its `resume.md`, whatever gate
-template the workspace uses.
+template the workspace uses, until the session has recorded its area and project
+(the [short form](#the-gates-short-form)).
 
 Whatever cg reads for this gives an answer, isn't there, or means that cg couldn't
 look everywhere. That is so when:
@@ -1161,7 +1188,8 @@ What was found elsewhere is used, but cg doesn't take the project for not paused
   starting work.
 - `cg active` warns on stderr; its output and exit code stay the same. A badge
   with the pause marker counts as `paused`.
-- The gate adds a notice that a paused project can be missing.
+- The gate adds a notice that a paused project can be missing. Its [short
+  form](#the-gates-short-form) doesn't look, and has no notice.
 - `cg session end` keeps a badge with the pause marker, without a message.
 
 A workspace outside git has no other worktrees, so none of this applies there. A
