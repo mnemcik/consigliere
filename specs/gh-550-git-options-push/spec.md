@@ -38,7 +38,8 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
   The second is the first word `git` that has readable options, or none, and then `push`. It skips the options that
   follow a word `git`, with the values of `-C` and `-c`, by how they are written and not by whether a folder is there.
   Each search ends at a `git` that has `add` or `commit` there, and a command that is itself such an `add` or `commit`
-  has no push.
+  has no push. The first doesn't count WHEN cg can read the whole command, as for an allow, and can tell from the second
+  where its pushes go.
 - **R8** `docs/cg-subcommands.md` says which options cg reads, what it does with the others, and that `-c` gets no
   allow. "Not covered" no longer names `git -C <folder> push` and `git -c … push`, nor a redirection between `git` and
   `push`, which is now read like one elsewhere in the command. It keeps naming `git` or `push` in quotes. It says that a
@@ -47,9 +48,10 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
 - **R9** A push gets an allow only in a repository that git finds through a `.git` folder or file. In any other one, a
   bare repository for example, or when cg can't tell, the push gets no answer. Refusals don't change.
 
-Every push that is denied today still is. Only words that are no push from the current folder lose a deny they got by
-mistake, and only where the command's first word is that `git`: `git -C <x> add git push`, or `git -C git push`, where
-the folder `git` is there.
+Every push that is denied today still is. Only words that are no push to that default branch lose a deny they got by
+mistake, and only where the command's first word is `git` with readable options: `git -C <x> add git push`, `git -C git
+push`, where the folder `git` is there, or a push that goes elsewhere, such as `git -C <another repository> push origin
+git push origin main`.
 
 Not changed: how a push's arguments and the repository's settings are read, the land check, the repo-gate, and that a
 command cg can't read in full gets no answer.

@@ -146,14 +146,19 @@ func TestPushOptionLimits(t *testing.T) {
 	for i := range maxPushNames {
 		names.WriteString(" b" + strconv.Itoa(i))
 	}
+	var missing strings.Builder
+	for i := range maxGitFolders {
+		missing.WriteString("git -C n" + strconv.Itoa(i) + " push; ")
+	}
 	ninth := "git -C " + slashed(f.pushFolder("ninth")) + " push origin "
 	f.check(f.pr, map[string][]string{
 		"deny": {
 			folders.String() + "git push origin trunk", folders.String() + ninth + "feat; git push origin trunk",
 			"git -C . push origin" + names.String() + "; git push origin alias", "make test; git -C . push origin" + names.String() + "; git push origin alias",
+			missing.String() + "git push origin trunk", strings.Replace(missing.String(), "git -C n0 push; ", "", 1) + "git -C . push origin trunk",
 			ninth + "trunk; " + folders.String(), folders.String() + ninth + "git push origin trunk",
 		},
-		"": {folders.String() + ninth + "feat", folders.String() + ninth + "trunk", folders.String() + ninth + "main"},
+		"": {missing.String() + "git -C . push origin trunk", folders.String() + ninth + "feat", folders.String() + ninth + "trunk", folders.String() + ninth + "main"},
 	})
 }
 
