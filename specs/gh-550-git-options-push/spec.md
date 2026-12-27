@@ -36,16 +36,19 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
   and `-c`, by how they are written and not by whether a folder is there. WHEN the first word of the command isn't
   itself such a `git` with `push`, `add` or `commit`, another program may run the push, with options and a user `git` of
   its own (`strace -u git -C git push`, `git submodule foreach …`). cg can't tell whose they are, so what today's check
-  takes for the push counts too, and the command is denied if either reading pushes to the default branch.
+  takes for the push counts too, and the command is denied if either reading pushes to the default branch. The same goes
+  WHEN the push has a `-C` folder that isn't readable (R3): what today's check takes for the push still counts.
 - **R8** `docs/cg-subcommands.md` says which options cg reads, what it does with the others, and that `-c` gets no
   allow. "Not covered" no longer names `git -C <folder> push` and `git -c … push`, nor a redirection between `git` and
   `push`, which is now read like one elsewhere in the command. It keeps naming `git` or `push` in quotes. It says that a
   deny goes by the repository and branch the command names: a setting such as `core.sshCommand` can still connect to
   another server.
+- **R9** A push gets an allow only in a repository that git finds through a `.git` folder or file. In any other one, a
+  bare repository for example, or when cg can't tell, the push gets no answer. Refusals don't change.
 
 Every push that is denied today still is. Only words that are no push from the current folder lose a deny they got by
 mistake, and only where the command's first word is that `git`: `git -C <x> add git push`, or `git -C git push`, where
-`git` is the folder.
+the folder `git` is there.
 
 Not changed: how a push's arguments and the repository's settings are read, the land check, the repo-gate, and that a
 command cg can't read in full gets no answer.
@@ -54,7 +57,7 @@ command cg can't read in full gets no answer.
 
 - `--git-dir`, `--work-tree`, `--namespace`, `--bare`, `--config-env`, every other option, and `-c` with any other
   setting (`push.default`, `remote.…`, `url.…`) get no answer.
-- `git -C <folder> push` after a command in the same line that creates the folder gets no answer.
+- `git -C <folder> push` after a command in the same line that creates the folder gets no answer of its own.
 
 ## Acceptance criteria
 
@@ -78,11 +81,15 @@ Each is a Go test in `internal/pushpolicy`, except A9. A1, A2 and A4 fail withou
   in the ninth gets no answer. An alias of the default branch is denied after `git -C . push` with 16 other branches.
   The test with very long commands gets one with many `-C` folders.
 - **A7** These stay denied: `sudo -u git git push origin main`, `sudo -u git -H git push origin main`, `strace -c git
-  push origin main`, `strace -u git -C git push origin main` and `sudo git -C git push origin main`. These get no
-  answer: `git -C git push origin main` without a folder `git`, `git -C missing add git push origin main`, `git -C . add
-  git push origin main`, and `git "push" origin main`.
+  push origin main`, `strace -u git -C git push origin main`, `sudo git -C git push origin main`, `git -C git push
+  origin main` without a folder `git`, and `git -C '' push origin git push origin main`. These get no answer: `git -C
+  missing add git push origin main`, `git -C . add git push origin main`, and `git "push" origin main`.
 - **A8** The test that compares cg with `git push --dry-run` also runs with `-C <repository>`, from another folder: cg
   allows nothing that git would send to the default branch, and denies everything git sends there. The existing tests
   pass on Linux, macOS and Windows. The one expectation that changes is `git -C . push origin main`, from no answer to a
   deny.
-- **A9** The docs say what R8 names.
+- **A9** The docs say what R8 and R9 name.
+- **A10** For a repository declared `pr` and one declared `direct`, with `cd <folder> &&`, with `-C` and from the folder
+  itself: a push of `feat` gets no answer in a bare repository, whatever `core.bare` and `core.worktree` say. It gets an
+  allow in a linked worktree, also of a bare repository, in a submodule and in a clone with `--separate-git-dir`. In the
+  one declared `pr`, a push to `main` is denied as before.

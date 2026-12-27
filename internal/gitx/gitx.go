@@ -951,6 +951,43 @@ func IsBare(ctx context.Context, dir string) (bool, error) {
 	return strconv.ParseBool(strings.TrimSpace(string(out)))
 }
 
+// FoundByDotGit reports whether git finds the repository at dir through a `.git`
+// folder or file, there or in a folder above. It is false for one that git
+// finds without, such as a bare one, and when that can't be told. What git
+// found is compared with the nearest `.git`, because git before 2.38 doesn't
+// know the setting, which refuses the others.
+func FoundByDotGit(ctx context.Context, dir string) bool {
+	found, err := RunRaw(ctx, dir, "-c", "safe.bareRepository=explicit", revParse, "--absolute-git-dir")
+	if err != nil {
+		return false
+	}
+	at, err := filepath.Abs(dir)
+	if err == nil {
+		at, err = filepath.EvalSymlinks(at)
+	}
+	if err != nil {
+		return false
+	}
+	for {
+		dotGit := filepath.Join(at, ".git")
+		if _, err := os.Lstat(dotGit); err == nil {
+			named, err := RunRaw(ctx, at, revParse, "--resolve-git-dir", dotGit)
+			if err != nil {
+				return false
+			}
+			same, err := sameFile(OSPath(strings.TrimSuffix(string(found), "\n")), OSPath(strings.TrimSuffix(string(named), "\n")))
+			return err == nil && same
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		up := filepath.Dir(at)
+		if up == at {
+			return false
+		}
+		at = up
+	}
+}
+
 // OSPath converts a path git printed to the OS's form. Git for Windows prints
 // paths with forward slashes (C:/Users/...), which never compare equal to the
 // backslash paths filepath builds. Empty stays empty.

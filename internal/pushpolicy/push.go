@@ -84,7 +84,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 			}
 		}
 	}
-	if !sure || len(branches) == 0 {
+	if !sure || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
 		return "", false
 	}
 	if repo.policy == Direct {
@@ -177,6 +177,9 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 			for _, call := range calls {
 				if dir, ok := gitFolders.follow(call.folders, st.dir); ok {
 					pushes = append(pushes, placedPush{call, dir})
+				} else if plain, ok := plainPush(c.words); ok {
+					// The push may be a later one, in the command's own folder.
+					pushes = append(pushes, placedPush{plain, st.dir})
 				}
 			}
 			to, entered := enter(c.words, st.dir)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,7 +50,7 @@ func TestPushWithOptions(t *testing.T) {
 			// More than one folder.
 			"git -C sub push && git push", "git -C sub commit -m m && git push", "git add a && git -C @/direct push", "git -C @/direct push && git -C . push",
 			// Not a push, or none of this folder.
-			"git -C git push origin main", "git -C missing add git push origin main", "git -C . add git push origin main", `git "push" origin main`, "git -C . stash push", "git -C . subtree push origin main",
+			"git -C missing add git push origin main", "git -C . add git push origin main", `git "push" origin main`, "git -C . stash push", "git -C . subtree push origin main",
 			`git -C . commit -m "git push origin main"`, `echo git -C . push origin main`, `git commit -m "a push"`, `bash -c "git -C . push origin main"`, "git -C", "git -C . push origin $B",
 		},
 	})
@@ -69,6 +70,8 @@ func TestPushWithOptions(t *testing.T) {
 			"x -u git -P push git push origin main", "sudo git -C . commit git push origin main", "sudo git -C git push origin main",
 			"git submodule foreach x -u git -C git push origin main", "git bisect run x -u git -P add git push origin main", "git submodule foreach git -C . push origin main",
 			"x -u git -c git push origin alias git push x" + names.String(),
+			"git -C '' push origin git push origin main", "git -C ../pr push origin git push origin main", "git -C $? push origin git push origin main",
+			"git -C git push origin main", "mkdir git; git -C git push origin main",
 			"x -u git -c git add git push origin" + names.String() + "; git push origin alias"},
 		"": {"sudo git add git push origin main", "sudo git push origin feat git push origin"},
 	})
@@ -149,4 +152,65 @@ func TestPushOptionLimits(t *testing.T) {
 		},
 		"": {folders.String() + ninth + "trunk", folders.String() + ninth + "main"},
 	})
+}
+
+// A push gets an allow only where git finds the repository through a `.git`
+// folder or file (R9). What is denied stays denied.
+func TestPushFoundByDotGit(t *testing.T) {
+	t.Parallel()
+	for slug, toMain := range map[string]string{"org/pr-repo": "deny", "org/direct-repo": ""} {
+		t.Run(slug, func(t *testing.T) {
+			t.Parallel()
+			f := newPushFixture(t)
+			known := func(dir string) {
+				f.git(dir, "config", "remote.origin.url", "git@github.com:"+slug+".git")
+				f.git(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+				f.git(dir, "branch", "--force", "main", "HEAD")
+			}
+			ask := func(dir, feat, toMain string) {
+				in := slashed(dir)
+				for branch, want := range map[string]string{"feat": feat, "main": toMain} {
+					push := " push origin " + branch
+					f.check(f.pr, map[string][]string{want: {"cd " + in + " && git" + push, "git -C " + in + push}})
+					f.check(dir, map[string][]string{want: {"git" + push, "git -C ." + push}})
+				}
+			}
+			for name, settings := range map[string][]string{
+				"bare": {"core.bare", "true"}, "not-bare": {"core.bare", "false"}, "own-setting": {"safe.bareRepository", "all"},
+				"worktree-set": {"core.bare", "false", "core.worktree", f.pr},
+			} {
+				dir := filepath.Join(f.pr, name)
+				f.git(f.base, "clone", "--quiet", "--bare", f.pr, dir)
+				known(dir)
+				for s := range slices.Chunk(settings, 2) {
+					f.git(dir, "config", s[0], s[1])
+				}
+				ask(dir, "", toMain)
+				ask(filepath.Join(dir, "refs"), "", toMain)
+			}
+
+			// The other ways a clone can lie on disk.
+			own := toMain
+			if slug == "org/direct-repo" {
+				own = "allow"
+			}
+			clone := filepath.Join(f.base, "clone")
+			f.git(f.base, "clone", "--quiet", "--separate-git-dir", filepath.Join(f.base, "store"), f.pr, clone)
+			known(clone)
+			linked := filepath.Join(f.base, "linked")
+			f.git(clone, "worktree", "add", "--quiet", "--detach", linked)
+			bare := filepath.Join(f.base, "own.git")
+			f.git(f.base, "clone", "--quiet", "--bare", f.pr, bare)
+			known(bare)
+			ofBare := filepath.Join(f.base, "of-bare")
+			f.git(bare, "worktree", "add", "--quiet", "--detach", ofBare)
+			f.git(clone, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", filepath.ToSlash(f.pr), "module")
+			module := filepath.Join(clone, "module")
+			known(module)
+			for _, dir := range []string{clone, linked, ofBare, module} {
+				ask(dir, "allow", own)
+			}
+			ask(bare, "", toMain)
+		})
+	}
 }
