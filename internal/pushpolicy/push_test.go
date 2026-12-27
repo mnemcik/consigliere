@@ -162,7 +162,7 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			"git push origin alias", "git push --all", "git push origin --all", "git push --al", "git push --branches", "git push --mirror", "git push --mirr origin",
 			"git push origin :", "git push origin +:", "git push origin 'refs/heads/*:refs/heads/*'", "git push origin 'refs/heads/*'",
 			"git push upstream main", "git push -- origin main",
-			"git push origin main 2>&1", "git push origin main > /dev/null", "git push origin main 2>&1 | tail -5",
+			"git -C . push origin main", "git push origin main 2>&1", "git push origin main > /dev/null", "git push origin main 2>&1 | tail -5",
 			"git push origin feat && git push origin main", "git push origin feat\ngit push origin main", "git push origin feat || git push origin main",
 			"make test && git push origin main", "git push origin \\\nmain", "sudo git push origin main", "timeout 60 git push -u origin main", "git submodule foreach git push origin main",
 			"make test 2>&1 | tail -5; git push origin main; make clean", "cd " + slashed(f.pr) + " && make test && git push origin main", "make test; cd @/pr2 && git push origin main",
@@ -197,7 +197,7 @@ func TestPushFromFeatureBranch(t *testing.T) {
 			// More than one folder, or one that isn't there.
 			"cd . && cd . && git push", "git add a && cd . && git push", "cd missing; git push", "cd . || git push", "cd - && git push", "cd . | git push", "pushd . && git push",
 			// Not a push, or not covered.
-			`git commit -m "how to git push origin main"`, "git -C . push origin main", "git status",
+			`git commit -m "how to git push origin main"`, "git status",
 		},
 	})
 	if got := gate(t, f.areas, f.pr, "git push origin feat other"); !strings.Contains(got, "pushing feature branch feat, other is allowed") {
@@ -496,10 +496,19 @@ func TestPushLongCommand(t *testing.T) {
 	// `~/` keeps the text short: it is searched as a whole, and with the
 	// folder's full path that alone took most of the limit on Windows.
 	t.Setenv("HOME", f.pr)
+	var folders strings.Builder // named with `-C`: some are there, some aren't
+	for i := range 10000 {
+		name := "f" + strconv.Itoa(i)
+		if i%100 == 0 {
+			f.pushFolder(name)
+		}
+		folders.WriteString("git -C " + name + " push origin feat; ")
+	}
 	followed := "make x; " + strings.Repeat("cd sub; cd ~/; ", 20000) + "git push origin main"
 	for _, text := range []string{
 		strings.Repeat("cd . x"+strings.Repeat("y", 1500)+" git push z ", 64), followed,
 		"git push origin " + strings.Repeat("1", 200000), "make x; " + strings.Repeat("git push origin feat; ", 10000), strings.Repeat("make x || cd "+slashed(f.base, "direct")+"; make x && cd "+slashed(f.pr)+"; git push origin feat; ", 2000),
+		folders.String() + "git push origin main",
 	} {
 		start := time.Now()
 		got := gate(t, f.areas, f.pr, text)
@@ -508,7 +517,7 @@ func TestPushLongCommand(t *testing.T) {
 		if d > 10*time.Second { // leaves room for a slow CI machine
 			t.Errorf("%.20s…: %v", text, d)
 		}
-		if text == followed {
+		if text == followed || text == folders.String()+"git push origin main" {
 			wantDecision(t, got, "deny", text[:20]) // so cg read it to the end
 		}
 	}
@@ -560,6 +569,10 @@ func TestPushAgreesWithGit(t *testing.T) {
 					command += " '" + w + "'"
 				}
 				got := gate(t, f.areas, f.pr, command)
+				// The same push from another folder.
+				if there := gate(t, f.areas, f.base, strings.Replace(command, "git push", "git -C "+slashed(f.pr)+" push", 1)); there != got {
+					t.Errorf("%s gets %q, and with -C %q", command, got, there)
+				}
 				if strings.Contains(got, `"allow"`) {
 					allowed++
 					if toDefault || toOther {

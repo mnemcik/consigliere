@@ -1,0 +1,136 @@
+package pushpolicy
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// pushFolder makes a folder in the pr repository.
+func (f *pushFixture) pushFolder(elem ...string) string {
+	f.t.Helper()
+	dir := filepath.Join(append([]string{f.pr}, elem...)...)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	return dir
+}
+
+// `git <options> push` is judged as a plain push in the folder that `-C` names.
+func TestPushWithOptions(t *testing.T) {
+	t.Parallel()
+	f := newPushFixture(t)
+	f.pushFolder("sub", "deep")
+	f.check(f.pr, map[string][]string{
+		"deny": {
+			"git -C . push origin main", "git --no-pager push origin main", "git -P push origin main", "git --no-optional-locks --no-advice push origin main",
+			"git -c credential.helper=x push origin main", "git -c HTTP.x=y push origin main", "git -c 'credential.helper=!x y' -C . push origin HEAD:main",
+			"git -c core.sshCommand=x push origin main", "git -c core.hooksPath push origin main", "git -c http.x=y push origin HEAD:main; echo $?",
+			"sudo git -C . push origin main", "sudo -u git git -C . push origin main", "make test && git -C . push origin main", "git -C . push origin main 2>&1 | tail -5",
+			"git -C @/pr2 push", "git -C sub -C deep push origin main", "git -C @/direct -C @/pr2 push", "git 2>/dev/null push origin main", "git \\\n -C . push origin main",
+			"git -C @/direct push && git -C @/pr2 push", "make test; cd sub; git -C deep push origin main", "cd @/direct && git -C @/pr push origin main",
+			// Not only the push of the current folder.
+			"git -C . push origin feat; git push origin main", "git push origin feat; git -C . push origin main",
+		},
+		"allow": {
+			"git -C . push origin feat", "git -C . push", "git --no-pager push", "git -P --no-advice push -u origin feat", "git -C @/pr -C sub push", "git -C @/pr/sub push",
+			"git -C @/pr add a && git -C @/pr commit -m m && git -C @/pr push", "git add a && git -C . commit -m m && git -C @/pr push", "git --no-pager commit -m m && git push",
+			"cd @/pr && git -C sub push", "git -C @/direct push origin main", "cd @/direct && git -C . push", "git -C . push origin feat 2>&1 | tail -5", "git 2>/dev/null push origin feat",
+		},
+		"": {
+			// A setting never gets an allow.
+			"git -c http.x=y push origin feat", "git -c http.x=y push origin feat && git push origin feat", "git -C @/direct -c http.x=y push origin main",
+			// Neither does an option cg can't read, or a setting, beside a push.
+			"git --git-dir=.git push origin feat && git push origin feat", "git -c core.hooksPath=x commit -m m && git push origin feat", "git --work-tree=x add a && git push origin feat",
+			"git -c user.name=x commit -m m && git push origin feat",
+			// More than one folder.
+			"git -C sub push && git push", "git -C sub commit -m m && git push", "git add a && git -C @/direct push", "git -C @/direct push && git -C . push",
+			// Not a push, or none of this folder.
+			"git -C git push origin main", "git -C missing add git push origin main", "git -C . add git push origin main", `git "push" origin main`, "git -C . stash push", "git -C . subtree push origin main",
+			`git -C . commit -m "git push origin main"`, `echo git -C . push origin main`, `git commit -m "a push"`, `bash -c "git -C . push origin main"`, "git -C", "git -C . push origin $B",
+		},
+	})
+	f.check(filepath.Join(f.base, "direct"), map[string][]string{
+		"deny":  {"git -C @/pr2 push", "git -C @/pr push origin main", "git push && git -C @/pr push origin main"},
+		"allow": {"git -C . push origin main", "git -C @/pr push origin feat"},
+		"":      {"git -C ../pr push origin main"},
+	})
+	// `-C` leads from where the shell is, and `sudo` may run git as a user git.
+	f.check(f.pr, map[string][]string{
+		"deny": {"sudo -u git git push origin main", "sudo -u git -H git push origin main", "strace -c git push origin main"},
+	})
+	f.git(f.pr, "switch", "--quiet", "main")
+	f.check(f.pr, map[string][]string{
+		"deny": {"git -C . push", "git -c http.x=y push origin HEAD", "git --no-pager push origin HEAD"},
+		"":     {"make test && git -C . push origin HEAD"},
+	})
+}
+
+// A push with an option that cg can't judge gets no answer of its own, and
+// takes none from another push.
+func TestPushUnreadableOptions(t *testing.T) {
+	t.Parallel()
+	f := newPushFixture(t)
+	f.pushFolder("sub")
+	for _, options := range []string{
+		"--git-dir=.git", "--git-dir .git", "--work-tree=.", "--work-tree .", "--namespace=x", "--bare", "--config-env=http.x=HOME", "--exec-path=x", "-p", "--paginate", "--no-page", "--",
+		"-c push.default=current", "-c remote.origin.url=x", "-c remote.origin.pushurl=x", "-c url.x.insteadOf=y", "-c core.worktree=x", "-c include.path=x", "-c alias.push=x", "-c http", "-c http.", "-c http.=x",
+		"-c core.sshCommandx=y", "-c ''", "-c x.http.y=z", "-chttp.x=y", "-C ..", "-C ../pr", "-C sub/..", "-C sub -C ..", "-C @/pr2/../pr", "-C ''", "-C $?", "-C missing", "-C @/missing", "-C ~/missing", "-C.", "-C@/pr",
+		"-C . --git-dir=.git", "--git-dir=.git -C .", "-c push.default=current -C .",
+	} {
+		push := "git " + options + " push origin "
+		f.check(f.pr, map[string][]string{
+			"":     {push + "main", push + "feat", push + "feat && git push origin feat"},
+			"deny": {push + "main; git push origin main", push + "feat; git push origin main"},
+		})
+	}
+}
+
+// git takes a folder for `-C` as it is: `CDPATH` and `cd -` are the shell's.
+func TestPushOptionFolders(t *testing.T) {
+	f := newPushFixture(t)
+	f.pushFolder("sub")
+	f.pushFolder("-")
+	f.pushFolder("+1")
+	there := filepath.Join(f.base, "there")
+	gitRepo(t, filepath.Join(there, "sub"), "org/direct-repo")
+	t.Setenv("HOME", f.base)
+	t.Setenv("CDPATH", there)
+	f.check(f.pr, map[string][]string{
+		"deny":  {"git -C sub push origin main", "git -C - push origin main", "git -C +1 push origin main", "git -C ~/pr2 push", "git -C ~/direct -C ~/pr2 push"},
+		"allow": {"git -C sub push", "git -C ~/pr push", "git -C ~/pr -C sub push"},
+		"":      {"cd sub && git -C . push origin main", "git -C ~/pr/../pr2 push", "git -C '~/pr2' push"},
+	})
+	t.Setenv("CDPATH", "")
+	f.check(f.pr+string(filepath.Separator)+"sub"+string(filepath.Separator)+"..", map[string][]string{
+		"": {"git -C sub push origin main", "git -C . push"}, "deny": {"git -C @/pr push origin main", "git --no-pager push origin main"}, "allow": {"git -C @/pr push"},
+	})
+}
+
+// Pushes with options don't use up what cg asks git about before the others.
+func TestPushOptionLimits(t *testing.T) {
+	t.Parallel()
+	f := newPushFixture(t)
+	f.git(f.pr, "update-ref", "refs/remotes/origin/trunk", "main")
+	f.git(f.pr, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	f.git(f.pr, "branch", "trunk", "main")
+	f.git(f.pr, "symbolic-ref", "refs/heads/alias", "refs/heads/trunk")
+	var folders, names strings.Builder
+	for i := range maxPushRepos {
+		folders.WriteString("git -C " + slashed(f.pushFolder("sub"+strconv.Itoa(i))) + " push origin feat; ")
+	}
+	for i := range maxPushNames {
+		names.WriteString(" b" + strconv.Itoa(i))
+	}
+	ninth := "git -C " + slashed(f.pushFolder("ninth")) + " push origin "
+	f.check(f.pr, map[string][]string{
+		"deny": {
+			folders.String() + "git push origin trunk", folders.String() + ninth + "feat; git push origin trunk",
+			"git -C . push origin" + names.String() + "; git push origin alias", "make test; git -C . push origin" + names.String() + "; git push origin alias",
+			ninth + "trunk; " + folders.String(),
+		},
+		"": {folders.String() + ninth + "trunk", folders.String() + ninth + "main"},
+	})
+}

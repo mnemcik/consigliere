@@ -24,8 +24,9 @@ import (
 // the same way, but its pushes may go to any branch of origin.
 
 var (
-	// pushRe finds a `git push` anywhere in a command's text, in quotes too.
-	pushRe = regexp.MustCompile("(^|[\\s;&|()\"'`{}])git\\s+push([\\s;&|()<>\"'`{}]|$)")
+	// pushRe finds a text that may hold a `git push`, also with options between
+	// the two words, in quotes too. Only such a command is read.
+	pushRe = regexp.MustCompile("(?s)(^|[\\s;&|()\"'`{}])git\\s(.*\\s)?push([\\s;&|()<>\"'`{}]|$)")
 	// branchNameRe is a plain branch name: nothing git reads as an expression
 	// or a pattern.
 	branchNameRe = regexp.MustCompile(`^[\pL\pN_][\pL\pN_./#%+=,@-]*$`)
@@ -66,15 +67,17 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	}
 	var branches []string
 	sure := true
-	for _, args := range pushes {
-		v := repo.judge(ctx, args)
+	slices.SortStableFunc(pushes, gitCall.plainFirst)
+	for _, p := range pushes {
+		v := repo.judge(ctx, wordTexts(p.args))
 		if v.deny != "" {
 			if repo.policy == Direct {
 				return "", false // no single branch
 			}
 			return permission("deny", v.deny), true
 		}
-		sure = sure && !v.unsure
+		// A setting can name a program that git runs, so `-c` gets no allow.
+		sure = sure && !v.unsure && !p.settings
 		for _, b := range v.branches {
 			if !slices.Contains(branches, b) {
 				branches = append(branches, b)
@@ -98,13 +101,17 @@ func denyPush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool
 	if !ok {
 		return "", false
 	}
+	slices.SortStableFunc(pushes, func(a, b placedPush) int { return a.plainFirst(b.gitCall) })
 	for _, p := range pushes {
+		if len(p.folders) > 0 && !repos.room(p.dir) {
+			continue
+		}
 		repo := repos.at(ctx, p.dir)
 		if repo.policy != PR {
 			continue
 		}
 		repo.mayMove = true
-		if v := repo.judge(ctx, p.args); v.deny != "" {
+		if v := repo.judge(ctx, wordTexts(p.args)); v.deny != "" {
 			return permission("deny", v.deny), true
 		}
 	}
@@ -113,8 +120,8 @@ func denyPush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool
 
 // placedPush is a push and a folder it may run in.
 type placedPush struct {
-	dir  string
-	args []string
+	gitCall
+	dir string
 }
 
 // shellState is where the shell may be after a command, and whether that
@@ -140,34 +147,19 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 	}
 	start := hookCwd(in)
 	states, seen := []shellState{{start, true}}, []string{start}
-	// The disk is asked once about each folder: a command can name one often.
-	type step struct {
-		base string
-		word shellWord
-	}
-	type result struct {
-		dir     string
-		entered bool
-	}
-	asked := map[step]result{}
+	entered, gitFolders := folderCache{}, folderCache{}
 	enter := func(words []shellWord, base string) (string, bool) {
 		if words[0].text != "cd" {
 			return "", false
 		}
-		s := step{base, cdFolder(words)}
-		r, ok := asked[s]
-		if !ok {
-			r.dir, r.entered = entersFolder(s.word, base)
-			asked[s] = r
-		}
-		return r.dir, r.entered
+		return entered.get(cdFolder(words), base, entersFolder)
 	}
 	for i, c := range cmds {
 		name := c.words[0].text
 		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words, hookCwd(in)) || c.after == "|" && !lineFilter(name, c.words[1:]) {
 			return nil, false
 		}
-		args, isPush := pushArgs(c.words)
+		call, isPush := pushCall(c.words)
 		var next []shellState
 		add := func(dir string, ok bool) {
 			if st := (shellState{dir, ok}); !slices.Contains(next, st) {
@@ -183,7 +175,9 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 				continue
 			}
 			if isPush {
-				pushes = append(pushes, placedPush{st.dir, args})
+				if dir, ok := gitFolders.follow(call.folders, st.dir); ok {
+					pushes = append(pushes, placedPush{call, dir})
+				}
 			}
 			to, entered := enter(c.words, st.dir)
 			if entered {
@@ -204,25 +198,136 @@ func placePushes(in GateInput) (pushes []placedPush, ok bool) {
 	return pushes, true
 }
 
-// pushArgs returns the arguments of the push in a command, also when another
-// program runs it (`sudo git push`).
-func pushArgs(words []shellWord) ([]string, bool) {
-	texts := wordTexts(words)
-	if texts[0] == "echo" {
-		return nil, false
+// folderCache keeps what the disk said about a folder: a command can name one
+// often.
+type folderCache map[folderStep]folderResult
+
+type folderStep struct {
+	base string
+	word shellWord
+}
+
+type folderResult struct {
+	dir string
+	ok  bool
+}
+
+func (c folderCache) get(w shellWord, base string, ask func(shellWord, string) (string, bool)) (string, bool) {
+	s := folderStep{base, w}
+	r, ok := c[s]
+	if !ok {
+		r.dir, r.ok = ask(w, base)
+		c[s] = r
 	}
-	for i := range len(texts) - 1 {
-		if texts[i] != "git" {
+	return r.dir, r.ok
+}
+
+// follow is the folder that the `-C` options of a git command lead to from
+// base. ok is false when cg can't read one of them.
+func (c folderCache) follow(folders []shellWord, base string) (dir string, ok bool) {
+	for _, w := range folders {
+		if base, ok = c.get(w, base, gitFolder); !ok {
+			return "", false
+		}
+	}
+	return base, true
+}
+
+// gitFolder is the folder `git -C w` runs in from base. It is read as `cd w`
+// is, but git reads it and not the shell: CDPATH doesn't count.
+func gitFolder(w shellWord, base string) (dir string, ok bool) {
+	if w.status || w.text == "" {
+		return "", false
+	}
+	if p := shellPath(w.text); !w.home && !filepath.IsAbs(p) {
+		if os.IsPathSeparator(p[0]) || filepath.VolumeName(p) != "" || unknownRoot(base) {
+			return "", false // on Windows: a folder cg doesn't know
+		}
+		w.text = "./" + w.text
+	}
+	if shellsDiffer(w, base) {
+		return "", false
+	}
+	return existingFolder(w, base)
+}
+
+// gitCall is a `git push`, `git add` or `git commit` with the options before
+// that word.
+type gitCall struct {
+	name     string
+	args     []shellWord
+	folders  []shellWord // the values of `-C`
+	settings bool        // it has a `-c`
+	options  bool        // it has any option before its name
+}
+
+// plainFirst sorts the calls without options first: the others must not use up
+// what cg asks git about (maxPushRepos, maxPushNames) before them.
+func (c gitCall) plainFirst(d gitCall) int {
+	switch {
+	case c.options == d.options:
+		return 0
+	case d.options:
+		return -1
+	}
+	return 1
+}
+
+// gitOptions are the options before git's command that change nothing for a
+// push.
+var gitOptions = map[string]bool{"--no-pager": true, "-P": true, "--no-optional-locks": true, "--no-advice": true}
+
+// gitSettingRe matches the settings that `-c` may name: none can change which
+// repository or branch a push names.
+var gitSettingRe = regexp.MustCompile(`(?i)^((http|credential|user|commit|gpg|advice|color)\.[^=]|core\.(sshcommand|askpass|hookspath|pager)(=|$))`)
+
+// readGit reads the words after `git`. ok is false when it isn't a push, an
+// add or a commit, or has an option that cg doesn't read. end is where its
+// options end: a value of `-C` or `-c` is never taken for a command.
+func readGit(words []shellWord) (c gitCall, end int, ok bool) {
+	ok = true
+	for ; end < len(words) && strings.HasPrefix(words[end].text, "-"); end++ {
+		c.options = true
+		switch w := words[end].text; {
+		case w == "-C" || w == "-c":
+			end++
+			if end == len(words) {
+				return c, end, false
+			}
+			if w == "-C" {
+				c.folders = append(c.folders, words[end])
+			} else {
+				c.settings = true
+				ok = ok && gitSettingRe.MatchString(words[end].text)
+			}
+		case !gitOptions[w]:
+			ok = false
+		}
+	}
+	if end == len(words) {
+		return c, end, false
+	}
+	c.name, c.args = words[end].text, words[end+1:]
+	return c, end, ok && (c.name == "push" || c.name == "add" || c.name == "commit")
+}
+
+// pushCall returns the push in a command, also when another program runs it
+// (`sudo git push`).
+func pushCall(words []shellWord) (gitCall, bool) {
+	if words[0].text == "echo" {
+		return gitCall{}, false
+	}
+	for i := 0; i < len(words); i++ {
+		if words[i].text != "git" {
 			continue
 		}
-		switch texts[i+1] {
-		case "add", "commit":
-			return nil, false // what follows is text or files
-		case "push":
-			return texts[i+2:], true
+		c, end, ok := readGit(words[i+1:])
+		if ok {
+			return c, c.name == "push" // what follows an add or a commit is text or files
 		}
+		i += end
 	}
-	return nil, false
+	return gitCall{}, false
 }
 
 // oddFolderChange reports whether a command may change the folder in a way cg
@@ -285,15 +390,16 @@ func entersFolder(w shellWord, base string) (dir string, entered bool) {
 	return existingFolder(w, base)
 }
 
-// planPush reads the whole command: the folder it runs in and the arguments
-// of each `git push`. ok is false when a part of it can't be read, or isn't
-// one of the commands that may stand beside a push:
+// planPush reads the whole command: each `git push`, and the one folder that
+// all its git commands run in. ok is false when a part of it can't be read, or
+// isn't one of the commands that may stand beside a push:
 //   - one `cd <folder>` at the start, to a folder that exists
-//   - `git add` and `git commit`
+//   - `git add` and `git commit`, without `-c`
 //   - `echo` with plain text or `$?`
 //   - `| tail`, `| head` or `| cat` with only a line count
-func planPush(in GateInput) (dir string, pushes [][]string, ok bool) {
+func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
 	dir = hookCwd(in)
+	gitDir, folders := "", folderCache{}
 	cmds, ok := readCommands(in.Command)
 	if !ok {
 		return "", nil, false
@@ -311,20 +417,27 @@ func planPush(in GateInput) (dir string, pushes [][]string, ok bool) {
 			}
 		case name == "echo":
 			known = !slices.ContainsFunc(args, func(w shellWord) bool { return w.home })
-		case name == "git" && len(args) > 0 && !slices.ContainsFunc(args, shellWord.special):
-			switch args[0].text {
-			case "add", "commit":
-				known = true
-			case "push":
-				known = true
-				pushes = append(pushes, wordTexts(args[1:]))
+		case name == "git":
+			call, _, readable := readGit(args)
+			if !readable || call.settings && call.name != "push" || slices.ContainsFunc(call.args, shellWord.special) {
+				break
+			}
+			to, found := folders.follow(call.folders, dir)
+			if !hasParent(to) {
+				to = filepath.Clean(to)
+			}
+			if known = found && (gitDir == "" || to == gitDir); known {
+				gitDir = to
+			}
+			if call.name == "push" {
+				pushes = append(pushes, call)
 			}
 		}
 		if !known {
 			return "", nil, false
 		}
 	}
-	return dir, pushes, true
+	return gitDir, pushes, true
 }
 
 func wordTexts(words []shellWord) []string {
@@ -681,6 +794,12 @@ func (rs *pushRepos) more(n *int) bool {
 	}
 	*n++
 	return true
+}
+
+// room reports whether git may still be asked about a folder that `-C` names.
+func (rs *pushRepos) room(dir string) bool {
+	_, ok := rs.byDir[dir]
+	return ok || len(rs.byDir) < maxPushRepos
 }
 
 func (rs *pushRepos) at(ctx context.Context, dir string) *pushRepo {

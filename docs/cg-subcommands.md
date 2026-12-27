@@ -498,14 +498,35 @@ run from a PR-only repository is denied; run the land as its own command.
   commands joined by `&&`, `||`, `;` or a line break. The only redirections are
   to `/dev/null` and between output and error (`> /dev/null 2>&1`). `&>` isn't
   read, because a plain `sh` takes its `&` for "in the background".
+- **Options between `git` and `push`:** cg reads `-C <folder>`, `--no-pager`,
+  `-P`, `--no-optional-locks`, `--no-advice`, and `-c` with a setting that can't
+  change the repository or branch a push names: everything under `http.`,
+  `credential.`, `user.`, `commit.`, `gpg.`, `advice.` and `color.`, and
+  `core.sshCommand`, `core.askPass`, `core.hooksPath` and `core.pager`. The push
+  is then judged as a plain `git push` in the folder that `-C` leads to. That
+  folder is read as `cd <folder>` is, so one with a `..` part, or one that isn't
+  there, isn't read; `CDPATH` doesn't count, because git doesn't use it.
+  - **A command with `-c`** on its push, `git add` or `git commit` never gets an
+    allow, because a setting can name a program that git runs. A push with it to
+    the default branch is still denied. That goes by the repository and branch
+    the command names: with a setting such as `core.sshCommand`, git can still
+    connect to another server.
+  - **A push with any other option** gets no answer of its own: `--git-dir`,
+    `--work-tree`, `--namespace`, `--bare`, `--config-env`, or `-c` with another
+    setting (`push.default`, `remote.…`, `url.…`). It counts as another command
+    beside the other pushes.
+  - cg judges the pushes without an option first. The folders named with `-C`
+    count towards the 8 below, and a push with `-C` in a further one gets no
+    answer.
 - **What may stand beside a push:** one `cd <folder>` at the start, to a folder
   that exists (a relative one is read from the hook's `cwd`; the forms cg can't
-  read are below); `git add` and `git commit`; `echo` with plain text or `$?`,
-  which must end its word or stand before a blank in quotes (`"exit $?"`),
-  because zsh reads more after it; `| tail`, `| head` or `| cat` with only a
-  line count. An allow covers the whole command, so another command in it
-  leaves the decision to the normal permission flow. Run the push as a command
-  of its own to keep the allow.
+  read are below); `git add` and `git commit`, also with the options above other
+  than `-c`; `echo` with plain text or `$?`, which must end its word or stand
+  before a blank in quotes (`"exit $?"`), because zsh reads more after it; `|
+  tail`, `| head` or `| cat` with only a line count. An allow needs every push,
+  `git add` and `git commit` in the command to run in one folder. It covers the
+  whole command, so another command in it leaves the decision to the normal
+  permission flow. Run the push as a command of its own to keep the allow.
 - **Where a push goes** is read as git reads it, for every target: from the
   branch name (`x`, `heads/x`, `refs/heads/x`), the current branch, and git's
   settings (`push.default`, the upstream branch, the remote a plain push goes
@@ -563,10 +584,10 @@ run from a PR-only repository is denied; run the land as its own command.
   clone doesn't need to know the default branch. A push in the command to the
   default branch of a repository declared `pr` is denied when cg can read the
   whole command.
-- **Not covered:** `git -C <folder> push` and `git -c … push`, aliases, scripts
-  and shell functions get no answer, nor does a `git push` with one of the two
-  words in quotes or a redirection between them. cg sees `CDPATH` only when the
-  hook's environment has it: one that a shell sets without exporting it, or
+- **Not covered:** aliases, scripts and shell functions get no answer, nor does
+  a `git push` with one of the two words in quotes, nor a `git -C <folder> push`
+  when the same command creates that folder first. cg sees `CDPATH` only when
+  the hook's environment has it: one that a shell sets without exporting it, or
   that the command sets itself, isn't taken into account. It takes `chdir`,
   zsh's other name for `cd`, for a command that changes no folder. When the
   clone's record of a branch of `origin` is out of date and `origin` has only a
