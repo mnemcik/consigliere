@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/mnemcik/consigliere/internal/gitx"
 )
 
 // pushFolder makes a folder in the pr repository.
@@ -220,8 +218,7 @@ func TestPushFoundByDotGit(t *testing.T) {
 			}
 			ask(bare, "", toMain)
 
-			// A bare repository that the `.git` file above it names: only the
-			// setting tells it from the clone.
+			// A bare repository that the `.git` file above it names.
 			project := filepath.Join(f.base, "project")
 			inside := filepath.Join(project, ".bare")
 			f.git(f.base, "clone", "--quiet", "--bare", f.pr, inside)
@@ -230,9 +227,8 @@ func TestPushFoundByDotGit(t *testing.T) {
 				t.Fatal(err)
 			}
 			ask(project, "allow", own)
-			if _, err := gitx.Run(t.Context(), bare, "-c", "safe.bareRepository=explicit", "rev-parse", "--git-dir"); err != nil {
-				ask(inside, "", toMain) // git before 2.38 doesn't know the setting
-			}
+			ask(inside, "", toMain)
+			ask(filepath.Join(inside, "refs"), "", toMain)
 		})
 	}
 }
