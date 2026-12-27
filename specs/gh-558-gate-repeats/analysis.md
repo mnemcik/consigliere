@@ -6,8 +6,8 @@ Size **S**: one more form of the gate's text in `internal/session/gate.go`, its 
 ## Cause
 
 `session.Gate` decides from the prompt alone. A slash command or a quick question is let through; every other message gets
-the whole text. It never reads the session's badge file, although that file says whether the session has done what the
-text asks: `cg session set-context` writes the area and the project there.
+the whole text. It never reads the session's badge file, although that file says whether the area and the project
+are recorded: `cg session set-context` writes them there.
 
 Tried with a build of `main` in a new workspace, with the built-in text:
 
@@ -30,8 +30,8 @@ both and gives the `set-context` command. In a main worktree a one-line warning 
 - **The badge file decides, not a record of what was already said.** After a compaction the agent may no longer have the
   gate's text. A record would still say "told". The badge file stays right, and the line repeats the area, the project and
   the command to change them.
-- **It goes back by itself.** `cg session release`, a clean session end, pruning and another session that resumes the
-  project delete the badge file, and a pause marks it. In each case the next message gets the whole text again.
+- **It goes back by itself.** `cg session release`, a clean session end, pruning, and another session that resumes a
+  project this one paused delete the badge file, and a pause marks it. In each case the next message gets the whole text again.
 - **Less work for each message.** The short form doesn't look for paused projects, so it doesn't list the worktrees.
 
 ### What it saves
@@ -45,7 +45,7 @@ Counted in the workspace the issue measured, over the sessions of the last four 
 | Reviews pull requests | 104 | 98 | 1.5 | 11.3 |
 | Others | 51 | 32 | 2.1 | 23.2 |
 
-The texts of a session that recorded nothing count as "before". So 75 to 92 percent of the repeats become short: about
+Both means are per session, over all sessions of the kind. The texts of a session that recorded nothing count as "before". So 75 to 92 percent of the repeats become short: about
 300 characters instead of about 2,500, or about 450 to 550 with the warning.
 
 ## Choices in it
