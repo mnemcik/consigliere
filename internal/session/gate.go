@@ -64,6 +64,10 @@ const invalidSessionShown = 64
 // setContextPlaceholder places the set-context block in a gate template.
 const setContextPlaceholder = "{{set_context}}"
 
+// worktreeWarningPlaceholder places the main-worktree warning in a gate
+// template. A template without it gets no warning, in the short form neither.
+const worktreeWarningPlaceholder = "{{worktree_warning}}"
+
 // setContextCommand marks a template that already carries its own set-context
 // instruction, such as a copy of the 2026-09-25 default template. It includes
 // the flag, so a template that only mentions the command in prose still gets
@@ -118,7 +122,8 @@ func SkipsPrompt(prompt string) bool {
 
 // Gate renders the session-start gate text for a prompt, or returns emit=false
 // when the prompt should be let through silently (slash commands, quick
-// questions). It also best-effort prunes stale per-session badge files. Ports
+// questions). A session that has recorded its area and project gets the short
+// form (shortGate). It also best-effort prunes stale per-session badge files. Ports
 // session-start-gate.sh; the wording is config-driven (DEC-001): a workspace
 // supplies its own via gateTemplatePath, else a framework-neutral default is
 // used. root is the main worktree root (where the badge files live).
@@ -147,10 +152,28 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	if cr, err := gitx.CommonRoot(ctx, in.CWD); err == nil {
 		checkout = cr
 	}
+	inMain := inMainWorktree(ctx, in.CWD, checkout)
+	external := inMain && canonical(checkout) != canonical(root)
+
+	// A session that has recorded its area and project did what the text
+	// asks: it gets the short form. The badge file decides, not a record of
+	// what was said, so this also holds after a compaction.
+	if c := recordedClaim(root, in.SessionID); c != nil {
+		short := shortGate(c, in.SessionID)
+		if inMain && strings.Contains(body, worktreeWarningPlaceholder) {
+			repo := ""
+			if external {
+				repo = checkout
+			}
+			short += "\n" + shortWorktreeWarning(repo)
+		}
+		return wrapGate(short), true
+	}
+
 	warning := ""
-	if inMainWorktree(ctx, in.CWD, checkout) {
+	if inMain {
 		warning = defaultWorktreeWarning
-		if canonical(checkout) != canonical(root) {
+		if external {
 			warning = externalWorktreeWarning(checkout)
 		}
 	}
@@ -173,7 +196,7 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	repl := strings.NewReplacer(
 		"{{session_id}}", sessionID,
 		"{{badge_file}}", badgeFile,
-		"{{worktree_warning}}", warning,
+		worktreeWarningPlaceholder, warning,
 	)
 	body = strings.TrimRight(repl.Replace(body), "\n")
 	if !valid {
@@ -191,7 +214,46 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 			"cg session set-context for it, which looks again and gives git more time."
 	}
 
-	return "<user-prompt-submit-hook>\n" + body + "\n</user-prompt-submit-hook>", true
+	return wrapGate(body), true
+}
+
+// wrapGate puts the gate's text between the tags the hook prints it in.
+func wrapGate(body string) string {
+	return "<user-prompt-submit-hook>\n" + body + "\n</user-prompt-submit-hook>"
+}
+
+// recordedClaim returns the session's badge when it holds an area and a
+// project and the session didn't pause its project; otherwise, a badge file
+// that can't be read included, nil, and the gate shows its whole text.
+func recordedClaim(root, sessionID string) *Context {
+	c, err := ReadContext(root, sessionID)
+	if err != nil || c == nil || c.Paused || strings.TrimSpace(c.Area) == "" || strings.TrimSpace(c.Project) == "" {
+		return nil
+	}
+	return c
+}
+
+// shortGate is the gate's text for a session that has recorded its area and
+// project. sessionID is one ReadContext accepted.
+func shortGate(c *Context, sessionID string) string {
+	return "Session: area " + Quote(c.Area) + ", project " + Quote(c.Project) +
+		". For other work, or to resume a paused project (cg active lists them), run:\n" +
+		strings.ReplaceAll(setContextCommandLine, "{{session_id}}", sessionID)
+}
+
+// shortWorktreeWarning is the short form's main-worktree warning. repo is the
+// main worktree of a repository other than the workspace's, or "". A path
+// that neutralising changed gets no command, as in externalWorktreeWarning.
+func shortWorktreeWarning(repo string) string {
+	if repo == "" {
+		return "⚠️ You are in the MAIN worktree. Before writing files, move to a session worktree if your workflow uses them " +
+			"(cg worktree create <slug>)."
+	}
+	create := "cg worktree create --repo " + ShellWord(repo) + " <slug>"
+	if !Printable(repo) {
+		create = "cg worktree create --repo with this repository's path; it holds characters cg doesn't print, so no command is given"
+	}
+	return "⚠️ You are in the MAIN worktree of " + QuotePath(repo) + ". Before writing files, move to a session worktree (" + create + ")."
 }
 
 // withSetContext puts the set-context block in body: at the first
@@ -222,9 +284,9 @@ func withSetContext(body string) string {
 		i := strings.Index(body, setContextPlaceholder)
 		rest := strings.ReplaceAll(body[i+len(setContextPlaceholder):], setContextPlaceholder, "")
 		return body[:i] + block + rest
-	case strings.Contains(body, "{{worktree_warning}}"):
+	case strings.Contains(body, worktreeWarningPlaceholder):
 		// Start the block on its own line when the placeholder follows text.
-		i := strings.Index(body, "{{worktree_warning}}")
+		i := strings.Index(body, worktreeWarningPlaceholder)
 		if i > 0 && body[i-1] != '\n' {
 			block = "\n" + block
 		}
