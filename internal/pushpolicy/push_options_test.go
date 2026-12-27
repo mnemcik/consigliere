@@ -75,7 +75,7 @@ func TestPushWithOptions(t *testing.T) {
 	f.check(f.pr+string(filepath.Separator), map[string][]string{"allow": {"git add a && git -C . push", "git -C @/pr add a && git push"}})
 	f.git(f.pr, "switch", "--quiet", "main")
 	f.check(f.pr, map[string][]string{
-		"deny": {"git -C . push", "git -c http.x=y push origin HEAD", "git --no-pager push origin HEAD"},
+		"deny": {"git -C . push", "git -c http.x=y push origin HEAD", "git --no-pager push origin HEAD", "x -u git -c git push x git push"},
 		"":     {"make test && git -C . push origin HEAD"},
 	})
 }

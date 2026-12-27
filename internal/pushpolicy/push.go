@@ -320,7 +320,7 @@ func readGit(words []shellWord) (c gitCall, end int, ok bool) {
 // (`sudo git push`, `git submodule foreach git push`). Then cg can't tell whose
 // options and words come before the push (`strace -u git -C git push`), so it
 // reads the command in two ways: the first `git push` without anything between
-// the two words, and the first one with options.
+// the two words, and the first one after skipping each git's options.
 func pushCalls(words []shellWord) (calls []gitCall) {
 	switch words[0].text {
 	case "echo":
@@ -342,7 +342,7 @@ func pushCalls(words []shellWord) (calls []gitCall) {
 		}
 		c, end, ok := readGit(words[i+1:])
 		if ok {
-			if c.name == pushName && c.options {
+			if c.name == pushName {
 				calls = append(calls, c)
 			}
 			break
