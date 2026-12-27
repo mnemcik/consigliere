@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.13.0](https://github.com/mnemcik/consigliere/compare/v2.12.4...v2.13.0) (2026-12-27)
+
+
+### Features
+
+* the session-start gate gets short once the area and project are recorded ([#562](https://github.com/mnemcik/consigliere/issues/562)) ([09f79fb](https://github.com/mnemcik/consigliere/commit/09f79fb5bedb3a45ad19985b1c733322015af26f))
+
+
+### Bug Fixes
+
+* update go to v1.27.5 ([#537](https://github.com/mnemcik/consigliere/issues/537)) ([cdcb76a](https://github.com/mnemcik/consigliere/commit/cdcb76ac97b687253cac20fcb88e91127430ea1e))
+
 ## [2.12.4](https://github.com/mnemcik/consigliere/compare/v2.12.3...v2.12.4) (2026-12-26)
 
 
