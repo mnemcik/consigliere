@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"golang.org/x/mod/semver"
 )
 
@@ -44,7 +45,7 @@ func readMajorMarker() (majorMarker, bool) {
 		return majorMarker{}, false
 	}
 	var m majorMarker
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := jsonx.Unmarshal(raw, &m); err != nil {
 		return majorMarker{}, false
 	}
 	return m, m.ToVersion != ""
@@ -71,7 +72,7 @@ func readIgnored() ignoredList {
 	if err != nil {
 		return l
 	}
-	_ = json.Unmarshal(raw, &l)
+	_ = jsonx.Unmarshal(raw, &l)
 	return l
 }
 

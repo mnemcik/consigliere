@@ -2,7 +2,6 @@ package autoupdate
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"golang.org/x/mod/semver"
 )
@@ -83,7 +83,7 @@ func LatestVersion(ctx context.Context, repo string) (string, error) {
 	}
 
 	var rel releaseResponse
-	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+	if err := jsonx.NewDecoder(resp.Body).Decode(&rel); err != nil {
 		return "", fmt.Errorf("decode release response: %w", err)
 	}
 	tag := strings.TrimSpace(rel.TagName)

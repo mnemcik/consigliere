@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 // Repo is a repository or registry location cg loaded: a git URL, an
@@ -72,7 +74,7 @@ func (r Repo) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON reads the raw value.
 func (r *Repo) UnmarshalJSON(b []byte) error {
 	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
+	if err := jsonx.Unmarshal(b, &s); err != nil {
 		return err
 	}
 	*r = NewRepo(s)

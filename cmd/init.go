@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/manifest"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/wizard"
@@ -521,7 +521,7 @@ func readStatusLineCommand(path string) string {
 			Command string `json:"command"`
 		} `json:"statusLine"`
 	}
-	if err := json.Unmarshal(data, &s); err != nil {
+	if err := jsonx.Unmarshal(data, &s); err != nil {
 		return ""
 	}
 	return s.StatusLine.Command

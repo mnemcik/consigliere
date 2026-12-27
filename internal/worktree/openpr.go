@@ -2,7 +2,6 @@ package worktree
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 )
 
 // maxParents is how many forks of forks openPR follows.
@@ -127,7 +127,7 @@ func (r *redoer) gh(ctx context.Context, v any, args ...string) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(out, v)
+	return jsonx.Unmarshal(out, v)
 }
 
 // ghRepo is the repository at a remote's URL as gh takes it, HOST/OWNER/REPO,

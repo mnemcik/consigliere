@@ -15,6 +15,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/namecheck"
 	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
@@ -116,7 +117,7 @@ func ReadAuto(ctx context.Context, root string) *Auto {
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxAutoBytes+1))
-	if err != nil || len(data) > maxAutoBytes || json.Unmarshal(data, a) != nil {
+	if err != nil || len(data) > maxAutoBytes || jsonx.Unmarshal(data, a) != nil {
 		return &Auto{}
 	}
 	return a
