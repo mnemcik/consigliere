@@ -58,11 +58,17 @@ func TestPushWithOptions(t *testing.T) {
 		"allow": {"git -C . push origin main", "git -C @/pr push origin feat"},
 		"":      {"git -C ../pr push origin main"},
 	})
-	// `-C` leads from where the shell is, and `sudo` may run git as a user git.
+	// Another program may have options and a user git of its own.
+	var names strings.Builder
+	for i := range maxPushNames {
+		names.WriteString(" n" + strconv.Itoa(i))
+	}
 	f.check(f.pr, map[string][]string{
 		"deny": {"sudo -u git git push origin main", "sudo -u git -H git push origin main", "strace -c git push origin main",
 			"strace -u git -C git push origin main", "strace -u git -c git push origin main", "x -u git -P add git push origin main",
-			"x -u git -P push git push origin main", "sudo git -C . commit git push origin main", "sudo git -C git push origin main"},
+			"x -u git -P push git push origin main", "sudo git -C . commit git push origin main", "sudo git -C git push origin main",
+			"git submodule foreach x -u git -C git push origin main", "git bisect run x -u git -P add git push origin main", "git submodule foreach git -C . push origin main",
+			"x -u git -c git push origin alias git push x" + names.String()},
 		"": {"sudo git add git push origin main", "sudo git push origin feat git push origin"},
 	})
 	// The same folder, written in two ways.

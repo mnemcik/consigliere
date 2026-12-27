@@ -31,12 +31,12 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
 - **R6** cg judges the pushes without an option first, so that the others don't use up its limits (16 branch names and 8
   folders) before them. The folders that `-C` leads a push to, and that are there, share those 8 with the folders of the
   other pushes. A push with `-C` in a further one isn't readable (R3).
-- **R7** WHEN a word `git` isn't followed by readable options and then `push`, `add` or `commit`, THEN cg looks for the
-  next word `git` in the same command, as today (`sudo -u git -H git push`). It never takes the value of a `-C` or `-c`
-  that belongs to such a `git` for that word. This goes by how the options are written, not by whether a folder is
-  there. WHEN another program comes first (`strace -u git -C git push`), cg can't tell whose options and words those
-  are, so what today's check takes for a push there counts too, and a push that either reading sends to the default
-  branch is denied.
+- **R7** The push of a command is the first word `git` that has readable options, or none, and then `push`. The search
+  ends at one that has `add` or `commit` there. It skips the options that follow a word `git`, with the values of `-C`
+  and `-c`, by how they are written and not by whether a folder is there. WHEN the first word of the command isn't
+  itself such a `git` with `push`, `add` or `commit`, another program may run the push, with options and a user `git` of
+  its own (`strace -u git -C git push`, `git submodule foreach …`). cg can't tell whose they are, so what today's check
+  takes for the push counts too, and the command is denied if either reading pushes to the default branch.
 - **R8** `docs/cg-subcommands.md` says which options cg reads, what it does with the others, and that `-c` gets no
   allow. "Not covered" no longer names `git -C <folder> push` and `git -c … push`, nor a redirection between `git` and
   `push`, which is now read like one elsewhere in the command. It keeps naming `git` or `push` in quotes. It says that a
@@ -44,7 +44,7 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
   another server.
 
 Every push that is denied today still is. Only words that are no push from the current folder lose a deny they got by
-mistake, and only where `git` is the first word of its command: `git -C <x> add git push`, or `git -C git push`, where
+mistake, and only where the command's first word is that `git`: `git -C <x> add git push`, or `git -C git push`, where
 `git` is the folder.
 
 Not changed: how a push's arguments and the repository's settings are read, the land check, the repo-gate, and that a

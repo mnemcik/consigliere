@@ -317,12 +317,24 @@ func readGit(words []shellWord) (c gitCall, end int, ok bool) {
 }
 
 // pushCalls returns the push in a command, also when another program runs it
-// (`sudo git push`). Then cg can't tell whose options and words come before the
-// push (`strace -u git -C git push`), so a `git push` without options between
-// the two words counts too.
+// (`sudo git push`, `git submodule foreach git push`). Then cg can't tell whose
+// options and words come before the push (`strace -u git -C git push`), so it
+// reads the command in two ways: the first `git push` without anything between
+// the two words, and the first one with options.
 func pushCalls(words []shellWord) (calls []gitCall) {
-	if words[0].text == "echo" {
+	switch words[0].text {
+	case "echo":
 		return nil
+	case gitName:
+		if c, _, ok := readGit(words[1:]); ok {
+			if c.name != pushName {
+				return nil // what follows an add or a commit is text or files
+			}
+			return []gitCall{c}
+		}
+	}
+	if c, ok := plainPush(words); ok {
+		calls = append(calls, c)
 	}
 	for i := 0; i < len(words); i++ {
 		if words[i].text != gitName {
@@ -330,28 +342,30 @@ func pushCalls(words []shellWord) (calls []gitCall) {
 		}
 		c, end, ok := readGit(words[i+1:])
 		if ok {
-			if c.name == pushName {
+			if c.name == pushName && c.options {
 				calls = append(calls, c)
 			}
-			break // what follows an add or a commit is text or files
+			break
 		}
 		i += end
 	}
-	if words[0].text == gitName {
-		return calls
-	}
+	return calls
+}
+
+// plainPush returns the first `git push` without options between the two words.
+func plainPush(words []shellWord) (gitCall, bool) {
 	for i := range len(words) - 1 {
 		if words[i].text != gitName {
 			continue
 		}
 		switch words[i+1].text {
 		case "add", "commit":
-			return calls
+			return gitCall{}, false
 		case pushName:
-			return append(calls, gitCall{name: pushName, args: words[i+2:]})
+			return gitCall{name: pushName, args: words[i+2:]}, true
 		}
 	}
-	return calls
+	return gitCall{}, false
 }
 
 // oddFolderChange reports whether a command may change the folder in a way cg
