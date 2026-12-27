@@ -343,6 +343,7 @@ func pushCalls(words []shellWord) (calls []gitCall) {
 		c, end, ok := readGit(words[i+1:])
 		if ok {
 			if c.name == pushName {
+				c.options = true // judged after every push plainPush finds
 				calls = append(calls, c)
 			}
 			break

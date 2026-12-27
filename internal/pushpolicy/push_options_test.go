@@ -68,7 +68,8 @@ func TestPushWithOptions(t *testing.T) {
 			"strace -u git -C git push origin main", "strace -u git -c git push origin main", "x -u git -P add git push origin main",
 			"x -u git -P push git push origin main", "sudo git -C . commit git push origin main", "sudo git -C git push origin main",
 			"git submodule foreach x -u git -C git push origin main", "git bisect run x -u git -P add git push origin main", "git submodule foreach git -C . push origin main",
-			"x -u git -c git push origin alias git push x" + names.String()},
+			"x -u git -c git push origin alias git push x" + names.String(),
+			"x -u git -c git add git push origin" + names.String() + "; git push origin alias"},
 		"": {"sudo git add git push origin main", "sudo git push origin feat git push origin"},
 	})
 	// The same folder, written in two ways.
