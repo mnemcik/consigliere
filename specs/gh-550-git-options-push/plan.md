@@ -15,5 +15,6 @@ One pull request, `feat:`. The change is in `internal/pushpolicy/push.go`, its t
    push"`) is read, has no push and gets no answer, as before.
 4. **Tests** for A1 to A8, the changed expectation included. **Docs** (R8).
 5. **Compare the old and the new check** on a list of generated commands: no push loses its deny, and a command without
-   an option before the subcommand gets the same answer, unless it has a redirection between `git` and `push`.
+   an option before the subcommand gets the same answer, unless it has a redirection between `git` and
+   `push`, or a `push` in quotes and another one after it.
 6. CI on Linux, macOS and Windows on the branch, then the own review, then the pull request.
