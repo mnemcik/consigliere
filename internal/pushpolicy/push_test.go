@@ -493,16 +493,23 @@ func TestPushOddDefaultBranch(t *testing.T) {
 // The hook has a time limit, so a long command must not cost much more.
 func TestPushLongCommand(t *testing.T) {
 	f := newPushFixture(t)
+	// `~/` keeps the text short: it is searched as a whole, and with the
+	// folder's full path that alone took most of the limit on Windows.
+	t.Setenv("HOME", f.pr)
+	followed := "make x; " + strings.Repeat("cd sub; cd ~/; ", 20000) + "git push origin main"
 	for _, text := range []string{
-		strings.Repeat("cd . x"+strings.Repeat("y", 1500)+" git push z ", 64), "make x; " + strings.Repeat("cd sub; cd "+slashed(f.pr)+"; ", 20000) + "git push",
+		strings.Repeat("cd . x"+strings.Repeat("y", 1500)+" git push z ", 64), followed,
 		"git push origin " + strings.Repeat("1", 200000), "make x; " + strings.Repeat("git push origin feat; ", 10000), strings.Repeat("make x || cd "+slashed(f.base, "direct")+"; make x && cd "+slashed(f.pr)+"; git push origin feat; ", 2000),
 	} {
 		start := time.Now()
-		gate(t, f.areas, f.pr, text)
+		got := gate(t, f.areas, f.pr, text)
 		d := time.Since(start)
 		t.Logf("%.20s…: %v", text, d)
-		if d > 15*time.Second { // leaves room for a slow CI machine
+		if d > 10*time.Second { // leaves room for a slow CI machine
 			t.Errorf("%.20s…: %v", text, d)
+		}
+		if text == followed {
+			wantDecision(t, got, "deny", text[:20]) // so cg read it to the end
 		}
 	}
 }
