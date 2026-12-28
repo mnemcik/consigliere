@@ -71,17 +71,17 @@ func TestAllowNeedsTheDeclaredRepository(t *testing.T) {
 			`https://other.example.invalid\@github.com/owner/repo`, "https://a@b@github.com/owner/repo", "https://github.com?x/owner/repo", "https://github.com#x/owner/repo", "https://github.com%2f/owner/repo",
 			"https://github.com/owner/repo?x", "https://github.com/owner/repo#x", "https://github.com/x/../owner/repo", "https://github.com/owner/repo/.git", "github.com::owner/repo", "HTTPS://github.com/owner/repo",
 			"ssh://git%40other.example.invalid%2Fx@github.com/owner/repo", "ssh://other.example.invalid%2Fx@github.com/owner/repo", "ssh://git@github.com%2Fx/owner/repo", "ssh://git@github.com/owner%2Frepo",
-			"https://github.com/owner/repo ", " https://github.com/owner/repo", "git@github.com:owner/repo ", "git@github.com:owner/repo.git\t",
+			"https://github.com/owner/repo ", " https://github.com/owner/repo", "git@github.com:owner/repo ", "git@github.com:owner/repo.git\t", "https://github.com/owner/repo\r",
 			"../owner/repo", "./owner/repo", abs, "file://github.com/owner/repo", "[github.com]:owner/repo", "[github.com:22]:owner/repo",
 		}},
-		{"git@work:owner/repo", "allow", []string{"git@work:owner/repo.git", "git@WORK:owner/repo/"}},
-		{"git@work:/owner/repo", "allow", []string{"ssh://git@work/owner/repo.git", "ssh://git@Work:22/owner/repo/", "git@work:/owner/repo"}},
+		{"git@work:owner/repo", "allow", []string{"git@work:owner/repo.git", "git@work:owner/repo/"}},
+		{"git@work:/owner/repo", "allow", []string{"ssh://git@work/owner/repo.git", "ssh://git@work:22/owner/repo/", "git@work:/owner/repo"}},
 		{"work:owner/repo", "allow", []string{"work:owner/repo.git"}},
 		{"work:owner/repo", "", []string{"git@work:owner/repo", "ssh://work/owner/repo"}},
 		{"ssh://work/owner/repo", "", []string{"ssh://git@work/owner/repo", "work:owner/repo"}},
-		{"git@work:owner/repo", "", []string{"work:owner/repo", "other@work:owner/repo", "git@work:/owner/repo", "ssh://git@work/owner/repo", "https://work/owner/repo", "https://git@work/owner/repo",
+		{"git@work:owner/repo", "", []string{"git@Work:owner/repo", "work:owner/repo", "other@work:owner/repo", "git@work:/owner/repo", "ssh://git@work/owner/repo", "https://work/owner/repo", "https://git@work/owner/repo",
 			"git@github.com:owner/repo.git", "git@work2:owner/repo.git", "ssh://work:2222/owner/repo", "git@work:x/owner/repo", "git@work:owner/repo2"}},
-		{"ssh://git@git.example.invalid:2222/owner/repo.git", "allow", []string{"ssh://git@git.example.invalid:2222/owner/repo.git", "ssh://git@Git.example.invalid:2222/owner/repo"}},
+		{"ssh://git@git.example.invalid:2222/owner/repo.git", "allow", []string{"ssh://git@git.example.invalid:2222/owner/repo.git", "ssh://git@git.example.invalid:2222/owner/repo/"}},
 		{"ssh://git@git.example.invalid:2222/owner/repo.git", "", []string{"ssh://git@git.example.invalid/owner/repo.git", "git@git.example.invalid:owner/repo", "ssh://git.example.invalid:2222/owner/repo", "ssh://git@github.com:2222/owner/repo", "https://git.example.invalid/owner/repo"}},
 		{"https://git.example.invalid/group/owner/repo", "allow", []string{"https://git.example.invalid/group/owner/repo.git", "https://user:token@Git.example.invalid:443/group/owner/repo/"}},
 		{"https://git.example.invalid/group/owner/repo", "", []string{"https://git.example.invalid/owner/repo", "https://git.example.invalid/group2/owner/repo", "git@git.example.invalid:group/owner/repo.git", "ssh://git.example.invalid/group/owner/repo"}},
@@ -115,6 +115,28 @@ func TestAllowCells(t *testing.T) {
 	}
 }
 
+// An origin that ends in `.git/` isn't found by the plain name, and one whose
+// path is a single word after the colon isn't found at all.
+func TestAllowKnownLimits(t *testing.T) {
+	t.Parallel()
+	f := newOriginFixture(t)
+	for _, c := range []struct{ cell, origin, want string }{
+		{"owner/repo", "https://github.com/owner/repo.git/", ""},
+		{"https://github.com/owner/repo.git", "https://github.com/owner/repo.git/", "allow"},
+		{"git@forge:app", "git@forge:app", ""},
+		{"git@forge:/app", "git@forge:/app", "allow"},
+		{"ssh://git@forge/app", "ssh://git@forge/app", "allow"},
+	} {
+		f.git(f.dir, "remote", "set-url", "origin", c.origin)
+		areas := t.TempDir()
+		writeArea(t, areas, "a.md", "| "+c.cell+" | direct |\n")
+		got := gate(t, areas, f.dir, "git push origin main")
+		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, `"`+c.want+`"`) {
+			t.Errorf("row %s, origin %s: want %q, got %s", c.cell, c.origin, c.want, got)
+		}
+	}
+}
+
 // Rows that disagree about a repository give no allow, however each writes it.
 func TestAllowRowsThatDisagree(t *testing.T) {
 	t.Parallel()
@@ -124,6 +146,7 @@ func TestAllowRowsThatDisagree(t *testing.T) {
 		for _, rows := range []string{
 			"| owner/repo | pr |\n| https://github.com/owner/repo.git | direct |\n", "| https://github.com/owner/repo.git | direct |\n| owner/repo | pr |\n",
 			"| owner/repo | direct |\n| git@github.com:owner/repo.git/ | direct | pr |\n",
+			"| https://github.com/owner/repo.git | direct |\n| git@work:owner/repo.git | pr |\n", "| https://github.com/owner/repo.git | direct |\n| owner/repo (old) | pr |\n",
 		} {
 			areas := t.TempDir()
 			writeArea(t, areas, "a.md", rows)

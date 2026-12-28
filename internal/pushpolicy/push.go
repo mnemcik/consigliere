@@ -882,13 +882,16 @@ func (rs *pushRepos) at(ctx context.Context, dir string) *pushRepo {
 		return r
 	}
 	// As git has it: a blank at either end is a part of the address.
-	remote := strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")
+	remote := strings.TrimSuffix(string(out), "\n")
 	if strings.TrimSpace(remote) == "" {
 		return r
 	}
 	r.slug = slugFromRemote(remote)
 	r.policy = lookup(rs.contents, rs.refused, r.slug)
-	r.named = r.policy != Unknown && declares(rs.contents, remote, r.policy, rs.sshHosts)
+	// The slug keeps a `.git` with a slash after it, and then misses rows that
+	// disagree, so an allow also needs the policy found without them.
+	plain := slugFromRemote(strings.TrimRight(remote, "/"))
+	r.named = r.policy != Unknown && lookup(rs.contents, rs.refused, plain) == r.policy && declares(rs.contents, remote, r.policy, rs.sshHosts)
 	switch {
 	case r.policy != PR:
 	case len(rs.byDir) > maxPushRepos:

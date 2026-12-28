@@ -92,8 +92,8 @@ func serverAddress(scheme, authority, path string, sshHosts []string) (address, 
 	switch {
 	case a.host == githubHost: // however it is reached, it has one repository of a name
 		a.scheme, a.path = "", strings.TrimLeft(path, "/")
-	case scheme == schemeSSH: // each user can have folders of their own
-		a.user = m[1]
+	case scheme == schemeSSH: // each user can have folders of their own, and ssh settings go by the host as written
+		a.user, a.host = m[1], m[2]
 	}
 	return a, true
 }

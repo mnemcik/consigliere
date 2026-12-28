@@ -19,14 +19,15 @@ is good enough for an **allow**. A refusal keeps the wider comparison it has tod
 - **R3** `owner/repo` names the repository of that name on `github.com`, and only there: an origin over `https` or `ssh`
   with the host `github.com`, the protocol's own port, and exactly the path `owner/repo`.
 - **R4** An address names the repository at that address:
-  - On `github.com`, also through a name in the setting (R5), `https://[user@]host[:port]/path`,
+  - On `github.com`, in any letter case, also through a name in the setting (R5), `https://[user@]host[:port]/path`,
     `ssh://[user@]host[:port]/path` and `[user@]host:path` name the same repository WHEN port and path are the same. The
-    user, the protocol's own port, slashes around the path and one `.git` at its end don't count. `https` and `ssh` count
-    as the same.
+    user, the protocol's own port, slashes around the path and one `.git` at its end don't count. `https` and `ssh`
+    count as the same.
   - On any other server, `https` and `ssh` addresses are different ones. An address names the repository WHEN host, port
-    and path are the same, and for ssh also the user and whether the path starts with a slash (`ssh://h/x` is `h:/x`, not
-    `h:x`). The letter case of the host, the protocol's own port, slashes at the end of the path and one `.git` there
-    don't count. For ssh, an address without a user and one with a user are different ones.
+    and path are the same, and for ssh also the user, the letter case of the host and whether the path starts with a
+    slash (`ssh://h/x` is `h:/x`, not `h:x`). For `https` the letter case of the host doesn't count. The protocol's own
+    port, slashes at the end of the path and one `.git` there don't count for either. For ssh, an address without a user
+    and one with a user are different ones.
   - An address with `http://` or `file://`, or an absolute path, names only an origin written in the same way.
   - Any other form names nothing: a relative path, another protocol, or a host or user with a character cg doesn't
     expect there.
@@ -55,11 +56,12 @@ is good enough for an **allow**. A refusal keeps the wider comparison it has tod
   what R7 and "Older versions" say.
 - **R10** (#567, 1) The case with many missing folders in `TestPushLongCommand` starts from many folders the shell may be
   in, and the test checks that it does.
-- **R11** (#567, 2) The check looks for a refusal a second time only WHEN the command has two readings of its push.
-  No answer changes.
+- **R11** (#567, 2) The check looks for a refusal a second time only WHEN the command has two readings of its push, or
+  WHEN its push has an option before the word `push` and more names than the check asks git about. No answer changes.
 
 **Known limit,** also in the docs: where two rows' names overlap (`owner/app` and `owner/app-web`) and their policies
-differ, a push in `owner/app` still gets no answer.
+differ, a push in `owner/app` still gets no answer. An origin whose path is one word right after the colon
+(`git@forge:app`) gets no answer, and an origin that ends in `.git/` isn't found by a row with `owner/repo`.
 
 **For the release notes:** "If your clones reach GitHub through a name from your SSH settings, add that name to
 `pushPolicy.githubSshHosts` in `.cg.json`; until then, their pushes bring the normal permission question."
@@ -85,7 +87,8 @@ Go tests in `internal/pushpolicy`, except A8 and where it says otherwise. A1 fai
 - **A3** A row with an address gives the allow for that server only: a name from the SSH settings, another host, a port,
   an absolute path. The same row with another host, port or path gives none. On a server other than `github.com`, an ssh
   row gives none for another user, for an address without a user where the row has one (and the other way round), for
-  the path with and without a slash at its start, or for `https`; an `https` row gives none for ssh.
+  the host in another letter case, for the path with and without a slash at its start, or for `https`; an `https` row
+  gives none for ssh.
 - **A4** Cells: plain, in backticks, a Markdown link and a link whose text names another repository are read as R2 says.
   A cell with other text gives no allow, nor does a row where `owner/repo` stands only in a later cell than another
   repository.
@@ -103,6 +106,6 @@ Go tests in `internal/pushpolicy`, except A8 and where it says otherwise. A1 fai
     `main` in a `pr` repository is denied, and only `[5, "work"]` gives the allow for `work`. `cg init --force` and saving
     after an extension change keep each value (tests in `cmd` and `internal/workspace`).
 - **A8** The docs say what R9 names.
-- **A9** (#567) The long-command test checks that its command starts from many folders. A push with an option and only one
-  reading starts no second round of git processes.
+- **A9** (#567) The long-command test checks that its command starts from many folders. A push with an option, only one
+  reading and no more names than that starts no second round of git processes.
 - **A10** The tests pass on Linux, macOS and Windows.

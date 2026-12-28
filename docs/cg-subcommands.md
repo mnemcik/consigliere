@@ -616,13 +616,14 @@ and the normal permission question comes.
   with other texts such as `x/y` belongs after it. When rows for one repository
   have different policies, it gets no allow.
 - **The address of `origin`** is the one git uses, after `url.<base>.insteadOf`.
-  The letter case of the server, the protocol's own port, and a `/` or `.git` at
-  the end make no difference. On github.com, neither do the user, `https` or
-  `ssh`, and a `/` at the start of the path. On another server `https` and `ssh`
-  are different, and for `ssh` the user and that `/` count: `git@host:x`,
-  `host:x` and `ssh://git@host/x` (the same as `git@host:/x`) are three places. A
-  repository cloned in two of these ways needs two rows. An `http://` or `file://` address, or an
-  absolute path, has to be written in the row exactly as `origin` has it.
+  The protocol's own port and a `/` or `.git` at the end make no difference. On
+  github.com, neither do the user, `https` or `ssh`, the letter case of the server,
+  and a `/` at the start of the path. On another server `https` and `ssh` are
+  different, and for `ssh` the user, the letter case of the server and that `/`
+  count: `git@host:x`, `host:x` and `ssh://git@host/x` (the same as
+  `git@host:/x`) are three places. A repository cloned in two of these ways needs
+  two rows. An `http://` or `file://` address, or an absolute path, has to be
+  written in the row exactly as `origin` has it.
 - **Names from your SSH settings.** When your clones reach GitHub through a name
   from `~/.ssh/config`, as with two accounts (`git@github-work:owner/app.git`),
   cg can't tell where that name leads, and the question comes. List such names in
@@ -643,7 +644,10 @@ and the normal permission question comes.
   - When one name is a part of another (`owner/app` and `owner/app-web`), or the
     same `owner/app` is on two servers, and the policies differ, a push in
     `owner/app` gets no answer, no allow and no deny.
-  - An address whose path has only one part (`forge:app`) gets no answer either.
+  - An `origin` whose path is one word right after the colon (`git@forge:app`)
+    gets no answer. With a slash (`git@forge:/app`) it does.
+  - An `origin` that ends in `.git/` isn't found by a row with `owner/app`. Leave
+    out the last slash in the clone, or put the address with `.git` in the row.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of
