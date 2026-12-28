@@ -490,8 +490,8 @@ func TestPushOddDefaultBranch(t *testing.T) {
 	}
 }
 
-// Each push is followed from every folder the shell may be in, and from no
-// other.
+// Each push is followed from every folder the shell may be in. Where cg can't
+// tell, it takes a folder too many: after a `cd` that fails or is in a pipe.
 func TestPushPlaces(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
@@ -524,6 +524,10 @@ func TestPushPlaces(t *testing.T) {
 		"make && cd a && echo || git push":                             {".", "a"},
 		"make && cd a || echo && git push":                             {".", "a"},
 		"cd a | cat; git push":                                         {".", "a"},
+		"make && cd a && echo && git push":                             {"a"},
+		"make || cd a || echo || git push":                             nil,
+		"make && cd a; make && cd b; make; git push":                   {".", "a", "a/b", "b"},
+		"cd x && git push":                                             {"."},
 	} {
 		pushes, ok := placePushes(&GateInput{Command: command, SessionCWD: base})
 		var got []string
@@ -532,7 +536,9 @@ func TestPushPlaces(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got = append(got, filepath.ToSlash(rel))
+			if rel = filepath.ToSlash(rel); !slices.Contains(got, rel) {
+				got = append(got, rel)
+			}
 		}
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
