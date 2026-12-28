@@ -67,7 +67,7 @@ func landAreas(t *testing.T) string {
 
 func gate(t *testing.T, areas, cwd, command string) string {
 	t.Helper()
-	out, emit := Gate(context.Background(), areas, GateInput{ToolName: "Bash", Command: command, SessionCWD: cwd})
+	out, emit := Gate(context.Background(), areas, &GateInput{ToolName: "Bash", Command: command, SessionCWD: cwd})
 	if !emit {
 		return ""
 	}
@@ -428,7 +428,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	for i := range 150 {
 		wide += "; cd " + undeclared + fmt.Sprintf("; cd x%d", i)
 	}
-	if out, capped := landTargets(wide+"; ", GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
+	if out, capped := landTargets(wide+"; ", &GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
 		t.Errorf("readings not bounded: %d, capped %v", len(out), capped)
 	}
 	// Also with more distinct existing cd targets than the cap.
@@ -440,7 +440,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		}
 		wide += "; cd " + d
 	}
-	if out, capped := landTargets(wide+"; ", GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
+	if out, capped := landTargets(wide+"; ", &GateInput{SessionCWD: base}); !capped || len(out) > maxLandReadings {
 		t.Errorf("distinct readings not bounded: %d, capped %v", len(out), capped)
 	}
 	// A redirect glued to a name ending in a digit, or after `--`, still
@@ -586,7 +586,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	}
 	// Redirections on ordinary cds add no readings, so they don't reach the cap.
 	quiet := "if true; then :; fi" + strings.Repeat("; cd "+undeclared+" >/dev/null 2>&1", 12) + "; "
-	if out, capped := landTargets(quiet, GateInput{SessionCWD: base}); capped {
+	if out, capped := landTargets(quiet, &GateInput{SessionCWD: base}); capped {
 		t.Errorf("cd x >/dev/null 2>&1 capped: %d readings", len(out))
 	}
 	// A long plain && chain stays linear: 16x the cds take about 16x the
@@ -596,7 +596,7 @@ func TestGateWorktreeLand(t *testing.T) {
 		best := time.Duration(0)
 		for range 2 {
 			start := time.Now()
-			landTargets(chain, GateInput{SessionCWD: base})
+			landTargets(chain, &GateInput{SessionCWD: base})
 			if d := time.Since(start); best == 0 || d < best {
 				best = d
 			}
@@ -651,10 +651,10 @@ func TestGateWorktreeLand(t *testing.T) {
 	// is added. Slashes, so that each word has only one reading on Windows too.
 	target := filepath.ToSlash(direct)
 	atCap := strings.Repeat("echo cd "+target+"; ", maxLandReadings)
-	if out, capped := landTargets(atCap, GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, target}) {
+	if out, capped := landTargets(atCap, &GateInput{SessionCWD: base}); capped || !slices.Equal(out, []string{base, target}) {
 		t.Errorf("%d cd words: capped = %v, directories = %q; want them read", maxLandReadings, capped, out)
 	}
-	if out, capped := landTargets(atCap+"echo cd "+target+"; ", GateInput{SessionCWD: base}); !capped || !slices.Equal(out, []string{base}) {
+	if out, capped := landTargets(atCap+"echo cd "+target+"; ", &GateInput{SessionCWD: base}); !capped || !slices.Equal(out, []string{base}) {
 		t.Errorf("%d cd words: capped = %v, directories = %q; want a stop before any is read", maxLandReadings+1, capped, out)
 	}
 	// Reading them and dropping the result shows only in the memory, because
@@ -664,7 +664,7 @@ func TestGateWorktreeLand(t *testing.T) {
 	many := "echo" + strings.Repeat(" cd /tmp", 8000) + "; "
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, capped := landTargets(many, GateInput{SessionCWD: base})
+	_, capped := landTargets(many, &GateInput{SessionCWD: base})
 	runtime.ReadMemStats(&after)
 	if !capped {
 		t.Error("8000 cd words not capped")

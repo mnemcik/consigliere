@@ -1,12 +1,15 @@
 package workspace
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -302,5 +305,40 @@ func TestDetectErrorIsOneCleanLine(t *testing.T) {
 	_, err := Detect(dir)
 	if err == nil || strings.ContainsAny(err.Error(), "\n\x1b") {
 		t.Errorf("err = %q, want one clean line", err)
+	}
+}
+
+// A value cg can't use in pushPolicy.githubSshHosts neither makes .cg.json
+// unreadable nor gets lost when cg writes the file.
+func TestGitHubSSHHosts(t *testing.T) {
+	if got := (*Config)(nil).GitHubSSHHosts(); got != nil {
+		t.Errorf("nil config: %v", got)
+	}
+	for value, want := range map[string][]string{
+		`["work","github.com-b","a_b.c"]`: {"work", "github.com-b", "a_b.c"}, `[5,"work"]`: {"work"}, `[null,"work",["x"]]`: {"work"},
+		`null`: nil, `"work"`: nil, `5`: nil, `{}`: nil, `{"a":"work"}`: nil, `[]`: nil,
+		`["*"]`: nil, `["-x"]`: nil, `["git@work"]`: nil, `["work:22"]`: nil, `["a b"]`: nil, `[""]`: nil, `["work\n"]`: nil,
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, ConfigFile)
+		if err := os.WriteFile(path, []byte(`{"type":"consigliere","version":"1.0.0","pushPolicy":{"githubSshHosts":`+value+`}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, when := range []string{"as written", "after a save"} {
+			cfg, err := Detect(dir)
+			if err != nil || cfg == nil {
+				t.Fatalf("%s, %s: %v, %v", value, when, cfg, err)
+			}
+			if got := cfg.GitHubSSHHosts(); !slices.Equal(got, want) {
+				t.Errorf("%s, %s: %q, want %q", value, when, got, want)
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, cfg.PushPolicy.GitHubSSHHosts); err != nil || compact.String() != value {
+				t.Errorf("%s, %s: the file holds %q (%v)", value, when, compact.String(), err)
+			}
+			if err := cfg.Save(dir); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

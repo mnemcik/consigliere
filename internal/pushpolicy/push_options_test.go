@@ -152,12 +152,42 @@ func TestPushOptionLimits(t *testing.T) {
 	f.check(f.pr, map[string][]string{
 		"deny": {
 			folders.String() + "git push origin trunk", folders.String() + ninth + "feat; git push origin trunk",
+			"git -C . push origin HEAD" + strings.TrimSuffix(names.String(), " b"+strconv.Itoa(maxPushNames-1)) + " alias", "git --no-pager push origin HEAD" + strings.TrimSuffix(names.String(), " b"+strconv.Itoa(maxPushNames-1)) + " alias",
 			"git -C . push origin" + names.String() + "; git push origin alias", "make test; git -C . push origin" + names.String() + "; git push origin alias",
 			missing.String() + "git push origin trunk", strings.Replace(missing.String(), "git -C n0 push; ", "", 1) + "git -C . push origin trunk",
 			ninth + "trunk; " + folders.String(), folders.String() + ninth + "git push origin trunk",
 		},
 		"": {missing.String() + "git -C . push origin trunk", folders.String() + ninth + "feat", folders.String() + ninth + "trunk", folders.String() + ninth + "main"},
 	})
+}
+
+// A push with options that has one reading is judged once: it starts as many
+// git processes as the plain push.
+func TestPushOptionsAskOnce(t *testing.T) {
+	f := newPushFixture(t)
+	processes := func(command string) int {
+		t.Helper()
+		dir := t.TempDir()
+		t.Setenv("GIT_TRACE2_EVENT", dir) // git writes a file there for each process
+		wantDecision(t, gate(t, f.areas, f.pr, command), "", command)
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(files)
+	}
+	const push = " push origin b1 b2 b3 b4"
+	plain := processes("git" + push)
+	if plain == 0 {
+		t.Skip("this git writes no trace")
+	}
+	for _, options := range []string{" -C .", " --no-pager", " -c http.x=y"} {
+		if got := processes("git" + options + push); got != plain {
+			t.Errorf("git%s%s: %d git processes, the plain push has %d", options, push, got, plain)
+		}
+	}
+	// Two readings: the second one is looked at too.
+	f.check(f.pr, map[string][]string{"deny": {"git -C . push origin b1 git push origin main"}})
 }
 
 // A push gets an allow only where git finds the repository through a `.git`

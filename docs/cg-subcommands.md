@@ -490,7 +490,7 @@ run from a PR-only repository is denied; run the land as its own command.
 
 | Answer | When |
 |---|---|
-| allow | cg can read the whole command, every push in it goes only to branches that are clearly not the default branch, and beside the pushes it holds only the commands listed below |
+| allow | cg can read the whole command, every push in it goes only to branches that are clearly not the default branch, beside the pushes it holds only the commands listed below, and a table row [names this very repository](#which-repository-a-row-names) |
 | deny | cg can read the whole command, and a push in it goes to the default branch, also when other commands stand beside the push |
 | none | anything else, and every command cg can't read in full: the normal permission flow decides |
 
@@ -579,8 +579,9 @@ run from a PR-only repository is denied; run the land as its own command.
   barrier: turn it on for every repository declared `pr`.
 - **A repository declared `direct`** is read the same way. It gets an allow when
   cg can read the whole command, beside the pushes it holds only the commands
-  listed above, and every push goes to branches of `origin`, the default one
-  included. Anything else gets no answer: for example `make test && git push`, a
+  listed above, every push goes to branches of `origin`, the default one
+  included, and a table row
+  [names this very repository](#which-repository-a-row-names). Anything else gets no answer: for example `make test && git push`, a
   commit message from a heredoc in the same command, `git push | tee x.log`, a
   push of a tag or of all branches, and a push to another remote or a URL. The
   clone doesn't need to know the default branch. A push in the command to the
@@ -595,6 +596,64 @@ run from a PR-only repository is denied; run the land as its own command.
   clone's record of a branch of `origin` is out of date and `origin` has only a
   tag of that name, a push that deletes or overwrites the short name (`:x`,
   `+main:x`) gets an allow and changes the tag.
+
+#### Which repository a row names
+
+A push gets an allow only when a row in the area files names the repository that
+the clone's `origin` leads to: the same server and the whole path. That holds for
+`direct` and for a feature branch under `pr`. Otherwise the push gets no answer,
+and the normal permission question comes. It also comes when git's settings have
+`remote.origin.vcs` or `remote.origin.receivepack`, because git then uses another
+program than its own for the push.
+
+| Repo | Policy | Names |
+|---|---|---|
+| `owner/app` | pr | `owner/app` on github.com, over `https` or `ssh` |
+| `git@git.example.com:owner/tools.git` | direct | only an `origin` with exactly this address |
+| `ssh://git@git.example.com:2222/owner/docs.git` | direct | only an `origin` with exactly this address |
+
+- **The cell** holds the name or the address and nothing else, plain, in
+  backticks, or as a Markdown link, where the address of the link counts. The
+  first cell of a row that names a repository is the one that counts, so a column
+  with other texts such as `x/y` belongs after it. When rows for one github.com
+  repository (in whatever letter case), or for one address, have different
+  policies, it gets no allow.
+- **The address of `origin`** is the one git uses, after `url.<base>.insteadOf`;
+  `git remote get-url origin` prints it. On github.com the user, `https` or `ssh`,
+  the letter case of the server, the protocol's own port, a `/` at the start or
+  end of the path, and `.git` at its end make no difference. For any other server,
+  for `http://` and `file://`, and for an absolute path, the row has to hold the
+  address exactly as `origin` has it: `git@host:owner/x`, `git@host:owner/x.git`
+  and `ssh://git@host/owner/x` are three addresses. A repository that you clone in
+  two of these ways needs two rows. cg gives no allow for `git://`, a relative
+  path, an IPv6 address over `https` or `ssh`, or an `ssh://` address with a `%`,
+  whatever the row says.
+- **Never put a password or a token in a row.** A row for github.com doesn't need
+  it. On another server, a clone with one in its address gets the question.
+- **Names from your SSH settings.** When your clones reach GitHub through a name
+  from `~/.ssh/config`, as with two accounts (`git@github-work:owner/app.git`),
+  cg can't tell where that name leads, and the question comes. List such names in
+  the workspace's `.cg.json`:
+
+  ```json
+  "pushPolicy": { "githubSshHosts": ["github-work"] }
+  ```
+
+  They then stand for github.com in addresses over ssh without a port of their
+  own, written exactly as in the list. For another server, put the address with
+  the name in the row (`git@forge:owner/app`).
+- **A refusal needs less.** cg denies a push to the default branch, and a
+  `direct-to-main` landing, also when only the last two parts of the address
+  match a text in a row declared `pr`, whatever the server.
+  `cg push-policy lookup` compares in this way too.
+- **Known limits:**
+  - When one name is a part of another (`owner/app` and `owner/app-web`), or the
+    same `owner/app` is on two servers, and the policies differ, a push in
+    `owner/app` gets no answer, no allow and no deny.
+  - When the path is one word right after the colon (`git@forge:app`), a push gets
+    no answer, no allow and no deny. With a slash (`git@forge:/app`) it does.
+  - An `origin` that ends in `.git/` isn't found by a row with `owner/app`. Leave
+    out the last slash in the clone.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of
@@ -727,8 +786,10 @@ unchanged.
   },
 
   "pushPolicy": {
-    "source": "areas"                    // where external-repo push policies are
+    "source": "areas",                   // where external-repo push policies are
                                           //   declared (the areas/ directory)
+    "githubSshHosts": []                 // names from your SSH settings that stand
+                                          //   for github.com, e.g. ["github-work"]
   }
 }
 ```
@@ -747,6 +808,15 @@ unchanged.
 | `session.badgeFormat` | `[{area}/{project}]` |
 | `session.agent` | `["claude"]` |
 | `pushPolicy.source` | `areas` |
+| `pushPolicy.githubSshHosts` | none |
+
+`pushPolicy.githubSshHosts` is a list of plain names: letters, digits, `.`, `_`
+and `-`, not starting with `-`. cg skips an entry it can't use and takes a value
+that isn't a list for an empty one, so a mistake there costs an allow and never a
+refusal ([what the names do](#which-repository-a-row-names)). cg before this
+setting ignores it, and `cg sync` keeps it. But when such a cg writes the whole
+file again (`cg init --force`, or a `cg extension` command that saves
+`.cg.json`), the setting is lost and has to be added again.
 
 `worktree.landingBranch` must be a plain branch name: one `git check-ref-format
 --branch` accepts unchanged, not starting with `-`. `cg worktree` refuses any
@@ -770,8 +840,8 @@ the session's project directory (`$CLAUDE_PROJECT_DIR` for a hook; for the
 status line, `workspace.project_dir` from its input; a relative one is
 ignored), else a `CG_WORKSPACE` whose `.cg.json` can't be read, as named. That covers
 `session.gateTemplate`, `session.pruneDays`, `session.statuslineUpstream`,
-`session.badgeFormat`, the landing branch and strategy `pull-latest` uses, and
-the push-policy tables. A `.cg.json` found from the hook's current directory is
+`session.badgeFormat`, `pushPolicy.githubSshHosts`, the landing branch and
+strategy `pull-latest` uses, and the push-policy tables. A `.cg.json` found from the hook's current directory is
 never read for them. With neither source a hook reads no `.cg.json` and acts as
 it does outside a workspace: the gates decide nothing, `start-gate` and the
 status line use the built-in defaults, and `pull-latest` does nothing.

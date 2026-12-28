@@ -19,7 +19,8 @@ import (
 // (planPush), and every target of every push is clearly a branch other than
 // the default one (pushRepo.judge). When it can be read but other commands
 // stand beside the push, a push to the default branch is still denied
-// (denyPush). Anything else gets no answer, so the normal permission flow
+// (denyPush). An allow also needs a table row that names this very repository
+// (declares), while a deny goes by the wider Lookup. Anything else gets no answer, so the normal permission flow
 // decides: branch protection on the server is what stops a push. A repository declared `direct` is read
 // the same way, but its pushes may go to any branch of origin.
 
@@ -52,8 +53,8 @@ const maxPushFolders = 64
 const maxGitFolders = 1000
 
 // pushGate decides the pushes in a command that pushRe matches.
-func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
-	repos := &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}
+func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool) {
+	repos := newPushRepos(areasDir, in)
 	dir, pushes, ok := planPush(in)
 	if !ok {
 		return denyPush(ctx, repos, in)
@@ -61,7 +62,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	if len(pushes) == 0 {
 		return "", false // `git commit -m "… git push …"`
 	}
-	repo, options := repos.at(ctx, dir), false
+	repo, options, twoReadings := repos.at(ctx, dir), false, false
 	switch repo.policy {
 	case Direct:
 		repo.load(ctx)
@@ -81,6 +82,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 			return permission("deny", v.deny), true
 		}
 		options = options || p.options
+		twoReadings = twoReadings || p.twoReadings
 		// A setting can name a program that git runs, so `-c` gets no allow.
 		sure = sure && !v.unsure && !p.settings
 		for _, b := range v.branches {
@@ -90,10 +92,16 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		}
 	}
 	if !sure || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
-		if options { // pushCalls has a second reading, with names of its own to ask about
-			return denyPush(ctx, &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}, in)
+		// A second reading has names of its own to ask about. Past the cap on
+		// names, denyPush can still find a refusal: it asks about fewer, as it
+		// says nothing about HEAD.
+		if twoReadings || options && repos.asked.capped {
+			return denyPush(ctx, newPushRepos(areasDir, in), in)
 		}
 		return "", false
+	}
+	if !repo.named || repo.otherProgram {
+		return "", false // nothing in the push itself is unclear, so no second look
 	}
 	if repo.policy == Direct {
 		return permission("allow", "area declares direct-push policy for "+session.Neutralise(repo.slug)), true
@@ -104,7 +112,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 
 // denyPush decides a command that may not get an allow: it denies a push to the
 // default branch of a PR-only repository when cg can read the whole command.
-func denyPush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool) {
+func denyPush(ctx context.Context, repos *pushRepos, in *GateInput) (string, bool) {
 	pushes, ok := placePushes(in)
 	if !ok {
 		return "", false
@@ -148,7 +156,7 @@ var shellKeywords = []string{
 // placePushes returns every push in the command with each folder it may run
 // in. It follows the command as the shell does, where each part may work or
 // fail. ok is false when cg can't read the whole command.
-func placePushes(in GateInput) (pushes []placedPush, ok bool) {
+func placePushes(in *GateInput) (pushes []placedPush, ok bool) {
 	cmds, ok := readCommands(in.Command)
 	if !ok {
 		return nil, false
@@ -276,6 +284,8 @@ type gitCall struct {
 	folders  []shellWord // the values of `-C`
 	settings bool        // it has a `-c`
 	options  bool        // it has any option before its name
+	// twoReadings: pushCalls reads another push in the same words.
+	twoReadings bool
 }
 
 // plainFirst sorts the calls without options first: the others must not use up
@@ -447,7 +457,7 @@ func entersFolder(w shellWord, base string) (dir string, entered bool) {
 //   - `git add` and `git commit`, without `-c`
 //   - `echo` with plain text or `$?`
 //   - `| tail`, `| head` or `| cat` with only a line count
-func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
+func planPush(in *GateInput) (dir string, pushes []gitCall, ok bool) {
 	dir = hookCwd(in)
 	gitDir, folders := "", folderCache{}
 	cmds, ok := readCommands(in.Command)
@@ -480,6 +490,7 @@ func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
 				gitDir = to
 			}
 			if call.name == pushName {
+				call.twoReadings = len(pushCalls(c.words)) > 1
 				pushes = append(pushes, call)
 			}
 		}
@@ -828,18 +839,29 @@ func printable(c rune) bool { return c >= ' ' && c != 0x7f || c == '\n' || c == 
 
 // pushRepos are the repositories of one command, read once per folder.
 type pushRepos struct {
-	areasDir string
+	contents []string // of the area files
+	refused  bool     // see areaContents
+	sshHosts []string
 	byDir    map[string]*pushRepo
 	asked    askedNames
 }
 
+func newPushRepos(areasDir string, in *GateInput) *pushRepos {
+	contents, refused := areaContents(areasDir)
+	return &pushRepos{contents: contents, refused: refused, sshHosts: in.GitHubSSHHosts, byDir: map[string]*pushRepo{}}
+}
+
 // askedNames counts the names git was asked about in one command, over all its
 // folders: as branches, as branches of origin and as sources.
-type askedNames struct{ branches, atOrigin, sources int }
+type askedNames struct {
+	branches, atOrigin, sources int
+	capped                      bool // a name was past maxPushNames
+}
 
 // more counts one more name, unless there were maxPushNames.
 func (rs *pushRepos) more(n *int) bool {
 	if *n >= maxPushNames {
+		rs.asked.capped = true
 		return false
 	}
 	*n++
@@ -858,12 +880,21 @@ func (rs *pushRepos) at(ctx context.Context, dir string) *pushRepo {
 	}
 	r := &pushRepo{all: rs, dir: dir, policy: Unknown, aliases: map[string]string{}, local: map[string]bool{}, origin: map[string]bool{}, tags: map[string]bool{}}
 	rs.byDir[dir] = r
-	remote, err := gitx.RemoteURL(ctx, dir, originRemote)
-	if err != nil || remote == "" {
+	out, err := gitx.RunRaw(ctx, dir, "remote", "get-url", originRemote)
+	if err != nil {
+		return r
+	}
+	// As git has it: a blank at either end is a part of the address.
+	remote := strings.TrimSuffix(string(out), "\n")
+	if strings.TrimSpace(remote) == "" {
 		return r
 	}
 	r.slug = slugFromRemote(remote)
-	r.policy = Lookup(rs.areasDir, r.slug)
+	r.policy = lookup(rs.contents, rs.refused, r.slug)
+	// The slug keeps a `.git` with a slash after it, and then misses rows that
+	// disagree, so an allow also needs the policy found without them.
+	plain := slugFromRemote(strings.TrimRight(remote, "/"))
+	r.named = r.policy != Unknown && lookup(rs.contents, rs.refused, plain) == r.policy && declares(rs.contents, remote, r.policy, rs.sshHosts)
 	switch {
 	case r.policy != PR:
 	case len(rs.byDir) > maxPushRepos:
@@ -883,12 +914,16 @@ const (
 type pushRepo struct {
 	all               *pushRepos
 	dir, slug, policy string
+	named             bool   // a table row names this very repository, with this policy
 	def               string // the default branch, "" when declared direct
 	current           string // the current branch, "" when HEAD is detached
 	config            map[string][]string
 	// unsure: no push from here gets an allow: the clone doesn't know its
 	// default branch, or its settings can send a push elsewhere too.
 	unsure bool
+	// otherProgram: git's settings name another program than its own for a push
+	// to origin.
+	otherProgram bool
 	// mayMove: another command beside the push may go to another branch first,
 	// so nothing is said about `HEAD`.
 	mayMove bool
@@ -928,6 +963,7 @@ func (r *pushRepo) load(ctx context.Context) {
 		}
 		r.config[key] = append(r.config[key], value)
 	}
+	r.otherProgram = len(r.config["remote.origin.vcs"]) > 0 || len(r.config["remote.origin.receivepack"]) > 0
 	// An origin that isn't in the settings comes from a file of older gits,
 	// which can hold a push mapping too.
 	if len(r.config["remote.origin.url"]) == 0 || len(r.config["remote.origin.push"]) > 0 || r.on("push.followtags") || r.pushesSubmodules() {

@@ -3,12 +3,14 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // With neither CG_WORKSPACE nor $CLAUDE_PROJECT_DIR, the push gate reads no
@@ -165,4 +167,66 @@ func jsonString(t *testing.T, s string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// The names that stand for github.com come from the session's workspace only,
+// and a value cg can't use never turns a refusal off.
+func TestPushGateGitHubSSHHosts(t *testing.T) {
+	ws := policyWorkspace(t, "| org/pr-repo | pr |\n")
+	ext := externalClone(t, "org/pr-repo")
+	if _, err := gitx.Run(context.Background(), ext, "remote", "set-url", "origin", "git@work:org/pr-repo.git"); err != nil {
+		t.Fatal(err)
+	}
+	config := func(value string) string {
+		return `{"type":"consigliere","version":"1.0.0","pushPolicy":{"githubSshHosts":` + value + `}}`
+	}
+	writeFile(t, ext, workspace.ConfigFile, config(`["work"]`)) // the clone's own doesn't count
+	t.Setenv("CLAUDE_PROJECT_DIR", ws)
+	check := func(label, want string) {
+		t.Helper()
+		if got := decision(pushGate(t, "", ext, "git push origin feature")); got != want {
+			t.Errorf("%s: feature: got %q, want %q", label, got, want)
+		}
+		if got := decision(pushGate(t, "", ext, "git push origin main")); got != "deny" {
+			t.Errorf("%s: main: got %q, want deny", label, got)
+		}
+	}
+	check("no setting", "")
+	for value, want := range map[string]string{
+		`["work"]`: "allow", `[5,"work"]`: "allow", `["other"]`: "", `null`: "", `"work"`: "", `5`: "", `{}`: "", `["*"]`: "", `["-x"]`: "", `["git@work"]`: "",
+	} {
+		writeFile(t, ws, workspace.ConfigFile, config(value))
+		check(value, want)
+	}
+}
+
+// `cg init --force` writes .cg.json again and keeps the names, also a value cg
+// can't use.
+func TestInitForceKeepsGitHubSSHHosts(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ws := newWorkspace(t)
+	t.Chdir(ws)
+	forceInit = true
+	t.Cleanup(func() { forceInit = false })
+	for _, value := range []string{`["work"]`, `null`, `"work"`, `5`, `{}`, `[5,"work"]`, `["*"]`, `["-x"]`, `["git@work"]`} {
+		writeFile(t, ws, workspace.ConfigFile, `{"type":"consigliere","version":"1.0.0","pushPolicy":{"githubSshHosts":`+value+`}}`)
+		rootCmd.SetArgs([]string{"init", "--force"})
+		rootCmd.SetOut(io.Discard)
+		rootCmd.SetErr(io.Discard)
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatalf("%s: init --force: %v", value, err)
+		}
+		data := []byte(readFile(t, filepath.Join(ws, workspace.ConfigFile)))
+		var got struct {
+			PushPolicy struct {
+				Hosts json.RawMessage `json:"githubSshHosts"`
+			} `json:"pushPolicy"`
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if s := strings.Join(strings.Fields(string(got.PushPolicy.Hosts)), ""); s != value {
+			t.Errorf("%s became %s", value, s)
+		}
+	}
 }

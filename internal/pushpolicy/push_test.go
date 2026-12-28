@@ -50,8 +50,8 @@ func newPushFixture(t *testing.T) *pushFixture {
 		t.Fatal(err)
 	}
 	f := &pushFixture{t: t, base: base, pr: filepath.Join(base, "pr"), areas: t.TempDir()}
-	writeArea(t, f.areas, "a.md", "| org/pr-repo | pr |\n| org/pr-two | pr |\n| org/direct-repo | direct |\n")
 	origin := filepath.Join(base, "org", "pr-repo.git")
+	writeArea(t, f.areas, "a.md", "| org/pr-repo | pr |\n| "+filepath.ToSlash(origin)+" | pr |\n| org/pr-two | pr |\n| org/direct-repo | direct |\n")
 	f.git(base, "init", "--quiet", "--bare", "--initial-branch=main", origin)
 	f.git(base, "init", "--quiet", "--initial-branch=main", f.pr)
 	f.commit(f.pr)
@@ -506,9 +506,18 @@ func TestPushLongCommand(t *testing.T) {
 	}
 	nested := "x " + strings.Repeat("git -C ", 50000) + "git push origin main"
 	followed := "make x; " + strings.Repeat("cd sub; cd ~/; ", 20000) + "git push origin main"
-	// Many folders the shell may be in, and as many missing ones from each.
+	// Many folders the shell may be in, as each `cd` may be skipped, and many
+	// missing ones from each.
 	f.pushFolder(strings.Repeat("d/", maxPushFolders-4))
-	missing := "make x; " + strings.Repeat("cd d; ", maxPushFolders-4)
+	missing := strings.Repeat("make x && cd d; ", maxPushFolders-4)
+	starts := map[string]bool{}
+	pushes, _ := placePushes(&GateInput{Command: missing + "git push", SessionCWD: f.pr})
+	for _, p := range pushes {
+		starts[p.dir] = true
+	}
+	if len(starts) != maxPushFolders-3 {
+		t.Fatalf("the command with missing folders starts from %d folders, want %d", len(starts), maxPushFolders-3)
+	}
 	for i := range 10000 {
 		missing += "git -C n" + strconv.Itoa(i) + " push; "
 	}
@@ -656,13 +665,13 @@ func TestPushManyBranches(t *testing.T) {
 		"":     {folders.String() + "git push origin feat"},
 		"deny": {folders.String() + "git push origin main"},
 	})
-	repo := (&pushRepos{areasDir: f.areas, byDir: map[string]*pushRepo{}}).at(context.Background(), f.pr)
+	repo := newPushRepos(f.areas, &GateInput{}).at(context.Background(), f.pr)
 	repo.judge(context.Background(), strings.Fields("origin"+many.String()))
 	if len(repo.aliases) > maxPushNames {
 		t.Errorf("git was asked about %d names, want at most %d", len(repo.aliases), maxPushNames)
 	}
 	// The cap counts over all folders, for sources and branches of origin too.
-	all := &pushRepos{areasDir: f.areas, byDir: map[string]*pushRepo{}}
+	all := newPushRepos(f.areas, &GateInput{})
 	names, sources, atOrigin := 0, 0, 0
 	for i := range 3 {
 		repo := all.at(context.Background(), filepath.Join(f.pr, "sub"+strconv.Itoa(i)))

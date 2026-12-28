@@ -41,11 +41,16 @@ const (
 // disagreement, so with one present Lookup never returns "direct". Ports
 // lookup-push-policy.sh.
 func Lookup(areasDir, slug string) string {
+	contents, refused := areaContents(areasDir)
+	return lookup(contents, refused, slug)
+}
+
+// lookup is Lookup in the texts that areaContents returned.
+func lookup(contents []string, refused bool, slug string) string {
 	if slug == "" {
 		return Unknown
 	}
 	found := map[string]bool{}
-	contents, refused := areaContents(areasDir)
 	for _, data := range contents {
 		for _, line := range strings.Split(data, "\n") {
 			if !strings.Contains(line, slug) {
@@ -109,6 +114,9 @@ type GateInput struct {
 	Command      string
 	ToolInputCWD string // tool_input.cwd
 	SessionCWD   string // top-level hook cwd (used as a fallback target dir)
+	// GitHubSSHHosts are the names from the user's SSH settings that stand for
+	// github.com, from the session's workspace.
+	GitHubSSHHosts []string
 }
 
 // Gate inspects a Bash `git push` command and returns a Claude Code
@@ -118,7 +126,7 @@ type GateInput struct {
 // areasDir is the workspace's areas directory (where policies live). Ports
 // external-repo-push-policy.sh (the workspace-specific skip
 // is dropped — an undeclared repo already returns Unknown → no-op).
-func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
+func Gate(ctx context.Context, areasDir string, in *GateInput) (string, bool) {
 	if in.ToolName != "Bash" {
 		return "", false
 	}
@@ -145,7 +153,7 @@ func Gate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
 // effective strategy is direct-to-main and the area files declare its target
 // repo PR-only, else no output (L3). Each land is checked against the
 // directories landTargets lists for it.
-func landGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
+func landGate(ctx context.Context, areasDir string, in *GateInput) (string, bool) {
 	joined := shellx.JoinContinuations(in.Command) // `cd \⏎ ext`
 	// Fail closed, as quoting the gate can't follow must never let a
 	// direct-to-main land through: direct-to-main anywhere in the command, a
@@ -437,7 +445,7 @@ var bareCdRe = regexp.MustCompile(`(^|[^\w./-])(cd|pushd)([;&|)}<>])`)
 // reading: the hook's cwd, every directory on the way, and every `cd` or
 // `pushd` word's target, in text order, read against each directory found so
 // far.
-func landTargets(before string, in GateInput) (out []string, capped bool) {
+func landTargets(before string, in *GateInput) (out []string, capped bool) {
 	base := hookCwd(in)
 	add := func(d string) {
 		if d != "" && !slices.Contains(out, d) {
@@ -969,7 +977,7 @@ func ownCommandQuoted(s string, quotes bool) string {
 }
 
 // hookCwd is the folder the command starts in.
-func hookCwd(in GateInput) string {
+func hookCwd(in *GateInput) string {
 	switch {
 	case in.ToolInputCWD != "":
 		return in.ToolInputCWD

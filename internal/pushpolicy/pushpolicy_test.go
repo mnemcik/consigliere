@@ -96,7 +96,7 @@ func TestGateBranchNames(t *testing.T) {
 			git("tag", tag)
 		}
 		for _, command := range []string{"git push", "git push origin", "git push origin main"} {
-			got, ok := Gate(context.Background(), areas, GateInput{ToolName: "Bash", Command: command, SessionCWD: dir})
+			got, ok := Gate(context.Background(), areas, &GateInput{ToolName: "Bash", Command: command, SessionCWD: dir})
 			if !ok || !strings.Contains(got, `"deny"`) {
 				t.Errorf("tag %q, %q: %v %s", tag, command, ok, got)
 			}
