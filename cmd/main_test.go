@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -11,6 +12,10 @@ import (
 
 // envTestAsCg makes the test binary run as cg, after the time it holds.
 const envTestAsCg = "CG_TEST_AS_CG"
+
+// envTestPrintProject makes the test binary print what commandProject returns and
+// OTHER, and end: a native program that TestProjectIsPassedOn starts from bash.
+const envTestPrintProject = "CG_TEST_PRINT_PROJECT"
 
 // envTestLockWait is how long that cg waits for a lock.
 const envTestLockWait = "CG_TEST_LOCK_WAIT"
@@ -41,15 +46,27 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv(envTestPrintProject) != "" {
+		fmt.Printf("<%s|%s>\n", commandProject(), os.Getenv("OTHER"))
+		os.Exit(0)
+	}
 	kept, err := os.MkdirTemp("", "cg-kept-")
 	if err != nil {
 		panic(err)
 	}
 	keptFilesRoot = func() (string, error) { return kept, nil }
-	for _, k := range []string{envWorkspace, envCommand, envExtensionWorkspace, envSessionWorktree, "CG_LOCK_HELD", "CG_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"} {
+	for _, k := range []string{envWorkspace, envCommand, envExtensionWorkspace, envSessionWorktree, "CG_LOCK_HELD", "CG_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR", envSessionProject, "CLAUDE_ENV_FILE"} {
 		_ = os.Unsetenv(k)
 	}
+	// No test writes to the developer's own config folder, where cg remembers
+	// the workspaces a session was started in.
+	config, err := os.MkdirTemp("", "cg-config-")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("XDG_CONFIG_HOME", config)
 	code := m.Run()
+	_ = os.RemoveAll(config)
 	_ = os.RemoveAll(kept)
 	os.Exit(code)
 }

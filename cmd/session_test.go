@@ -183,6 +183,7 @@ func TestResolveSessionIDOrder(t *testing.T) {
 func TestSessionLifecycleEndToEnd(t *testing.T) {
 	clearSessionEnv(t)
 	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", `{"type":"consigliere"}`)
+	startedIn(t, repo)
 
 	// Session A claims p (session ID from the agent-neutral env var) and pauses.
 	t.Setenv("CG_SESSION_ID", "sA")

@@ -88,16 +88,16 @@ before writing files if your workflow uses them.`
 //
 // The path is neutralised before it is formatted, so a control character in a
 // directory name, a newline included, can't break or add a line. A path that
-// neutralising changed gets no command: the "?" in it would name another
+// shownInGate changed gets no command: the "?" in it would name another
 // directory, or none.
 func externalWorktreeWarning(repo string) string {
 	create := "Create a session worktree for it (cg worktree create --repo " + ShellWord(repo) + " <slug>)\n"
-	if !Printable(repo) {
+	if !commandInGate(repo) {
 		create = "Create a session worktree for it with cg worktree create --repo and this\n" +
 			"repository's path (it holds characters cg doesn't print, shown as ?,\n" +
 			"so no command is given) "
 	}
-	return "⚠️ You are in the MAIN worktree of " + Neutralise(repo) + ", a repository outside this\n" +
+	return "⚠️ You are in the MAIN worktree of " + shownInGate(repo) + ", a repository outside this\n" +
 		"session's workspace — its git index is shared with every other session working\n" +
 		"there. " + create +
 		"and work in the printed path before writing files there."
@@ -112,6 +112,9 @@ type GateInput struct {
 	// where paused projects are looked up (in every worktree, see LookUp).
 	// Empty skips the lookup.
 	WorkspaceRoot string
+	// Notice is the caller's word about the workspace the agent is in, added to
+	// the long and the short form; "" for none.
+	Notice string
 }
 
 // SkipsPrompt reports whether the gate lets prompt through silently (slash
@@ -167,6 +170,9 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 			}
 			short += "\n" + shortWorktreeWarning(repo)
 		}
+		if in.Notice != "" {
+			short += "\n" + noTags(in.Notice)
+		}
 		return wrapGate(short), true
 	}
 
@@ -185,7 +191,7 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	// {{session_id}} becomes an inert word, the default command line is
 	// replaced, there is no badge file, and cg adds its own line after the
 	// template that shows the ID neutralised.
-	badgeFile := Neutralise(ContextFile(root, in.SessionID))
+	badgeFile := shownInGate(ContextFile(root, in.SessionID))
 	sessionID := in.SessionID
 	valid := ValidSessionID(in.SessionID)
 	if !valid {
@@ -200,7 +206,7 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 	)
 	body = strings.TrimRight(repl.Replace(body), "\n")
 	if !valid {
-		body += "\n\n" + invalidSessionNote + shownInvalidID(in.SessionID)
+		body += "\n\n" + invalidSessionNote + noTags(shownInvalidID(in.SessionID))
 	}
 	// Appended to any template, so a workspace's own gate wording (a file cg
 	// never rewrites) still tells the agent about paused projects.
@@ -209,13 +215,29 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 		body += "\n\n" + notice
 	}
 	if paused.Incomplete != "" {
-		body += "\n\n⚠️ cg couldn't check every worktree for paused projects (" + paused.Incomplete + "),\n" +
+		body += "\n\n⚠️ cg couldn't check every worktree for paused projects (" + noTags(paused.Incomplete) + "),\n" +
 			"so one can be missing here. Before you treat a project as not paused, run\n" +
 			"cg session set-context for it, which looks again and gives git more time."
 	}
 
+	if in.Notice != "" {
+		body += "\n\n" + noTags(in.Notice)
+	}
+
 	return wrapGate(body), true
 }
+
+// noTags replaces "<" and ">" in s with "?". The gate prints its text between
+// tags, so a value it inserts holds neither: then it can't look like the end of
+// the text.
+func noTags(s string) string { return strings.NewReplacer("<", "?", ">", "?").Replace(s) }
+
+// shownInGate is a value as the gate shows it: neutralised and without tags.
+func shownInGate(s string) string { return noTags(Neutralise(s)) }
+
+// commandInGate reports whether the gate shows s unchanged, so that a command it
+// prints can hold it.
+func commandInGate(s string) bool { return shownInGate(s) == s }
 
 // wrapGate puts the gate's text between the tags the hook prints it in.
 func wrapGate(body string) string {
@@ -236,24 +258,24 @@ func recordedClaim(root, sessionID string) *Context {
 // shortGate is the gate's text for a session that has recorded its area and
 // project. sessionID is one ReadContext accepted.
 func shortGate(c *Context, sessionID string) string {
-	return "Session: area " + Quote(c.Area) + ", project " + Quote(c.Project) +
+	return "Session: area " + noTags(Quote(c.Area)) + ", project " + noTags(Quote(c.Project)) +
 		". For other work, or to resume a paused project (cg active lists them), run:\n" +
 		strings.ReplaceAll(setContextCommandLine, "{{session_id}}", sessionID)
 }
 
 // shortWorktreeWarning is the short form's main-worktree warning. repo is the
 // main worktree of a repository other than the workspace's, or "". A path
-// that neutralising changed gets no command, as in externalWorktreeWarning.
+// that shownInGate changed gets no command, as in externalWorktreeWarning.
 func shortWorktreeWarning(repo string) string {
 	if repo == "" {
 		return "⚠️ You are in the MAIN worktree. Before writing files, move to a session worktree if your workflow uses them " +
 			"(cg worktree create <slug>)."
 	}
 	create := "cg worktree create --repo " + ShellWord(repo) + " <slug>"
-	if !Printable(repo) {
+	if !commandInGate(repo) {
 		create = "cg worktree create --repo with this repository's path; it holds characters cg doesn't print, so no command is given"
 	}
-	return "⚠️ You are in the MAIN worktree of " + QuotePath(repo) + ". Before writing files, move to a session worktree (" + create + ")."
+	return "⚠️ You are in the MAIN worktree of " + noTags(QuotePath(repo)) + ". Before writing files, move to a session worktree (" + create + ")."
 }
 
 // withSetContext puts the set-context block in body: at the first
@@ -312,10 +334,10 @@ func pausedNotice(paused []Resume) string {
 	for _, r := range paused {
 		// The directory name can hold any character: neutralise the line,
 		// name and path.
-		b.WriteString("\n  - " + Neutralise(r.Project+": "+r.File))
+		b.WriteString("\n  - " + shownInGate(r.Project+": "+r.File))
 		switch {
 		case r.Project != r.Folder:
-			b.WriteString("\n    (" + OldFolderNote(&r) + ")")
+			b.WriteString("\n    (" + noTags(OldFolderNote(&r)) + ")")
 		case !ValidName(r.Project):
 			b.WriteString("\n    (not a valid name: the next major version of cg refuses it; cg migrate names --apply renames it once it is on the landing branch, and lands that commit, by a push or pull request where the workspace does; by hand: " + RenameDocs + ")")
 		}

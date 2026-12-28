@@ -84,6 +84,7 @@ func activeFixture(t *testing.T) (repo string, liveAt, staleAt, pausedAt time.Ti
 		t.Fatal(err)
 	}
 	t.Setenv("CG_SESSION_ID", "me")
+	startedIn(t, repo)
 	return repo, liveAt, staleAt, pausedAt
 }
 

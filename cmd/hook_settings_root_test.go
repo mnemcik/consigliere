@@ -84,7 +84,8 @@ func TestStartGateSettingsFromExplicitRoot(t *testing.T) {
 
 // The status line reads its settings only from the explicit root:
 // CG_WORKSPACE, else workspace.project_dir from its input. The badge itself
-// is still read where it is today (the cwd's workspace here).
+// is read from the cwd's workspace when that one is known, else from the
+// session's own.
 func TestStatuslineSettingsFromExplicitRoot(t *testing.T) {
 	clearSessionEnv(t)
 	planted := plantedWorkspace(t, `{"badgeFormat":"PLANTED {area}"}`)
@@ -100,6 +101,12 @@ func TestStatuslineSettingsFromExplicitRoot(t *testing.T) {
 		}
 		return string(b)
 	}
+	// Not known: another workspace's session doesn't show its badge.
+	out, err := runSession(t, planted, input(trusted), "statusline")
+	if err != nil || strings.Contains(out, "a/p") || strings.Contains(out, "TRUSTED") || strings.Contains(out, "PLANTED") {
+		t.Errorf("a badge of a workspace that isn't known is shown: %q, %v", out, err)
+	}
+	startedIn(t, planted)
 	for _, tc := range []struct{ projectDir, want string }{
 		{"", "[a/p]"},
 		{planted, "PLANTED a"},

@@ -16,6 +16,7 @@ import (
 func TestPausedProjectUnderItsNewName(t *testing.T) {
 	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
 	clearSessionEnv(t)
+	startedIn(t, repo)
 	run := func(dir string, args ...string) string {
 		t.Helper()
 		out, err := runCg(t, dir, args...)

@@ -193,7 +193,8 @@ worktree is recorded in the session's state file (repoWorktrees; see cg
 worktree list --session), and a warning names any other live session of the
 same workspace that records a worktree of that repository. Without a session
 ID (CG_SESSION_ID, else CLAUDE_CODE_SESSION_ID) or a session workspace
-(CG_WORKSPACE, else the current directory's; --repo lets create run from the
+(CG_WORKSPACE, else the current directory's; in one where no session was started
+on this machine, the project folder's; --repo lets create run from the
 workspace), a note says the worktree isn't recorded.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runWorktreeCreate,
@@ -717,7 +718,8 @@ landing ref (no network access; "?" when unknown).
 worktree create recorded for the current session (columns REPO, BRANCH, PATH;
 a detached worktree's branch is "-"), from any directory: the session ID comes
 from CG_SESSION_ID, else CLAUDE_CODE_SESSION_ID, and its state file from the
-session's workspace (CG_WORKSPACE, else the current directory's). It prints
+session's workspace (CG_WORKSPACE, else the current directory's; in one where no
+session was started on this machine, the project folder's). It prints
 nothing when there are none or no session is known. --session can't be
 combined with --repo.`,
 	Args: cobra.NoArgs,

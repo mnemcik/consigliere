@@ -17,6 +17,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
+	"github.com/mnemcik/consigliere/internal/known"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -149,12 +150,22 @@ type agentRun struct {
 	// claudeConfigDir is the Claude config folder from the workspace's
 	// .cg.local.json: CLAUDE_CONFIG_DIR. "" leaves the inherited value alone.
 	claudeConfigDir string
+	// agent is the program session.agent names, as written there.
+	agent string
 }
 
 // exec runs it. A launcher that fails to start is named in the error; an exit
 // code passed through from the agent or launcher (a CodedError without a
 // message) is returned as is, so cg prints nothing of its own.
 func (r *agentRun) exec() error {
+	// A session makes its workspace known (R2). With Claude Code the gate hook
+	// does it: the user can still decline to trust the folder.
+	if !isClaude(r.agent) {
+		if err := known.Record(r.root); err != nil {
+			_, _ = fmt.Fprintf(stderr(), "cg start: warning: can't remember that a session was started in %s (%s), so other sessions won't follow their agent into it\n",
+				session.Neutralise(r.root), session.Neutralise(err.Error()))
+		}
+	}
 	err := runAgent(r.path, r.argv, sessionEnv(r.root, r.claudeConfigDir))
 	if err == nil || r.launcher == "" {
 		return err
@@ -163,6 +174,17 @@ func (r *agentRun) exec() error {
 		return err
 	}
 	return fmt.Errorf("cg start: launcher of extension %s (%s): %w", session.Neutralise(r.launcher), session.Neutralise(r.path), err)
+}
+
+// isClaude reports whether agent, a program as session.agent names it, is
+// Claude Code: its file name is claude, on Windows with any extension. A script
+// around it counts as another agent.
+func isClaude(agent string) bool {
+	name := filepath.Base(agent)
+	if !isWindowsOS {
+		return name == "claude"
+	}
+	return strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), "claude")
 }
 
 // sessionEnv is the environment of the session `cg start` starts for the
@@ -221,12 +243,12 @@ func resolveAgent(root string, extra []string) (agentRun, error) {
 		return agentRun{}, err
 	}
 	if l == nil {
-		return agentRun{path: path, argv: argv, root: root, claudeConfigDir: seat}, nil
+		return agentRun{path: path, argv: argv, root: root, claudeConfigDir: seat, agent: agent[0]}, nil
 	}
 	// The launcher gets its own args, "--", then the agent argv as configured
 	// (agent[0] as written, not the resolved path, so it can name sessions).
 	largv := append(append(append([]string{l.bin}, l.args...), "--"), argv...)
-	return agentRun{path: l.bin, argv: largv, launcher: l.ext, root: root, claudeConfigDir: seat}, nil
+	return agentRun{path: l.bin, argv: largv, launcher: l.ext, root: root, claudeConfigDir: seat, agent: agent[0]}, nil
 }
 
 // launcher is an installed extension's launcher contribution, resolved.
