@@ -13,7 +13,15 @@ Size **S**: one package (`internal/known`), its tests and two sentences in the d
 4. **One sentence in the docs can be read wrongly** (point 3 of #588): when a workspace can't be recorded, only `cg start` and
    bare `cg` warn, the gate says nothing.
 5. **On Windows, a path can name a folder on another machine.** cg looks up the paths that a checkout's `.git` names, in every
-   hook. When such a machine doesn't answer, the hook may have to wait. This isn't confirmed yet.
+   hook. When such a machine doesn't answer, the hook waits. Measured on GitHub's Windows machine
+   ([run](https://github.com/mnemcik-forks/consigliere/actions/runs/52405502158)), for one lookup:
+
+   | The `.git` file names a folder on | Time |
+   |---|---|
+   | a machine that doesn't answer (`192.0.2.1`) | 21.0 s |
+   | the same kind, written as `\\?\UNC\…` | 21.0 s |
+   | a machine that answers, without such a share (`127.0.0.1`) | 0.006 s |
+   | the local disk, missing | under 0.001 s |
 
 ## Recommendation
 
@@ -21,14 +29,19 @@ Size **S**: one package (`internal/known`), its tests and two sentences in the d
   nothing. The next session started in that workspace records it again.
 - **A shared git folder has to look like one:** `HEAD`, `objects` and `refs`, the three things git itself looks for. cg only
   looks for the files, it runs no git. Otherwise the workspace's own folder counts, as today when a checkout can't be confirmed.
-- **Point 5 only when a run on Windows shows the wait.** Then cg doesn't look up such a path, unless the checkout is on the
-  same share. Otherwise it is left out.
+- **cg doesn't look up a path on a network share or a device path that these files name,** unless the file is on the same
+  share. A longer wait than about a second in a hook was the mark for doing this.
+  **The catch:** when a linked worktree or its repository is on a share and the other one isn't on the same share, cg doesn't
+  recognise the worktree any more. A session of that repository then takes the worktree for another workspace. That also holds when the
+  same share is written in two ways, as a drive letter and as `\\server\share`.
 
 ## Alternatives
 
 - **Only the check for a git folder, no kind.** Smaller, but the entry still wouldn't say what it holds.
 - **Leave entries without a kind valid.** Then cg would have to guess the kind. Recording again costs the user nothing in the
   workspaces they work in.
+
+- **A time limit for the lookup.** Every hook would still wait for the limit, and the lookup would go on in the background.
 
 ## Related issues
 

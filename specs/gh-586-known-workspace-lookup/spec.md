@@ -18,9 +18,10 @@ R4 of `specs/gh-309-workspace-trust/spec.md`; its other rules stay.
   looks, not content planted in advance.
 - **R6** `docs/cg-subcommands.md`: "Where it is kept" names `kind`. "The workspace becomes known" says that `cg start` and bare
   `cg` warn when they can't record the workspace, and that the gate says nothing.
-- **R7** Only if a run on Windows shows that cg waits for a machine that doesn't answer: a path that a checkout's `.git` or its
-  git folder names isn't looked up when it is on a network share or is a device path, unless the checkout is on the same share.
-  It then counts as not confirmed. If no run shows it, R7 is left out and the pull request says so.
+- **R7** On Windows, WHEN a checkout's `.git` file, or `commondir` or `gitdir` in the git folder it names, names a path that
+  doesn't begin with a drive letter (a network share or a device path), and the folder that holds the file isn't on the same
+  share, THEN cg doesn't look that path up, and the checkout counts as not confirmed. The two shares are compared as they are
+  written, ignoring case. A relative path stays as it is. Nothing changes on Linux and macOS. The docs name it under "Worktrees".
 
 ## Acceptance criteria
 
@@ -30,5 +31,6 @@ R4 of `specs/gh-309-workspace-trust/spec.md`; its other rules stay.
 - **A3** `TestPlantedCheckoutIsNotKnown` also covers a shared git folder that isn't a git folder. (R1, R3)
 - **A4** The main checkout, linked worktrees, a bare repository's worktrees and a moved repository are known as before. (R3)
 - **A5** With the check in `readOpen` removed, the second run of R4 fails on Linux. On macOS it passes either way. (R4)
-- **A6** If R7 is in: a test on Windows fails without it, and one shows that a checkout on a share still works. (R7)
+- **A6** On Windows: a share, the `\\?\` form of one and a device path aren't taken from a local checkout's files; a linked
+  worktree whose repository is on the same share is known as before. The first test fails without R7. (R7)
 - **A7** The tests pass on Linux, macOS and Windows.
