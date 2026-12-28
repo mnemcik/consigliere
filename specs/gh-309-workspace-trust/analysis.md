@@ -63,6 +63,7 @@ A linked worktree counts with its repository, so a new worktree of X needs no se
 - **Plain `claude` sessions are covered too.** Claude Code gives the project folder to hooks only. But a hook at session
   start can set a variable for the commands the agent runs later
   ([hooks](https://code.claude.com/docs/en/hooks), "Persist environment variables"), and cg ships such a hook already.
+  The variable names its session, so one inherited from another session is ignored.
 - **No new command or setting.** Starting a session does it.
 
 Not taken:
@@ -101,9 +102,10 @@ After the update no workspace is known yet. For somebody with two workspaces, th
 - A folder keeps its entry when its content is replaced. A repository cloned to the path of a former workspace counts
   until the user deletes the entry.
 - `claude -p` started in a cloned repository records it, also when a script or an agent starts it.
-- A plain `claude` session that was resumed or cleared may lack the variable, because existing workspaces run cg's start
-  hook only at a new start. The gate still keeps its own workspace. The commands go by the current folder, as today, and
-  say so. The same holds for an agent without cg's hooks that wasn't started with `cg start`.
+- In a plain `claude` session, a command can lack the variable: after a resume, `/clear` or a fork, because existing
+  workspaces run cg's start hook only at a new start, and in PowerShell on Windows, where Claude Code doesn't pass on values
+  with a path. The gate still keeps its own workspace. The commands go by the current folder, as today, and say so. The
+  same holds for an agent without cg's hooks that wasn't started with `cg start`.
 - A script around `claude` in `session.agent` counts as another agent, so `cg start` records the workspace before the trust
   question.
 - Extension commands keep the rules of #259 (S19 to S26): W comes first there already.

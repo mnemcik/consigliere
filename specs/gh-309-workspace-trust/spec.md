@@ -52,15 +52,20 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
 - **R8** The docs say it: "Session badge file" and "`cg start` and bare `cg`" in `docs/cg-subcommands.md`. The sentence
   on the accepted trade-off goes. S38c and Q11 in the spec of #259 get a pointer to this spec.
 - **R9** A session started with plain `claude` has no `CG_WORKSPACE`, or one that is ignored. W is then the workspace around
-  its project folder:
-  - All hooks and the status line get that folder from Claude Code and use it, `end` and `mark-dirty` too.
-  - For the commands the agent runs, the hook at session start (`cg session pull-latest`) sets `CG_PROJECT_DIR` to it, by
-    a line it adds to Claude Code's `CLAUDE_ENV_FILE` before it does anything else. The value is quoted for the shell. A
-    folder with a control character in its name isn't passed on. `cg start` removes an inherited `CG_PROJECT_DIR`.
+  its project folder. This W counts only while the current folder is in an X that isn't known. Everywhere else, in a
+  known X and outside any workspace too, such a session behaves as today.
+  - All hooks and the status line get the project folder from Claude Code and use it, `end` and `mark-dirty` too.
+  - For the commands the agent runs, the hook at session start (`cg session pull-latest`) sets `CG_SESSION_PROJECT` to the
+    session ID, a colon and the project folder. It does so before anything else, by adding one `export` line to Claude
+    Code's `CLAUDE_ENV_FILE`. The value is quoted for bash, in a form that Claude Code also reads for PowerShell
+    (`'"'"'` for an apostrophe). A folder with a control character in its name isn't passed on.
+  - A command uses the variable only when its session ID is the one of the command's own session (`CLAUDE_CODE_SESSION_ID`).
+    So a value inherited from another session, through a terminal or a tmux server, counts as none.
   - WHEN a command runs in an agent's session (`CG_SESSION_ID` or `CLAUDE_CODE_SESSION_ID` is set), finds no W, and the
-    workspace around the current folder isn't known THEN it uses that workspace, as today, and says on stderr that it does
-    and why. This is so after `--resume` and `/clear`, for which cg's hook isn't registered, and when the line couldn't be
-    written. The gate never needs the variable.
+    workspace around the current folder isn't known THEN it uses that workspace, as today, and says on stderr that it does,
+    because it can't tell the session's own workspace. This can be so after `--resume`, `/clear` or a fork, for which cg's
+    hook isn't registered, when the line couldn't be written, and in PowerShell on Windows, where Claude Code doesn't pass
+    on a value that holds a path. The gate never needs the variable.
   - A command a person runs in a terminal behaves as today and says nothing.
 - **R10** A workspace is the same in all checkouts of its repository, from the first message and without a start in each: a
   session started in the main checkout that works in a linked worktree, and the other way round, also for a workspace below
@@ -87,9 +92,9 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
 - **A7** The line of R6 comes in the gate's long and short form and on stderr, never for W, W's worktrees or a known X,
   and `cg active --json` stays valid JSON on stdout. (R6)
 - **A8** Without `CG_WORKSPACE`: a session with W as its project folder keeps W in an unknown X, for every hook, and with
-  `CG_PROJECT_DIR` for every command of A1. A command without it behaves as before and says so in an agent's session, and
-  only there. In a known X, `set-context --worktree` takes X's worktrees, as today. (R7, R9)
-- **A9** The line added to `CLAUDE_ENV_FILE` gives the exact folder in bash, also with spaces, quotes and `$` in its name,
+  `CG_SESSION_PROJECT` for every command of A1. A command without it, or with another session's, behaves as before and says
+  so in an agent's session, and only there. Outside any workspace and in a known X nothing changes: there, `set-context --worktree` takes X's worktrees, as today. (R7, R9)
+- **A9** The line added to `CLAUDE_ENV_FILE` gives the exact session ID and folder in bash, also with spaces, quotes and `$` in its name,
   and keeps what other hooks wrote. Without that file, or when it can't be written, session start goes on as today. (R9)
 - **A10** A session started in the main checkout and working in a new linked worktree, and the reverse, uses W without a
   message, with `CG_WORKSPACE` and with the project folder, at the top of the repository and below it. An unpacked folder whose `.git` is a link to W's git folder, or a file
