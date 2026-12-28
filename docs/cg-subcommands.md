@@ -613,8 +613,8 @@ and the normal permission question comes.
 - **The cell** holds the name or the address and nothing else, plain, in
   backticks, or as a Markdown link, where the address of the link counts. The
   first cell of a row that names a repository is the one that counts, so a column
-  with other texts such as `x/y` belongs after it. When rows for one repository
-  have different policies, it gets no allow.
+  with other texts such as `x/y` belongs after it. When rows for one github.com
+  repository, or for one address, have different policies, it gets no allow.
 - **The address of `origin`** is the one git uses, after `url.<base>.insteadOf`;
   `git remote get-url origin` prints it. On github.com the user, `https` or `ssh`,
   the letter case of the server, the protocol's own port, a `/` at the start or
