@@ -859,8 +859,8 @@ project there (the [short form](#the-gates-short-form)).
 
 One mistake in `.cg.json` makes the whole file unreadable: a comma too many, a
 value of the wrong type in any setting, an empty file, or a link that leads
-nowhere. For the hooks and the status line, the folder with that file is still
-the workspace, whether `CG_WORKSPACE` or the project directory leads to it. As
+nowhere. For the settings and the push rules that the hooks and the status line
+read, the folder with that file is still the workspace, whether `CG_WORKSPACE` or the project directory leads to it. As
 with a valid file, the nearest one counts: when the project directory lies in a
 folder with such a file inside another workspace, that other workspace's push
 rules don't apply. What it would refuse then gets no answer, unless the nearest
@@ -877,13 +877,17 @@ While the file can't be read:
   `pushPolicy.githubSshHosts`.
 - **cg says so** at session start, to you and to Claude, and to you at every Bash
   command that may hold a push or a landing. The message names the file and what
-  is wrong with it. Only the repo-gate's reminder comes
-  without it.
+  is wrong with it. Only the repo-gate's reminder comes without it.
 - **Session start pulls nothing,** because cg can't know which branch to pull, or
   whether the workspace wants a pull. That also holds when only the `.cg.json` in
   the main checkout can't be read. If the fix is already on `origin`, pull it
-  yourself. Nor does it rename projects and areas. While the main checkout's file
-  can't be read, the installed git hooks stay as they are.
+  yourself. Nor does it rename projects and areas, also when the pull itself
+  brought the file. `cg migrate names --apply` stops with an error then. While the
+  main checkout's file can't be read, the installed git hooks stay as they are.
+- **The session's badge can be missing.** cg looks it up in another way, which
+  can stop at such a file. In a session without `CG_WORKSPACE`, the status line
+  then shows no area and project, and `cg session mark-dirty` marks nothing,
+  until the file is fixed. With `CG_WORKSPACE` both work.
 
 A valid file with another `type` isn't a workspace's, so `CG_WORKSPACE` then
 gives way to the project directory. So does a folder in `CG_WORKSPACE` that can't

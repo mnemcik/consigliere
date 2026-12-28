@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -384,6 +385,50 @@ func TestSessionStartRenamesNothingWithUnreadableConfig(t *testing.T) {
 		startSession(t, linked)
 		if started != (kind == "valid") {
 			t.Errorf("%s: a rename was started: %v", kind, started)
+		}
+	}
+}
+
+// The same when the pull of this session start brings the file, and for the
+// command itself. The user hears of the file, and Claude too when it is the
+// session workspace's own.
+func TestSessionStartRenamesNothingWhenThePullBreaksTheConfig(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{"null", "dangling symlink", "wrong setting"} {
+		for _, inLinked := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, in a linked worktree: %v", kind, inLinked), func(t *testing.T) {
+				repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+				linked := addBranchWorktree(t, repo, "linked")
+				other := filepath.Join(t.TempDir(), "other")
+				mustGit(t, ctx, "", "clone", "--quiet", origin, other)
+				makeUnreadable(t, other, kind)
+				commitAll(t, other)
+				mustGit(t, ctx, other, "push", "--quiet", "origin", "HEAD:main")
+				tip := gitOut(t, other, "rev-parse", "HEAD")
+
+				stubNamesRun(t, func(string) { t.Error("a rename was started") })
+				dir := repo
+				if inLinked {
+					dir = linked
+				}
+				user, claude := startSession(t, dir)
+				file := filepath.Join(gitOut(t, repo, "rev-parse", "--show-toplevel"), workspace.ConfigFile)
+				if !strings.Contains(user, "Pulled origin/main") || !strings.Contains(user, "cg can't read") || !strings.Contains(user, filepath.Base(filepath.Dir(file))) {
+					t.Errorf("user %q, want the pull and %s", user, file)
+				}
+				if told := strings.Contains(claude, rename.DataNotice+"\ncg can't read"); told == inLinked {
+					t.Errorf("told Claude: %v\n%s", told, claude)
+				}
+
+				if inLinked {
+					if _, _, err := runCgSplit(t, linked, "migrate", "names", "--apply"); err == nil || !strings.Contains(err.Error(), workspace.ConfigFile) {
+						t.Errorf("cg migrate names --apply: %v, want an error that names the file", err)
+					}
+				}
+				if got := gitOut(t, origin, "rev-parse", "main"); got != tip {
+					t.Errorf("something landed: %s, want %s", got, tip)
+				}
+			})
 		}
 	}
 }

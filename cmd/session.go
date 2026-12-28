@@ -307,6 +307,14 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	if pulled.SystemMessage != "" {
 		notices = append(notices, pulled.SystemMessage)
 	}
+	// The pull can have brought a .cg.json that can't be read. A rename then
+	// doesn't start: namesLander refuses it.
+	if ws = hookWorkspace(hookProjectDir()); ws.unreadable != nil {
+		n := ws.notice()
+		notices, claudeContext = append(notices, n), append(claudeContext, rename.DataNotice+"\n"+n)
+	} else if _, err := workspace.Inspect(root); workspace.Unreadable(err) {
+		notices = append(notices, cantReadConfig(root, err)+". Until that is fixed, session start pulls nothing and renames nothing.")
+	}
 	return nil
 }
 

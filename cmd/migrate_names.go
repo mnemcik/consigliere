@@ -205,7 +205,8 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 // land by those at the top of the main checkout, as a session's branch does. A
 // workspace in a folder of its repository isn't there, nor is one whose main
 // checkout is on a branch without it. Without a main checkout, or when it can't
-// be confirmed, that top is another folder.
+// be confirmed, that top is another folder. When the .cg.json there can't be
+// read, nobody knows how to land, and that is an error.
 func ownSettings(ctx context.Context, root string) (bool, error) {
 	prefix, err := gitx.Run(ctx, root, "rev-parse", "--show-prefix")
 	if err != nil {
@@ -218,8 +219,12 @@ func ownSettings(ctx context.Context, root string) (bool, error) {
 	if prefix != "" || len(list) == 0 || list[0].Bare || rename.CheckMainCheckout(ctx, root) != nil {
 		return true, nil
 	}
-	top, err := workspace.Detect(list[0].Path)
-	return err == nil && top == nil, nil
+	top := list[0].Path
+	_, err = workspace.Inspect(top)
+	if workspace.Unreadable(err) {
+		return false, fmt.Errorf("reading %s: %w", session.QuotePath(filepath.Join(top, workspace.ConfigFile)), err)
+	}
+	return err != nil, nil // it has none, or another type's
 }
 
 func (l *nameLander) Land(ctx context.Context, commit, parent, title, body string) (rename.Landed, error) {
