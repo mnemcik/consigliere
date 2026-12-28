@@ -143,11 +143,12 @@ type placedPush struct {
 	dir string
 }
 
-// shellState is where the shell may be after a command, and whether that
-// command worked.
+// shellState is a folder the shell may be in after a command, and whether that
+// command may have worked there and may have failed. A folder has one state, so
+// that the next command is followed only once from it.
 type shellState struct {
-	dir string
-	ok  bool
+	dir            string
+	worked, failed bool
 }
 
 // shellKeywords change how the words after them are run.
@@ -165,54 +166,64 @@ func placePushes(in *GateInput) (pushes []placedPush, ok bool) {
 		return nil, false
 	}
 	start := hookCwd(in)
-	states, seen := []shellState{{start, true}}, []string{start}
+	states, seen := []shellState{{dir: start, worked: true}}, []string{start}
 	entered, gitFolders := folderCache{}, folderCache{}
-	enter := func(words []shellWord, base string) (string, bool) {
-		if words[0].text != "cd" {
-			return "", false
-		}
-		return entered.get(cdFolder(words), base, entersFolder)
-	}
 	for i, c := range cmds {
 		name := c.words[0].text
 		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words, hookCwd(in)) || c.after == "|" && !lineFilter(name, c.words[1:]) {
 			return nil, false
 		}
 		calls := pushCalls(c.words)
-		var next []shellState
-		add := func(dir string, ok bool) {
-			if st := (shellState{dir, ok}); !slices.Contains(next, st) {
-				next = append(next, st)
+		var next []shellState // after a `cd`; other commands stay in the folder
+		add := func(dir string, worked, failed bool) {
+			at := slices.IndexFunc(next, func(st shellState) bool { return st.dir == dir })
+			if at < 0 {
+				at, next = len(next), append(next, shellState{dir: dir})
 			}
+			next[at].worked = next[at].worked || worked
+			next[at].failed = next[at].failed || failed
 			if !slices.Contains(seen, dir) {
 				seen = append(seen, dir)
 			}
 		}
-		for _, st := range states {
-			if c.after == "&&" && !st.ok || c.after == "||" && st.ok {
-				add(st.dir, st.ok) // the shell skips it
-				continue
-			}
-			for _, call := range calls {
-				if dir, ok := gitFolders.follow(call.folders, st.dir); ok {
-					pushes = append(pushes, placedPush{call, dir})
+		for at, st := range states {
+			// After `&&` and `||` the shell may skip the command.
+			runs := c.after != "&&" && c.after != "||" || c.after == "&&" && st.worked || c.after == "||" && st.failed
+			if runs {
+				for _, call := range calls {
+					if dir, ok := gitFolders.follow(call.folders, st.dir); ok {
+						pushes = append(pushes, placedPush{call, dir})
+					}
 				}
 			}
-			to, entered := enter(c.words, st.dir)
-			if entered {
-				add(to, true)
+			if name != "cd" {
+				states[at].worked, states[at].failed = st.worked || runs, st.failed || runs
+				continue
 			}
-			if !entered || i+1 < len(cmds) && cmds[i+1].after == "|" { // in a pipe, in a shell of its own
-				add(st.dir, true)
-				add(st.dir, false)
-			} else if unknownRoot(to) {
-				add(st.dir, false)
+			if c.after == "||" && st.worked {
+				add(st.dir, true, false)
+			}
+			if runs {
+				to, entered := entered.get(cdFolder(c.words), st.dir, entersFolder)
+				if entered {
+					add(to, true, false)
+				}
+				if !entered || i+1 < len(cmds) && cmds[i+1].after == "|" { // in a pipe, in a shell of its own
+					add(st.dir, true, true)
+				} else if unknownRoot(to) {
+					add(st.dir, false, true)
+				}
+			}
+			if c.after == "&&" && st.failed {
+				add(st.dir, false, true)
 			}
 		}
 		if len(seen) > maxPushFolders {
 			return nil, false
 		}
-		states = next
+		if name == "cd" {
+			states = next
+		}
 	}
 	return pushes, true
 }
