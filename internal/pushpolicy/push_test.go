@@ -490,6 +490,64 @@ func TestPushOddDefaultBranch(t *testing.T) {
 	}
 }
 
+// Each push is followed from every folder the shell may be in. Where cg can't
+// tell, it takes a folder too many: after a `cd` that fails or is in a pipe.
+// The order counts too: with many folders or names, cg asks about the first ones
+// only, so another order can lose a refusal.
+func TestPushPlaces(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	for _, d := range []string{"a/b", "b"} {
+		if err := os.MkdirAll(filepath.Join(base, filepath.FromSlash(d)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for command, want := range map[string][]string{
+		"cd a; git push":                                             {"a"},
+		"cd a && git push":                                           {"a"},
+		"cd a || git push":                                           nil,
+		"cd x; git push":                                             {"."},
+		"cd x || git push":                                           {"."},
+		"make && cd a; git push":                                     {"a", "."},
+		"make && cd a && git push":                                   {"a"},
+		"make && cd a || git push":                                   {"."},
+		"make || cd a; git push":                                     {".", "a"},
+		"make || cd a && git push":                                   {".", "a"},
+		"make || cd a || git push":                                   nil,
+		"make && cd a; git -C b push":                                {"a/b", "b"},
+		"make && cd a; make && cd b && git push":                     {"a/b", "b"},
+		"make && cd a; cd " + slashed(base) + " && git push":         {"."},
+		"make && cd a; make || cd " + slashed(base) + "; git push":   {"a", "."},
+		"make && cd a; make || cd " + slashed(base) + " && git push": {"a", "."},
+		"make && cd a; make && cd " + slashed(base) + " || git push": {"a", "."},
+		// A folder reached in two ways, and one the shell skips a command in.
+		"make && cd . && git push":                                     {"."},
+		"make && cd a; make && cd " + slashed(base) + "/a || git push": {"a", "."},
+		"make && cd a && echo || git push":                             {"a", "."},
+		"make && cd a || echo && git push":                             {"a", "."},
+		"cd a | cat; git push":                                         {"a", "."},
+		"make && cd a && echo && git push":                             {"a"},
+		"make || cd a || echo || git push":                             nil,
+		"make && cd a; make && cd b; make; git push":                   {"a/b", "a", "b", "."},
+		"cd x && git push":                                             {"."},
+	} {
+		pushes, ok := placePushes(&GateInput{Command: command, SessionCWD: base})
+		var got []string
+		for _, p := range pushes {
+			rel, err := filepath.Rel(base, p.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rel = filepath.ToSlash(rel); !slices.Contains(got, rel) {
+				got = append(got, rel)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s (read: %v): pushes from %q, want %q", command, ok, got, want)
+		}
+	}
+}
+
 // The hook has a time limit, so a long command must not cost much more.
 func TestPushLongCommand(t *testing.T) {
 	f := newPushFixture(t)
@@ -532,7 +590,11 @@ func TestPushLongCommand(t *testing.T) {
 		got := gate(t, f.areas, f.pr, text)
 		d := time.Since(start)
 		t.Logf("%.20s…: %v", text, d)
-		if d > 10*time.Second { // leaves room for a slow CI machine
+		limit := 10 * time.Second // leaves room for a slow CI machine
+		if text == missing {
+			limit = 7 * time.Second // so that cg can't look for every folder
+		}
+		if d > limit {
 			t.Errorf("%.20s…: %v", text, d)
 		}
 		if text == followed || text == nested || text == missing || text == folders.String()+"git push origin main" {

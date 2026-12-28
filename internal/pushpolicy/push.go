@@ -173,12 +173,29 @@ func placePushes(in *GateInput) (pushes []placedPush, ok bool) {
 		}
 		return entered.get(cdFolder(words), base, entersFolder)
 	}
+	place := func(calls []gitCall, base string) {
+		for _, call := range calls {
+			if dir, ok := gitFolders.follow(call.folders, base); ok {
+				pushes = append(pushes, placedPush{call, dir})
+			}
+		}
+	}
+	// settled: states holds each folder twice in a row, as worked and as failed.
+	// Every command but `cd` then may run in each folder and leaves states as
+	// they are, so a long command needn't go through all of them each time.
+	settled := false
 	for i, c := range cmds {
 		name := c.words[0].text
 		if slices.Contains(shellKeywords, name) || strings.Contains(name, "=") || oddFolderChange(c.words, hookCwd(in)) || c.after == "|" && !lineFilter(name, c.words[1:]) {
 			return nil, false
 		}
 		calls := pushCalls(c.words)
+		if settled && name != "cd" {
+			for at := 0; at < len(states); at += 2 {
+				place(calls, states[at].dir)
+			}
+			continue
+		}
 		var next []shellState
 		add := func(dir string, ok bool) {
 			if st := (shellState{dir, ok}); !slices.Contains(next, st) {
@@ -193,11 +210,7 @@ func placePushes(in *GateInput) (pushes []placedPush, ok bool) {
 				add(st.dir, st.ok) // the shell skips it
 				continue
 			}
-			for _, call := range calls {
-				if dir, ok := gitFolders.follow(call.folders, st.dir); ok {
-					pushes = append(pushes, placedPush{call, dir})
-				}
-			}
+			place(calls, st.dir)
 			to, entered := enter(c.words, st.dir)
 			if entered {
 				add(to, true)
@@ -213,6 +226,7 @@ func placePushes(in *GateInput) (pushes []placedPush, ok bool) {
 			return nil, false
 		}
 		states = next
+		settled = name != "cd" && c.after != "&&" && c.after != "||"
 	}
 	return pushes, true
 }
