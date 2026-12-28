@@ -28,13 +28,17 @@ import (
 // more than a path takes.
 const maxFile = 64 << 10
 
+// evalSymlinks resolves a path on disk. A test counts what is looked up.
+var evalSymlinks = filepath.EvalSymlinks
+
 // errNoConfigDir says that there is no config folder to keep entries in.
 var errNoConfigDir = errors.New("no config folder: the home folder isn't known, or XDG_CONFIG_HOME isn't an absolute path")
 
 // Place identifies a workspace in all checkouts of its repository.
 type Place struct {
 	// Dir is the repository's shared git folder, or the workspace's own folder
-	// outside git and where the checkout can't be confirmed.
+	// outside git and where the checkout can't be confirmed. Its links are
+	// resolved.
 	Dir string `json:"dir"`
 	// Path leads from the top of the checkout to the workspace, with "/"; ""
 	// when it is the top, or when Dir is the workspace's own folder.
@@ -48,7 +52,7 @@ type Place struct {
 // can bring one that leads to another repository.
 func PlaceOf(root string) Place {
 	dir := filepath.Clean(root)
-	if r, err := filepath.EvalSymlinks(dir); err == nil {
+	if r, err := evalSymlinks(dir); err == nil {
 		dir = r
 	}
 	own := Place{Dir: filepath.ToSlash(dir)}
@@ -59,6 +63,10 @@ func PlaceOf(root string) Place {
 			if !c.linked {
 				if d := c.CommonDir(); d != "" && c.In(d) {
 					common = d
+					// Named by a file, so its links aren't resolved yet.
+					if r, err := evalSymlinks(d); err == nil && !c.isDir {
+						common = r
+					}
 				}
 			}
 			rel, err := filepath.Rel(top, dir)
@@ -81,9 +89,13 @@ func PlaceOf(root string) Place {
 	}
 }
 
-// Same reports whether two places are the same workspace.
+// Same reports whether two places are the same workspace. Both folders were
+// resolved when their place was made, so their spelling decides first: a recorded
+// folder on a drive that doesn't answer is then never looked up for another
+// workspace.
 func (p Place) Same(q Place) bool {
-	return p.Path == q.Path && SamePath(filepath.FromSlash(p.Dir), filepath.FromSlash(q.Dir))
+	a, b := filepath.FromSlash(p.Dir), filepath.FromSlash(q.Dir)
+	return p.Path == q.Path && sameSpelling(a, b) && SamePath(a, b)
 }
 
 // Is reports whether a session was started in the workspace at root on this
@@ -175,33 +187,41 @@ func entriesDir() (string, error) {
 	return filepath.Join(base, "consigliere", "known-workspaces"), nil
 }
 
-// readSmall reads the file at path, following a link. A FIFO or a device is
-// refused: reading one could wait forever. An entry swapped after a check here or
-// in LookAt isn't caught: that needs a writer racing cg, not content planted in
-// advance.
+// readSmall reads the file at path, following a link.
 func readSmall(path string) ([]byte, error) {
-	info, err := os.Stat(path)
+	f, err := openFollowNoBlock(path)
+	if err != nil {
+		return nil, err
+	}
+	return readOpen(f)
+}
+
+// readOpen reads f and closes it. A FIFO or a device is refused: reading one could
+// wait forever. The open file is what is checked, so it is also what is read.
+func readOpen(f *os.File) ([]byte, error) {
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if info.IsDir() || info.Mode()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 || info.Size() > maxFile {
 		return nil, errors.New("it isn't a small regular file")
 	}
-	f, err := os.Open(path) //nolint:gosec // an entry of cg's own, or a git pointer file that is only compared
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, maxFile))
 }
 
 // readPointer returns the path a git pointer file holds, against base when it is
-// relative, or "". prefix is what the file starts with.
-func readPointer(path, prefix, base string) string {
+// relative, or "".
+func readPointer(path, base string) string {
 	data, err := readSmall(path)
 	if err != nil {
 		return ""
 	}
+	return pointer(data, "", base)
+}
+
+// pointer is readPointer for content that starts with prefix.
+func pointer(data []byte, prefix, base string) string {
 	p, ok := strings.CutPrefix(strings.TrimSpace(string(data)), prefix)
 	if p = strings.TrimSpace(p); !ok || p == "" {
 		return ""
@@ -213,11 +233,14 @@ func readPointer(path, prefix, base string) string {
 	return filepath.Clean(p)
 }
 
-// Checkout is what the .git of a folder is, looked up once: what is decided about
-// the folder goes by one look, not by several that could each see another entry.
+// Checkout is what the .git of a folder is, as one look found it. What is read or
+// compared later must still be that entry, so one put in its place meanwhile counts
+// for nothing.
 type Checkout struct {
 	// dotGit is the entry's path.
 	dotGit string
+	// entry is the entry itself, not what a link leads to.
+	entry fs.FileInfo
 	// err is why there is nothing to go by: no .git, or one that can't be read.
 	err error
 	// linked says that the entry is a link, on Windows also a junction.
@@ -236,14 +259,26 @@ func LookAt(dir string) Checkout {
 		c.err = err
 		return c
 	}
+	c.entry = entry
 	c.isDir = entry.IsDir()
 	if !c.isDir && !nofollow.IsRegular(entry) {
 		c.linked = true
 		info, err := os.Stat(c.dotGit)
 		c.isDir = err == nil && info.IsDir()
 	}
-	if !c.isDir {
-		c.gitDir = readPointer(c.dotGit, "gitdir:", dir)
+	if c.isDir {
+		return c
+	}
+	var data []byte
+	if c.linked {
+		data, err = readSmall(c.dotGit)
+	} else if f, oerr := nofollow.Open(c.dotGit); oerr != nil {
+		err = oerr
+	} else {
+		data, err = readOpen(f)
+	}
+	if err == nil {
+		c.gitDir = pointer(data, "gitdir:", dir)
 	}
 	return c
 }
@@ -262,7 +297,7 @@ func (c *Checkout) CommonDir() string {
 	case c.gitDir == "":
 		return ""
 	}
-	return readPointer(filepath.Join(c.gitDir, "commondir"), "", c.gitDir)
+	return readPointer(filepath.Join(c.gitDir, "commondir"), c.gitDir)
 }
 
 // In reports whether the checkout belongs to the repository whose common git
@@ -273,12 +308,13 @@ func (c *Checkout) CommonDir() string {
 // lists it under the git directory's path, not the checkout's.)
 func (c *Checkout) In(common string) bool {
 	if c.isDir {
-		return SamePath(c.dotGit, common)
+		info, err := os.Stat(common)
+		return err == nil && (c.linked || os.SameFile(c.entry, info)) && SamePath(c.dotGit, common)
 	}
 	if c.gitDir == "" || !SamePath(filepath.Dir(c.gitDir), filepath.Join(common, "worktrees")) {
 		return false
 	}
-	back := readPointer(filepath.Join(c.gitDir, "gitdir"), "", c.gitDir)
+	back := readPointer(filepath.Join(c.gitDir, "gitdir"), c.gitDir)
 	return back != "" && SamePath(back, c.dotGit)
 }
 
@@ -292,15 +328,15 @@ func (c *Checkout) In(common string) bool {
 // two spellings the string check can't equate (a bind mount, a Windows
 // junction), match nothing: the callers then fail closed.
 func SamePath(a, b string) bool {
-	ra, err := filepath.EvalSymlinks(a)
+	ra, err := evalSymlinks(a)
 	if err != nil {
 		return false
 	}
-	rb, err := filepath.EvalSymlinks(b)
+	rb, err := evalSymlinks(b)
 	if err != nil {
 		return false
 	}
-	if !strings.EqualFold(norm.NFC.String(filepath.Clean(ra)), norm.NFC.String(filepath.Clean(rb))) {
+	if !sameSpelling(ra, rb) {
 		return false
 	}
 	ia, err := os.Stat(ra)
@@ -312,4 +348,10 @@ func SamePath(a, b string) bool {
 		return false
 	}
 	return os.SameFile(ia, ib)
+}
+
+// sameSpelling compares two resolved paths, ignoring case and Unicode
+// normalisation. It looks nothing up.
+func sameSpelling(a, b string) bool {
+	return strings.EqualFold(norm.NFC.String(filepath.Clean(a)), norm.NFC.String(filepath.Clean(b)))
 }

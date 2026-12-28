@@ -279,3 +279,67 @@ func TestUnreadableEntry(t *testing.T) {
 	wantKnown(t, "unreadable", dir, false)
 	wantKnown(t, "beside an unreadable one", other, true)
 }
+
+// A lookup touches no recorded folder but one that is spelled like the workspace:
+// another one can be on a drive that doesn't answer.
+func TestLookupTouchesNoOtherFolder(t *testing.T) {
+	configHome(t)
+	main, linked := repo(t)
+	other, dir := t.TempDir(), t.TempDir()
+	for _, r := range []string{main, other, dir} {
+		record(t, r)
+	}
+	var looked []string
+	t.Cleanup(func() { evalSymlinks = filepath.EvalSymlinks })
+	evalSymlinks = func(p string) (string, error) {
+		looked = append(looked, p)
+		return filepath.EvalSymlinks(p)
+	}
+	for _, tc := range []struct {
+		root   string
+		want   bool
+		others []string
+	}{
+		{dir, true, []string{main, other}},
+		{linked, true, []string{dir, other}},
+		{t.TempDir(), false, []string{main, dir, other}},
+	} {
+		looked = nil
+		wantKnown(t, "looked up", tc.root, tc.want)
+		if len(looked) == 0 {
+			t.Fatal("nothing is counted")
+		}
+		for _, o := range tc.others {
+			r, err := filepath.EvalSymlinks(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range looked {
+				if p == o || p == r || p == filepath.Join(r, ".git") {
+					t.Errorf("looking up %s touched the recorded %s", tc.root, p)
+				}
+			}
+		}
+	}
+}
+
+// What is compared must still be the entry that was looked at.
+func TestCheckoutSwappedAfterTheLook(t *testing.T) {
+	main, _ := repo(t)
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	c := LookAt(dir)
+	dotGit := filepath.Join(dir, ".git")
+	if err := os.Rename(dotGit, filepath.Join(dir, "away")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(main, ".git"), dotGit); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("os.SameFile looks the path up again on Windows")
+	}
+	if c.In(filepath.Join(main, ".git")) {
+		t.Error("a link put in the place of the folder counts")
+	}
+}

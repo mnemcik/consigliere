@@ -256,6 +256,29 @@ func TestSessionMakesItsWorkspaceKnown(t *testing.T) {
 	}
 }
 
+// A5: with a file in the place of the entries' folder nothing is known, and
+// neither the gate nor a session command fails.
+func TestCommandsWithoutUsableEntries(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	w, x := committedWorkspace(t, cfgHome), plantedCheckout(t, cfgHome)
+	writeFile(t, filepath.Join(cfgHome, "consigliere"), "known-workspaces", "")
+	t.Setenv(envWorkspace, w)
+	t.Setenv("CLAUDE_PROJECT_DIR", w)
+	for name, out := range map[string]string{
+		"start-gate": mustSession(t, x, gateInput(t, "hi", x), "start-gate"),
+		"active":     mustSession(t, x, "", "active"),
+	} {
+		if !strings.Contains(out, passedText) || strings.Contains(out, "x-live") || strings.Contains(out, "x-own") {
+			t.Errorf("%s doesn't keep the session's own workspace:\n%s", name, out)
+		}
+	}
+	if known.Is(w) {
+		t.Error("known without a place to record it")
+	}
+}
+
 // R2: a workspace whose .cg.json can't be read isn't recorded, nor is a folder
 // that a relative CLAUDE_PROJECT_DIR leads to.
 func TestGateRecordsOnlyAReadableProject(t *testing.T) {
@@ -372,7 +395,7 @@ func TestPlainSessionWithoutItsProject(t *testing.T) {
 	cfgHome := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w, x := committedWorkspace(t, cfgHome), plantedCheckout(t, cfgHome)
-	const text = "can't tell which workspace this session was started in"
+	const text = "it knows of no workspace of this session's own"
 	for _, tc := range []struct {
 		name, id, value string
 		says            bool

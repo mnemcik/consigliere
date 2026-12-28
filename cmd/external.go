@@ -617,7 +617,7 @@ func (v *sessionView) note(errw io.Writer) {
 	}
 	if v.followed != "" && resolveSessionID("") != "" {
 		_, _ = fmt.Fprintln(errw, "note: cg uses the workspace "+session.QuotePath(v.followed)+", around the current directory, "+
-			"because it can't tell which workspace this session was started in. No session was started in this one on this machine.")
+			"because it knows of no workspace of this session's own. No session was started in this one on this machine.")
 	}
 }
 

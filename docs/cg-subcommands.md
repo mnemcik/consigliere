@@ -1309,9 +1309,10 @@ Two exceptions, both as before:
   its `.cg.json` can't be read. Claude Code runs it only once you trust the
   folder; `claude -p` asks nobody. `cg start` and bare `cg` record the workspace
   too, right before the agent starts, but not for Claude Code (the program in
-  `session.agent` has the file name `claude`), where you can still say no. An
-  agent that changes into a folder, or runs a command there, records nothing,
-  except where it runs `cg start` for an agent other than Claude Code.
+  `session.agent` has the file name `claude`), where you can still say no. cg
+  doesn't record a folder because an agent changes into it or works there. That
+  is no protection against commands run as you: they can run `cg start`, or the
+  gate's own command with another project folder, or write the file themselves.
   A workspace that Claude Code uses without cg's gate hook doesn't become known.
 - **Where it is kept.** One small JSON file per workspace in
   `~/.config/consigliere/known-workspaces/` (`$XDG_CONFIG_HOME/consigliere/…` when
