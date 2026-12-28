@@ -24,7 +24,7 @@ func git(t *testing.T, dir string, args ...string) {
 	if !gitx.Available() {
 		t.Skip("git not available")
 	}
-	if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // fixed test commands
+	if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // fixed test commands
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
@@ -53,7 +53,7 @@ func mkdir(t *testing.T, dir string) {
 
 func write(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil { //nolint:gosec // a test fixture
 		t.Fatal(err)
 	}
 }
@@ -133,7 +133,7 @@ func TestPlantedCheckoutIsNotKnown(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" {
 		planted("a .git that is a junction", func(dir string) {
-			if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(dir, ".git"), filepath.Join(main, ".git")).CombinedOutput(); err != nil { //nolint:gosec // a test fixture
+			if out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", filepath.Join(dir, ".git"), filepath.Join(main, ".git")).CombinedOutput(); err != nil { //nolint:gosec // a test fixture
 				t.Fatalf("mklink: %v\n%s", err, out)
 			}
 		})

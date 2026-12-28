@@ -254,7 +254,7 @@ func TestGateRecordsOnlyAReadableProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordProject(ws)
-	if err := os.WriteFile(config, old, 0o600); err != nil {
+	if err := os.WriteFile(config, old, 0o600); err != nil { //nolint:gosec // a test fixture
 		t.Fatal(err)
 	}
 	if known.Is(ws) {
@@ -391,7 +391,7 @@ func TestCheckoutsOfTheSessionsWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(nested, ".cg.json"), config, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(nested, ".cg.json"), config, 0o600); err != nil { //nolint:gosec // a test fixture
 		t.Fatal(err)
 	}
 	gitCommitAll(t, top)
@@ -436,7 +436,7 @@ func TestPlantedCheckoutOfTheSessionsRepository(t *testing.T) {
 			if err := os.Symlink(filepath.Join(w, ".git"), filepath.Join(x, ".git")); err != nil {
 				t.Skipf("no symlinks here: %v", err)
 			}
-		} else if err := os.WriteFile(filepath.Join(x, ".git"), pointer, 0o600); err != nil {
+		} else if err := os.WriteFile(filepath.Join(x, ".git"), pointer, 0o600); err != nil { //nolint:gosec // a test fixture
 			t.Fatal(err)
 		}
 		t.Setenv(envWorkspace, w)
@@ -473,7 +473,7 @@ func TestProjectIsPassedOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := exec.Command(bash, "-c", `. "$0" && exec "$1"`, filepath.ToSlash(file), filepath.ToSlash(exe)) //nolint:gosec // a test command
+	c := exec.CommandContext(t.Context(), bash, "-c", `. "$0" && exec "$1"`, filepath.ToSlash(file), filepath.ToSlash(exe)) //nolint:gosec // a test command
 	c.Env = append(os.Environ(), envTestPrintProject+"=1", "CLAUDE_CODE_SESSION_ID=s1")
 	out, err := c.CombinedOutput()
 	if err != nil {
