@@ -626,7 +626,8 @@ program than its own for the push.
   address exactly as `origin` has it: `git@host:owner/x`, `git@host:owner/x.git`
   and `ssh://git@host/owner/x` are three addresses. A repository that you clone in
   two of these ways needs two rows. cg gives no allow for `git://`, a relative
-  path, an IPv6 address, or an `ssh://` address with a `%`, whatever the row says.
+  path, an IPv6 address over `https` or `ssh`, or an `ssh://` address with a `%`,
+  whatever the row says.
 - **Never put a password or a token in a row.** A row for github.com doesn't need
   it. On another server, a clone with one in its address gets the question.
 - **Names from your SSH settings.** When your clones reach GitHub through a name
