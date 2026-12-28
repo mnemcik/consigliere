@@ -160,6 +160,35 @@ func TestPushOptionLimits(t *testing.T) {
 	})
 }
 
+// A push with options that has one reading is judged once: it starts as many
+// git processes as the plain push.
+func TestPushOptionsAskOnce(t *testing.T) {
+	f := newPushFixture(t)
+	processes := func(command string) int {
+		t.Helper()
+		dir := t.TempDir()
+		t.Setenv("GIT_TRACE2_EVENT", dir) // git writes a file there for each process
+		wantDecision(t, gate(t, f.areas, f.pr, command), "", command)
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(files)
+	}
+	const push = " push origin b1 b2 b3 b4"
+	plain := processes("git" + push)
+	if plain == 0 {
+		t.Skip("this git writes no trace")
+	}
+	for _, options := range []string{" -C .", " --no-pager", " -c http.x=y"} {
+		if got := processes("git" + options + push); got != plain {
+			t.Errorf("git%s%s: %d git processes, the plain push has %d", options, push, got, plain)
+		}
+	}
+	// Two readings: the second one is looked at too.
+	f.check(f.pr, map[string][]string{"deny": {"git -C . push origin b1 git push origin main"}})
+}
+
 // A push gets an allow only where git finds the repository through a `.git`
 // folder or file (R9). What is denied stays denied.
 func TestPushFoundByDotGit(t *testing.T) {

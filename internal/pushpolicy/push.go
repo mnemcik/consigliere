@@ -61,7 +61,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 	if len(pushes) == 0 {
 		return "", false // `git commit -m "… git push …"`
 	}
-	repo, options := repos.at(ctx, dir), false
+	repo, twoReadings := repos.at(ctx, dir), false
 	switch repo.policy {
 	case Direct:
 		repo.load(ctx)
@@ -80,7 +80,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 			}
 			return permission("deny", v.deny), true
 		}
-		options = options || p.options
+		twoReadings = twoReadings || p.twoReadings
 		// A setting can name a program that git runs, so `-c` gets no allow.
 		sure = sure && !v.unsure && !p.settings
 		for _, b := range v.branches {
@@ -90,7 +90,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 		}
 	}
 	if !sure || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
-		if options { // pushCalls has a second reading, with names of its own to ask about
+		if twoReadings { // the other one has names of its own to ask about
 			return denyPush(ctx, &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}, in)
 		}
 		return "", false
@@ -276,6 +276,8 @@ type gitCall struct {
 	folders  []shellWord // the values of `-C`
 	settings bool        // it has a `-c`
 	options  bool        // it has any option before its name
+	// twoReadings: pushCalls reads another push in the same words.
+	twoReadings bool
 }
 
 // plainFirst sorts the calls without options first: the others must not use up
@@ -480,6 +482,7 @@ func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
 				gitDir = to
 			}
 			if call.name == pushName {
+				call.twoReadings = len(pushCalls(c.words)) > 1
 				pushes = append(pushes, call)
 			}
 		}

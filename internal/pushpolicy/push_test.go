@@ -506,9 +506,18 @@ func TestPushLongCommand(t *testing.T) {
 	}
 	nested := "x " + strings.Repeat("git -C ", 50000) + "git push origin main"
 	followed := "make x; " + strings.Repeat("cd sub; cd ~/; ", 20000) + "git push origin main"
-	// Many folders the shell may be in, and as many missing ones from each.
+	// Many folders the shell may be in, as each `cd` may be skipped, and many
+	// missing ones from each.
 	f.pushFolder(strings.Repeat("d/", maxPushFolders-4))
-	missing := "make x; " + strings.Repeat("cd d; ", maxPushFolders-4)
+	missing := strings.Repeat("make x && cd d; ", maxPushFolders-4)
+	starts := map[string]bool{}
+	pushes, _ := placePushes(GateInput{Command: missing + "git push", SessionCWD: f.pr})
+	for _, p := range pushes {
+		starts[p.dir] = true
+	}
+	if len(starts) != maxPushFolders-3 {
+		t.Fatalf("the command with missing folders starts from %d folders, want %d", len(starts), maxPushFolders-3)
+	}
 	for i := range 10000 {
 		missing += "git -C n" + strconv.Itoa(i) + " push; "
 	}
