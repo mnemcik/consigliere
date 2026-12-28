@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.14.0](https://github.com/mnemcik/consigliere/compare/v2.13.0...v2.14.0) (2026-12-28)
+
+
+### Features
+
+* the push check reads git options before push ([#565](https://github.com/mnemcik/consigliere/issues/565)) ([5fcb7e2](https://github.com/mnemcik/consigliere/commit/5fcb7e25ce1639b452a0284a388528699c3e751e))
+
 ## [2.13.0](https://github.com/mnemcik/consigliere/compare/v2.12.4...v2.13.0) (2026-12-27)
 
 
