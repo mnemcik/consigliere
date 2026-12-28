@@ -658,7 +658,7 @@ program than its own for the push.
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of
 `$CLAUDE_PROJECT_DIR`; with neither they stay silent. A mistake in the
-workspace's `.cg.json` doesn't turn them off, see
+workspace's `.cg.json` doesn't turn them off, but no push gets an allow then, see
 [A `.cg.json` that can't be read](#a-cgjson-that-cant-be-read). They never take the
 workspace from the hook's `cwd`. So a `git push` run with the hook's `cwd` in an
 external repository gets the decisions the area files make for it (including
@@ -887,9 +887,11 @@ While the file can't be read:
 
 A valid file with another `type` isn't a workspace's, so `CG_WORKSPACE` then
 gives way to the project directory. So does a folder in `CG_WORKSPACE` that can't
-be looked at, because a folder above it can't be entered or is a file. When the
-project directory has no workspace either, that folder is still used: its push
-rules can't be read, but a landing that cg can't place is refused.
+be looked at, because it or a folder above it can't be entered, or because one
+above it is a file. When the project directory has no workspace either, that
+folder is still used: its push rules can't be read, but a landing that cg can't
+place is refused. When the project directory itself can't be looked at, the
+workspace around it counts, but only its refusals: no push gets an allow.
 
 ### Machine-local settings (`.cg.local.json`)
 

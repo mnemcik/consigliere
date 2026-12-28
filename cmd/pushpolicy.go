@@ -96,7 +96,8 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	// With settings that can't be read, only the refusals stand.
+	// With settings that can't be read, or that may lie in a nearer folder, only
+	// the refusals stand.
 	out, _ := pushpolicy.Gate(ctx, filepath.Join(ws.dir, "areas"), &pushpolicy.GateInput{
 		ToolName:     in.ToolName,
 		Command:      in.ToolInput.Command,
@@ -104,7 +105,7 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		SessionCWD:   in.CWD,
 
 		GitHubSSHHosts: ws.cfg.GitHubSSHHosts(),
-		NoAllow:        ws.unreadable != nil,
+		NoAllow:        ws.unreadable != nil || ws.passed,
 	})
 	if in.ToolName == "Bash" && pushpolicy.MayConcern(in.ToolInput.Command) {
 		out = withSystemMessage(out, ws.notice())
@@ -125,6 +126,9 @@ type hookRoot struct {
 	// unreadable says why the .cg.json that is there can't be read. The hook
 	// then goes on with the defaults, and the push check only refuses.
 	unreadable error
+	// passed says that a folder nearer to the project directory couldn't be
+	// looked at, and may be the workspace: the push check then only refuses too.
+	passed bool
 }
 
 // notice is what a hook says about a .cg.json that can't be read, "" when
@@ -156,15 +160,15 @@ func cantReadConfig(dir string, err error) string {
 // explicit root a hook acts as it does outside a workspace.
 func hookWorkspace(projectDir string) hookRoot {
 	_, dir, cfg, _, err := inspectSession()
-	named := hookRoot{dir, cfg, err}
+	named := hookRoot{dir: dir, cfg: cfg, unreadable: err}
 	if cfg != nil || workspace.Held(err) {
 		return named
 	}
 	// A relative project directory would be read against the current
 	// directory: ignored, as a relative CG_WORKSPACE is.
 	if filepath.IsAbs(projectDir) {
-		if dir, cfg, err := workspace.Locate(projectDir); dir != "" {
-			return hookRoot{dir, cfg, err}
+		if dir, cfg, passed, err := workspace.Locate(projectDir); dir != "" {
+			return hookRoot{dir: dir, cfg: cfg, unreadable: err, passed: passed}
 		}
 	}
 	// None, or a folder in CG_WORKSPACE that can't be looked at. Nothing shows

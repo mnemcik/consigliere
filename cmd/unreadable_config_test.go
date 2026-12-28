@@ -168,6 +168,24 @@ func TestPushGateUnreadableConfigInsideAnotherWorkspace(t *testing.T) {
 	}
 }
 
+// A project folder that can't be looked at may be a workspace of its own, so the
+// one around it only refuses.
+func TestPushGateUnseenProjectFolderGetsNoAllow(t *testing.T) {
+	if isWindowsOS {
+		t.Skip("Windows reports a path below a file as one that doesn't exist")
+	}
+	ext, ws := externalClone(t, "org/r"), policyWorkspace(t, "| org/r | pr |\n")
+	writeFile(t, ws, "file", "x")
+	for projectDir, feature := range map[string]string{ws: "allow", filepath.Join(ws, "file", "sub"): ""} {
+		setHookEnv(t, "", projectDir)
+		for command, want := range map[string]string{"git push origin main": "deny", "git push origin feature": feature} {
+			if got, message := hookMessage(t, pushGate(t, "", ext, command)); got != want || message != "" {
+				t.Errorf("%s: %q: got %q, want %q, message %q", projectDir, command, got, want, message)
+			}
+		}
+	}
+}
+
 // R2: a name for github.com that .cg.json lists brings no allow while another
 // setting in the file is wrong. The refusal needs no such name.
 func TestPushGateUnreadableConfigNamesNoHost(t *testing.T) {

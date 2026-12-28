@@ -118,7 +118,7 @@ type GateInput struct {
 	// github.com, from the session's workspace.
 	GitHubSSHHosts []string
 	// NoAllow turns each allow into no answer, for a workspace whose settings
-	// can't be read. The denies stand.
+	// can't be read or that may not be the nearest one. The denies stand.
 	NoAllow bool
 }
 

@@ -41,7 +41,7 @@ func TestInspectAndLocate(t *testing.T) {
 				t.Errorf("Inspect: %v, want %v", err, tc.want)
 			}
 
-			root, cfg, err := Locate(sub)
+			root, cfg, _, err := Locate(sub)
 			if found := root == dir; found != (tc.want == nil || errors.Is(tc.want, errAny)) {
 				t.Errorf("Locate = %q, want the folder only when it has a workspace's file or an unreadable one", root)
 			}
@@ -67,7 +67,7 @@ func TestLocateStructuralMarkers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if root, cfg, err := Locate(filepath.Join(dir, "areas")); root != dir || cfg != nil || err != nil {
+	if root, cfg, _, err := Locate(filepath.Join(dir, "areas")); root != dir || cfg != nil || err != nil {
 		t.Errorf("Locate = %q, %+v, %v, want %q", root, cfg, err, dir)
 	}
 }

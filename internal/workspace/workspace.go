@@ -487,21 +487,24 @@ func Held(err error) bool {
 
 // Locate walks up from startDir as FindRoot does, but a folder that holds a
 // .cg.json that can't be read is the workspace too: it returns that folder and
-// why. cfg is nil then, and when only the structural markers matched.
-func Locate(startDir string) (root string, cfg *Config, unreadable error) {
+// why. cfg is nil then, and when only the structural markers matched. passed
+// says that a folder on the way up couldn't be looked at: it may be the nearer
+// workspace.
+func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable error) {
 	for dir := filepath.Clean(startDir); ; {
 		cfg, err := Inspect(dir)
 		switch {
 		case err == nil:
-			return dir, cfg, nil
+			return dir, cfg, passed, nil
 		case Held(err):
-			return dir, nil, err
+			return dir, nil, passed, err
 		case HasStructuralMarkers(dir):
-			return dir, nil, nil
+			return dir, nil, passed, nil
 		}
+		passed = passed || Unreadable(err)
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", nil, nil
+			return "", nil, passed, nil
 		}
 		dir = parent
 	}
