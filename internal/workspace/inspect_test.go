@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -69,5 +70,35 @@ func TestLocateStructuralMarkers(t *testing.T) {
 	}
 	if root, cfg, _, err := Locate(filepath.Join(dir, "areas")); root != dir || cfg != nil || err != nil {
 		t.Errorf("Locate = %q, %+v, %v, want %q", root, cfg, err, dir)
+	}
+}
+
+// Only a folder that can't be looked at counts as passed on the way up, not one
+// that is missing, has no .cg.json, or has another type's.
+func TestLocatePassed(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ConfigFile, `{"type":"consigliere"}`)
+	write("plain/file", "x")
+	write("other/"+ConfigFile, `{"type":"other"}`)
+	for start, want := range map[string]bool{
+		"":               false,
+		"plain":          false,
+		"gone/deeper":    false,
+		"other":          false,
+		"plain/file/sub": runtime.GOOS != "windows", // there it doesn't exist
+	} {
+		root, cfg, passed, err := Locate(filepath.Join(dir, filepath.FromSlash(start)))
+		if root != dir || cfg == nil || err != nil || passed != want {
+			t.Errorf("%q: Locate = %q, %+v, %v, %v, want passed %v", start, root, cfg, passed, err, want)
+		}
 	}
 }

@@ -493,6 +493,7 @@ func Held(err error) bool {
 func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable error) {
 	for dir := filepath.Clean(startDir); ; {
 		cfg, err := Inspect(dir)
+		passed = passed || Unreadable(err)
 		switch {
 		case err == nil:
 			return dir, cfg, passed, nil
@@ -501,7 +502,6 @@ func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable 
 		case HasStructuralMarkers(dir):
 			return dir, nil, passed, nil
 		}
-		passed = passed || Unreadable(err)
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil, passed, nil
