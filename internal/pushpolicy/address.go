@@ -27,15 +27,14 @@ var (
 	// authorityRe reads `[user@]host[:port]`. A character it doesn't know makes
 	// the address unreadable: git, ssh and curl could take another part of it
 	// for the host.
-	authorityRe = regexp.MustCompile(`^([A-Za-z0-9_.~%:+=-]*@)?([A-Za-z0-9_][A-Za-z0-9_.-]*)(?::([0-9]+))?$`)
+	authorityRe = regexp.MustCompile(`^(?:[A-Za-z0-9_.~%:+=-]*@)?([A-Za-z0-9_][A-Za-z0-9_.-]*)(?::([0-9]+))?$`)
 )
 
 // address is where a repository is. Two addresses name the same repository when
 // they are equal. The zero address names nothing.
 type address struct {
-	host, port, path string // over https or ssh; port "" is the protocol's own
-	scheme, user     string // "" for a repository on GitHub; user is for ssh only
-	literal          string // any other address, as written
+	port, path string // on GitHub; port "" is the protocol's own
+	literal    string // on any other server, as written
 }
 
 // readAddress reads an address as git does. sshHosts are the names that stand
@@ -54,7 +53,7 @@ func readAddress(s string, sshHosts []string) (a address, ok bool) {
 				return address{}, false
 			}
 			authority, path, _ := strings.Cut(rest, "/")
-			return serverAddress(scheme, authority, "/"+path, sshHosts)
+			return serverAddress(s, scheme, authority, path, sshHosts)
 		}
 		return address{}, false
 	}
@@ -70,32 +69,27 @@ func readAddress(s string, sshHosts []string) (a address, ok bool) {
 	if !found || strings.HasPrefix(path, ":") {
 		return address{}, false
 	}
-	return serverAddress(schemeSSH, host, path, sshHosts)
+	return serverAddress(s, schemeSSH, host, path, sshHosts)
 }
 
-// serverAddress reads an address over https or ssh. path is as git asks the
-// server for it: in an ssh address it starts with a slash unless it is
-// relative to the user's home folder.
-func serverAddress(scheme, authority, path string, sshHosts []string) (address, bool) {
+// serverAddress reads s, an address over https or ssh. GitHub has one repository
+// of a name, however it is reached. On another server the user, the port, the
+// letter case or a slash can lead to another one, so there only the same text
+// is the same address.
+func serverAddress(s, scheme, authority, path string, sshHosts []string) (address, bool) {
 	m := authorityRe.FindStringSubmatch(authority)
-	path = strings.TrimSuffix(strings.TrimRight(path, "/"), ".git")
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
 	if m == nil || strings.Trim(path, "/") == "" || strings.ContainsFunc(path, unicode.IsSpace) {
 		return address{}, false
 	}
-	a := address{scheme: scheme, host: strings.ToLower(m[2]), port: m[3], path: path}
-	if scheme == schemeSSH && a.port == "22" || scheme == schemeHTTPS && a.port == "443" {
-		a.port = ""
+	host, port := m[1], m[2]
+	if scheme == schemeSSH && port == "22" || scheme == schemeHTTPS && port == "443" {
+		port = ""
 	}
-	if scheme == schemeSSH && a.port == "" && slices.Contains(sshHosts, m[2]) {
-		a.host = githubHost
+	if strings.EqualFold(host, githubHost) || scheme == schemeSSH && port == "" && slices.Contains(sshHosts, host) {
+		return address{port: port, path: path}, true
 	}
-	switch {
-	case a.host == githubHost: // however it is reached, it has one repository of a name
-		a.scheme, a.path = "", strings.TrimLeft(path, "/")
-	case scheme == schemeSSH: // each user can have folders of their own, and ssh settings go by the host as written
-		a.user, a.host = m[1], m[2]
-	}
-	return a, true
+	return address{literal: s}, true
 }
 
 // cellAddress is the repository a table cell names.
@@ -112,7 +106,7 @@ func cellAddress(cell string, sshHosts []string) (address, bool) {
 		if strings.Trim(owner, ".") == "" || strings.Trim(repo, ".") == "" {
 			return address{}, false // `../x` is a path
 		}
-		return address{host: githubHost, path: cell}, true
+		return address{path: cell}, true
 	}
 	return readAddress(cell, sshHosts)
 }

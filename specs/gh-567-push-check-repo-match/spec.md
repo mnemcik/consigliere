@@ -23,12 +23,8 @@ is good enough for an **allow**. A refusal keeps the wider comparison it has tod
     `ssh://[user@]host[:port]/path` and `[user@]host:path` name the same repository WHEN port and path are the same. The
     user, the protocol's own port, slashes around the path and one `.git` at its end don't count. `https` and `ssh`
     count as the same.
-  - On any other server, `https` and `ssh` addresses are different ones. An address names the repository WHEN host, port
-    and path are the same, and for ssh also the user, the letter case of the host and whether the path starts with a
-    slash (`ssh://h/x` is `h:/x`, not `h:x`). For `https` the letter case of the host doesn't count. The protocol's own
-    port, slashes at the end of the path and one `.git` there don't count for either. For ssh, an address without a user
-    and one with a user are different ones.
-  - An address with `http://` or `file://`, or an absolute path, names only an origin written in the same way.
+  - Every other address of the form `https://`, `ssh://`, `[user@]host:path`, `http://`, `file://` or an absolute path
+    names only an origin written in exactly the same way, character for character.
   - Any other form names nothing: a relative path, another protocol, or a host or user with a character cg doesn't
     expect there.
 - **R5** cg doesn't look up a host, so a name from the user's SSH settings is a host of its own. The setting
@@ -42,7 +38,7 @@ is good enough for an **allow**. A refusal keeps the wider comparison it has tod
     and names no port or port 22, THEN its host counts as `github.com`. The name has to be written as in the list,
     letter case included. For `https` the setting never counts.
   - Without the setting, or with an empty list, no name stands for `github.com`. A row can still hold an address with
-    such a name (R4), which then names only that host.
+    such a name (R4), which then names only an origin written like it.
 - **R6** The setting is read from the session's workspace, where the hook also finds the area files, and never from the
   clone the push comes from or from the folder the hook runs in.
 - **R7** A value cg can't use never gives an allow and never stops the check. An entry that isn't a text of letters,
@@ -84,11 +80,9 @@ Go tests in `internal/pushpolicy`, except A8 and where it says otherwise. A1 fai
   `ssh://git@github.com/owner/repo`, `ssh://git@github.com:22/owner/repo.git`, `https://github.com/owner/repo.git`,
   `https://user:token@GitHub.com/owner/repo/`. These get no answer: `http://`, `git://`, another port,
   `git@work:owner/repo.git` without the setting, and `github.com` as the user name, a part of the host or a part of the path.
-- **A3** A row with an address gives the allow for that server only: a name from the SSH settings, another host, a port,
-  an absolute path. The same row with another host, port or path gives none. On a server other than `github.com`, an ssh
-  row gives none for another user, for an address without a user where the row has one (and the other way round), for
-  the host in another letter case, for the path with and without a slash at its start, or for `https`; an `https` row
-  gives none for ssh.
+- **A3** A row with an address on another server gives the allow for an origin written like it: with a name from the SSH
+  settings, another host, a port, an absolute path. It gives none for an origin that differs in the host, its letter
+  case, the user, the port (also the protocol's own), the path, a slash or `.git` at its end, or the protocol.
 - **A4** Cells: plain, in backticks, a Markdown link and a link whose text names another repository are read as R2 says.
   A cell with other text gives no allow, nor does a row where `owner/repo` stands only in a later cell than another
   repository.
