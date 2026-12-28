@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.1](https://github.com/mnemcik/consigliere/compare/v2.15.0...v2.15.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* a mistake in .cg.json no longer turns off the push check ([#575](https://github.com/mnemcik/consigliere/issues/575)) ([eab88c3](https://github.com/mnemcik/consigliere/commit/eab88c3d88300455163a2ff8286cb5fc5e4d0c23))
+* the push check doesn't repeat its work for a command in many folders ([#583](https://github.com/mnemcik/consigliere/issues/583)) ([e7bd323](https://github.com/mnemcik/consigliere/commit/e7bd323aeb17a4bb6b66807deb86c9ac602db168))
+
 ## [2.15.0](https://github.com/mnemcik/consigliere/compare/v2.14.0...v2.15.0) (2026-12-28)
 
 
