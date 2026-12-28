@@ -94,11 +94,15 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	// Settings that can't be read name no hosts; the refusals still stand.
+	cfg, _ := workspace.Detect(root)
 	decision, emit := pushpolicy.Gate(ctx, filepath.Join(root, "areas"), pushpolicy.GateInput{
 		ToolName:     in.ToolName,
 		Command:      in.ToolInput.Command,
 		ToolInputCWD: in.ToolInput.CWD,
 		SessionCWD:   in.CWD,
+
+		GitHubSSHHosts: cfg.GitHubSSHHosts(),
 	})
 	if emit {
 		_, _ = fmt.Fprintln(session.RawWriter(cmd.OutOrStdout()), decision) // JSON

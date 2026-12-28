@@ -1,0 +1,206 @@
+package pushpolicy
+
+import (
+	"context"
+	"net/url"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// originFixture is a clone on main, with a branch feat, whose origin a test
+// changes. Nothing contacts it.
+type originFixture struct {
+	*pushFixture
+	dir string
+}
+
+func newOriginFixture(t *testing.T) *originFixture {
+	t.Helper()
+	f := &originFixture{pushFixture: newPushFixture(t)}
+	f.dir = gitRepo(t, filepath.Join(f.base, "clone"), "x/x")
+	f.git(f.dir, "branch", "feat")
+	knowDefaultBranch(t, f.dir)
+	return f
+}
+
+// answers asks about a push that may get an allow under each policy, with rows
+// that name the repository in cell, and compares it with want. It also checks
+// that a push to main and a direct landing are refused where the wide
+// comparison finds the repository declared `pr`.
+func (f *originFixture) answers(t *testing.T, cell, origin string, sshHosts []string, want string) {
+	t.Helper()
+	f.git(f.dir, "remote", "set-url", "origin", origin)
+	origin = f.git(f.dir, "remote", "get-url", "origin")
+	for policy, branch := range map[string]string{Direct: "main", PR: "feat"} {
+		areas := t.TempDir()
+		writeArea(t, areas, "a.md", "| Repo | Path | Policy |\n|---|---|---|\n| "+cell+" | `~/x` | "+policy+" |\n")
+		ask := func(command string) string {
+			out, _ := Gate(context.Background(), areas, GateInput{ToolName: "Bash", Command: command, SessionCWD: f.dir, GitHubSSHHosts: sshHosts})
+			return out
+		}
+		label := policy + " " + cell + " for " + origin + ": "
+		wantDecision(t, ask("git push origin "+branch), want, label+"push "+branch)
+		if policy == PR && Lookup(areas, slugFromRemote(origin)) == PR {
+			wantDecision(t, ask("git push origin main"), "deny", label+"push main")
+			wantDecision(t, ask("cg worktree land --strategy direct-to-main"), "deny", label+"land")
+		}
+	}
+}
+
+func TestAllowNeedsTheDeclaredRepository(t *testing.T) {
+	t.Parallel()
+	f := newOriginFixture(t)
+	abs := filepath.ToSlash(filepath.Join(f.base, "owner", "repo.git"))
+	const bare = "owner/repo"
+	for _, c := range []struct {
+		cell, want string
+		origins    []string
+	}{
+		{bare, "allow", []string{
+			"git@github.com:owner/repo.git", "github.com:owner/repo", "ssh://git@github.com/owner/repo", "ssh://git@github.com:22/owner/repo.git",
+			"https://github.com/owner/repo.git", "https://github.com:443/owner/repo", "https://user:token@GitHub.com/owner/repo/",
+		}},
+		{bare, "", []string{
+			"git@other.example.invalid:owner/repo.git", "https://other.example.invalid/owner/repo", "https://other.example.invalid/x/owner/repo", "git@github.com:x/owner/repo.git",
+			"git@github.com:owner/rep.git", "git@github.com:wner/repo.git", "git@github.com:owner/repo2.git",
+			"http://github.com/owner/repo", "git://github.com/owner/repo", "ssh://git@github.com:2222/owner/repo", "https://github.com:22/owner/repo", "ssh://git@github.com:443/owner/repo",
+			"git@work:owner/repo.git", "https://github.com@other.example.invalid/owner/repo", "https://github.com:x@other.example.invalid/owner/repo", "github.com@other.example.invalid:owner/repo",
+			"https://github.com.example.invalid/owner/repo", "https://x-github.com/owner/repo", "https://other.example.invalid/github.com/owner/repo", "https://other.example.invalid:github.com/owner/repo",
+			`https://other.example.invalid\@github.com/owner/repo`, "https://a@b@github.com/owner/repo", "https://github.com?x/owner/repo", "https://github.com#x/owner/repo", "https://github.com%2f/owner/repo",
+			"https://github.com/owner/repo?x", "https://github.com/owner/repo#x", "https://github.com/x/../owner/repo", "https://github.com/owner/repo/.git", "github.com::owner/repo", "HTTPS://github.com/owner/repo",
+			"../owner/repo", "./owner/repo", abs, "file://github.com/owner/repo", "[github.com]:owner/repo", "[github.com:22]:owner/repo",
+		}},
+		{"work:owner/repo", "allow", []string{"git@work:owner/repo.git", "ssh://work/owner/repo", "ssh://git@WORK:22/owner/repo.git", "https://work/owner/repo"}},
+		{"work:owner/repo", "", []string{"git@github.com:owner/repo.git", "git@work2:owner/repo.git", "ssh://work:2222/owner/repo", "git@work:x/owner/repo", "git@work:owner/repo2"}},
+		{"ssh://git@git.example.invalid:2222/owner/repo.git", "allow", []string{"ssh://git@git.example.invalid:2222/owner/repo.git", "ssh://Git.example.invalid:2222/owner/repo"}},
+		{"ssh://git@git.example.invalid:2222/owner/repo.git", "", []string{"ssh://git@git.example.invalid/owner/repo.git", "git@git.example.invalid:owner/repo", "ssh://git@github.com:2222/owner/repo", "https://git.example.invalid/owner/repo"}},
+		{"https://git.example.invalid/group/owner/repo", "allow", []string{"https://git.example.invalid/group/owner/repo.git", "git@git.example.invalid:group/owner/repo.git"}},
+		{"https://git.example.invalid/group/owner/repo", "", []string{"https://git.example.invalid/owner/repo", "https://git.example.invalid/group2/owner/repo"}},
+		{"http://git.example.invalid/owner/repo", "allow", []string{"http://git.example.invalid/owner/repo"}},
+		{"http://git.example.invalid/owner/repo", "", []string{"https://git.example.invalid/owner/repo", "http://git.example.invalid/owner/repo.git"}},
+		{abs, "allow", []string{abs}},
+		{abs, "", []string{abs + "/", "file://" + abs, "git@github.com:owner/repo.git"}},
+		{"../owner/repo", "", []string{"../owner/repo", "git@github.com:owner/repo.git"}},
+	} {
+		for _, origin := range c.origins {
+			f.answers(t, c.cell, origin, nil, c.want)
+		}
+	}
+}
+
+// Which cell of a row names the repository, and how it may be written.
+func TestAllowCells(t *testing.T) {
+	t.Parallel()
+	f := newOriginFixture(t)
+	const origin = "git@github.com:owner/repo.git"
+	for cell, want := range map[string]string{
+		"owner/repo": "allow", "`owner/repo`": "allow", "` owner/repo `": "allow", "1 | `owner/repo`": "allow", "~/x/owner/repo | owner/repo": "allow",
+		"[owner/repo](https://github.com/owner/repo)": "allow", "[`owner/repo`](https://github.com/owner/repo)": "allow",
+		"[other/one](https://github.com/owner/repo)": "allow", "https://github.com/owner/repo": "allow", "`git@github.com:owner/repo.git`": "allow",
+		"[owner/repo](https://github.com/other/one)": "", "[owner/repo](https://other.example.invalid/owner/repo)": "", "[owner/repo](owner/repo)": "", "[x](../owner/repo.md)": "",
+		"`owner/repo` (old)": "", "see owner/repo": "", "**owner/repo**": "", "``owner/repo``": "", "`owner/repo": "", "owner/repo, owner/repo2": "",
+		"other/one | owner/repo": "", "fork of owner/repo | other/one": "", "owner/repo2": "", "owner/repo.git": "",
+		"owner/repo | direct | pr": "",
+	} {
+		f.answers(t, cell, origin, nil, want)
+	}
+}
+
+// Names from the SSH settings that the workspace says stand for GitHub.
+func TestAllowSSHHosts(t *testing.T) {
+	t.Parallel()
+	f := newOriginFixture(t)
+	hosts := []string{"other", "work"}
+	for _, o := range []string{"git@work:owner/repo.git", "work:owner/repo", "ssh://git@work/owner/repo", "ssh://git@work:22/owner/repo"} {
+		f.answers(t, "owner/repo", o, hosts, "allow")
+		f.answers(t, "https://github.com/owner/repo", o, hosts, "allow")
+		f.answers(t, "work:owner/repo", o, hosts, "allow")
+		f.answers(t, "owner/repo", o, nil, "")
+		f.answers(t, "owner/repo", o, []string{"other"}, "")
+	}
+	f.answers(t, "owner/repo", "https://github.com/owner/repo", hosts, "allow")
+	f.answers(t, "work:owner/repo", "https://github.com/owner/repo", hosts, "allow")
+	for _, o := range []string{"https://work/owner/repo", "ssh://git@work:2222/owner/repo", "git@Work:owner/repo.git", "git@work2:owner/repo.git", "work@example.invalid:owner/repo", "git@work:x/repo", "http://work/owner/repo"} {
+		f.answers(t, "owner/repo", o, hosts, "")
+	}
+}
+
+// The folder of the push decides, however the command gets there. In a
+// submodule that is the submodule's own origin.
+func TestAllowFolderOrigin(t *testing.T) {
+	t.Parallel()
+	f := newPushFixture(t)
+	source := gitRepo(t, filepath.Join(f.base, "source"), "x/x")
+	f.git(f.pr, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", filepath.ToSlash(source), "sub")
+	sub := filepath.Join(f.pr, "sub")
+	f.git(sub, "branch", "feat")
+	for origin, want := range map[string]string{
+		"git@github.com:org/%.git": "allow", "git@other.example.invalid:org/%.git": "", "https://other.example.invalid/x/org/%": "", "git@github.com:rg/%.git": "",
+	} {
+		for repo, branch := range map[string]string{"direct-repo": "main", "pr-repo": "feat"} {
+			f.git(sub, "remote", "set-url", "origin", strings.Replace(origin, "%", repo, 1))
+			push := " push origin " + branch
+			f.check(sub, map[string][]string{want: {"git" + push}})
+			f.check(f.pr, map[string][]string{want: {"cd " + slashed(sub) + " && git" + push, "git -C " + slashed(sub) + push, "cd sub && git" + push}})
+		}
+	}
+}
+
+// The address that git really uses counts, not the one in the settings.
+func TestAllowRewrittenOrigin(t *testing.T) {
+	t.Parallel()
+	f := newOriginFixture(t)
+	f.git(f.dir, "config", "url.https://github.com/.insteadOf", "gh:")
+	f.git(f.dir, "config", "url.https://other.example.invalid/moved/.insteadOf", "https://github.com/moved/")
+	f.answers(t, "owner/repo", "gh:owner/repo", nil, "allow")
+	f.answers(t, "moved/owner", "https://github.com/moved/owner", nil, "")
+}
+
+func TestReadAddressWindowsPaths(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "windows" {
+		t.Skip("drive letters are paths on Windows only")
+	}
+	for s, want := range map[string]bool{`C:\x\owner\repo`: true, "C:/x/owner/repo": true, `\\nas\owner\repo`: true, "C:owner/repo": false} {
+		if a, ok := readAddress(s, []string{"C"}); ok != want || ok && a.literal != s {
+			t.Errorf("readAddress(%q) = %+v, %v", s, a, ok)
+		}
+	}
+}
+
+func FuzzReadAddress(f *testing.F) {
+	for _, s := range []string{
+		"https://github.com/o/r", "https://u:p@github.com:443/o/r.git", "ssh://git@github.com/o/r", "git@github.com:o/r", "https://x\\@github.com/o/r", "https://a@b@github.com/o/r",
+		"https://github.com:x@y/o/r", "", ":", "://", "ssh://", "https:///o/r", "a::b", "[o/r](https://github.com/o/r)", "`o/r`", "``", "`",
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		_, _ = cellAddress(s, []string{"work"})
+		a, ok := readAddress(s, nil)
+		if !ok {
+			if a != (address{}) {
+				t.Errorf("%q names nothing, but reads as %+v", s, a)
+			}
+			return
+		}
+		if a.host != githubHost || !strings.Contains(s, "://") {
+			return
+		}
+		u, err := url.Parse(s)
+		if err != nil {
+			// net/url refuses paths that cg compares as written; its view of
+			// the server is what counts here.
+			end := strings.Index(s, "://") + 3
+			end += strings.Index(s[end:], "/")
+			if u, err = url.Parse(s[:end]); err != nil {
+				t.Skip("net/url can't read the server either")
+			}
+		}
+		if !strings.EqualFold(u.Hostname(), githubHost) {
+			t.Errorf("%q is on %q for net/url, on %s for cg", s, u.Hostname(), githubHost)
+		}
+	})
+}

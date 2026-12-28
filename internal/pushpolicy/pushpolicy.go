@@ -41,11 +41,16 @@ const (
 // disagreement, so with one present Lookup never returns "direct". Ports
 // lookup-push-policy.sh.
 func Lookup(areasDir, slug string) string {
+	contents, refused := areaContents(areasDir)
+	return lookup(contents, refused, slug)
+}
+
+// lookup is Lookup in the texts that areaContents returned.
+func lookup(contents []string, refused bool, slug string) string {
 	if slug == "" {
 		return Unknown
 	}
 	found := map[string]bool{}
-	contents, refused := areaContents(areasDir)
 	for _, data := range contents {
 		for _, line := range strings.Split(data, "\n") {
 			if !strings.Contains(line, slug) {
@@ -109,6 +114,9 @@ type GateInput struct {
 	Command      string
 	ToolInputCWD string // tool_input.cwd
 	SessionCWD   string // top-level hook cwd (used as a fallback target dir)
+	// GitHubSSHHosts are the names from the user's SSH settings that stand for
+	// github.com, from the session's workspace.
+	GitHubSSHHosts []string
 }
 
 // Gate inspects a Bash `git push` command and returns a Claude Code

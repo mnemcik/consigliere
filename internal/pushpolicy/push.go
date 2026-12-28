@@ -19,7 +19,8 @@ import (
 // (planPush), and every target of every push is clearly a branch other than
 // the default one (pushRepo.judge). When it can be read but other commands
 // stand beside the push, a push to the default branch is still denied
-// (denyPush). Anything else gets no answer, so the normal permission flow
+// (denyPush). An allow also needs a table row that names this very repository
+// (declares), while a deny goes by the wider Lookup. Anything else gets no answer, so the normal permission flow
 // decides: branch protection on the server is what stops a push. A repository declared `direct` is read
 // the same way, but its pushes may go to any branch of origin.
 
@@ -53,7 +54,7 @@ const maxGitFolders = 1000
 
 // pushGate decides the pushes in a command that pushRe matches.
 func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
-	repos := &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}
+	repos := newPushRepos(areasDir, in)
 	dir, pushes, ok := planPush(in)
 	if !ok {
 		return denyPush(ctx, repos, in)
@@ -89,9 +90,9 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 			}
 		}
 	}
-	if !sure || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
+	if !sure || !repo.named || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
 		if twoReadings { // the other one has names of its own to ask about
-			return denyPush(ctx, &pushRepos{areasDir: areasDir, byDir: map[string]*pushRepo{}}, in)
+			return denyPush(ctx, newPushRepos(areasDir, in), in)
 		}
 		return "", false
 	}
@@ -831,9 +832,16 @@ func printable(c rune) bool { return c >= ' ' && c != 0x7f || c == '\n' || c == 
 
 // pushRepos are the repositories of one command, read once per folder.
 type pushRepos struct {
-	areasDir string
+	contents []string // of the area files
+	refused  bool     // see areaContents
+	sshHosts []string
 	byDir    map[string]*pushRepo
 	asked    askedNames
+}
+
+func newPushRepos(areasDir string, in GateInput) *pushRepos {
+	contents, refused := areaContents(areasDir)
+	return &pushRepos{contents: contents, refused: refused, sshHosts: in.GitHubSSHHosts, byDir: map[string]*pushRepo{}}
 }
 
 // askedNames counts the names git was asked about in one command, over all its
@@ -866,7 +874,8 @@ func (rs *pushRepos) at(ctx context.Context, dir string) *pushRepo {
 		return r
 	}
 	r.slug = slugFromRemote(remote)
-	r.policy = Lookup(rs.areasDir, r.slug)
+	r.policy = lookup(rs.contents, rs.refused, r.slug)
+	r.named = r.policy != Unknown && declares(rs.contents, remote, r.policy, rs.sshHosts)
 	switch {
 	case r.policy != PR:
 	case len(rs.byDir) > maxPushRepos:
@@ -886,6 +895,7 @@ const (
 type pushRepo struct {
 	all               *pushRepos
 	dir, slug, policy string
+	named             bool   // a table row names this very repository, with this policy
 	def               string // the default branch, "" when declared direct
 	current           string // the current branch, "" when HEAD is detached
 	config            map[string][]string

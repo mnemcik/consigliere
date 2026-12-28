@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
@@ -239,6 +240,35 @@ type SessionConfig struct {
 // PushPolicyConfig tunes `cg push-policy`.
 type PushPolicyConfig struct {
 	Source string `json:"source,omitempty"`
+	// GitHubSSHHosts lists the names from the user's SSH settings that stand
+	// for github.com. It is raw, so that a value cg can't use neither makes
+	// .cg.json unreadable, which would turn the push check off, nor gets lost
+	// in Save. Read it with [Config.GitHubSSHHosts].
+	GitHubSSHHosts json.RawMessage `json:"githubSshHosts,omitempty"`
+}
+
+// sshHostRe matches a name that can stand in pushPolicy.githubSshHosts.
+var sshHostRe = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`)
+
+// GitHubSSHHosts returns the usable names in pushPolicy.githubSshHosts: none
+// when it isn't a list, and without the entries that aren't a plain host name.
+// Safe on a nil *Config.
+func (c *Config) GitHubSSHHosts() []string {
+	if c == nil || c.PushPolicy == nil {
+		return nil
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(c.PushPolicy.GitHubSSHHosts, &entries) != nil {
+		return nil
+	}
+	var hosts []string
+	for _, e := range entries {
+		var host string
+		if json.Unmarshal(e, &host) == nil && sshHostRe.MatchString(host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
 }
 
 // WorktreeSettings returns the effective worktree settings with defaults
