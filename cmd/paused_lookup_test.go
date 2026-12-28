@@ -30,6 +30,7 @@ func brokenGit(t *testing.T, repo string) (mend func()) {
 func TestCommandsWhenPausesCantBeLookedUp(t *testing.T) {
 	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
 	clearSessionEnv(t)
+	startedIn(t, repo)
 	t.Cleanup(func() { activeSlugs, activeJSON, activeAll = false, false, false })
 	cg := func(id string, args ...string) (out, errOut string) {
 		t.Helper()

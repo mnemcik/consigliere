@@ -100,12 +100,25 @@ func TestUnknownWorkspaceIsNotFollowed(t *testing.T) {
 			w := committedWorkspace(t, cfgHome)
 			x := plantedCheckout(t, cfgHome)
 			t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
-			if plain {
-				t.Setenv(envSessionProject, "s1:"+w)
-			} else {
+			if !plain {
 				t.Setenv(envWorkspace, w)
 			}
-			t.Setenv("CLAUDE_PROJECT_DIR", w)
+			// A hook gets the project folder from Claude Code, a command from the
+			// variable. The other source names a third workspace, so using the wrong
+			// one shows.
+			wrong := committedWorkspace(t, cfgHome)
+			hook := func(stdin string, args ...string) string {
+				t.Helper()
+				t.Setenv("CLAUDE_PROJECT_DIR", w)
+				t.Setenv(envSessionProject, "s1:"+wrong)
+				return mustSession(t, x, stdin, args...)
+			}
+			command := func(args ...string) string {
+				t.Helper()
+				t.Setenv("CLAUDE_PROJECT_DIR", wrong)
+				t.Setenv(envSessionProject, "s1:"+w)
+				return mustSession(t, x, "", args...)
+			}
 			before := tree(t, x)
 			noX := func(what, out string) {
 				t.Helper()
@@ -122,35 +135,37 @@ func TestUnknownWorkspaceIsNotFollowed(t *testing.T) {
 				}
 			}
 
-			gate := mustSession(t, x, gateInput(t, "hi", x), "start-gate")
+			gate := hook(gateInput(t, "hi", x), "start-gate")
 			noX("the gate", gate)
 			says("the gate", gate, true)
 			if !strings.Contains(gate, session.Neutralise(session.ContextFile(w, "s1"))) {
 				t.Errorf("the gate doesn't name the session's own state file:\n%s", gate)
 			}
 
-			out := mustSession(t, x, "", "set-context", "--session-id", "s1", "--area", "a", "--project", "own")
+			out := command("set-context", "--session-id", "s1", "--area", "a", "--project", "own")
 			noX("set-context", out)
 			says("set-context", out, true)
 			if c, _ := session.ReadContext(w, "s1"); c == nil || c.Project != "own" {
 				t.Errorf("the claim isn't in the session's own workspace: %+v", c)
 			}
 
-			gate = mustSession(t, x, gateInput(t, "hi", x), "start-gate")
+			gate = hook(gateInput(t, "hi", x), "start-gate")
 			noX("the short gate", gate)
 			says("the short gate", gate, true)
 			if !strings.Contains(gate, `project "own"`) {
 				t.Errorf("no short gate after the claim:\n%s", gate)
 			}
 
-			active := mustSession(t, x, "", "active", "--session-id", "nobody")
+			active := command("active", "--session-id", "nobody")
 			noX("active", active)
 			says("active", active, true)
 			if !strings.Contains(active, "own\ta\t") {
 				t.Errorf("active doesn't list the session's own workspace:\n%s", active)
 			}
 
-			mustSession(t, x, gateInput(t, "", x), "mark-dirty")
+			if out := hook(gateInput(t, "", x), "mark-dirty"); out != "" {
+				t.Errorf("mark-dirty says %q", out)
+			}
 			if c, _ := session.ReadContext(w, "s1"); c == nil || !c.Dirty {
 				t.Errorf("mark-dirty didn't reach the session's own badge: %+v", c)
 			}
@@ -158,21 +173,27 @@ func TestUnknownWorkspaceIsNotFollowed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			status := mustSession(t, x, string(line), "statusline")
+			status := hook(string(line), "statusline")
 			noX("the status line", status)
 			says("the status line", status, false)
 			if !strings.Contains(status, "own") {
 				t.Errorf("the status line doesn't show the session's own badge: %q", status)
 			}
-			says("pause", mustSession(t, x, "", "pause", "--session-id", "s1"), true)
+			says("pause", command("pause", "--session-id", "s1"), true)
 			if c, _ := session.ReadContext(w, "s1"); c == nil || !c.Paused {
 				t.Errorf("pause didn't reach the session's own badge: %+v", c)
 			}
-			says("release", mustSession(t, x, "", "release", "--session-id", "s1"), true)
+			says("release", command("release", "--session-id", "s1"), true)
 			if c, _ := session.ReadContext(w, "s1"); c != nil {
 				t.Errorf("release left the session's own badge: %+v", c)
 			}
-			mustSession(t, x, gateInput(t, "", x), "end")
+			command("set-context", "--session-id", "s1", "--area", "a", "--project", "own")
+			if out := hook(gateInput(t, "", x), "end"); out != "" {
+				t.Errorf("end says %q", out)
+			}
+			if c, _ := session.ReadContext(w, "s1"); c != nil {
+				t.Errorf("end left the session's own badge: %+v", c)
+			}
 
 			if after := tree(t, x); after != before {
 				t.Errorf("the checkout changed:\nbefore:\n%s\nafter:\n%s", before, after)
@@ -290,6 +311,37 @@ func TestStartMakesTheWorkspaceKnown(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the entries can't be read or written", func(t *testing.T) {
+		workspaceWithAgent(t, []string{testAgent(t)})
+		s := newStubStart(t, true)
+		ws, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := func(what string, warns, isKnown bool) {
+			t.Helper()
+			s.called = false
+			var serr error
+			warning := captureStderr(t, func() { _, _, serr = executeRoot(t, []string{"start"}) })
+			if serr != nil || !s.called || strings.Contains(warning, "can't remember") != warns || known.Is(ws) != isKnown {
+				t.Errorf("%s: called %v, %v, known %v, stderr %q", what, s.called, serr, known.Is(ws), warning)
+			}
+		}
+		home := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", home)
+		entries := filepath.Join(home, "consigliere", "known-workspaces")
+		writeFile(t, entries, "damaged.json", "{")
+		start("a damaged entry", false, true)
+		if err := os.RemoveAll(entries); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Dir(entries), "known-workspaces", "")
+		start("a file in the folder's place", true, false)
+		for _, k := range []string{"XDG_CONFIG_HOME", "HOME", "USERPROFILE"} {
+			t.Setenv(k, "")
+		}
+		start("no home folder", true, false)
+	})
 	names := map[string]bool{"claude": true, filepath.Join(t.TempDir(), "claude"): true, "codex": false, "my-claude": false, "claude-wrapper": false}
 	names["claude.exe"], names["Claude.cmd"] = isWindowsOS, isWindowsOS
 	for name, want := range names {
@@ -418,7 +470,7 @@ func TestCheckoutsOfTheSessionsWorkspace(t *testing.T) {
 }
 
 // A10: a folder that passes itself off as a checkout of the session's repository
-// is never read.
+// is never read, and cg says that it doesn't use it.
 func TestPlantedCheckoutOfTheSessionsRepository(t *testing.T) {
 	requireGit(t)
 	cfgHome := t.TempDir()
@@ -440,11 +492,11 @@ func TestPlantedCheckoutOfTheSessionsRepository(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv(envWorkspace, w)
-		if v := viewSession(x, ""); !samePath(v.commands, w) || !samePath(v.repo, w) {
+		if v := viewSession(x, ""); !samePath(v.commands, w) || !samePath(v.repo, w) || v.passed != x {
 			t.Errorf("link %v, CG_WORKSPACE: %+v", link, v)
 		}
 		unsetEnv(t, envWorkspace)
-		if v := viewSession(x, w); !samePath(v.commands, w) || !samePath(v.repo, w) {
+		if v := viewSession(x, w); !samePath(v.commands, w) || !samePath(v.repo, w) || v.passed != x {
 			t.Errorf("link %v, project folder: %+v", link, v)
 		}
 	}

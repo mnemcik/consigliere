@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -52,20 +53,16 @@ func PlaceOf(root string) Place {
 	}
 	own := Place{Dir: filepath.ToSlash(dir)}
 	for top := dir; ; {
-		dotGit := filepath.Join(top, ".git")
-		info, err := os.Lstat(dotGit)
-		if err == nil {
+		c := LookAt(top)
+		if c.err == nil {
 			common := ""
-			switch {
-			case nofollow.IsDir(dotGit):
-				common = dotGit
-			case info.Mode()&fs.ModeSymlink == 0:
-				if c := CommonDir(top); c != "" && GitDirIn(top, c) {
-					common = c
+			if !c.linked {
+				if d := c.CommonDir(); d != "" && c.In(d) {
+					common = d
 				}
 			}
-			rel, rerr := filepath.Rel(top, dir)
-			if common == "" || rerr != nil {
+			rel, err := filepath.Rel(top, dir)
+			if common == "" || err != nil {
 				return own
 			}
 			if rel == "." {
@@ -73,7 +70,7 @@ func PlaceOf(root string) Place {
 			}
 			return Place{Dir: filepath.ToSlash(common), Path: filepath.ToSlash(rel)}
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(c.err, fs.ErrNotExist) {
 			return own // it may be a checkout: nothing confirms which
 		}
 		parent := filepath.Dir(top)
@@ -128,10 +125,14 @@ func Record(root string) error {
 	if err != nil {
 		return err
 	}
+	place := PlaceOf(root)
+	// JSON can't hold such a name as it is: the entry would name another folder.
+	if !utf8.ValidString(place.Dir) || !utf8.ValidString(place.Path) {
+		return errors.New("its path isn't valid UTF-8")
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	place := PlaceOf(root)
 	data, err := json.MarshalIndent(place, "", "  ")
 	if err != nil {
 		return err
@@ -210,46 +211,73 @@ func readPointer(path, prefix, base string) string {
 	return filepath.Clean(p)
 }
 
-// CommonDir returns the common git directory of the checkout at dir, read from
-// its .git (a directory, or a linked worktree's file and its commondir), or ""
-// when that can't be read. It is what the checkout says: GitDirIn confirms it.
-func CommonDir(dir string) string {
-	dotGit := filepath.Join(dir, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil {
-		return ""
-	}
-	if info.IsDir() {
-		return dotGit
-	}
-	gd := readPointer(dotGit, "gitdir:", dir)
-	if gd == "" {
-		return ""
-	}
-	return readPointer(filepath.Join(gd, "commondir"), "", gd)
+// Checkout is what the .git of a folder is, looked up once: what is decided about
+// the folder goes by one look, not by several that could each see another entry.
+type Checkout struct {
+	// dotGit is the entry's path.
+	dotGit string
+	// err is why there is nothing to go by: no .git, or one that can't be read.
+	err error
+	// linked says that the entry is a link, on Windows also a junction.
+	linked bool
+	// isDir says that it is a folder, or a link to one.
+	isDir bool
+	// gitDir is what a file names after "gitdir:", "" when it names nothing.
+	gitDir string
 }
 
-// GitDirIn reports whether dir's .git belongs to the repository whose common
-// git directory is common: .git is that directory (the main checkout), or a
-// file whose "gitdir:" names an entry of its worktrees/ directory whose own
-// gitdir file names dir's .git back (a linked worktree). It follows a .git that
+// LookAt looks at the .git of dir.
+func LookAt(dir string) Checkout {
+	c := Checkout{dotGit: filepath.Join(dir, ".git")}
+	entry, err := os.Lstat(c.dotGit)
+	if err != nil {
+		c.err = err
+		return c
+	}
+	c.isDir = entry.IsDir()
+	if !c.isDir && !nofollow.IsRegular(entry) {
+		c.linked = true
+		info, err := os.Stat(c.dotGit)
+		c.isDir = err == nil && info.IsDir()
+	}
+	if !c.isDir {
+		c.gitDir = readPointer(c.dotGit, "gitdir:", dir)
+	}
+	return c
+}
+
+// Linked reports whether the .git is a link: such a one proves nothing about the
+// folder, because an unpacked archive can bring it.
+func (c *Checkout) Linked() bool { return c.linked }
+
+// CommonDir returns the checkout's common git directory (its .git, or what a
+// linked worktree's file and its commondir name), or "" when that can't be read.
+// It is what the checkout says: In confirms it. It follows a .git that is a link.
+func (c *Checkout) CommonDir() string {
+	switch {
+	case c.isDir:
+		return c.dotGit
+	case c.gitDir == "":
+		return ""
+	}
+	return readPointer(filepath.Join(c.gitDir, "commondir"), "", c.gitDir)
+}
+
+// In reports whether the checkout belongs to the repository whose common git
+// directory is common: its .git is that directory (the main checkout), or a file
+// whose "gitdir:" names an entry of the repository's worktrees/ directory whose
+// own gitdir file names the .git back (a linked worktree). It follows a .git that
 // is a link. (A main checkout made with --separate-git-dir never gets here: git
 // lists it under the git directory's path, not the checkout's.)
-func GitDirIn(dir, common string) bool {
-	dotGit := filepath.Join(dir, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil {
+func (c *Checkout) In(common string) bool {
+	if c.isDir {
+		return SamePath(c.dotGit, common)
+	}
+	if c.gitDir == "" || !SamePath(filepath.Dir(c.gitDir), filepath.Join(common, "worktrees")) {
 		return false
 	}
-	if info.IsDir() {
-		return SamePath(dotGit, common)
-	}
-	gd := readPointer(dotGit, "gitdir:", dir)
-	if gd == "" || !SamePath(filepath.Dir(gd), filepath.Join(common, "worktrees")) {
-		return false
-	}
-	back := readPointer(filepath.Join(gd, "gitdir"), "", gd)
-	return back != "" && SamePath(back, dotGit)
+	back := readPointer(filepath.Join(c.gitDir, "gitdir"), "", c.gitDir)
+	return back != "" && SamePath(back, c.dotGit)
 }
 
 // SamePath reports whether a and b are the same existing file or directory,

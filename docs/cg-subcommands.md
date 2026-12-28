@@ -1234,7 +1234,9 @@ workspace](#in-another-workspace).
   prints a paused project's directory name (`cg active`, the session-start
   gate), it replaces each control character (C0, DEL, C1), each invisible or
   formatting character of the session-overview extension's list, and each
-  byte that isn't valid UTF-8 with `?`. It does the same to the paths and names
+  byte that isn't valid UTF-8 with `?`. In the gate's text, `<` and `>` in a name
+  or path show as `?` too, and a path that holds one gets no command. It does the
+  same to the paths and names
   printed with them: the badge file path in the gate (the `{{badge_file}}`
   token, so a gate template uses it for display, not in a command) and in
   `set-context`'s confirmation, the worktree path `set-context --worktree`
@@ -1293,13 +1295,18 @@ no paused project there and writes nothing. The gate says so, and so do
 yours, start a session in it once and send a message.** If it came from somebody
 else, leave it: a session started there runs what its files name.
 
+One exception: a session that has no workspace of its own, neither from
+`CG_WORKSPACE` nor around its project folder, goes by the current folder there
+too. The gate doesn't say so; the four commands do in an agent's session.
+
 - **What makes a workspace known.** The start gate records the workspace around
   the session's project folder (`CLAUDE_PROJECT_DIR`) at every message, unless
   its `.cg.json` can't be read. Claude Code runs it only once you trust the
   folder; `claude -p` asks nobody. `cg start` and bare `cg` record the workspace
   too, right before the agent starts, but not for Claude Code (the program in
   `session.agent` has the file name `claude`), where you can still say no. An
-  agent that changes into a folder, or runs a command there, records nothing.
+  agent that changes into a folder, or runs a command there, records nothing,
+  except where it runs `cg start` for an agent other than Claude Code.
   A workspace that Claude Code uses without cg's gate hook doesn't become known.
 - **Where it is kept.** One small JSON file per workspace in
   `~/.config/consigliere/known-workspaces/` (`$XDG_CONFIG_HOME/consigliere/…` when
@@ -1307,7 +1314,8 @@ else, leave it: a session started there runs what its files name.
   repository's shared git folder (outside git, the workspace's folder), and
   `path`, the way from the top of the checkout to the workspace. **To forget a
   workspace, delete its file.** A folder stays known when its content is
-  replaced. Without a home folder, nothing is recorded and nothing is known.
+  replaced. Without a home folder, nothing is recorded and nothing is known. A
+  workspace whose path isn't valid UTF-8 can't be recorded.
 - **Worktrees.** All checkouts of a repository are the same workspace, without a
   start in each. The repository's own git folder decides that: a linked worktree
   counts when that folder names it, and a `.git` that is a link never does. Two

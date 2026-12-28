@@ -444,6 +444,12 @@ func gitLines(out []byte) []string {
 // one). That is read from the files, without running git in dir. Otherwise a
 // directory put where a deleted worktree was would count.
 func sessionWorktree(sroot, dir string) bool {
+	c := known.LookAt(dir)
+	return sessionCheckout(sroot, dir, &c)
+}
+
+// sessionCheckout is sessionWorktree for a dir whose .git was looked up already.
+func sessionCheckout(sroot, dir string, checkout *known.Checkout) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// No --path-format or -z: they need git 2.31 and 2.36.
@@ -460,7 +466,7 @@ func sessionWorktree(sroot, dir string) bool {
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(sroot, common) // relative to where git ran
 	}
-	return listedWorktreeOf(ctx, sroot, common, dir)
+	return listedWorktreeOf(ctx, sroot, common, dir, checkout)
 }
 
 // sessionView is where a session stands: the roots its commands use, and what
@@ -519,11 +525,7 @@ func viewSession(cwd, project string) sessionView {
 		v.followed = root
 	case samePath(own, root):
 	case sameWorkspace(own, root):
-		// Its checkout, used as such. But a .git that is a link proves nothing:
-		// an unpacked archive can bring one.
-		if fi, err := os.Lstat(filepath.Join(root, ".git")); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-			v.commands, v.repo = own, own
-		}
+		// Its checkout, used as such.
 	default:
 		v = sessionView{commands: own, repo: own, passed: root}
 	}
@@ -532,15 +534,22 @@ func viewSession(cwd, project string) sessionView {
 
 // sameWorkspace reports whether root is the workspace at own, in the same or
 // another checkout of its repository. The hooks that ask run on every prompt,
-// edit and status-line render, so what the files say comes first, and git last.
+// edit and status-line render, so what the files say comes first, and git last. A
+// root whose .git is a link is another workspace: an unpacked archive can bring
+// one that leads to the session's repository.
 func sameWorkspace(own, root string) bool {
 	if samePath(root, own) {
 		return true
 	}
-	if c := known.CommonDir(own); c != "" && known.GitDirIn(root, c) {
+	at := known.LookAt(root)
+	if at.Linked() {
+		return false
+	}
+	mine := known.LookAt(own)
+	if c := mine.CommonDir(); c != "" && at.In(c) {
 		return true
 	}
-	return known.PlaceOf(own).Same(known.PlaceOf(root)) || sessionWorktree(own, root)
+	return known.PlaceOf(own).Same(known.PlaceOf(root)) || sessionCheckout(own, root, &at)
 }
 
 // sessionRepoRoot is viewSession's session repo root.
@@ -616,7 +625,7 @@ func (v *sessionView) note(errw io.Writer) {
 // the repo at repoRoot: listed by `git worktree list --porcelain` run in
 // repoRoot with git's repository variables removed, not the main checkout (the
 // list's first entry), compared after resolving symlinks, and its .git still
-// pointing back into the repo (known.GitDirIn). Any failure means no.
+// pointing back into the repo (known.Checkout.In). Any failure means no.
 func sessionRepoWorktree(ctx context.Context, repoRoot, dir string) bool {
 	_, ok := sessionRepoWorktreePath(ctx, repoRoot, dir)
 	return ok
@@ -657,16 +666,17 @@ func sessionRepoWorktreePath(ctx context.Context, repoRoot, dir string) (string,
 			continue
 		}
 		if samePath(p, dir) {
-			return p, known.GitDirIn(dir, common)
+			at := known.LookAt(dir)
+			return p, at.In(common)
 		}
 	}
 	return "", false
 }
 
 // listedWorktreeOf reports whether dir is listed by `git worktree list` run in
-// the session root, and its .git still belongs to the repository whose common
-// git directory is common (known.GitDirIn).
-func listedWorktreeOf(ctx context.Context, sroot, common, dir string) bool {
+// the session root, and its .git, looked up in checkout, still belongs to the
+// repository whose common git directory is common.
+func listedWorktreeOf(ctx context.Context, sroot, common, dir string, checkout *known.Checkout) bool {
 	list, err := gitx.RunCleanRaw(ctx, sroot, "worktree", "list", "--porcelain")
 	if err != nil {
 		return false
@@ -677,7 +687,7 @@ func listedWorktreeOf(ctx context.Context, sroot, common, dir string) bool {
 	// that worktree counts as another workspace.
 	for _, line := range strings.Split(string(list), "\n") {
 		if p, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "worktree "); ok && samePath(gitx.OSPath(p), dir) {
-			return known.GitDirIn(dir, common)
+			return checkout.In(common)
 		}
 	}
 	return false

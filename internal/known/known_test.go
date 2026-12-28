@@ -246,3 +246,36 @@ func TestEntriesArePrivate(t *testing.T) {
 		}
 	}
 }
+
+// R4: a path that JSON would change isn't recorded: the entry would name another
+// folder.
+func TestPathThatIsNotUTF8(t *testing.T) {
+	home := configHome(t)
+	if err := Record(t.TempDir() + "\xff"); err == nil {
+		t.Error("no error")
+	}
+	if _, err := os.Stat(filepath.Join(home, "consigliere")); err == nil {
+		t.Error("something was written")
+	}
+}
+
+// R5, A5: an entry that can't be read says nothing and doesn't hide the others.
+func TestUnreadableEntry(t *testing.T) {
+	home := configHome(t)
+	dir, other := t.TempDir(), t.TempDir()
+	record(t, dir)
+	entries := filepath.Join(home, "consigliere", "known-workspaces")
+	files, err := os.ReadDir(entries)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("entries: %v %v", files, err)
+	}
+	// A folder in the entry's place: unreadable on every platform, for root too.
+	entry := filepath.Join(entries, files[0].Name())
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, entry)
+	record(t, other)
+	wantKnown(t, "unreadable", dir, false)
+	wantKnown(t, "beside an unreadable one", other, true)
+}
