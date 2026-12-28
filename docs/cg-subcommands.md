@@ -1221,7 +1221,8 @@ workspace](#in-another-workspace).
 - `cg session set-context --worktree <path>` records a worktree the
   workspace's own scripts created; it must be one of the workspace repo's
   linked worktrees (in `git worktree list`, and not the main checkout, so
-  writers are never sent there; symlinks are resolved). It may be given alone
+  writers are never sent there; symlinks are resolved; on Windows,
+  [not across network shares](#in-another-workspace)). It may be given alone
   or with `--area` and `--project`. The worktree is recorded in the session's
   workspace's file wherever the command runs; in another Consigliere workspace
   that is known the claim goes to that workspace's file ([below](#in-another-workspace)).
@@ -1319,9 +1320,9 @@ Two exceptions, both as before:
   that is set to an absolute path), readable by you only. It holds `dir`, the
   repository's shared git folder (outside git, the workspace's folder), `path`,
   the way from the top of the checkout to the workspace, and `kind`, which says
-  what `dir` is: `repository` or `folder`. A file without `kind` says nothing;
-  the next session started in the workspace records it again. **To forget a
-  workspace, delete its file.** A folder stays known when its content is
+  what `dir` is: `repository` or `folder`. A file without `kind` says nothing:
+  the next session started in the workspace writes a new one beside it. **To
+  forget a workspace, delete its file.** A folder stays known when its content is
   replaced. One that was moved needs a new start, also when its old place links to
   it. Without a home folder, nothing is recorded and nothing is known. A
   workspace whose path isn't valid UTF-8 can't be recorded.
@@ -1334,7 +1335,8 @@ Two exceptions, both as before:
   Windows, neither can a linked worktree when it or its repository is on a
   network share and the other one isn't on the same share, written the same way:
   cg doesn't look there, because a machine that doesn't answer would hold up
-  every hook.
+  every hook. Such a worktree also counts as another workspace for a session of
+  its repository, and `set-context --worktree` refuses it.
 - **A session started with plain `claude`** has no `CG_WORKSPACE`. In a workspace
   that isn't known, its own workspace is then the one around its project folder.
   Claude Code tells that folder to hooks only, so cg's hook at session start (`cg

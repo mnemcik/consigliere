@@ -292,7 +292,9 @@ type Checkout struct {
 	linked bool
 	// isDir says that it is a folder, or a link to one.
 	isDir bool
-	// gitDir is what a file names after "gitdir:", "" when it names nothing.
+	// gitDir is what a file names after "gitdir:", with its links resolved, "" when
+	// it names nothing that exists. The files in it name paths relative to where it
+	// really is.
 	gitDir string
 }
 
@@ -326,7 +328,11 @@ func LookAt(dir string) Checkout {
 		data, err = readOpen(f)
 	}
 	if err == nil {
-		c.gitDir = pointer(data, "gitdir:", dir)
+		if d := pointer(data, "gitdir:", dir); d != "" {
+			if r, err := evalSymlinks(d); err == nil {
+				c.gitDir = r
+			}
+		}
 	}
 	return c
 }

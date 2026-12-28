@@ -159,10 +159,18 @@ func TestPlantedCheckoutIsNotKnown(t *testing.T) {
 	mkdir(t, filepath.Join(folder, "refs"))
 	wantKnown(t, "a shared git folder that is recorded as a folder", inside, false)
 	wantKnown(t, "the folder itself", folder, true)
-	// Recorded too, it doesn't replace the folder's entry.
+	home := configHome(t)
 	record(t, inside)
 	wantKnown(t, "the checkout, recorded", inside, true)
-	wantKnown(t, "the folder, beside it", folder, true)
+	wantKnown(t, "the folder, when only the checkout is recorded", folder, false)
+	record(t, folder) // it doesn't replace the checkout's entry
+	wantKnown(t, "the folder, recorded too", folder, true)
+	wantKnown(t, "the checkout, beside it", inside, true)
+	if files, _ := os.ReadDir(filepath.Join(home, "consigliere", "known-workspaces")); len(files) != 2 {
+		t.Errorf("%d entries, want 2: %v", len(files), files)
+	}
+	configHome(t)
+	record(t, main)
 
 	wantKnown(t, "a folder without a .git inside the known one", filepath.Join(main, "ws"), false)
 }
@@ -222,6 +230,8 @@ func TestDamagedEntries(t *testing.T) {
 	}
 	record(t, other)
 	wantKnown(t, "beside a damaged one", other, true)
+	write(t, filepath.Join(entries, "older.json"), kindless) // under another name
+	wantKnown(t, "an entry without a kind", dir, false)
 	record(t, dir)
 	wantKnown(t, "recorded again", dir, true)
 
@@ -433,5 +443,43 @@ func TestSharedGitFolder(t *testing.T) {
 		if err := os.Rename(at+".away", at); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// R8 (#586): the paths in a git folder are read from where that folder really is,
+// so a repository's own worktree with relative paths is known, and a folder that
+// reaches the git folder through a link isn't.
+func TestRelativePathsInTheGitFolder(t *testing.T) {
+	configHome(t)
+	main, linked := repo(t)
+	common := filepath.Join(main, ".git")
+	entries, err := os.ReadDir(filepath.Join(common, "worktrees"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("worktrees: %v %v", entries, err)
+	}
+	entry := filepath.Join(common, "worktrees", entries[0].Name())
+	relative := func(from, to string) string {
+		r, err := filepath.Rel(from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.ToSlash(r)
+	}
+	write(t, filepath.Join(linked, ".git"), "gitdir: "+relative(linked, entry)+"\n")
+	write(t, filepath.Join(entry, "gitdir"), relative(entry, filepath.Join(linked, ".git"))+"\n")
+	record(t, main)
+	wantKnown(t, "the linked worktree", linked, true)
+
+	// The same relative path, seen from a link in another folder, leads to that folder.
+	write(t, filepath.Join(entry, "gitdir"), "../../../../planted/.git\n")
+	planted := filepath.Join(t.TempDir(), "planted")
+	mkdir(t, planted)
+	if err := os.Symlink(common, filepath.Join(planted, "g")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	write(t, filepath.Join(planted, ".git"), "gitdir: g/worktrees/"+entries[0].Name()+"\n")
+	wantKnown(t, "through a link to the git folder", planted, false)
+	if c := LookAt(planted); c.In(common) {
+		t.Error("through a link to the git folder: it belongs to the repository")
 	}
 }
