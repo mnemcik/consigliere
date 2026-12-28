@@ -469,6 +469,52 @@ func TestSessionStartRenamesNothingInANestedWorkspace(t *testing.T) {
 	}
 }
 
+// When the same pull brings a rename too, the files it left behind are still
+// moved: no later start does it, and git may no longer ignore the old folder.
+func TestSessionStartFinishesAPulledRenameWithABrokenConfig(t *testing.T) {
+	ctx := context.Background()
+	for _, nested := range []bool{true, false} {
+		t.Run(fmt.Sprintf("in a folder of the repository: %v", nested), func(t *testing.T) {
+			repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+			ws := ""
+			if nested {
+				ws = "vault"
+				mustGit(t, ctx, repo, "rm", "--quiet", workspace.ConfigFile) // the rename below is the inner workspace's
+				writeFile(t, repo, "vault/.cg.json", `{"type":"consigliere","worktree":{"landingStrategy":"`+workspace.StrategyDirectToMain+`","landingBranch":"main"}}`)
+				writeFile(t, repo, "vault/projects/My Project/README.md", "x")
+			}
+			writeFile(t, repo, ".gitignore", "*.local\n")
+			commitAll(t, repo)
+			mustGit(t, ctx, repo, "push", "--quiet")
+			writeFile(t, repo, filepath.Join(ws, "projects", "My Project", "b.local"), "mine")
+			dir := filepath.Join(repo, ws)
+			if !nested {
+				dir = addBranchWorktree(t, repo, "linked")
+			}
+
+			other := filepath.Join(t.TempDir(), "other")
+			mustGit(t, ctx, "", "clone", "--quiet", origin, other)
+			mustGit(t, ctx, other, "config", "user.name", "o")
+			mustGit(t, ctx, other, "config", "user.email", "o@example.com")
+			mustGit(t, ctx, other, "config", "commit.gpgsign", "false")
+			if _, _, err := runCgSplit(t, filepath.Join(other, ws), "migrate", "names", "--apply"); err != nil {
+				t.Fatal(err)
+			}
+			makeUnreadable(t, other, "null")
+			commitAll(t, other)
+			mustGit(t, ctx, other, "push", "--quiet", "origin", "HEAD:main")
+
+			stubNamesRun(t, func(string) { t.Error("a rename was started") })
+			if user, _ := startSession(t, dir); !strings.Contains(user, "Pulled origin/main") || !strings.Contains(user, "cg can't read") {
+				t.Errorf("user %q", user)
+			}
+			if got, err := os.ReadFile(filepath.Join(repo, ws, "projects", "my-project", "b.local")); err != nil || string(got) != "mine" { //nolint:gosec // a test's folder
+				t.Errorf("the ignored file wasn't moved: %q, %v", got, err)
+			}
+		})
+	}
+}
+
 // Session start leaves the installed git hooks alone, for every way the file
 // can't be read.
 func TestPullLatestUnreadableConfigKeepsGitHooks(t *testing.T) {

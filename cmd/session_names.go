@@ -187,7 +187,8 @@ func readAuto(ctx context.Context, root string) *rename.Auto {
 // namesAtStart is the part of the session-start hook that renames what the next
 // major version refuses. It returns lines for the user and texts for Claude;
 // neither has anything from the workspace's files, so an ID stands for an item.
-func namesAtStart(ctx context.Context, root string, started time.Time, pulled *session.PullResult) (user, claude []string) {
+// Without start, it only finishes a rename that the pull brought.
+func namesAtStart(ctx context.Context, root string, started time.Time, pulled *session.PullResult, start bool) (user, claude []string) {
 	ctx, cancel := context.WithDeadline(ctx, started.Add(namesLimits.hook))
 	defer cancel()
 	cfg, err := workspace.Detect(root)
@@ -204,6 +205,9 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 	n := &namesStart{root: root}
 	user = n.tidy(ctx, late, pulled)
 	claude = slices.Clone(user)
+	if !start {
+		return user, claude
+	}
 	l, err := namesLander(ctx, io.Discard, root, cfg)
 	if err != nil {
 		return user, claude
