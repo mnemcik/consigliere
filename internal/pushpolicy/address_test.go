@@ -37,7 +37,7 @@ func (f *originFixture) answers(t *testing.T, cell, origin string, sshHosts []st
 		areas := t.TempDir()
 		writeArea(t, areas, "a.md", "| Repo | Path | Policy |\n|---|---|---|\n| "+cell+" | `~/x` | "+policy+" |\n")
 		ask := func(command string) string {
-			out, _ := Gate(context.Background(), areas, GateInput{ToolName: "Bash", Command: command, SessionCWD: f.dir, GitHubSSHHosts: sshHosts})
+			out, _ := Gate(context.Background(), areas, &GateInput{ToolName: "Bash", Command: command, SessionCWD: f.dir, GitHubSSHHosts: sshHosts})
 			return out
 		}
 		label := policy + " " + cell + " for " + origin + ": "

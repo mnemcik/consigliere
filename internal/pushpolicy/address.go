@@ -14,6 +14,11 @@ import (
 // githubHost is the server that a plain `owner/repo` in a table is on.
 const githubHost = "github.com"
 
+const (
+	schemeHTTPS = "https"
+	schemeSSH   = "ssh"
+)
+
 var (
 	bareRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	// linkRe is a cell that is one Markdown link.
@@ -40,7 +45,7 @@ func readAddress(s string, sshHosts []string) (a address, ok bool) {
 		switch scheme {
 		case "http", "file":
 			return address{literal: s}, true
-		case "https", "ssh":
+		case schemeHTTPS, schemeSSH:
 			authority, path, _ := strings.Cut(rest, "/")
 			return serverAddress(scheme, authority, path, sshHosts)
 		}
@@ -58,7 +63,7 @@ func readAddress(s string, sshHosts []string) (a address, ok bool) {
 	if !found || strings.HasPrefix(path, ":") {
 		return address{}, false
 	}
-	return serverAddress("ssh", host, path, sshHosts)
+	return serverAddress(schemeSSH, host, path, sshHosts)
 }
 
 func serverAddress(scheme, authority, path string, sshHosts []string) (address, bool) {
@@ -68,10 +73,10 @@ func serverAddress(scheme, authority, path string, sshHosts []string) (address, 
 		return address{}, false
 	}
 	a := address{host: strings.ToLower(m[1]), port: m[2], path: path}
-	if scheme == "ssh" && a.port == "22" || scheme == "https" && a.port == "443" {
+	if scheme == schemeSSH && a.port == "22" || scheme == schemeHTTPS && a.port == "443" {
 		a.port = ""
 	}
-	if scheme == "ssh" && a.port == "" && slices.Contains(sshHosts, m[1]) {
+	if scheme == schemeSSH && a.port == "" && slices.Contains(sshHosts, m[1]) {
 		a.host = githubHost
 	}
 	return a, true

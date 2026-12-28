@@ -511,7 +511,7 @@ func TestPushLongCommand(t *testing.T) {
 	f.pushFolder(strings.Repeat("d/", maxPushFolders-4))
 	missing := strings.Repeat("make x && cd d; ", maxPushFolders-4)
 	starts := map[string]bool{}
-	pushes, _ := placePushes(GateInput{Command: missing + "git push", SessionCWD: f.pr})
+	pushes, _ := placePushes(&GateInput{Command: missing + "git push", SessionCWD: f.pr})
 	for _, p := range pushes {
 		starts[p.dir] = true
 	}
@@ -665,13 +665,13 @@ func TestPushManyBranches(t *testing.T) {
 		"":     {folders.String() + "git push origin feat"},
 		"deny": {folders.String() + "git push origin main"},
 	})
-	repo := newPushRepos(f.areas, GateInput{}).at(context.Background(), f.pr)
+	repo := newPushRepos(f.areas, &GateInput{}).at(context.Background(), f.pr)
 	repo.judge(context.Background(), strings.Fields("origin"+many.String()))
 	if len(repo.aliases) > maxPushNames {
 		t.Errorf("git was asked about %d names, want at most %d", len(repo.aliases), maxPushNames)
 	}
 	// The cap counts over all folders, for sources and branches of origin too.
-	all := newPushRepos(f.areas, GateInput{})
+	all := newPushRepos(f.areas, &GateInput{})
 	names, sources, atOrigin := 0, 0, 0
 	for i := range 3 {
 		repo := all.at(context.Background(), filepath.Join(f.pr, "sub"+strconv.Itoa(i)))

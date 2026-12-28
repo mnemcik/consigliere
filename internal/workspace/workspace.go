@@ -258,13 +258,13 @@ func (c *Config) GitHubSSHHosts() []string {
 		return nil
 	}
 	var entries []json.RawMessage
-	if json.Unmarshal(c.PushPolicy.GitHubSSHHosts, &entries) != nil {
+	if jsonx.Unmarshal(c.PushPolicy.GitHubSSHHosts, &entries) != nil {
 		return nil
 	}
 	var hosts []string
 	for _, e := range entries {
 		var host string
-		if json.Unmarshal(e, &host) == nil && sshHostRe.MatchString(host) {
+		if jsonx.Unmarshal(e, &host) == nil && sshHostRe.MatchString(host) {
 			hosts = append(hosts, host)
 		}
 	}

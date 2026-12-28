@@ -53,7 +53,7 @@ const maxPushFolders = 64
 const maxGitFolders = 1000
 
 // pushGate decides the pushes in a command that pushRe matches.
-func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool) {
+func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool) {
 	repos := newPushRepos(areasDir, in)
 	dir, pushes, ok := planPush(in)
 	if !ok {
@@ -105,7 +105,7 @@ func pushGate(ctx context.Context, areasDir string, in GateInput) (string, bool)
 
 // denyPush decides a command that may not get an allow: it denies a push to the
 // default branch of a PR-only repository when cg can read the whole command.
-func denyPush(ctx context.Context, repos *pushRepos, in GateInput) (string, bool) {
+func denyPush(ctx context.Context, repos *pushRepos, in *GateInput) (string, bool) {
 	pushes, ok := placePushes(in)
 	if !ok {
 		return "", false
@@ -149,7 +149,7 @@ var shellKeywords = []string{
 // placePushes returns every push in the command with each folder it may run
 // in. It follows the command as the shell does, where each part may work or
 // fail. ok is false when cg can't read the whole command.
-func placePushes(in GateInput) (pushes []placedPush, ok bool) {
+func placePushes(in *GateInput) (pushes []placedPush, ok bool) {
 	cmds, ok := readCommands(in.Command)
 	if !ok {
 		return nil, false
@@ -450,7 +450,7 @@ func entersFolder(w shellWord, base string) (dir string, entered bool) {
 //   - `git add` and `git commit`, without `-c`
 //   - `echo` with plain text or `$?`
 //   - `| tail`, `| head` or `| cat` with only a line count
-func planPush(in GateInput) (dir string, pushes []gitCall, ok bool) {
+func planPush(in *GateInput) (dir string, pushes []gitCall, ok bool) {
 	dir = hookCwd(in)
 	gitDir, folders := "", folderCache{}
 	cmds, ok := readCommands(in.Command)
@@ -839,7 +839,7 @@ type pushRepos struct {
 	asked    askedNames
 }
 
-func newPushRepos(areasDir string, in GateInput) *pushRepos {
+func newPushRepos(areasDir string, in *GateInput) *pushRepos {
 	contents, refused := areaContents(areasDir)
 	return &pushRepos{contents: contents, refused: refused, sshHosts: in.GitHubSSHHosts, byDir: map[string]*pushRepo{}}
 }
