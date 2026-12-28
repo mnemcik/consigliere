@@ -1184,8 +1184,8 @@ workspace](#in-another-workspace).
   workspace included) adds `{repo, path, branch}` to the session's
   `repoWorktrees`, replacing an entry with the same path: `repo` is the
   repository's main worktree root, paths are absolute with `/`. It needs the
-  session ID and the session's workspace (`CG_WORKSPACE`, else the current
-  directory's, which `--repo` from the workspace provides); without either it
+  session ID and the session's workspace ([above](#session-badge-file); `--repo`
+  lets it run from there); without either it
   creates the worktree and prints a note on stderr that it isn't recorded, and
   a failed write is a warning; it exits 0 either way. Before recording, it
   prints a warning on stderr for each other live session of the same workspace
@@ -1196,9 +1196,8 @@ workspace](#in-another-workspace).
   worktree's repository, deleting an array left empty. `cg worktree list
   --session` prints the current session's entries (columns `REPO`, `BRANCH`,
   `PATH`; a detached worktree's branch is `-`) from any directory while the
-  session's workspace is found (`CG_WORKSPACE`, else the current directory's),
-  and nothing when there are none or no session is known; it can't be combined with
-  `--repo`; `/wrap` reads them before it releases the claim, since the release
+  session's workspace is found, and nothing when there are none or no session is
+  known; it can't be combined with `--repo`; `/wrap` reads them before it releases the claim, since the release
   deletes the file and the record with it.
 - A file with only `worktree` or `repoWorktrees` (no area or project) shows
   no badge and no session in `cg active` (it is listed only with `cg active
@@ -1301,9 +1300,9 @@ Two exceptions, both as before:
 - A session that has no workspace of its own, neither from `CG_WORKSPACE` nor
   around its project folder, goes by the current folder there too. The gate
   doesn't say so; the four commands do in an agent's session.
-- A repository whose `.cg.json` can't be read counts as none, like one without
-  the file. Without `CG_WORKSPACE`, the gate then uses the badge folder of the
-  current folder's repository, and says nothing.
+- A repository whose `.cg.json` can't be read counts as no workspace. Without
+  `CG_WORKSPACE`, the gate then uses the badge folder of the current folder's
+  repository, and says nothing.
 
 - **What makes a workspace known.** The start gate records the workspace around
   the session's project folder (`CLAUDE_PROJECT_DIR`) at every message, unless
@@ -1339,10 +1338,11 @@ Two exceptions, both as before:
   registered, and in PowerShell on Windows. The gate doesn't need the variable.
   A command you run in a terminal goes by the current folder without a word.
 
-With `CG_WORKSPACE`, the worktree record and extension dispatch always use the
-workspace it names. Without it, extension dispatch goes by the current folder,
-also in a workspace that isn't known. So does the worktree record, except in a
-workspace that isn't known, where it goes to the one around the project folder.
+The worktree record goes to the workspace `CG_WORKSPACE` names. Without it, it
+goes by the current folder, except in a workspace that isn't known, where it goes
+to the one around the project folder. **Extension commands don't ask whether a
+workspace is known:** [Which workspace serves](extensions.md#which-workspace-serves)
+says where they come from.
 
 ### Lifecycle
 

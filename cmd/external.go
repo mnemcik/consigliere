@@ -476,7 +476,7 @@ type sessionView struct {
 	// the gate's paused projects and cg active.
 	commands string
 	// repo is the session repo root, "" for none: it decides the worktree
-	// record. Dispatch uses the session root alone.
+	// record. Dispatch has a rule of its own (consultedRoots).
 	repo string
 	// passed is the workspace around the current directory that the session
 	// doesn't follow the agent into, because it isn't known; "" for none.
