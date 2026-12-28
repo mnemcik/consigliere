@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -202,13 +203,20 @@ func TestPushGateGitHubSSHHosts(t *testing.T) {
 // `cg init --force` writes .cg.json again and keeps the names, also a value cg
 // can't use.
 func TestInitForceKeepsGitHubSSHHosts(t *testing.T) {
-	for _, value := range []string{`["work"]`, `[5,"work"]`, `"work"`, `null`} {
-		prior := &workspace.Config{PushPolicy: &workspace.PushPolicyConfig{GitHubSSHHosts: json.RawMessage(value)}}
-		c := initConfig(prior, "")
-		data, err := c.MarshalFile()
-		if err != nil {
-			t.Fatal(err)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	ws := newWorkspace(t)
+	t.Chdir(ws)
+	forceInit = true
+	t.Cleanup(func() { forceInit = false })
+	for _, value := range []string{`["work"]`, `null`, `"work"`, `5`, `{}`, `[5,"work"]`, `["*"]`, `["-x"]`, `["git@work"]`} {
+		writeFile(t, ws, workspace.ConfigFile, `{"type":"consigliere","version":"1.0.0","pushPolicy":{"githubSshHosts":`+value+`}}`)
+		rootCmd.SetArgs([]string{"init", "--force"})
+		rootCmd.SetOut(io.Discard)
+		rootCmd.SetErr(io.Discard)
+		if err := rootCmd.Execute(); err != nil {
+			t.Fatalf("%s: init --force: %v", value, err)
 		}
+		data := []byte(readFile(t, filepath.Join(ws, workspace.ConfigFile)))
 		var got struct {
 			PushPolicy struct {
 				Hosts json.RawMessage `json:"githubSshHosts"`

@@ -19,9 +19,14 @@ is good enough for an **allow**. A refusal keeps the wider comparison it has tod
 - **R3** `owner/repo` names the repository of that name on `github.com`, and only there: an origin over `https` or `ssh`
   with the host `github.com`, the protocol's own port, and exactly the path `owner/repo`.
 - **R4** An address names the repository at that address:
-  - `https://[user@]host[:port]/path`, `ssh://[user@]host[:port]/path` and `[user@]host:path` name the same repository
-    WHEN host, port and path are the same. The user, the letter case of the host, the protocol's own port, slashes
-    around the path and one `.git` at its end don't count. `https` and `ssh` count as the same.
+  - On `github.com`, also through a name in the setting (R5), `https://[user@]host[:port]/path`,
+    `ssh://[user@]host[:port]/path` and `[user@]host:path` name the same repository WHEN port and path are the same. The
+    user, the protocol's own port, slashes around the path and one `.git` at its end don't count. `https` and `ssh` count
+    as the same.
+  - On any other server, `https` and `ssh` addresses are different ones. An address names the repository WHEN host, port
+    and path are the same, and for ssh also the user and whether the path starts with a slash (`ssh://h/x` is `h:/x`, not
+    `h:x`). The letter case of the host, the protocol's own port, slashes at the end of the path and one `.git` there
+    don't count. For ssh, an address without a user and one with a user are different ones.
   - An address with `http://` or `file://`, or an absolute path, names only an origin written in the same way.
   - Any other form names nothing: a relative path, another protocol, or a host or user with a character cg doesn't
     expect there.
@@ -78,7 +83,9 @@ Go tests in `internal/pushpolicy`, except A8 and where it says otherwise. A1 fai
   `https://user:token@GitHub.com/owner/repo/`. These get no answer: `http://`, `git://`, another port,
   `git@work:owner/repo.git` without the setting, and `github.com` as the user name, a part of the host or a part of the path.
 - **A3** A row with an address gives the allow for that server only: a name from the SSH settings, another host, a port,
-  an absolute path. The same row with another host, port or path gives none.
+  an absolute path. The same row with another host, port or path gives none. On a server other than `github.com`, an ssh
+  row gives none for another user, for an address without a user where the row has one (and the other way round), for
+  the path with and without a slash at its start, or for `https`; an `https` row gives none for ssh.
 - **A4** Cells: plain, in backticks, a Markdown link and a link whose text names another repository are read as R2 says.
   A cell with other text gives no allow, nor does a row where `owner/repo` stands only in a later cell than another
   repository.

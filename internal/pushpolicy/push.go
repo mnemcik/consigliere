@@ -62,7 +62,7 @@ func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool
 	if len(pushes) == 0 {
 		return "", false // `git commit -m "… git push …"`
 	}
-	repo, twoReadings := repos.at(ctx, dir), false
+	repo, options, twoReadings := repos.at(ctx, dir), false, false
 	switch repo.policy {
 	case Direct:
 		repo.load(ctx)
@@ -81,6 +81,7 @@ func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool
 			}
 			return permission("deny", v.deny), true
 		}
+		options = options || p.options
 		twoReadings = twoReadings || p.twoReadings
 		// A setting can name a program that git runs, so `-c` gets no allow.
 		sure = sure && !v.unsure && !p.settings
@@ -91,7 +92,10 @@ func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool
 		}
 	}
 	if !sure || !repo.named || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
-		if twoReadings { // the other one has names of its own to ask about
+		// A second reading has names of its own to ask about. Past the cap on
+		// names, denyPush can still find a refusal: it asks about fewer, as it
+		// says nothing about HEAD.
+		if twoReadings || options && repos.asked.capped {
 			return denyPush(ctx, newPushRepos(areasDir, in), in)
 		}
 		return "", false
@@ -846,11 +850,15 @@ func newPushRepos(areasDir string, in *GateInput) *pushRepos {
 
 // askedNames counts the names git was asked about in one command, over all its
 // folders: as branches, as branches of origin and as sources.
-type askedNames struct{ branches, atOrigin, sources int }
+type askedNames struct {
+	branches, atOrigin, sources int
+	capped                      bool // a name was past maxPushNames
+}
 
 // more counts one more name, unless there were maxPushNames.
 func (rs *pushRepos) more(n *int) bool {
 	if *n >= maxPushNames {
+		rs.asked.capped = true
 		return false
 	}
 	*n++
@@ -869,8 +877,13 @@ func (rs *pushRepos) at(ctx context.Context, dir string) *pushRepo {
 	}
 	r := &pushRepo{all: rs, dir: dir, policy: Unknown, aliases: map[string]string{}, local: map[string]bool{}, origin: map[string]bool{}, tags: map[string]bool{}}
 	rs.byDir[dir] = r
-	remote, err := gitx.RemoteURL(ctx, dir, originRemote)
-	if err != nil || remote == "" {
+	out, err := gitx.RunRaw(ctx, dir, "remote", "get-url", originRemote)
+	if err != nil {
+		return r
+	}
+	// As git has it: a blank at either end is a part of the address.
+	remote := strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")
+	if strings.TrimSpace(remote) == "" {
 		return r
 	}
 	r.slug = slugFromRemote(remote)

@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // A push gets an allow only where a table row names the repository that origin
@@ -26,13 +27,14 @@ var (
 	// authorityRe reads `[user@]host[:port]`. A character it doesn't know makes
 	// the address unreadable: git, ssh and curl could take another part of it
 	// for the host.
-	authorityRe = regexp.MustCompile(`^(?:[A-Za-z0-9_.~%:+=-]*@)?([A-Za-z0-9_][A-Za-z0-9_.-]*)(?::([0-9]+))?$`)
+	authorityRe = regexp.MustCompile(`^([A-Za-z0-9_.~%:+=-]*@)?([A-Za-z0-9_][A-Za-z0-9_.-]*)(?::([0-9]+))?$`)
 )
 
 // address is where a repository is. Two addresses name the same repository when
 // they are equal. The zero address names nothing.
 type address struct {
 	host, port, path string // over https or ssh; port "" is the protocol's own
+	scheme, user     string // "" for a repository on GitHub; user is for ssh only
 	literal          string // any other address, as written
 }
 
@@ -46,8 +48,13 @@ func readAddress(s string, sshHosts []string) (a address, ok bool) {
 		case "http", "file":
 			return address{literal: s}, true
 		case schemeHTTPS, schemeSSH:
+			if scheme == schemeSSH && strings.Contains(rest, "%") {
+				// Git decodes an ssh address before it looks for the host, so an
+				// encoded `/` or `@` moves the host.
+				return address{}, false
+			}
 			authority, path, _ := strings.Cut(rest, "/")
-			return serverAddress(scheme, authority, path, sshHosts)
+			return serverAddress(scheme, authority, "/"+path, sshHosts)
 		}
 		return address{}, false
 	}
@@ -66,18 +73,27 @@ func readAddress(s string, sshHosts []string) (a address, ok bool) {
 	return serverAddress(schemeSSH, host, path, sshHosts)
 }
 
+// serverAddress reads an address over https or ssh. path is as git asks the
+// server for it: in an ssh address it starts with a slash unless it is
+// relative to the user's home folder.
 func serverAddress(scheme, authority, path string, sshHosts []string) (address, bool) {
 	m := authorityRe.FindStringSubmatch(authority)
-	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
-	if m == nil || path == "" {
+	path = strings.TrimSuffix(strings.TrimRight(path, "/"), ".git")
+	if m == nil || strings.Trim(path, "/") == "" || strings.ContainsFunc(path, unicode.IsSpace) {
 		return address{}, false
 	}
-	a := address{host: strings.ToLower(m[1]), port: m[2], path: path}
+	a := address{scheme: scheme, host: strings.ToLower(m[2]), port: m[3], path: path}
 	if scheme == schemeSSH && a.port == "22" || scheme == schemeHTTPS && a.port == "443" {
 		a.port = ""
 	}
-	if scheme == schemeSSH && a.port == "" && slices.Contains(sshHosts, m[1]) {
+	if scheme == schemeSSH && a.port == "" && slices.Contains(sshHosts, m[2]) {
 		a.host = githubHost
+	}
+	switch {
+	case a.host == githubHost: // however it is reached, it has one repository of a name
+		a.scheme, a.path = "", strings.TrimLeft(path, "/")
+	case scheme == schemeSSH: // each user can have folders of their own
+		a.user = m[1]
 	}
 	return a, true
 }
@@ -102,44 +118,52 @@ func cellAddress(cell string, sshHosts []string) (address, bool) {
 }
 
 // declares reports whether a table row in the area files names the repository
-// at origin with this policy. A row names the repository in the first of its
-// cells that names one.
+// at origin with this policy, and none names it with another. A row names the
+// repository in the first of its cells that names one.
 func declares(contents []string, origin, policy string, sshHosts []string) bool {
 	at, ok := readAddress(origin, sshHosts)
 	if !ok {
 		return false
 	}
+	declared := false
 	for _, data := range contents {
 		for _, line := range strings.Split(data, "\n") {
 			cells := strings.Split(line, "|")
-			if rowPolicy(cells) != policy {
+			direct, pr := rowPolicies(cells)
+			if !direct && !pr {
 				continue
 			}
-			for _, cell := range cells {
-				if named, ok := cellAddress(cell, sshHosts); ok {
-					if named == at {
-						return true
-					}
-					break
-				}
+			if named, ok := rowRepo(cells, sshHosts); !ok || named != at {
+				continue
 			}
+			if direct && policy != Direct || pr && policy != PR {
+				return false
+			}
+			declared = true
 		}
 	}
-	return false
+	return declared
 }
 
-// rowPolicy is the policy in a table row, Unknown when it has none or both.
-func rowPolicy(cells []string) string {
-	policy := Unknown
+// rowRepo is the repository in the first cell that names one.
+func rowRepo(cells, sshHosts []string) (address, bool) {
 	for _, cell := range cells {
-		c := strings.TrimSpace(cell)
-		if c != Direct && c != PR {
-			continue
+		if a, ok := cellAddress(cell, sshHosts); ok {
+			return a, true
 		}
-		if policy != Unknown && policy != c {
-			return Unknown
-		}
-		policy = c
 	}
-	return policy
+	return address{}, false
+}
+
+// rowPolicies are the policies in a table row.
+func rowPolicies(cells []string) (direct, pr bool) {
+	for _, cell := range cells {
+		switch strings.TrimSpace(cell) {
+		case Direct:
+			direct = true
+		case PR:
+			pr = true
+		}
+	}
+	return direct, pr
 }

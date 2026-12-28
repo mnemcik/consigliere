@@ -152,6 +152,7 @@ func TestPushOptionLimits(t *testing.T) {
 	f.check(f.pr, map[string][]string{
 		"deny": {
 			folders.String() + "git push origin trunk", folders.String() + ninth + "feat; git push origin trunk",
+			"git -C . push origin HEAD" + strings.TrimSuffix(names.String(), " b"+strconv.Itoa(maxPushNames-1)) + " alias", "git --no-pager push origin HEAD" + strings.TrimSuffix(names.String(), " b"+strconv.Itoa(maxPushNames-1)) + " alias",
 			"git -C . push origin" + names.String() + "; git push origin alias", "make test; git -C . push origin" + names.String() + "; git push origin alias",
 			missing.String() + "git push origin trunk", strings.Replace(missing.String(), "git -C n0 push; ", "", 1) + "git -C . push origin trunk",
 			ninth + "trunk; " + folders.String(), folders.String() + ninth + "git push origin trunk",

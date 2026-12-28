@@ -607,15 +607,21 @@ and the normal permission question comes.
 | Repo | Policy | Names |
 |---|---|---|
 | `owner/app` | pr | `owner/app` on github.com, over `https` or `ssh` |
-| `git@git.example.com:owner/app.git` | direct | `owner/app` on `git.example.com`, over `https` or `ssh` |
-| `ssh://git@git.example.com:2222/owner/app.git` | direct | `owner/app` on `git.example.com`, port 2222 |
+| `git@git.example.com:owner/tools.git` | direct | `owner/tools` on `git.example.com`, over `ssh` as the user `git` |
+| `ssh://git@git.example.com:2222/owner/docs.git` | direct | `/owner/docs` on `git.example.com`, over `ssh` on port 2222 as the user `git` |
 
 - **The cell** holds the name or the address and nothing else, plain, in
   backticks, or as a Markdown link, where the address of the link counts. The
-  first cell of a row that names a repository is the one that counts.
+  first cell of a row that names a repository is the one that counts, so a column
+  with other texts such as `x/y` belongs after it. When rows for one repository
+  have different policies, it gets no allow.
 - **The address of `origin`** is the one git uses, after `url.<base>.insteadOf`.
-  The user in it, the letter case of the server, the protocol's own port and a
-  `.git` at the end make no difference. An `http://` or `file://` address, or an
+  The letter case of the server, the protocol's own port, and a `/` or `.git` at
+  the end make no difference. On github.com, neither do the user, `https` or
+  `ssh`, and a `/` at the start of the path. On another server `https` and `ssh`
+  are different, and for `ssh` the user and that `/` count: `git@host:x`,
+  `host:x` and `ssh://git@host/x` (the same as `git@host:/x`) are three places. A
+  repository cloned in two of these ways needs two rows. An `http://` or `file://` address, or an
   absolute path, has to be written in the row exactly as `origin` has it.
 - **Names from your SSH settings.** When your clones reach GitHub through a name
   from `~/.ssh/config`, as with two accounts (`git@github-work:owner/app.git`),
@@ -628,14 +634,16 @@ and the normal permission question comes.
 
   They then stand for github.com in addresses over ssh without a port of their
   own, written exactly as in the list. For another server, put the address with
-  the name in the row (`forge:owner/app`).
+  the name in the row (`git@forge:owner/app`).
 - **A refusal needs less.** cg denies a push to the default branch, and a
   `direct-to-main` landing, also when only the last two parts of the address
   match a text in a row declared `pr`, whatever the server.
   `cg push-policy lookup` compares in this way too.
-- **Known limit:** when one name is a part of another (`owner/app` and
-  `owner/app-web`) and their policies differ, a push in `owner/app` gets no
-  answer, no allow and no deny.
+- **Known limits:**
+  - When one name is a part of another (`owner/app` and `owner/app-web`), or the
+    same `owner/app` is on two servers, and the policies differ, a push in
+    `owner/app` gets no answer, no allow and no deny.
+  - An address whose path has only one part (`forge:app`) gets no answer either.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of

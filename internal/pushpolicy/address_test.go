@@ -70,14 +70,21 @@ func TestAllowNeedsTheDeclaredRepository(t *testing.T) {
 			"https://github.com.example.invalid/owner/repo", "https://x-github.com/owner/repo", "https://other.example.invalid/github.com/owner/repo", "https://other.example.invalid:github.com/owner/repo",
 			`https://other.example.invalid\@github.com/owner/repo`, "https://a@b@github.com/owner/repo", "https://github.com?x/owner/repo", "https://github.com#x/owner/repo", "https://github.com%2f/owner/repo",
 			"https://github.com/owner/repo?x", "https://github.com/owner/repo#x", "https://github.com/x/../owner/repo", "https://github.com/owner/repo/.git", "github.com::owner/repo", "HTTPS://github.com/owner/repo",
+			"ssh://git%40other.example.invalid%2Fx@github.com/owner/repo", "ssh://other.example.invalid%2Fx@github.com/owner/repo", "ssh://git@github.com%2Fx/owner/repo", "ssh://git@github.com/owner%2Frepo",
+			"https://github.com/owner/repo ", " https://github.com/owner/repo", "git@github.com:owner/repo ", "git@github.com:owner/repo.git\t",
 			"../owner/repo", "./owner/repo", abs, "file://github.com/owner/repo", "[github.com]:owner/repo", "[github.com:22]:owner/repo",
 		}},
-		{"work:owner/repo", "allow", []string{"git@work:owner/repo.git", "ssh://work/owner/repo", "ssh://git@WORK:22/owner/repo.git", "https://work/owner/repo"}},
-		{"work:owner/repo", "", []string{"git@github.com:owner/repo.git", "git@work2:owner/repo.git", "ssh://work:2222/owner/repo", "git@work:x/owner/repo", "git@work:owner/repo2"}},
-		{"ssh://git@git.example.invalid:2222/owner/repo.git", "allow", []string{"ssh://git@git.example.invalid:2222/owner/repo.git", "ssh://Git.example.invalid:2222/owner/repo"}},
-		{"ssh://git@git.example.invalid:2222/owner/repo.git", "", []string{"ssh://git@git.example.invalid/owner/repo.git", "git@git.example.invalid:owner/repo", "ssh://git@github.com:2222/owner/repo", "https://git.example.invalid/owner/repo"}},
-		{"https://git.example.invalid/group/owner/repo", "allow", []string{"https://git.example.invalid/group/owner/repo.git", "git@git.example.invalid:group/owner/repo.git"}},
-		{"https://git.example.invalid/group/owner/repo", "", []string{"https://git.example.invalid/owner/repo", "https://git.example.invalid/group2/owner/repo"}},
+		{"git@work:owner/repo", "allow", []string{"git@work:owner/repo.git", "git@WORK:owner/repo/"}},
+		{"git@work:/owner/repo", "allow", []string{"ssh://git@work/owner/repo.git", "ssh://git@Work:22/owner/repo/", "git@work:/owner/repo"}},
+		{"work:owner/repo", "allow", []string{"work:owner/repo.git"}},
+		{"work:owner/repo", "", []string{"git@work:owner/repo", "ssh://work/owner/repo"}},
+		{"ssh://work/owner/repo", "", []string{"ssh://git@work/owner/repo", "work:owner/repo"}},
+		{"git@work:owner/repo", "", []string{"work:owner/repo", "other@work:owner/repo", "git@work:/owner/repo", "ssh://git@work/owner/repo", "https://work/owner/repo", "https://git@work/owner/repo",
+			"git@github.com:owner/repo.git", "git@work2:owner/repo.git", "ssh://work:2222/owner/repo", "git@work:x/owner/repo", "git@work:owner/repo2"}},
+		{"ssh://git@git.example.invalid:2222/owner/repo.git", "allow", []string{"ssh://git@git.example.invalid:2222/owner/repo.git", "ssh://git@Git.example.invalid:2222/owner/repo"}},
+		{"ssh://git@git.example.invalid:2222/owner/repo.git", "", []string{"ssh://git@git.example.invalid/owner/repo.git", "git@git.example.invalid:owner/repo", "ssh://git.example.invalid:2222/owner/repo", "ssh://git@github.com:2222/owner/repo", "https://git.example.invalid/owner/repo"}},
+		{"https://git.example.invalid/group/owner/repo", "allow", []string{"https://git.example.invalid/group/owner/repo.git", "https://user:token@Git.example.invalid:443/group/owner/repo/"}},
+		{"https://git.example.invalid/group/owner/repo", "", []string{"https://git.example.invalid/owner/repo", "https://git.example.invalid/group2/owner/repo", "git@git.example.invalid:group/owner/repo.git", "ssh://git.example.invalid/group/owner/repo"}},
 		{"http://git.example.invalid/owner/repo", "allow", []string{"http://git.example.invalid/owner/repo"}},
 		{"http://git.example.invalid/owner/repo", "", []string{"https://git.example.invalid/owner/repo", "http://git.example.invalid/owner/repo.git"}},
 		{abs, "allow", []string{abs}},
@@ -102,9 +109,30 @@ func TestAllowCells(t *testing.T) {
 		"[owner/repo](https://github.com/other/one)": "", "[owner/repo](https://other.example.invalid/owner/repo)": "", "[owner/repo](owner/repo)": "", "[x](../owner/repo.md)": "",
 		"`owner/repo` (old)": "", "see owner/repo": "", "**owner/repo**": "", "``owner/repo``": "", "`owner/repo": "", "owner/repo, owner/repo2": "",
 		"other/one | owner/repo": "", "fork of owner/repo | other/one": "", "owner/repo2": "", "owner/repo.git": "",
-		"owner/repo | direct | pr": "",
+		"owner/repo | direct | pr": "", "Team: core | owner/repo": "allow", "see https://github.com/other/one | owner/repo": "allow",
 	} {
 		f.answers(t, cell, origin, nil, want)
+	}
+}
+
+// Rows that disagree about a repository give no allow, however each writes it.
+func TestAllowRowsThatDisagree(t *testing.T) {
+	t.Parallel()
+	f := newOriginFixture(t)
+	for _, origin := range []string{"https://github.com/owner/repo.git/", "git@github.com:owner/repo.git"} {
+		f.git(f.dir, "remote", "set-url", "origin", origin)
+		for _, rows := range []string{
+			"| owner/repo | pr |\n| https://github.com/owner/repo.git | direct |\n", "| https://github.com/owner/repo.git | direct |\n| owner/repo | pr |\n",
+			"| owner/repo | direct |\n| git@github.com:owner/repo.git/ | direct | pr |\n",
+		} {
+			areas := t.TempDir()
+			writeArea(t, areas, "a.md", rows)
+			for _, command := range []string{"git push origin main", "git push origin feat"} {
+				if got := gate(t, areas, f.dir, command); strings.Contains(got, `"allow"`) {
+					t.Errorf("%q for %s with\n%s: %s", command, origin, rows, got)
+				}
+			}
+		}
 	}
 }
 
@@ -173,7 +201,7 @@ func TestReadAddressWindowsPaths(t *testing.T) {
 func FuzzReadAddress(f *testing.F) {
 	for _, s := range []string{
 		"https://github.com/o/r", "https://u:p@github.com:443/o/r.git", "ssh://git@github.com/o/r", "git@github.com:o/r", "https://x\\@github.com/o/r", "https://a@b@github.com/o/r",
-		"https://github.com:x@y/o/r", "", ":", "://", "ssh://", "https:///o/r", "a::b", "[o/r](https://github.com/o/r)", "`o/r`", "``", "`",
+		"https://github.com:x@y/o/r", "ssh://h%2Fx@github.com/o/r", "ssh://a%40h%2F@github.com/o/r", "", ":", "://", "ssh://", "https:///o/r", "a::b", "[o/r](https://github.com/o/r)", "`o/r`", "``", "`",
 	} {
 		f.Add(s)
 	}
@@ -188,6 +216,18 @@ func FuzzReadAddress(f *testing.F) {
 		}
 		if a.host != githubHost || !strings.Contains(s, "://") {
 			return
+		}
+		if rest, ssh := strings.CutPrefix(s, "ssh://"); ssh {
+			// Git decodes the address, and then looks for the host.
+			decoded, err := url.PathUnescape(rest)
+			if err != nil {
+				t.Fatalf("%q can't be decoded", s)
+			}
+			server, _, _ := strings.Cut(decoded, "/")
+			server = server[strings.LastIndex(server, "@")+1:]
+			if host, _, _ := strings.Cut(server, ":"); !strings.EqualFold(host, githubHost) {
+				t.Errorf("%q is on %q for git, on %s for cg", s, host, githubHost)
+			}
 		}
 		u, err := url.Parse(s)
 		if err != nil {
