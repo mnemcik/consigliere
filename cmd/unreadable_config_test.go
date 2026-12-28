@@ -176,14 +176,48 @@ func TestHookWorkspaceWithoutOne(t *testing.T) {
 		"another type":            {otherType, valid, valid},
 		"another type, both ways": {otherType, otherType, ""},
 		// A folder that can't be looked up holds no .cg.json.
-		"below a file":       {filepath.Join(aFile, "sub"), valid, valid},
-		"below a file, both": {filepath.Join(aFile, "sub"), filepath.Join(aFile, "sub"), ""},
+		"below a file": {filepath.Join(aFile, "sub"), valid, valid},
 	} {
 		setHookEnv(t, tc.cgWorkspace, tc.projectDir)
 		if got := hookWorkspace(hookProjectDir()); got.dir != tc.want || got.unreadable != nil {
 			t.Errorf("%s: %+v, want %q", name, got, tc.want)
 		}
 	}
+}
+
+// A folder in CG_WORKSPACE that can't be looked at is still used when nothing
+// else shows a workspace. The message doesn't claim that its area files count.
+// A landing that can't be placed is denied, as with area files that can't be
+// read.
+func TestPushGateUnseenSessionWorkspaceComesLast(t *testing.T) {
+	if isWindowsOS {
+		t.Skip("Windows reports a path below a file as one that doesn't exist, and has no permission bits")
+	}
+	const unplaced = `cg worktree --repo "a;b" land --strategy direct-to-main`
+	ext, dir := externalClone(t, "org/r"), t.TempDir()
+	check := func(named string) {
+		t.Helper()
+		setHookEnv(t, named, t.TempDir())
+		got, message := hookMessage(t, pushGate(t, "", ext, unplaced))
+		if got != "deny" || !strings.Contains(message, named) || !strings.Contains(message, "can't be read either") {
+			t.Errorf("%s: got %q, want deny, message %q", named, got, message)
+		}
+	}
+	writeFile(t, dir, "file", "x")
+	check(filepath.Join(dir, "file", "sub"))
+
+	if os.Geteuid() == 0 {
+		t.Skip("root can enter every folder")
+	}
+	closed := filepath.Join(dir, "closed")
+	if err := os.MkdirAll(filepath.Join(closed, "ws"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) //nolint:gosec // so that TempDir can remove it
+	check(filepath.Join(closed, "ws"))
 }
 
 // A3, A4: session start names the file to the user and to Claude, and pulls
@@ -249,6 +283,25 @@ func TestPullLatestUnreadableConfig(t *testing.T) {
 					t.Errorf("told Claude: %v, want %v\n%s", got, own, out)
 				}
 			})
+		}
+	}
+}
+
+// Session start starts no rename while the main checkout's file, which says how
+// to land it, can't be read.
+func TestSessionStartRenamesNothingWithUnreadableConfig(t *testing.T) {
+	for _, kind := range []string{"valid", "null"} {
+		repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
+		linked := addBranchWorktree(t, repo, "linked")
+		if kind != "valid" {
+			makeUnreadable(t, repo, kind)
+			mustGit(t, context.Background(), repo, "update-index", "--assume-unchanged", workspace.ConfigFile)
+		}
+		started := false
+		stubNamesRun(t, func(string) { started = true })
+		startSession(t, linked)
+		if started != (kind == "valid") {
+			t.Errorf("%s: a rename was started: %v", kind, started)
 		}
 	}
 }

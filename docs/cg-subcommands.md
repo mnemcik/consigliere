@@ -873,8 +873,8 @@ the workspace, whether `CG_WORKSPACE` or the project directory leads to it:
 - **Session start pulls nothing,** because cg can't know which branch to pull, or
   whether the workspace wants a pull. That also holds when only the `.cg.json` in
   the main checkout can't be read. If the fix is already on `origin`, pull it
-  yourself. Nor does it rename projects and areas, and git hooks that are
-  installed stay as they are.
+  yourself. Nor does it rename projects and areas. While the main checkout's file
+  can't be read, the installed git hooks stay as they are.
 
 A valid file with another `type` isn't a
 workspace's, so `CG_WORKSPACE` then gives way to the project directory.

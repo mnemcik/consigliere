@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -403,14 +404,21 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 // is refused: reading it could wait forever, and a hook that is waited for in
 // vain decides nothing.
 func readConfig(path string) ([]byte, error) {
-	info, err := os.Stat(path)
+	f, err := openFollowNoBlock(path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() && !info.IsDir() {
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	// Not "anything but a regular file": Go calls a file that a cloud sync
+	// client manages on Windows irregular.
+	if info.Mode()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 {
 		return nil, errors.New("it isn't a regular file")
 	}
-	return os.ReadFile(path) //nolint:gosec // the workspace's own settings
+	return io.ReadAll(f)
 }
 
 // Why Inspect finds no workspace's .cg.json in a folder where none is broken.

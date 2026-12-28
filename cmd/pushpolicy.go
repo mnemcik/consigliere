@@ -132,7 +132,11 @@ func (r *hookRoot) notice() string {
 	if r.unreadable == nil {
 		return ""
 	}
-	return cantReadConfig(r.dir, r.unreadable) + ". Until that is fixed, cg's hooks use the defaults for its settings. The push rules in the area files still apply."
+	n := cantReadConfig(r.dir, r.unreadable) + ". Until that is fixed, cg's hooks use the defaults for its settings. "
+	if !workspace.Held(r.unreadable) { // the whole folder can't be looked at
+		return n + "The push rules in the area files there can't be read either."
+	}
+	return n + "The push rules in the area files still apply."
 }
 
 // cantReadConfig says that dir's .cg.json can't be read, and why.
@@ -150,17 +154,22 @@ func cantReadConfig(dir string, err error) string {
 // a repository cloned from someone else can plant a .cg.json there. With no
 // explicit root a hook acts as it does outside a workspace.
 func hookWorkspace(projectDir string) hookRoot {
-	// A folder that can't be looked at gives way: nothing shows a .cg.json there.
-	if _, dir, cfg, _, err := inspectSession(); cfg != nil || workspace.Held(err) {
-		return hookRoot{dir, cfg, err}
+	_, dir, cfg, _, err := inspectSession()
+	named := hookRoot{dir, cfg, err}
+	if cfg != nil || workspace.Held(err) {
+		return named
 	}
 	// A relative project directory would be read against the current
 	// directory: ignored, as a relative CG_WORKSPACE is.
-	if !filepath.IsAbs(projectDir) {
-		return hookRoot{}
+	if filepath.IsAbs(projectDir) {
+		if dir, cfg, err := workspace.Locate(projectDir); dir != "" {
+			return hookRoot{dir, cfg, err}
+		}
 	}
-	dir, cfg, err := workspace.Locate(projectDir)
-	return hookRoot{dir, cfg, err}
+	// None, or a folder in CG_WORKSPACE that can't be looked at. Nothing shows
+	// a .cg.json there, so it comes last, but the refusals that need no area
+	// file still stand.
+	return named
 }
 
 // withSystemMessage returns the hook output out ("" for none) with message as
