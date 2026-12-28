@@ -1,8 +1,10 @@
 package workspace
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -242,7 +244,7 @@ type PushPolicyConfig struct {
 	Source string `json:"source,omitempty"`
 	// GitHubSSHHosts lists the names from the user's SSH settings that stand
 	// for github.com. It is raw, so that a value cg can't use neither makes
-	// .cg.json unreadable, which would turn the push check off, nor gets lost
+	// .cg.json unreadable, which would lose every other setting, nor gets lost
 	// in Save. Read it with [Config.GitHubSSHHosts].
 	GitHubSSHHosts json.RawMessage `json:"githubSshHosts,omitempty"`
 }
@@ -351,7 +353,7 @@ func (c *Config) PushPolicySettings() PushPolicyConfig {
 // Returns the config if found, nil otherwise.
 func Detect(dir string) (*Config, error) {
 	path := filepath.Join(dir, ConfigFile)
-	data, err := os.ReadFile(path)
+	data, err := readConfig(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -393,6 +395,116 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil, nil // reached filesystem root
+		}
+		dir = parent
+	}
+}
+
+// readConfig reads the .cg.json at path, following a link. A FIFO or a device
+// is refused: reading it could wait forever, and a hook that is waited for in
+// vain decides nothing.
+func readConfig(path string) ([]byte, error) {
+	f, err := openFollowNoBlock(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	// Not "anything but a regular file": Go calls a file that a cloud sync
+	// client manages on Windows irregular.
+	if info.Mode()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 {
+		return nil, errors.New("it isn't a regular file")
+	}
+	return io.ReadAll(f)
+}
+
+// Why Inspect finds no workspace's .cg.json in a folder where none is broken.
+var (
+	// ErrNoConfig says that the folder has no .cg.json.
+	ErrNoConfig = errors.New("it has no " + ConfigFile)
+	// ErrOtherType says that its .cg.json isn't a Consigliere workspace's.
+	ErrOtherType = errors.New("its " + ConfigFile + " isn't a Consigliere workspace's")
+)
+
+// Inspect reads dir's .cg.json for a caller that has to tell a file that can't
+// be read from none. It returns the config of a Consigliere workspace, else
+// ErrNoConfig, ErrOtherType, or why the file that is there can't be read: it
+// can't be opened (a directory, a link that leads nowhere, no permission), is
+// empty, or doesn't decode to an object with the types cg knows. When the
+// folder can't be looked at, so that nothing shows such a file, the error is a
+// LookupError.
+func Inspect(dir string) (*Config, error) {
+	p := filepath.Join(dir, ConfigFile)
+	if _, err := os.Lstat(p); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNoConfig
+		}
+		return nil, &LookupError{err}
+	}
+	data, err := readConfig(p)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(data)
+	switch {
+	case len(trimmed) == 0:
+		return nil, errors.New("it is empty")
+	case bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{':
+		return nil, errors.New("it isn't a JSON object")
+	}
+	var cfg Config
+	if err := jsonx.Unmarshal(data, &cfg); err != nil {
+		return nil, err
+	}
+	if cfg.Type != TypeConsigliere {
+		return nil, ErrOtherType
+	}
+	return &cfg, nil
+}
+
+// LookupError says that a folder can't be looked at (a file where a folder on
+// the path should be, a folder that can't be entered).
+type LookupError struct{ Err error }
+
+func (e *LookupError) Error() string { return e.Err.Error() }
+func (e *LookupError) Unwrap() error { return e.Err }
+
+// Unreadable reports whether err, from Inspect, leaves a .cg.json unread: it is
+// there and can't be read, or the folder can't be looked at.
+func Unreadable(err error) bool {
+	return err != nil && !errors.Is(err, ErrNoConfig) && !errors.Is(err, ErrOtherType)
+}
+
+// Held reports whether err, from Inspect, says that a .cg.json is there and
+// can't be read.
+func Held(err error) bool {
+	var lookup *LookupError
+	return Unreadable(err) && !errors.As(err, &lookup)
+}
+
+// Locate walks up from startDir as FindRoot does, but a folder that holds a
+// .cg.json that can't be read is the workspace too: it returns that folder and
+// why. cfg is nil then, and when only the structural markers matched. passed
+// says that a folder on the way up couldn't be looked at: it may be the nearer
+// workspace.
+func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable error) {
+	for dir := filepath.Clean(startDir); ; {
+		cfg, err := Inspect(dir)
+		passed = passed || Unreadable(err)
+		switch {
+		case err == nil:
+			return dir, cfg, passed, nil
+		case Held(err):
+			return dir, nil, passed, err
+		case HasStructuralMarkers(dir):
+			return dir, nil, passed, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", nil, passed, nil
 		}
 		dir = parent
 	}

@@ -177,49 +177,56 @@ type nameLander struct {
 }
 
 func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (*nameLander, error) {
-	own, err := ownSettings(ctx, root)
+	top, topCfg, err := topSettings(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	var t worktreeTarget
-	if own {
-		t.w = cfg.WorktreeSettings()
+	var w workspace.WorktreeConfig
+	if topCfg == nil {
+		w = cfg.WorktreeSettings()
 		configured := cfg.ConfiguredLandingStrategy()
 		if configured != "" && !workspace.ValidLandingStrategy(configured) {
 			return nil, cgerr.New(cgerr.ExitUsage, "unknown worktree.landingStrategy %s in %s", session.Quote(configured), workspace.ConfigFile)
 		}
-		t.w.LandingStrategy = worktree.EffectiveStrategy(ctx, root, configured)
-		if err := worktree.CheckConfiguredLandingBranch(ctx, root, t.w.LandingBranch); err != nil {
+		w.LandingStrategy = worktree.EffectiveStrategy(ctx, root, configured)
+		if err := worktree.CheckConfiguredLandingBranch(ctx, root, w.LandingBranch); err != nil {
 			return nil, err
 		}
-	} else if t, err = worktreeRootConfig(ctx, logw, root); err != nil {
+	} else if w, err = landingSettings(ctx, logw, top, topCfg); err != nil {
 		return nil, err
 	}
 	return &nameLander{CommitLander: worktree.CommitLander{
-		Dir: root, Strategy: t.w.LandingStrategy, LandingBranch: t.w.LandingBranch,
-		Branch: t.w.BranchPrefix + migrateNamesBranch, Command: migrateNamesCommand, Log: logw,
+		Dir: root, Strategy: w.LandingStrategy, LandingBranch: w.LandingBranch,
+		Branch: w.BranchPrefix + migrateNamesBranch, Command: migrateNamesCommand, Log: logw,
 	}}, nil
 }
 
-// ownSettings reports whether the workspace lands by its own settings. The others
-// land by those at the top of the main checkout, as a session's branch does. A
-// workspace in a folder of its repository isn't there, nor is one whose main
-// checkout is on a branch without it. Without a main checkout, or when it can't
-// be confirmed, that top is another folder.
-func ownSettings(ctx context.Context, root string) (bool, error) {
+// topSettings returns the top of the main checkout and the config there, by
+// which a workspace lands, as a session's branch does. The config is nil when
+// the workspace lands by its own settings: a workspace in a folder of its
+// repository isn't there, nor is one whose main checkout is on a branch without
+// it. Without a main checkout, or when it can't be confirmed, that top is another
+// folder. When the .cg.json there can't be read, nobody knows how to land, and
+// that is an error. The caller uses the config returned here: read again, the
+// file can be another one.
+func topSettings(ctx context.Context, root string) (string, *workspace.Config, error) {
 	prefix, err := gitx.Run(ctx, root, "rev-parse", "--show-prefix")
 	if err != nil {
-		return false, err
+		return "", nil, err
 	}
 	list, err := gitx.WorktreeList(ctx, root)
 	if err != nil {
-		return false, err
+		return "", nil, err
 	}
 	if prefix != "" || len(list) == 0 || list[0].Bare || rename.CheckMainCheckout(ctx, root) != nil {
-		return true, nil
+		return "", nil, nil
 	}
-	top, err := workspace.Detect(list[0].Path)
-	return err == nil && top == nil, nil
+	top := list[0].Path
+	cfg, err := workspace.Inspect(top)
+	if workspace.Unreadable(err) {
+		return "", nil, fmt.Errorf("reading %s: %w", session.QuotePath(filepath.Join(top, workspace.ConfigFile)), err)
+	}
+	return top, cfg, nil // nil when it has none, or another type's
 }
 
 func (l *nameLander) Land(ctx context.Context, commit, parent, title, body string) (rename.Landed, error) {

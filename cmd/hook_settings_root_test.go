@@ -152,10 +152,10 @@ func TestSessionPullLatestNeedsExplicitRoot(t *testing.T) {
 func TestHookWorkspaceIgnoresRelativeProjectDir(t *testing.T) {
 	ws := policyWorkspace(t, "")
 	t.Chdir(ws)
-	if got := hookWorkspace("."); got != "" {
+	if got := hookWorkspace(".").dir; got != "" {
 		t.Errorf("hookWorkspace(\".\") = %q, want none", got)
 	}
-	if got := hookWorkspace(ws); got == "" {
+	if got := hookWorkspace(ws).dir; got == "" {
 		t.Error("hookWorkspace(absolute) found no workspace")
 	}
 }

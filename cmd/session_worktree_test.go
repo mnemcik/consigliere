@@ -632,8 +632,9 @@ func TestStartGateTemplateFromSessionWorktree(t *testing.T) {
 }
 
 // A relative gateTemplate is resolved against the directory whose .cg.json
-// was read: when the session worktree's .cg.json can't be read, the main
-// checkout's config and template are used.
+// was read: when the session worktree has none, the main checkout's config and
+// template are used. When it has one that can't be read, the built-in gate is
+// (#568).
 func TestStartGateTemplateFollowsConfigSource(t *testing.T) {
 	requireGit(t)
 	ws := gitWorkspace(t)
@@ -649,19 +650,30 @@ func TestStartGateTemplateFollowsConfigSource(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "gate.md"), []byte("MAIN GATE {{session_id}}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The worktree's .cg.json can't be read: CG_WORKSPACE still names it
-	// (S25 doesn't ignore it), and the config comes from the main checkout.
-	if err := os.WriteFile(filepath.Join(wt, workspace.ConfigFile), []byte("{"), 0o644); err != nil {
+	if err := os.Remove(filepath.Join(wt, workspace.ConfigFile)); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(envWorkspace, wt)
+	for _, f := range []string{"CLAUDE.md", "areas/INDEX.md", "projects/TODO.md"} { // the structural markers
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(wt, f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, wt, f, "x\n")
+	}
+	t.Setenv(envWorkspace, "")
+	t.Setenv("CLAUDE_PROJECT_DIR", wt)
 	stdin := `{"prompt":"hi","session_id":"s1","cwd":"` + filepath.ToSlash(wt) + `"}`
 	out, err := runSession(t, wt, stdin, "start-gate")
-	if err != nil {
-		t.Fatalf("start-gate: %v\n%s", err, out)
+	if err != nil || !strings.Contains(out, "MAIN GATE s1") {
+		t.Errorf("without a .cg.json, the main checkout's gate template not used: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "MAIN GATE s1") {
-		t.Errorf("the main checkout's gate template not used:\n%s", out)
+
+	writeFile(t, wt, workspace.ConfigFile, "{")
+	for _, env := range []string{"", wt} {
+		t.Setenv(envWorkspace, env)
+		out, err = runSession(t, wt, stdin, "start-gate")
+		if err != nil || out == "" || strings.Contains(out, "MAIN GATE") {
+			t.Errorf("CG_WORKSPACE=%q, a .cg.json that can't be read: %v, want the built-in gate\n%s", env, err, out)
+		}
 	}
 }
 

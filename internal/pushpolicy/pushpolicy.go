@@ -117,6 +117,9 @@ type GateInput struct {
 	// GitHubSSHHosts are the names from the user's SSH settings that stand for
 	// github.com, from the session's workspace.
 	GitHubSSHHosts []string
+	// NoAllow turns each allow into no answer, for a workspace whose settings
+	// can't be read or that may not be the nearest one. The denies stand.
+	NoAllow bool
 }
 
 // Gate inspects a Bash `git push` command and returns a Claude Code
@@ -147,6 +150,13 @@ func Gate(ctx context.Context, areasDir string, in *GateInput) (string, bool) {
 		return "", false
 	}
 	return pushGate(ctx, areasDir, in)
+}
+
+// MayConcern reports whether Gate looks for a push or a landing in the Bash
+// command: it has a text that may be one.
+func MayConcern(command string) bool {
+	joined := shellx.JoinContinuations(command)
+	return landRe.MatchString(joined) || landLooseRe.MatchString(joined) || pushRe.MatchString(joined)
 }
 
 // landGate decides a `cg worktree land` (L1–L4): a deny when a land's

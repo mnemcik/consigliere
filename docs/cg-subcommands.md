@@ -657,7 +657,9 @@ program than its own for the push.
 
 **Which workspace the hooks read.** The push-policy gate and the repo-gate use
 the session's workspace: `CG_WORKSPACE`, else the workspace of
-`$CLAUDE_PROJECT_DIR`; with neither they stay silent. They never take the
+`$CLAUDE_PROJECT_DIR`; with neither they stay silent. A mistake in the
+workspace's `.cg.json` doesn't turn them off, but no push gets an allow then, see
+[A `.cg.json` that can't be read](#a-cgjson-that-cant-be-read). They never take the
 workspace from the hook's `cwd`. So a `git push` run with the hook's `cwd` in an
 external repository gets the decisions the area files make for it (including
 their `allow` for a readable push in a repository declared `direct`, or of a
@@ -838,7 +840,7 @@ The hooks (`cg push-policy gate`, `cg session repo-gate`, `start-gate` and
 policy only from the session's workspace: `CG_WORKSPACE`, else the workspace of
 the session's project directory (`$CLAUDE_PROJECT_DIR` for a hook; for the
 status line, `workspace.project_dir` from its input; a relative one is
-ignored), else a `CG_WORKSPACE` whose `.cg.json` can't be read, as named. That covers
+ignored). That covers
 `session.gateTemplate`, `session.pruneDays`, `session.statuslineUpstream`,
 `session.badgeFormat`, `pushPolicy.githubSshHosts`, the landing branch and
 strategy `pull-latest` uses, and the push-policy tables. A `.cg.json` found from the hook's current directory is
@@ -852,6 +854,49 @@ workspace's settings still apply there: `start-gate` prunes that workspace's
 stale badges after the session workspace's `session.pruneDays` and shows the
 session workspace's gate template, until the session has recorded an area and a
 project there (the [short form](#the-gates-short-form)).
+
+#### A `.cg.json` that can't be read
+
+One mistake in `.cg.json` makes the whole file unreadable: a comma too many, a
+value of the wrong type in any setting, an empty file, or a link that leads
+nowhere. For the settings and the push rules that the hooks and the status line
+read, the folder with that file is still the workspace, whether `CG_WORKSPACE` or the project directory leads to it. As
+with a valid file, the nearest one counts: when the project directory lies in a
+folder with such a file inside another workspace, that other workspace's push
+rules don't apply. What it would refuse then gets no answer, unless the nearest
+one's area files refuse it too.
+
+While the file can't be read:
+
+- **The push check only refuses.** The area files' refusals still apply, to
+  pushes and to landings, but no push gets an allow. What isn't refused gets no
+  answer, so Claude Code's own permission rules decide: a push that runs without
+  a question otherwise may ask until the file is fixed.
+- **The reminder of the repo-gate still comes.** For every setting in the file
+  the hooks use the default, so no name stands for github.com through
+  `pushPolicy.githubSshHosts`.
+- **cg says so** at session start, to you and to Claude, and to you at every Bash
+  command that may hold a push or a landing. The message names the file and what
+  is wrong with it. Only the repo-gate's reminder comes without it.
+- **Session start pulls nothing,** because cg can't know which branch to pull, or
+  whether the workspace wants a pull. That also holds when only the `.cg.json` in
+  the main checkout can't be read. If the fix is already on `origin`, pull it
+  yourself. Nor does it rename projects and areas, also when the pull itself
+  brought the file. For a workspace at the top of its repository, `cg migrate
+  names --apply` stops with an error then. While the main checkout's file can't be
+  read, the installed git hooks stay as they are.
+- **The session's badge can be missing.** cg looks it up in another way, which
+  can stop at such a file. In a session without `CG_WORKSPACE`, the status line
+  then shows no area and project, and `cg session mark-dirty` marks nothing,
+  until the file is fixed. With `CG_WORKSPACE` both work.
+
+A valid file with another `type` isn't a workspace's, so `CG_WORKSPACE` then
+gives way to the project directory. So does a folder in `CG_WORKSPACE` that can't
+be looked at, because it or a folder above it can't be entered, or because one
+above it is a file. When the project directory has no workspace either, that
+folder is still used: its push rules can't be read, but a landing that cg can't
+place is refused. When the project directory itself can't be looked at, the
+workspace around it counts, but only its refusals: no push gets an allow.
 
 ### Machine-local settings (`.cg.local.json`)
 

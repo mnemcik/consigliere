@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +20,6 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
-	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -322,51 +320,47 @@ func brokenSessionConfig() (dir string, broken error) {
 // readSession classifies CG_WORKSPACE (S25): usable (root set), ignored
 // (ignored says why), or broken (a .cg.json entry that exists but can't be read
 // or doesn't decode to an object: a directory, a dangling symlink, an empty
-// file, invalid JSON, null, a non-object, or a field of the wrong type). It
-// decodes .cg.json as workspace.Detect does.
+// file, invalid JSON, null, a non-object, or a field of the wrong type), as
+// workspace.Inspect tells them apart.
 func readSession() (value, root, ignored string, broken error) {
+	value, dir, _, ignored, err := inspectSession()
+	switch {
+	case err != nil:
+		return value, "", "", sessionConfigError(dir, err)
+	case ignored != "" || dir == "":
+		return value, "", ignored, nil
+	}
+	return value, dir, "", nil
+}
+
+// inspectSession reads CG_WORKSPACE for readSession and the hooks: the folder
+// it names (dir) and that folder's config, why it is ignored, or why its
+// .cg.json can't be read, as workspace.Inspect says it.
+func inspectSession() (value, dir string, cfg *workspace.Config, ignored string, err error) {
 	value, set := os.LookupEnv(envWorkspace)
 	switch {
 	case !set:
-		return "", "", "", nil
+		return "", "", nil, "", nil
 	case value == "":
-		return "", "", "it is empty", nil
+		return "", "", nil, "it is empty", nil
 	case !filepath.IsAbs(value):
-		return value, "", "it is not an absolute path", nil
+		return value, "", nil, "it is not an absolute path", nil
 	}
-	dir := filepath.Clean(value)
+	dir = filepath.Clean(value)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		if err == nil || errors.Is(err, fs.ErrNotExist) {
-			return value, "", "it names a directory that doesn't exist", nil
+			return value, "", nil, "it names a directory that doesn't exist", nil
 		}
-		return value, "", "", sessionConfigError(dir, err)
+		return value, dir, nil, "", &workspace.LookupError{Err: err}
 	}
-	p := filepath.Join(dir, workspace.ConfigFile)
-	if _, err := os.Lstat(p); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return value, "", "it names a directory with no " + workspace.ConfigFile, nil
-		}
-		return value, "", "", sessionConfigError(dir, err)
-	}
-	data, err := os.ReadFile(p) //nolint:gosec // the workspace the session named
-	if err != nil {
-		return value, "", "", sessionConfigError(dir, err)
-	}
-	trimmed := bytes.TrimSpace(data)
+	cfg, err = workspace.Inspect(dir)
 	switch {
-	case len(trimmed) == 0:
-		return value, "", "", sessionConfigError(dir, errors.New("it is empty"))
-	case bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{':
-		return value, "", "", sessionConfigError(dir, errors.New("it isn't a JSON object"))
+	case errors.Is(err, workspace.ErrNoConfig):
+		return value, "", nil, "it names a directory with no " + workspace.ConfigFile, nil
+	case errors.Is(err, workspace.ErrOtherType):
+		return value, "", nil, err.Error(), nil
 	}
-	var cfg workspace.Config
-	if err := jsonx.Unmarshal(data, &cfg); err != nil {
-		return value, "", "", sessionConfigError(dir, err)
-	}
-	if cfg.Type != workspace.TypeConsigliere {
-		return value, "", "its " + workspace.ConfigFile + " isn't a Consigliere workspace's", nil
-	}
-	return value, dir, "", nil
+	return value, dir, cfg, "", err
 }
 
 // sessionConfigError is the usage error for a session .cg.json that can't be

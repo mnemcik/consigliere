@@ -19,6 +19,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
@@ -129,10 +130,10 @@ func runSessionRepoGate(cmd *cobra.Command, _ []string) error {
 	}
 	ctx := cmd.Context()
 	ws := hookWorkspace(hookProjectDir())
-	if ws == "" {
+	if ws.dir == "" {
 		return nil
 	}
-	if deny, ok := session.RepoGate(ctx, hookBadgeRoot(ctx, ws), &session.RepoGateInput{
+	if deny, ok := session.RepoGate(ctx, hookBadgeRoot(ctx, ws.dir), &session.RepoGateInput{
 		SessionID:    in.SessionID,
 		CWD:          in.CWD,
 		ToolName:     in.ToolName,
@@ -225,14 +226,21 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	// repository cloned from someone else can carry a .cg.json naming its own
 	// landing branch and strategy. With no explicit root there is nothing to
 	// pull.
-	cwd := hookWorkspace(hookProjectDir())
+	ws := hookWorkspace(hookProjectDir())
+	cwd := ws.dir
 	if cwd == "" {
 		return nil
 	}
 	// Claude Code reads one JSON object from a hook, so every part of the
 	// report is collected and emitted once, at the end.
 	var notices, claudeContext []string
+	if n := ws.notice(); n != "" {
+		// The path and the error are text from the workspace.
+		notices, claudeContext = append(notices, n), append(claudeContext, rename.DataNotice+"\n"+n)
+	}
 	var pulled session.PullResult
+	unreadable := ws.unreadable != nil // or the main worktree's .cg.json, below
+	brought := false                   // the pull brought one that can't be read
 	defer func() {
 		// A fresh clone has the contributed git-hook scripts (versioned) but
 		// not the dispatcher in .git/hooks (unversioned); this runs at every
@@ -246,29 +254,44 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 			notices = append(notices, user)
 			claudeContext = append(claudeContext, claude)
 		}
+		// A rename lands by the same settings as the pull goes by.
+		if unreadable {
+			emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
+			return
+		}
 		// Last, because it can wait for a run.
-		user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled)
+		user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled, !brought)
 		notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
 		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
 	}()
-	landingBranch := workspace.DefaultLandingBranch
-	if root, cerr := gitx.CommonRoot(cmd.Context(), cwd); cerr == nil {
-		var configured string
-		if cfg, derr := workspace.Detect(root); derr == nil {
-			landingBranch = cfg.WorktreeSettings().LandingBranch
-			configured = cfg.ConfiguredLandingStrategy()
-		}
-		// A landing branch that isn't a plain branch name is never passed to
-		// git: say so and skip the pull.
-		if verr := worktree.CheckConfiguredLandingBranch(cmd.Context(), root, landingBranch); verr != nil {
-			notices = append(notices, "Auto-pull skipped: "+verr.Error())
-			return nil
-		}
-		// Local landing moves the main worktree's branch itself, so there is
-		// nothing to pull, and no origin to fetch from.
-		if worktree.EffectiveStrategy(cmd.Context(), root, configured) == workspace.StrategyLocal {
-			return nil
-		}
+	root, err := gitx.CommonRoot(cmd.Context(), cwd)
+	if err != nil {
+		return nil // in no git repository, or git can't say: nothing to pull
+	}
+	// The landing branch and strategy are those of the main worktree's .cg.json.
+	// When it can't be read, or the session workspace's can't, nobody knows which
+	// branch to pull, or that none is wanted.
+	cfg, cfgErr := workspace.Inspect(root)
+	switch {
+	case ws.unreadable != nil: // the notice above names the file
+		notices = append(notices, "Auto-pull skipped until that is fixed.")
+		return nil
+	case workspace.Unreadable(cfgErr):
+		unreadable = true
+		notices = append(notices, "Auto-pull skipped: "+cantReadConfig(root, cfgErr)+".")
+		return nil
+	}
+	landingBranch := cfg.WorktreeSettings().LandingBranch
+	// A landing branch that isn't a plain branch name is never passed to
+	// git: say so and skip the pull.
+	if verr := worktree.CheckConfiguredLandingBranch(cmd.Context(), root, landingBranch); verr != nil {
+		notices = append(notices, "Auto-pull skipped: "+verr.Error())
+		return nil
+	}
+	// Local landing moves the main worktree's branch itself, so there is
+	// nothing to pull, and no origin to fetch from.
+	if worktree.EffectiveStrategy(cmd.Context(), root, cfg.ConfiguredLandingStrategy()) == workspace.StrategyLocal {
+		return nil
 	}
 
 	// Without waiting: the hook has little time. Any other failure to lock is no
@@ -284,6 +307,18 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	pulled = session.PullLatest(cmd.Context(), cwd, landingBranch)
 	if pulled.SystemMessage != "" {
 		notices = append(notices, pulled.SystemMessage)
+	}
+	// The pull can have brought a .cg.json that can't be read. No rename starts
+	// then, as when the file was there before: also not for a workspace in a
+	// folder of its repository, which would land by its own file. The files that a
+	// pulled rename left behind are still moved: no later start does it.
+	if ws = hookWorkspace(hookProjectDir()); ws.unreadable != nil {
+		brought = true
+		n := ws.notice()
+		notices, claudeContext = append(notices, n), append(claudeContext, rename.DataNotice+"\n"+n)
+	} else if _, err := workspace.Inspect(root); workspace.Unreadable(err) {
+		brought = true
+		notices = append(notices, cantReadConfig(root, err)+". Until that is fixed, session start pulls nothing and renames nothing.")
 	}
 	return nil
 }
@@ -756,7 +791,8 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	}
 	// The settings (template, prune days) come only from the explicit root,
 	// never from a .cg.json found from cwd.
-	dir, cfg := hookConfig(ctx, hookWorkspace(hookProjectDir()), root, wsRoot)
+	ws := hookWorkspace(hookProjectDir())
+	dir, cfg := hookConfig(ctx, &ws, root, wsRoot)
 	s := cfg.SessionSettings()
 	// A relative template belongs to the directory whose .cg.json named it.
 	tpl := s.GateTemplate
@@ -824,7 +860,8 @@ func runSessionStatusline(cmd *cobra.Command, _ []string) error {
 	// the explicit root: CG_WORKSPACE, else the project directory Claude
 	// Code reports. The status line's environment has no documented
 	// $CLAUDE_PROJECT_DIR.
-	_, cfg := hookConfig(ctx, hookWorkspace(in.Workspace.ProjectDir), stateBadge, wsRoot)
+	ws := hookWorkspace(in.Workspace.ProjectDir)
+	_, cfg := hookConfig(ctx, &ws, stateBadge, wsRoot)
 	s := cfg.SessionSettings()
 
 	out := session.Statusline(ctx, root, session.StatuslineInput{
@@ -939,23 +976,24 @@ func rootsOf(ctx context.Context, wsRoot string) (badgeRoot, _ string, cfg *work
 // hookConfig is the workspace config a hook reads its settings and policy
 // from, and the directory whose .cg.json it is: those of the explicit root ws
 // (hookWorkspace), read as rootsOf reads them (ws's own .cg.json, else its
-// main worktree root's); "" and nil when ws is "" or has none. stateBadge and
+// main worktree root's); "" and nil when ws has no root or no settings, or when
+// its own .cg.json can't be read. stateBadge and
 // stateWS are rootsOf's badge root and workspace root for the hook's badges:
 // when stateWS is ws, its main worktree root is stateBadge, so git isn't run
-// again. ws's own .cg.json is read first, so the main worktree root is only
+// again. ws's own .cg.json comes first, so the main worktree root is only
 // resolved when ws has none.
-func hookConfig(ctx context.Context, ws, stateBadge, stateWS string) (string, *workspace.Config) {
-	if ws == "" {
+func hookConfig(ctx context.Context, ws *hookRoot, stateBadge, stateWS string) (string, *workspace.Config) {
+	if ws.dir == "" || ws.unreadable != nil {
 		return "", nil
 	}
-	if c, err := workspace.Detect(ws); err == nil && c != nil {
-		return ws, c
+	if ws.cfg != nil {
+		return ws.dir, ws.cfg
 	}
 	badge := stateBadge
-	if stateWS != ws {
-		badge, _, _ = rootsOf(ctx, ws)
+	if stateWS != ws.dir {
+		badge, _, _ = rootsOf(ctx, ws.dir)
 	}
-	if badge == "" || badge == ws {
+	if badge == "" || badge == ws.dir {
 		return "", nil
 	}
 	if c, err := workspace.Detect(badge); err == nil && c != nil {

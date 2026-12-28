@@ -103,6 +103,9 @@ func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool
 	if !repo.named || repo.otherProgram {
 		return "", false // nothing in the push itself is unclear, so no second look
 	}
+	if in.NoAllow {
+		return "", false
+	}
 	if repo.policy == Direct {
 		return permission("allow", "area declares direct-push policy for "+session.Neutralise(repo.slug)), true
 	}

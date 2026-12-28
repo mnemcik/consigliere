@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/pushpolicy"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -74,8 +76,8 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 	// The policy tables live in the session's workspace (L5, Q15), not the
 	// push target's repo.
 	ctx := cmd.Context()
-	root := hookWorkspace(hookProjectDir())
-	if root == "" {
+	ws := hookWorkspace(hookProjectDir())
+	if ws.dir == "" {
 		return nil
 	}
 
@@ -83,7 +85,7 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 	// so a push allow can't carry a write to a primary clone through (G1). It
 	// fails open, and the push and land decisions then run as before (G7).
 	if in.ToolName == "Bash" {
-		if deny, ok := session.RepoGate(ctx, hookBadgeRoot(ctx, root), &session.RepoGateInput{
+		if deny, ok := session.RepoGate(ctx, hookBadgeRoot(ctx, ws.dir), &session.RepoGateInput{
 			SessionID: in.SessionID,
 			CWD:       in.CWD,
 			ToolName:  in.ToolName,
@@ -94,50 +96,103 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	// Settings that can't be read name no hosts; the refusals still stand.
-	cfg, _ := workspace.Detect(root)
-	decision, emit := pushpolicy.Gate(ctx, filepath.Join(root, "areas"), &pushpolicy.GateInput{
+	// With settings that can't be read, or that may lie in a nearer folder, only
+	// the refusals stand.
+	out, _ := pushpolicy.Gate(ctx, filepath.Join(ws.dir, "areas"), &pushpolicy.GateInput{
 		ToolName:     in.ToolName,
 		Command:      in.ToolInput.Command,
 		ToolInputCWD: in.ToolInput.CWD,
 		SessionCWD:   in.CWD,
 
-		GitHubSSHHosts: cfg.GitHubSSHHosts(),
+		GitHubSSHHosts: ws.cfg.GitHubSSHHosts(),
+		NoAllow:        ws.unreadable != nil || ws.passed,
 	})
-	if emit {
-		_, _ = fmt.Fprintln(session.RawWriter(cmd.OutOrStdout()), decision) // JSON
+	if in.ToolName == "Bash" && pushpolicy.MayConcern(in.ToolInput.Command) {
+		out = withSystemMessage(out, ws.notice())
+	}
+	if out != "" {
+		_, _ = fmt.Fprintln(session.RawWriter(cmd.OutOrStdout()), out) // JSON
 	}
 	return nil
 }
 
-// hookWorkspace is the explicit workspace root a hook reads its settings and
-// policy from: CG_WORKSPACE as the session repo root reads it, else the
-// workspace of projectDir (the session's project directory, absolute:
-// $CLAUDE_PROJECT_DIR for a hook, workspace.project_dir for the status line),
-// else a CG_WORKSPACE whose .cg.json can't be read, as named; "" when there is
-// none of these. It never looks at the current directory: a hook
-// runs wherever the session has cd'd to, and a repository cloned from someone
-// else can plant a .cg.json there. With no explicit root a hook acts as it
-// does outside a workspace.
-func hookWorkspace(projectDir string) string {
-	// A CG_WORKSPACE that reads as a workspace wins. One whose .cg.json is
-	// broken gives way to the project directory's workspace, and is used as
-	// named when there is none.
-	value, root, _, broken := readSession()
-	if root != "" && broken == nil {
-		return root
+// hookRoot is the workspace a hook reads its settings and policy from.
+type hookRoot struct {
+	// dir is its root, "" when there is none.
+	dir string
+	// cfg is its .cg.json, nil when that can't be read, or when only the
+	// structural markers show the workspace.
+	cfg *workspace.Config
+	// unreadable says why the .cg.json that is there can't be read. The hook
+	// then goes on with the defaults, and the push check only refuses.
+	unreadable error
+	// passed says that a folder nearer to the project directory couldn't be
+	// looked at, and may be the workspace: the push check then only refuses too.
+	passed bool
+}
+
+// notice is what a hook says about a .cg.json that can't be read, "" when
+// there is nothing to say.
+func (r *hookRoot) notice() string {
+	if r.unreadable == nil {
+		return ""
+	}
+	n := cantReadConfig(r.dir, r.unreadable) + ". Until that is fixed, cg's hooks use the defaults for its settings. "
+	if !workspace.Held(r.unreadable) { // the whole folder can't be looked at
+		return n + "The push rules in the area files there can't be read either."
+	}
+	return n + "The push rules in the area files still refuse, but cg lets no push through on its own."
+}
+
+// cantReadConfig says that dir's .cg.json can't be read, and why.
+func cantReadConfig(dir string, err error) string {
+	return fmt.Sprintf("cg can't read %s (%s)", session.Neutralise(filepath.Join(dir, workspace.ConfigFile)), session.Neutralise(err.Error()))
+}
+
+// hookWorkspace is the explicit workspace a hook reads its settings and policy
+// from: the one CG_WORKSPACE names, else the workspace of projectDir (the
+// session's project directory, absolute: $CLAUDE_PROJECT_DIR for a hook,
+// workspace.project_dir for the status line). In both, a .cg.json that is
+// there but can't be read still makes its folder the workspace: a mistake in
+// it must not turn off the refusals in the area files (#568). It never looks
+// at the current directory: a hook runs wherever the session has cd'd to, and
+// a repository cloned from someone else can plant a .cg.json there. With no
+// explicit root a hook acts as it does outside a workspace.
+func hookWorkspace(projectDir string) hookRoot {
+	_, dir, cfg, _, err := inspectSession()
+	named := hookRoot{dir: dir, cfg: cfg, unreadable: err}
+	if cfg != nil || workspace.Held(err) {
+		return named
 	}
 	// A relative project directory would be read against the current
 	// directory: ignored, as a relative CG_WORKSPACE is.
-	if projectDir != "" && filepath.IsAbs(projectDir) {
-		if r, _, err := workspace.FindRoot(projectDir); err == nil && r != "" {
-			return r
+	if filepath.IsAbs(projectDir) {
+		if dir, cfg, passed, err := workspace.Locate(projectDir); dir != "" {
+			return hookRoot{dir: dir, cfg: cfg, unreadable: err, passed: passed}
 		}
 	}
-	if broken != nil {
-		return filepath.Clean(value)
+	// None, or a folder in CG_WORKSPACE that can't be looked at. Nothing shows
+	// a .cg.json there, so it comes last, but the refusals that need no area
+	// file still stand.
+	return named
+}
+
+// withSystemMessage returns the hook output out ("" for none) with message as
+// what Claude Code shows the user. The decision in out stays as it is.
+func withSystemMessage(out, message string) string {
+	if message == "" {
+		return out
 	}
-	return ""
+	fields := map[string]any{}
+	if out != "" && jsonx.Unmarshal([]byte(out), &fields) != nil {
+		return out
+	}
+	fields["systemMessage"] = message
+	b, err := json.Marshal(fields)
+	if err != nil {
+		return out
+	}
+	return string(b)
 }
 
 // hookProjectDir is the session's project directory a hook is given:

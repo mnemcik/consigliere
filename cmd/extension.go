@@ -388,11 +388,13 @@ func ensureGitHooks(ctx context.Context, dir string) []string {
 // to wait for another cg command that does the same.
 func ensureGitHooksWithin(ctx context.Context, dir string, wait time.Duration) []string {
 	res, err := githooks.Ensure(ctx, dir, wait, func(ctx context.Context, root string) (map[string]string, error) {
-		cfg, err := workspace.Detect(root)
-		if err != nil {
+		// A file that can't be read is an error, not a workspace without
+		// extensions: that would take the installed hooks away.
+		cfg, err := workspace.Inspect(root)
+		if workspace.Unreadable(err) {
 			return nil, fmt.Errorf("reading %s: %w", workspace.ConfigFile, err)
 		}
-		if cfg == nil {
+		if err != nil {
 			return nil, nil
 		}
 		return extension.TrustedGitHookScripts(ctx, root, cfg.Extensions)

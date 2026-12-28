@@ -476,7 +476,7 @@ func TestSessionStartWithoutTimeAfterThePull(t *testing.T) {
 		from string
 		said bool
 	}{{from, true}, {to, false}} {
-		user, claude := namesAtStart(ctx, repo, started, &session.PullResult{From: c.from, To: to})
+		user, claude := namesAtStart(ctx, repo, started, &session.PullResult{From: c.from, To: to}, true)
 		if got := strings.Contains(strings.Join(user, ""), "cg couldn't finish moving files"); got != c.said || !slices.Equal(user, claude) {
 			t.Errorf("%+v: user %q, Claude %q", c, user, claude)
 		}
@@ -485,7 +485,7 @@ func TestSessionStartWithoutTimeAfterThePull(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(repo, "projects", "My Project")); err != nil {
 		t.Fatal(err)
 	}
-	if user, _ := namesAtStart(ctx, repo, started, &session.PullResult{From: from, To: to}); len(user) != 0 {
+	if user, _ := namesAtStart(ctx, repo, started, &session.PullResult{From: from, To: to}, true); len(user) != 0 {
 		t.Errorf("without an old folder: %q", user)
 	}
 	writeFile(t, repo, "projects/My Project/a.env", "x")
