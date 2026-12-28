@@ -91,7 +91,7 @@ func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool
 			}
 		}
 	}
-	if !sure || !repo.named || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
+	if !sure || len(branches) == 0 || !gitx.FoundByDotGit(ctx, dir) {
 		// A second reading has names of its own to ask about. Past the cap on
 		// names, denyPush can still find a refusal: it asks about fewer, as it
 		// says nothing about HEAD.
@@ -99,6 +99,9 @@ func pushGate(ctx context.Context, areasDir string, in *GateInput) (string, bool
 			return denyPush(ctx, newPushRepos(areasDir, in), in)
 		}
 		return "", false
+	}
+	if !repo.named || repo.otherProgram {
+		return "", false // nothing in the push itself is unclear, so no second look
 	}
 	if repo.policy == Direct {
 		return permission("allow", "area declares direct-push policy for "+session.Neutralise(repo.slug)), true
@@ -918,6 +921,9 @@ type pushRepo struct {
 	// unsure: no push from here gets an allow: the clone doesn't know its
 	// default branch, or its settings can send a push elsewhere too.
 	unsure bool
+	// otherProgram: git's settings name another program than its own for a push
+	// to origin.
+	otherProgram bool
 	// mayMove: another command beside the push may go to another branch first,
 	// so nothing is said about `HEAD`.
 	mayMove bool
@@ -957,6 +963,7 @@ func (r *pushRepo) load(ctx context.Context) {
 		}
 		r.config[key] = append(r.config[key], value)
 	}
+	r.otherProgram = len(r.config["remote.origin.vcs"]) > 0 || len(r.config["remote.origin.receivepack"]) > 0
 	// An origin that isn't in the settings comes from a file of older gits,
 	// which can hold a push mapping too.
 	if len(r.config["remote.origin.url"]) == 0 || len(r.config["remote.origin.push"]) > 0 || r.on("push.followtags") || r.pushesSubmodules() {

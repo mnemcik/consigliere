@@ -158,6 +158,7 @@ func TestAllowRowsThatDisagree(t *testing.T) {
 			"| owner/repo | pr |\n| https://github.com/owner/repo.git | direct |\n", "| https://github.com/owner/repo.git | direct |\n| owner/repo | pr |\n",
 			"| owner/repo | direct |\n| git@github.com:owner/repo.git/ | direct | pr |\n",
 			"| https://github.com/owner/repo.git | direct |\n| git@work:owner/repo.git | pr |\n", "| https://github.com/owner/repo.git | direct |\n| owner/repo (old) | pr |\n",
+			"| https://github.com/owner/repo.git | direct |\n| Owner/Repo | pr |\n", "| git@github.com:OWNER/repo | direct |\n| https://github.com/owner/repo.git | pr |\n",
 		} {
 			areas := t.TempDir()
 			writeArea(t, areas, "a.md", rows)
@@ -166,6 +167,41 @@ func TestAllowRowsThatDisagree(t *testing.T) {
 					t.Errorf("%q for %s with\n%s: %s", command, origin, rows, got)
 				}
 			}
+		}
+	}
+}
+
+// Without a row that names the repository, a push that is clear gets no answer,
+// also when its words can be read as a second push that would be refused.
+func TestAllowMissingIsNoRefusal(t *testing.T) {
+	t.Parallel()
+	f := newOriginFixture(t)
+	f.git(f.dir, "branch", "push")
+	areas := t.TempDir()
+	writeArea(t, areas, "a.md", "| owner/repo | pr |\n")
+	const command = "git -C . push origin feat -o git push"
+	for origin, want := range map[string]string{"git@github.com:owner/repo.git": "allow", "git@other.example.invalid:owner/repo.git": ""} {
+		f.git(f.dir, "remote", "set-url", "origin", origin)
+		wantDecision(t, gate(t, areas, f.dir, command), want, origin+": "+command)
+	}
+	f.git(f.dir, "remote", "set-url", "origin", "git@github.com:owner/repo.git")
+	f.git(f.dir, "config", "remote.origin.vcs", "x")
+	wantDecision(t, gate(t, areas, f.dir, command), "", "remote.origin.vcs: "+command)
+}
+
+// Two settings make git push with another program than its own.
+func TestAllowOtherProgram(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"remote.origin.vcs", "remote.origin.receivepack"} {
+		for _, value := range []string{"x", ""} {
+			t.Run(key+"="+value, func(t *testing.T) {
+				t.Parallel()
+				f := newOriginFixture(t)
+				const origin = "git@github.com:owner/repo.git"
+				f.answers(t, "owner/repo", origin, nil, "allow")
+				f.git(f.dir, "config", key, value)
+				f.answers(t, "owner/repo", origin, nil, "")
+			})
 		}
 	}
 }

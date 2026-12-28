@@ -602,7 +602,9 @@ run from a PR-only repository is denied; run the land as its own command.
 A push gets an allow only when a row in the area files names the repository that
 the clone's `origin` leads to: the same server and the whole path. That holds for
 `direct` and for a feature branch under `pr`. Otherwise the push gets no answer,
-and the normal permission question comes.
+and the normal permission question comes. It also comes when git's settings have
+`remote.origin.vcs` or `remote.origin.receivepack`, because git then uses another
+program than its own for the push.
 
 | Repo | Policy | Names |
 |---|---|---|
@@ -614,7 +616,8 @@ and the normal permission question comes.
   backticks, or as a Markdown link, where the address of the link counts. The
   first cell of a row that names a repository is the one that counts, so a column
   with other texts such as `x/y` belongs after it. When rows for one github.com
-  repository, or for one address, have different policies, it gets no allow.
+  repository (in whatever letter case), or for one address, have different
+  policies, it gets no allow.
 - **The address of `origin`** is the one git uses, after `url.<base>.insteadOf`;
   `git remote get-url origin` prints it. On github.com the user, `https` or `ssh`,
   the letter case of the server, the protocol's own port, a `/` at the start or
@@ -622,7 +625,8 @@ and the normal permission question comes.
   for `http://` and `file://`, and for an absolute path, the row has to hold the
   address exactly as `origin` has it: `git@host:owner/x`, `git@host:owner/x.git`
   and `ssh://git@host/owner/x` are three addresses. A repository that you clone in
-  two of these ways needs two rows.
+  two of these ways needs two rows. cg gives no allow for `git://`, a relative
+  path, an IPv6 address, or an `ssh://` address with a `%`, whatever the row says.
 - **Never put a password or a token in a row.** A row for github.com doesn't need
   it. On another server, a clone with one in its address gets the question.
 - **Names from your SSH settings.** When your clones reach GitHub through a name

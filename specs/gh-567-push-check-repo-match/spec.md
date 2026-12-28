@@ -12,7 +12,8 @@ is good enough for an **allow**. A refusal keeps the wider comparison it has tod
 - **R1** A push gets an allow only WHEN a table row names the clone's origin (R2 to R4) and that row's policy is the one
   the check found for the repository. This holds for a repository declared `direct` and for a feature branch in one
   declared `pr`. Otherwise the push gets no answer, and the normal permission flow decides. Everything else an allow
-  needs today stays.
+  needs today stays. A push also gets no answer WHEN `remote.origin.vcs` or `remote.origin.receivepack` is set in any of
+  git's settings, with whatever value, because git then uses another program than its own for the push.
 - **R2** A row names one repository: its first cell that is, as a whole, `owner/repo` or an address (R4). The cell may
   stand in one pair of backticks. In a cell that is one Markdown link, `[text](address)`, the address counts and not the
   text. A cell with other text beside the name names nothing. A row that holds both `direct` and `pr` gives no allow.
@@ -103,3 +104,6 @@ Go tests in `internal/pushpolicy`, except A8 and where it says otherwise. A1 fai
 - **A9** (#567) The long-command test checks that its command starts from many folders. A push with an option, only one
   reading and no more names than that starts no second round of git processes.
 - **A10** The tests pass on Linux, macOS and Windows.
+- **A11** With a row that names the origin, a push gets no answer when `remote.origin.vcs` is set, and none when
+  `remote.origin.receivepack` is set; without them it gets the allow. A push to `main` in a `pr` repository is denied
+  with either one set.

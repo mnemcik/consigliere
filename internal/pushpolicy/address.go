@@ -37,6 +37,12 @@ type address struct {
 	literal    string // on any other server, as written
 }
 
+// mayBe reports whether two addresses may name the same repository: GitHub
+// ignores the letter case of a name.
+func (a address) mayBe(b address) bool {
+	return a == b || a.literal == "" && b.literal == "" && a.port == b.port && strings.EqualFold(a.path, b.path)
+}
+
 // readAddress reads an address as git does. sshHosts are the names that stand
 // for GitHub in an ssh address. ok is false for one that names nothing: a
 // relative path, a protocol cg doesn't know, or an address it can't read for
@@ -112,7 +118,7 @@ func cellAddress(cell string, sshHosts []string) (address, bool) {
 }
 
 // declares reports whether a table row in the area files names the repository
-// at origin with this policy, and none names it with another. A row names the
+// at origin with this policy, and none may name it with another. A row names the
 // repository in the first of its cells that names one.
 func declares(contents []string, origin, policy string, sshHosts []string) bool {
 	at, ok := readAddress(origin, sshHosts)
@@ -127,13 +133,14 @@ func declares(contents []string, origin, policy string, sshHosts []string) bool 
 			if !direct && !pr {
 				continue
 			}
-			if named, ok := rowRepo(cells, sshHosts); !ok || named != at {
+			named, ok := rowRepo(cells, sshHosts)
+			if !ok || !named.mayBe(at) {
 				continue
 			}
 			if direct && policy != Direct || pr && policy != PR {
 				return false
 			}
-			declared = true
+			declared = declared || named == at
 		}
 	}
 	return declared
