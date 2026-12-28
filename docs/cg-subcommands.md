@@ -860,7 +860,12 @@ project there (the [short form](#the-gates-short-form)).
 One mistake in `.cg.json` makes the whole file unreadable: a comma too many, a
 value of the wrong type in any setting, an empty file, or a link that leads
 nowhere. For the hooks and the status line, the folder with that file is still
-the workspace, whether `CG_WORKSPACE` or the project directory leads to it:
+the workspace, whether `CG_WORKSPACE` or the project directory leads to it. As
+with a valid file, the nearest one counts: when the project directory lies in a
+folder with such a file inside another workspace, that other workspace's push
+rules don't apply.
+
+While the file can't be read:
 
 - **The push rules in the area files still apply,** refusals included, and so
   does the reminder of the repo-gate. For every setting in the file the hooks use
@@ -876,8 +881,11 @@ the workspace, whether `CG_WORKSPACE` or the project directory leads to it:
   yourself. Nor does it rename projects and areas. While the main checkout's file
   can't be read, the installed git hooks stay as they are.
 
-A valid file with another `type` isn't a
-workspace's, so `CG_WORKSPACE` then gives way to the project directory.
+A valid file with another `type` isn't a workspace's, so `CG_WORKSPACE` then
+gives way to the project directory. So does a folder in `CG_WORKSPACE` that can't
+be looked at, because a folder above it can't be entered or is a file. When the
+project directory has no workspace either, that folder is still used: its push
+rules can't be read, but a landing that cg can't place is refused.
 
 ### Machine-local settings (`.cg.local.json`)
 

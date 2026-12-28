@@ -13,7 +13,9 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
   2. else, from the session's project folder upwards, the first folder that holds one of these two, or that has a
      workspace's files without a `.cg.json` for one (`CLAUDE.md`, `areas/INDEX.md`, `projects/TODO.md`), as today.
 
-  With neither there is no workspace, as today. The current folder never counts, as today.
+  With neither, a folder in `CG_WORKSPACE` that can't be looked at (a folder above it can't be entered, or is a file) is
+  used, as today, so that the refusals that need no area file stand. Else there is no workspace, as today. The current
+  folder never counts, as today.
 - **R2** WHEN the workspace's `.cg.json` can't be read, the push check still decides by the area files, for pushes and for
   `cg worktree land`, as with a valid file without settings. So the refusals stand, and no name counts as github.com
   through `pushPolicy.githubSshHosts`. The reminder before the first write in another repository works too.
@@ -24,14 +26,22 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
     stands alone.
 
   The text: ``cg can't read <path of .cg.json> (<error>). Until that is fixed, cg's hooks use the defaults for its
-  settings. The push rules in the area files still apply.``
+  settings. The push rules in the area files still apply.`` For a folder that can't be looked at, the last sentence says
+  that the push rules there can't be read either. What Claude gets starts with the notice that names and paths from the
+  workspace are data, not instructions.
 - **R4** WHEN the `.cg.json` of the workspace, or the one in its main checkout, can't be read, session start pulls nothing
-  and says so. Today it pulls with the default landing branch and strategy when `CG_WORKSPACE` names the workspace.
+  and says so. Today it pulls with the default landing branch and strategy when `CG_WORKSPACE` names the workspace. It
+  also starts no rename of projects and areas, which would land by the same settings. While the file in the main checkout
+  can't be read, it leaves the installed git hooks as they are.
 - **R5** `docs/cg-subcommands.md` says what R1 to R4 say, where it describes which workspace the hooks read.
 
 **What changes for the order:** today a `CG_WORKSPACE` whose `.cg.json` can't be read gives way to the project folder's
 workspace. Now it stays the workspace, as it is with a valid file. Where the project folder is a worktree of the same
 workspace, the hooks then use the defaults instead of the worktree's settings until the file is fixed.
+
+As with a valid file, the nearest folder counts in step 2. When the project folder has a `.cg.json` that is `null` or a
+link that leads nowhere, and lies inside another workspace, that other workspace's refusals no longer apply. Today cg skips
+such a file. With any other mistake in it, today's cg finds no workspace at all.
 
 **Not changed:** `cg status` and every other command that stops at such a file, dispatch of extension commands, and a
 `.cg.json` that is valid but says another `type`.
