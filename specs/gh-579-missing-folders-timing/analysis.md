@@ -26,10 +26,17 @@ both states of a folder, and compares each result with all the others.
 
 ## Recommendation
 
-**One state for each folder,** with two marks: the last command may have worked there, and may have failed. Only `cd`
-can add a folder, so only after a `cd` are folders compared. The rules for `&&`, `||`, `;` and pipes stay.
+**A shortcut for the state that a long command soon reaches.** After any command but `cd` that runs in every case, each
+folder is in the list as "worked" and as "failed". From then on only a `cd` can change the list, whatever `&&`, `||` or
+`;` stands before a command. So cg follows such a command once from each folder and leaves the list alone. All other
+commands are followed as before.
 
-**Times** with a prototype, old and new code in the same run, three rounds each:
+The first version kept one state for each folder instead. It was as fast, but listed the pushes in another order in a few
+commands. Near cg's limits that could turn a refusal into no answer: the review showed it for the 1,000 `-C` folders and
+for the 16 branch names cg asks git about. The shortcut keeps the order.
+
+**Times** of the first version, old and new code in the same run, three rounds each. On a Mac the shortcut is as fast
+(0.5 s for the whole command); the pull request gives its times on Windows:
 
 | Machine | `placePushes`, old | `placePushes`, new | The whole command, new |
 |---|---|---|---|
@@ -42,19 +49,17 @@ These machines were faster than the ones that failed. In the three runs the comm
 test's slowest other command. That one took 6.0 seconds in the slowest failed run, so there this command would need
 about 4.5 seconds.
 
-**The limit for this command goes from 10 to 7 seconds.** The command is there to notice when cg looks for folders
-without its cap of 1,000. Without the cap, the new code takes 17 to 36 seconds on Windows and 9.2 seconds on a Mac, so
-with 7 seconds the test fails on both.
+**The limit for this command goes from 10 to 7 seconds,** so that the test still notices when cg looks for folders without
+its cap of 1,000. Without the cap, the command takes 17 to 36 seconds on Windows. On a Mac it takes 7.7 to 9.2 seconds, so
+there the test fails only just. `TestPushOptionLimits` also fails without the cap, and doesn't go by the time.
 
-**The same pushes are found.** I compared old and new code on 60,000 random short commands, on a Mac and on Windows. cg
-could read about 25,500 of them, and the pushes and their folders were the same in all of them.
-
-**One difference:** in 7 (Mac) and 11 (Windows) of those the pushes come in another order. The one I looked at on each
-mixes `||` and `&&` around several `cd`. The order decides only two things: which push a refusal names when several are
-refused, and which `-C` folders are looked at when a command names more than cg's limit of 8 repositories.
+**The answers stay the same.** I compared old and new code on 400,000 random short commands on a Mac, half of them with
+the limits lowered to 4 folders and 5 `-C` folders. cg could read about 130,000 of them. The pushes, their folders and
+their order were the same in all of them.
 
 ## Alternatives
 
+- **One state for each folder.** See above: it changes the order.
 - **Fewer pushes in the test.** With 3,000 the command is fast enough, but the test gets weaker: without the cap it took
   6.0 seconds on a Mac, on a busy moment when the full command took 15.5.
 - **A higher limit.** Hides the repeated work, and the test would notice less.
