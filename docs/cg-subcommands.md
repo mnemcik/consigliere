@@ -882,10 +882,11 @@ While the file can't be read:
   whether the workspace wants a pull. That also holds when only the `.cg.json` in
   the main checkout can't be read. If the fix is already on `origin`, pull it
   yourself. Nor does it rename projects and areas, also when the pull itself
-  brought the file, and `cg migrate names --apply` stops with an error. (A
-  workspace in a folder of its repository goes by its own file there, not by one
-  in the main checkout.) While the main checkout's file can't be read, the
-  installed git hooks stay as they are.
+  brought the file, and `cg migrate names --apply` stops with an error. (For a
+  workspace in a folder of its repository, that command goes by the workspace's
+  own file, so an unreadable one at the top of the main checkout doesn't stop it.)
+  While the main checkout's file can't be read, the installed git hooks stay as
+  they are.
 - **The session's badge can be missing.** cg looks it up in another way, which
   can stop at such a file. In a session without `CG_WORKSPACE`, the status line
   then shows no area and project, and `cg session mark-dirty` marks nothing,

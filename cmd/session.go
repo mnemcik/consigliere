@@ -239,7 +239,7 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		notices, claudeContext = append(notices, n), append(claudeContext, rename.DataNotice+"\n"+n)
 	}
 	var pulled session.PullResult
-	unreadable := ws.unreadable != nil // or the main worktree's .cg.json, below
+	unreadable := ws.unreadable != nil // or the main worktree's .cg.json, or one the pull brought, below
 	defer func() {
 		// A fresh clone has the contributed git-hook scripts (versioned) but
 		// not the dispatcher in .git/hooks (unversioned); this runs at every
@@ -307,12 +307,15 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	if pulled.SystemMessage != "" {
 		notices = append(notices, pulled.SystemMessage)
 	}
-	// The pull can have brought a .cg.json that can't be read. A rename then
-	// doesn't start: namesLander refuses it.
+	// The pull can have brought a .cg.json that can't be read. No rename then,
+	// as when the file was there before: also not for a workspace in a folder of
+	// its repository, which would land by its own file.
 	if ws = hookWorkspace(hookProjectDir()); ws.unreadable != nil {
+		unreadable = true
 		n := ws.notice()
 		notices, claudeContext = append(notices, n), append(claudeContext, rename.DataNotice+"\n"+n)
 	} else if _, err := workspace.Inspect(root); workspace.Unreadable(err) {
+		unreadable = true
 		notices = append(notices, cantReadConfig(root, err)+". Until that is fixed, session start pulls nothing and renames nothing.")
 	}
 	return nil

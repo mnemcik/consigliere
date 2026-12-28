@@ -433,6 +433,42 @@ func TestSessionStartRenamesNothingWhenThePullBreaksTheConfig(t *testing.T) {
 	}
 }
 
+// A workspace in a folder of its repository lands by its own file, so its rename
+// could still run. Session start skips it, whether the file at the top of the
+// main checkout broke with this pull or before.
+func TestSessionStartRenamesNothingInANestedWorkspace(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{"null", "dangling symlink", "wrong setting"} {
+		for _, pulled := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, brought by the pull: %v", kind, pulled), func(t *testing.T) {
+				repo, origin := applyWorkspace(t, workspace.StrategyDirectToMain)
+				writeFile(t, repo, "vault/.cg.json", `{"type":"consigliere","worktree":{"landingStrategy":"`+workspace.StrategyDirectToMain+`","landingBranch":"main"}}`)
+				writeFile(t, repo, "vault/projects/Nested One/README.md", "x")
+				commitAll(t, repo)
+				mustGit(t, ctx, repo, "push", "--quiet")
+				breakIn := repo
+				if pulled {
+					breakIn = filepath.Join(t.TempDir(), "other")
+					mustGit(t, ctx, "", "clone", "--quiet", origin, breakIn)
+				}
+				makeUnreadable(t, breakIn, kind)
+				commitAll(t, breakIn)
+				mustGit(t, ctx, breakIn, "push", "--quiet", "origin", "HEAD:main")
+				tip := gitOut(t, breakIn, "rev-parse", "HEAD")
+
+				stubNamesRun(t, func(string) { t.Error("a rename was started") })
+				user, _ := startSession(t, filepath.Join(repo, "vault"))
+				if !strings.Contains(user, "cg can't read") || strings.Contains(user, "Pulled origin/main") != pulled {
+					t.Errorf("user %q", user)
+				}
+				if got := gitOut(t, origin, "rev-parse", "main"); got != tip {
+					t.Errorf("something landed: %s, want %s", got, tip)
+				}
+			})
+		}
+	}
+}
+
 // Session start leaves the installed git hooks alone, for every way the file
 // can't be read.
 func TestPullLatestUnreadableConfigKeepsGitHooks(t *testing.T) {
