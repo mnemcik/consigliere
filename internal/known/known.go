@@ -50,6 +50,10 @@ type Place struct {
 // the shared git folder; a file is followed only when the repository's git
 // folder names the checkout back; a link never is, because an unpacked archive
 // can bring one that leads to another repository.
+//
+// The common git folder that a file names is resolved after In has confirmed it, a
+// second lookup. A writer who swaps it in between isn't caught: that needs one
+// racing cg as the same user, not content planted in advance.
 func PlaceOf(root string) Place {
 	dir := filepath.Clean(root)
 	if r, err := evalSymlinks(dir); err == nil {
@@ -235,7 +239,8 @@ func pointer(data []byte, prefix, base string) string {
 
 // Checkout is what the .git of a folder is, as one look found it. What is read or
 // compared later must still be that entry, so one put in its place meanwhile counts
-// for nothing.
+// for nothing. On Windows that holds less: Go reads the entry's file ID only when it
+// first compares it, so an entry swapped before that can pass.
 type Checkout struct {
 	// dotGit is the entry's path.
 	dotGit string
@@ -309,6 +314,9 @@ func (c *Checkout) CommonDir() string {
 // own gitdir file names the .git back (a linked worktree). It follows a .git that
 // is a link. (A main checkout made with --separate-git-dir never gets here: git
 // lists it under the git directory's path, not the checkout's.)
+//
+// The git directory that a file names is looked up twice, for where it is and for
+// what its gitdir file says. As in PlaceOf, a writer racing cg isn't caught.
 func (c *Checkout) In(common string) bool {
 	if c.isDir {
 		info, err := os.Stat(common)

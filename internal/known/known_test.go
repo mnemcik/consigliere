@@ -357,3 +357,19 @@ func TestCheckoutSwappedAfterTheLook(t *testing.T) {
 		}
 	}
 }
+
+// R3: a repository that was moved, with a link left at its old place, and used at
+// the new one: its linked worktree still names the old place, and is known.
+func TestWorktreeOfAMovedRepository(t *testing.T) {
+	configHome(t)
+	main, linked := repo(t)
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.Rename(main, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, main); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	record(t, moved)
+	wantKnown(t, "the linked worktree", linked, true)
+}
