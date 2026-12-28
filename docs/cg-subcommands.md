@@ -1143,8 +1143,9 @@ name isn't valid, or still is the old one.
 Each session's badge state lives in `.claude/session-context/<session-id>.json`
 under the **main worktree root** of the session's workspace, so a session in a
 linked worktree reads and writes the same file. The session's workspace is the
-one `CG_WORKSPACE` names (set by `cg start`), else the current directory's, so
-a session working in an external repo still reaches its own file.
+one `CG_WORKSPACE` names (set by `cg start`), else the current directory's (or, in
+one that [isn't known](#in-another-workspace), the project folder's), so a
+session working in an external repo still reaches its own file.
 `cg session set-context` creates it; the directory is git-ignored.
 
 In another Consigliere workspace, some of this differs: see [In another
@@ -1295,9 +1296,14 @@ no paused project there and writes nothing. The gate says so, and so do
 yours, start a session in it once and send a message.** If it came from somebody
 else, leave it: a session started there runs what its files name.
 
-One exception: a session that has no workspace of its own, neither from
-`CG_WORKSPACE` nor around its project folder, goes by the current folder there
-too. The gate doesn't say so; the four commands do in an agent's session.
+Two exceptions, both as before:
+
+- A session that has no workspace of its own, neither from `CG_WORKSPACE` nor
+  around its project folder, goes by the current folder there too. The gate
+  doesn't say so; the four commands do in an agent's session.
+- A repository whose `.cg.json` can't be read counts as none, like one without
+  the file. Without `CG_WORKSPACE`, the gate then uses the badge folder of the
+  current folder's repository, and says nothing.
 
 - **What makes a workspace known.** The start gate records the workspace around
   the session's project folder (`CLAUDE_PROJECT_DIR`) at every message, unless
@@ -1319,7 +1325,9 @@ too. The gate doesn't say so; the four commands do in an agent's session.
 - **Worktrees.** All checkouts of a repository are the same workspace, without a
   start in each. The repository's own git folder decides that: a linked worktree
   counts when that folder names it, and a `.git` that is a link never does. Two
-  workspaces in different folders of one repository are different ones.
+  workspaces in different folders of one repository are different ones. The main
+  checkout of a submodule, or of a repository made with `--separate-git-dir`,
+  can't be confirmed this way: it is known apart from its linked worktrees.
 - **A session started with plain `claude`** has no `CG_WORKSPACE`. In a workspace
   that isn't known, its own workspace is then the one around its project folder.
   Claude Code tells that folder to hooks only, so cg's hook at session start (`cg
@@ -1331,9 +1339,10 @@ too. The gate doesn't say so; the four commands do in an agent's session.
   registered, and in PowerShell on Windows. The gate doesn't need the variable.
   A command you run in a terminal goes by the current folder without a word.
 
-The worktree record and extension dispatch always use the session's own
-workspace, except that a plain `claude` session's worktree record goes by the
-current folder outside that case.
+With `CG_WORKSPACE`, the worktree record and extension dispatch always use the
+workspace it names. Without it, extension dispatch goes by the current folder,
+also in a workspace that isn't known. So does the worktree record, except in a
+workspace that isn't known, where it goes to the one around the project folder.
 
 ### Lifecycle
 

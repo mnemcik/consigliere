@@ -176,7 +176,9 @@ func entriesDir() (string, error) {
 }
 
 // readSmall reads the file at path, following a link. A FIFO or a device is
-// refused: reading one could wait forever.
+// refused: reading one could wait forever. An entry swapped after a check here or
+// in LookAt isn't caught: that needs a writer racing cg, not content planted in
+// advance.
 func readSmall(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
