@@ -13,13 +13,16 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
   2. else, from the session's project folder upwards, the first folder that holds one of these two, or that has a
      workspace's files without a `.cg.json` for one (`CLAUDE.md`, `areas/INDEX.md`, `projects/TODO.md`), as today.
 
-  With neither, a folder in `CG_WORKSPACE` that can't be looked at (a folder above it can't be entered, or is a file) is
-  used, as today, so that a landing the push check can't place is still denied when that folder's area files can't be
+  With neither, a folder in `CG_WORKSPACE` that can't be looked at (it or a folder above it can't be entered, or one above
+  it is a file) is used, as today, so that a landing the push check can't place is still denied when that folder's area files can't be
   read. Else there is no workspace, as today. The current folder never counts, as today.
 - **R2** WHEN the workspace's `.cg.json` can't be read, the push check never gives an allow. It still refuses by the area
   files, pushes and `cg worktree land` alike, as with a valid file without settings: no name counts as github.com through
   `pushPolicy.githubSshHosts`. Everything it doesn't refuse gets no answer, so Claude Code's own permission rules decide.
   The reminder before the first write in another repository works too.
+  WHEN the project folder, or a folder between it and the workspace found in step 2, can't be looked at, the push check
+  gives no allow either, because that folder may be the nearer workspace. The refusals of the workspace found stand, and
+  no message comes.
 - **R3** WHEN the workspace's `.cg.json` can't be read, cg tells the user which file it is, why, and what follows:
   - at session start, to the user and to Claude;
   - at each Bash command in which the push check looks for a push or a landing, to the user, beside its answer, or alone
@@ -36,6 +39,8 @@ See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull requ
 **What changes for the order:** today a `CG_WORKSPACE` whose `.cg.json` can't be read gives way to the project folder's
 workspace. Now it stays the workspace, as it is with a valid file. Where the project folder is a worktree of the same
 workspace, the hooks then use the defaults instead of the worktree's settings until the file is fixed.
+A `CG_WORKSPACE` folder that can't be looked at gives way to a project folder whose `.cg.json` can't be read. Today cg uses
+the `CG_WORKSPACE` folder there, and can deny a landing it can't place. Now the project folder's area files decide.
 
 **Nested workspaces:** the nearest folder counts in step 2, as with a valid file. Today cg skips a `.cg.json` that is `null`
 or a link that leads nowhere, and goes on to the workspace around it. Now the inner folder is the workspace. So a refusal
@@ -75,3 +80,6 @@ Go tests in `cmd` and `internal/workspace`. A1 to A4 fail without the change.
 - **A9** With the project folder in a folder whose `.cg.json` is `null`, a link that leads nowhere, or has a comma too
   many, inside a valid workspace that declares `org/r` as `pr`: no push gets an allow, whether the inner area files say
   `direct`, `pr` or nothing about `org/r`. Where they say `pr`, the push to `main` and the direct landing are denied.
+- **A10** With the project folder below a file, or closed, inside a valid workspace that declares `org/r` as `pr`: the push
+  to `main` is denied, and a push of a feature branch gets no answer and no message. A project folder that is missing, has
+  no `.cg.json`, or has one of another type changes no answer.

@@ -9,6 +9,6 @@ One pull request, in this order. See [spec.md](spec.md).
    looked at comes last.
 3. **The message** (R3): one function makes the text. `internal/pushpolicy` says whether a command may hold a push or a
    landing; `cg push-policy gate` adds the text to the output as `systemMessage`. The gate is told that the file can't be
-   read, and then gives no answer in the two places where it gives an allow (R2, A1, A9). No other hook gives one.
+   read, and then gives no answer in the two places where it gives an allow (R2, A1, A9, A10). No other hook gives one.
 4. **Session start** (R3, R4): `pull-latest` adds the text to what it reports, and skips the pull.
 5. **Docs** (R5), the try in a real session (A7), then the tests on all three platforms in the fork.
