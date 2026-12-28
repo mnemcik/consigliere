@@ -64,20 +64,33 @@ func hookMessage(t *testing.T, out string) (dec, message string) {
 
 const directLand = "cg worktree land --strategy direct-to-main"
 
-// A1, A3: the push check decides by the area files as with a valid file, and
-// names the file beside each answer.
+// A1, A3: the push check refuses by the area files as with a valid file, gives
+// no allow, and names the file each time.
 func TestPushGateUnreadableConfig(t *testing.T) {
+	for _, policy := range []string{"pr", "direct", "none"} {
+		t.Run(policy, func(t *testing.T) { testPushGateUnreadableConfig(t, policy) })
+	}
+}
+
+func testPushGateUnreadableConfig(t *testing.T, policy string) {
 	ext := externalClone(t, "org/r")
-	want := map[string]string{
+	row := "| org/r | " + policy + " |\n"
+	valid := map[string]string{
 		"git push origin main":              "deny",
 		directLand:                          "deny",
 		"git push origin feature":           "allow",
 		"make test && git push origin HEAD": "",
 		"ls":                                "",
 	}
+	switch policy {
+	case "direct":
+		valid["git push origin main"], valid[directLand] = "allow", ""
+	case "none":
+		row, valid["git push origin main"], valid[directLand], valid["git push origin feature"] = "", "", "", ""
+	}
 	for _, kind := range append([]string{"valid"}, unreadableKinds...) {
 		t.Run(kind, func(t *testing.T) {
-			ws := policyWorkspace(t, "| org/r | pr |\n")
+			ws := policyWorkspace(t, row)
 			linked := addBranchWorktree(t, ws, "linked")
 			broken := []string{ws, linked}
 			for _, dir := range broken {
@@ -93,7 +106,10 @@ func TestPushGateUnreadableConfig(t *testing.T) {
 				"both":               {ws, linked, ws},
 			} {
 				setHookEnv(t, tc.cgWorkspace, tc.projectDir)
-				for command, decision := range want {
+				for command, decision := range valid {
+					if kind != "valid" && decision == "allow" {
+						decision = ""
+					}
 					got, message := hookMessage(t, pushGate(t, "", ext, command))
 					if got != decision {
 						t.Errorf("%s: %q: got %q, want %q", name, command, got, decision)
@@ -122,20 +138,52 @@ func TestPushGateUnreadableSessionWorkspaceStays(t *testing.T) {
 	}
 }
 
-// R2: no name stands for github.com while the settings can't be read, also
-// when the list itself is fine.
+// A9: a folder inside a workspace that declares org/r pr, with a .cg.json of its
+// own that can't be read, is the workspace, and gets no allow.
+func TestPushGateUnreadableConfigInsideAnotherWorkspace(t *testing.T) {
+	ext := externalClone(t, "org/r")
+	commands := []string{"git push origin main", "git push origin feature", directLand}
+	for _, kind := range []string{"null", "dangling symlink", "invalid JSON"} {
+		for row, want := range map[string][]string{
+			"| org/r | direct |\n": {"", "", ""},
+			"| org/r | pr |\n":     {"deny", "", "deny"},
+			"":                     {"", "", ""},
+		} {
+			t.Run(kind+" "+row, func(t *testing.T) {
+				outer := policyWorkspace(t, "| org/r | pr |\n")
+				inner := filepath.Join(outer, "inner")
+				writeFile(t, inner, "areas/a.md", "## External Repos\n| Repo | Policy |\n|---|---|\n"+row)
+				makeUnreadable(t, inner, kind)
+				for name, env := range map[string][2]string{"CG_WORKSPACE": {inner, inner}, "CLAUDE_PROJECT_DIR": {"", inner}} {
+					setHookEnv(t, env[0], env[1])
+					for i, command := range commands {
+						got, message := hookMessage(t, pushGate(t, "", ext, command))
+						if got != want[i] || !strings.Contains(message, filepath.Join(inner, workspace.ConfigFile)) {
+							t.Errorf("%s: %q: got %q, want %q, message %q", name, command, got, want[i], message)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// R2: a name for github.com that .cg.json lists brings no allow while another
+// setting in the file is wrong. The refusal needs no such name.
 func TestPushGateUnreadableConfigNamesNoHost(t *testing.T) {
 	ext := externalClone(t, "org/r")
 	mustGit(t, context.Background(), ext, "remote", "set-url", "origin", "git@work:org/r.git")
 	ws := policyWorkspace(t, "| org/r | pr |\n")
 	setHookEnv(t, "", ws)
-	for config, want := range map[string]string{
+	for config, feature := range map[string]string{
 		`{"type":"consigliere","pushPolicy":{"githubSshHosts":["work"]}}`:                             "allow",
 		`{"type":"consigliere","pushPolicy":{"githubSshHosts":["work"]},"session":{"pruneDays":"7"}}`: "",
 	} {
 		writeFile(t, ws, workspace.ConfigFile, config)
-		if got, _ := hookMessage(t, pushGate(t, "", ext, "git push origin feature")); got != want {
-			t.Errorf("%s: got %q, want %q", config, got, want)
+		for command, want := range map[string]string{"git push origin feature": feature, "git push origin main": "deny"} {
+			if got, _ := hookMessage(t, pushGate(t, "", ext, command)); got != want {
+				t.Errorf("%s: %q: got %q, want %q", config, command, got, want)
+			}
 		}
 	}
 }

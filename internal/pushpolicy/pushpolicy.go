@@ -117,6 +117,9 @@ type GateInput struct {
 	// GitHubSSHHosts are the names from the user's SSH settings that stand for
 	// github.com, from the session's workspace.
 	GitHubSSHHosts []string
+	// NoAllow turns each allow into no answer, for a workspace whose settings
+	// can't be read. The denies stand.
+	NoAllow bool
 }
 
 // Gate inspects a Bash `git push` command and returns a Claude Code

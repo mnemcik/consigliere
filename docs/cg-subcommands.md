@@ -863,17 +863,21 @@ nowhere. For the hooks and the status line, the folder with that file is still
 the workspace, whether `CG_WORKSPACE` or the project directory leads to it. As
 with a valid file, the nearest one counts: when the project directory lies in a
 folder with such a file inside another workspace, that other workspace's push
-rules don't apply.
+rules don't apply. What it would refuse then gets no answer, unless the nearest
+one's area files refuse it too.
 
 While the file can't be read:
 
-- **The push rules in the area files still apply,** refusals included, and so
-  does the reminder of the repo-gate. For every setting in the file the hooks use
-  the default, so no name stands for github.com through
+- **The push check only refuses.** The area files' refusals still apply, to
+  pushes and to landings, but no push gets an allow. What isn't refused gets no
+  answer, so Claude Code's own permission rules decide: a push that runs without
+  a question otherwise may ask until the file is fixed.
+- **The reminder of the repo-gate still comes.** For every setting in the file
+  the hooks use the default, so no name stands for github.com through
   `pushPolicy.githubSshHosts`.
 - **cg says so** at session start, to you and to Claude, and to you at every Bash
   command that may hold a push or a landing. The message names the file and what
-  is wrong with it, and changes no answer. Only the repo-gate's reminder comes
+  is wrong with it. Only the repo-gate's reminder comes
   without it.
 - **Session start pulls nothing,** because cg can't know which branch to pull, or
   whether the workspace wants a pull. That also holds when only the `.cg.json` in

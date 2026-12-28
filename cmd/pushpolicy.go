@@ -96,7 +96,7 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
-	// Settings that can't be read name no hosts; the refusals still stand.
+	// With settings that can't be read, only the refusals stand.
 	out, _ := pushpolicy.Gate(ctx, filepath.Join(ws.dir, "areas"), &pushpolicy.GateInput{
 		ToolName:     in.ToolName,
 		Command:      in.ToolInput.Command,
@@ -104,6 +104,7 @@ func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
 		SessionCWD:   in.CWD,
 
 		GitHubSSHHosts: ws.cfg.GitHubSSHHosts(),
+		NoAllow:        ws.unreadable != nil,
 	})
 	if in.ToolName == "Bash" && pushpolicy.MayConcern(in.ToolInput.Command) {
 		out = withSystemMessage(out, ws.notice())
@@ -122,7 +123,7 @@ type hookRoot struct {
 	// structural markers show the workspace.
 	cfg *workspace.Config
 	// unreadable says why the .cg.json that is there can't be read. The hook
-	// then goes on with the defaults, and the area files still count.
+	// then goes on with the defaults, and the push check only refuses.
 	unreadable error
 }
 
@@ -136,7 +137,7 @@ func (r *hookRoot) notice() string {
 	if !workspace.Held(r.unreadable) { // the whole folder can't be looked at
 		return n + "The push rules in the area files there can't be read either."
 	}
-	return n + "The push rules in the area files still apply."
+	return n + "The push rules in the area files still refuse, but cg lets no push through on its own."
 }
 
 // cantReadConfig says that dir's .cg.json can't be read, and why.
