@@ -22,6 +22,15 @@ The issue's text is older. What is left in `main`:
 - the entries of `cg active`
 - the session's badge, which is read from and written to X
 
+A session started with plain `claude` in W, without `CG_WORKSPACE`, takes over the same things from X. I tried the three
+cases with a planted checkout, cg built from this branch, and hook input written by hand:
+
+| Session | Paused projects, badge, `cg active` | Gate text |
+|---|---|---|
+| `cg start` in W, now in X | X's | W's |
+| plain `claude` in W, now in X | X's | W's |
+| started directly in X | X's | X's |
+
 One function decides all of these: `sessionCommandsRoot` (`cmd/external.go`). The hooks `end` and `mark-dirty` and the
 status line use it too. So one check there covers every command.
 
@@ -33,11 +42,12 @@ repository can't write to.
 Why starting a session is the right sign:
 
 - It is what the owner does with a workspace anyway, so there is nothing to set up.
-- It gives a cloned repository nothing it didn't have. `cg start` runs the command that the workspace's `.cg.json`
-  names, and an agent started in a folder loads that folder's own instructions and hooks.
+- It gives a cloned repository nothing it didn't have. An agent started in a folder loads that folder's own instructions
+  and hooks.
 - In an interactive session, Claude Code runs no hook before the user has trusted the folder
   ([hooks](https://code.claude.com/docs/en/hooks), read on 2026-12-28). Without a terminal (`claude -p`) it asks nobody,
-  but then it runs the folder's own hooks too.
+  but then it runs the folder's own hooks too. So the gate hook records the workspace. `cg start` does it only for other
+  agents, which have no such hook: with Claude Code it runs before the trust question, and the user can still say no.
 - An agent that changes into a folder with `cd` isn't such a sign, and neither is a command run there. The project folder
   that Claude Code gives a hook stays the one the session started in. Only the user can move it, with `/cd`, and Claude
   Code then asks whether to trust the new folder.
@@ -50,26 +60,47 @@ A linked worktree counts with its repository, so a new worktree of X needs no se
   gate in every cloned checkout.
 - **One small file per workspace** in the config folder. Two sessions that start at once can't undo each other's entry,
   and no lock is needed.
+- **Plain `claude` sessions are covered too.** Claude Code gives the project folder to hooks only, so a command the agent
+  runs can't see it. The gate hook has it and the session ID, and notes the two together in the config folder.
 - **No new command or setting.** Starting a session does it.
 
 Not taken:
 
 - **A mark in the workspace or its `.git` folder:** a repository can bring the first, and an unpacked archive both.
 - **Asking git who wrote the files, or where `origin` points:** neither tells the owner's repository from another one.
+- **cg's session records in X:** they are inside the checkout, so a repository can bring them.
+- **The folders the user trusts in Claude Code:** that would count existing workspaces from the start. But a folder that
+  somebody once trusted only to look at it would count too, cg's core would depend on one agent, and I found no
+  documentation of that file's format.
+- **A command that marks a workspace without a session:** text in a checkout can ask the agent to run it. cg could demand
+  a terminal, which stops an agent's normal shell but not one that sets up a terminal on purpose.
+- **Only the project folder, with nothing recorded:** the hooks could do without a record, but the session of W could then
+  never follow the agent into the owner's own X.
 - **Going back to W always:** it undoes the decision of #259 for the owner's own workspaces.
 - **A list the owner keeps by hand:** one more thing to know about, for the same result.
 
 ## What changes for a working setup
 
-After the update no workspace is known yet. A session of W that changes into the owner's own X keeps W's state until a
-session was started in X once. The gate and the commands say so and name the way out. Sessions started in X itself are
-recorded at their first message, so they never notice.
+After the update no workspace is known yet. For somebody with two workspaces, the first day looks like this:
+
+- **Sessions started in either of them:** nothing to see. cg records the workspace at the first message, or at the next
+  one in a session that was already open.
+- **A session of the first that changes into the second, before any session was started there:** it keeps the first one's
+  project, badge and list of sessions. The gate and the commands say so in one line.
+- **What to do, once per workspace:** start a session in it and send a message. Worktrees need nothing.
+- **A session of the first that had already claimed a project in the second:** cg no longer reaches that badge from it, so
+  the claim stays in the second one's `cg active` until its time runs out (4 hours, or 48 with unsaved work, by default).
 
 ## Limits
 
-- A folder keeps its entry when its content is replaced. A repository cloned to the path of a former workspace counts.
+- When X becomes known while a session of W is in it, `release` there leaves W's badge until the session ends.
+- A workspace that Claude Code uses without cg's gate hook doesn't become known.
+- A folder keeps its entry when its content is replaced. A repository cloned to the path of a former workspace counts
+  until the user deletes the entry.
 - `claude -p` started in a cloned repository records it, also when a script or an agent starts it.
-- Sessions without `CG_WORKSPACE` go by the current folder, as documented today. This change leaves them alone.
+- A session that has neither `CG_WORKSPACE` nor a note still goes by the current folder. That is a workspace without the
+  gate hook, an agent other than Claude Code started without `cg start`, or a config folder that can't be written. The
+  commands say so where the folder's workspace isn't known.
 - Extension commands keep the rules of #259 (S19 to S26): W comes first there already.
 
 ## Related issues
