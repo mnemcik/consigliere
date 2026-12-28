@@ -149,6 +149,13 @@ func Gate(ctx context.Context, areasDir string, in *GateInput) (string, bool) {
 	return pushGate(ctx, areasDir, in)
 }
 
+// MayConcern reports whether Gate looks for a push or a landing in the Bash
+// command: it has a text that may be one.
+func MayConcern(command string) bool {
+	joined := shellx.JoinContinuations(command)
+	return landRe.MatchString(joined) || landLooseRe.MatchString(joined) || pushRe.MatchString(joined)
+}
+
 // landGate decides a `cg worktree land` (L1–L4): a deny when a land's
 // effective strategy is direct-to-main and the area files declare its target
 // repo PR-only, else no output (L3). Each land is checked against the

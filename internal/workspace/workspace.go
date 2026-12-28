@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -393,6 +394,76 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil, nil // reached filesystem root
+		}
+		dir = parent
+	}
+}
+
+// Why Inspect finds no workspace's .cg.json in a folder where none is broken.
+var (
+	// ErrNoConfig says that the folder has no .cg.json.
+	ErrNoConfig = errors.New("it has no " + ConfigFile)
+	// ErrOtherType says that its .cg.json isn't a Consigliere workspace's.
+	ErrOtherType = errors.New("its " + ConfigFile + " isn't a Consigliere workspace's")
+)
+
+// Inspect reads dir's .cg.json for a caller that has to tell a file that can't
+// be read from none. It returns the config of a Consigliere workspace, else
+// ErrNoConfig, ErrOtherType, or why the file that is there can't be read: it
+// can't be opened (a directory, a link that leads nowhere, no permission), is
+// empty, or doesn't decode to an object with the types cg knows.
+func Inspect(dir string) (*Config, error) {
+	p := filepath.Join(dir, ConfigFile)
+	if _, err := os.Lstat(p); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNoConfig
+		}
+		return nil, err
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(data)
+	switch {
+	case len(trimmed) == 0:
+		return nil, errors.New("it is empty")
+	case bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{':
+		return nil, errors.New("it isn't a JSON object")
+	}
+	var cfg Config
+	if err := jsonx.Unmarshal(data, &cfg); err != nil {
+		return nil, err
+	}
+	if cfg.Type != TypeConsigliere {
+		return nil, ErrOtherType
+	}
+	return &cfg, nil
+}
+
+// Unreadable reports whether err, from Inspect, says that a .cg.json is there
+// and can't be read.
+func Unreadable(err error) bool {
+	return err != nil && !errors.Is(err, ErrNoConfig) && !errors.Is(err, ErrOtherType)
+}
+
+// Locate walks up from startDir as FindRoot does, but a folder whose .cg.json
+// can't be read is the workspace too: it returns that folder and why. cfg is
+// nil then, and when only the structural markers matched.
+func Locate(startDir string) (root string, cfg *Config, unreadable error) {
+	for dir := filepath.Clean(startDir); ; {
+		cfg, err := Inspect(dir)
+		switch {
+		case err == nil:
+			return dir, cfg, nil
+		case Unreadable(err):
+			return dir, nil, err
+		case HasStructuralMarkers(dir):
+			return dir, nil, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", nil, nil
 		}
 		dir = parent
 	}

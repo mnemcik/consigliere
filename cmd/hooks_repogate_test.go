@@ -127,14 +127,15 @@ func TestPushGateSessionWorkspace(t *testing.T) {
 	if got := decision(pushGate(t, "", ext, "git push origin HEAD:main")); got != "allow" {
 		t.Errorf("CG_WORKSPACE: got %q, want allow", got)
 	}
-	// A CG_WORKSPACE whose .cg.json is broken falls back to CLAUDE_PROJECT_DIR.
+	// A CG_WORKSPACE whose .cg.json is broken stays the workspace (#568): this
+	// one declares nothing.
 	broken := t.TempDir()
 	if err := os.WriteFile(filepath.Join(broken, ".cg.json"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(envWorkspace, broken)
-	if got := decision(pushGate(t, "", ext, "git push origin HEAD:main")); got != "deny" {
-		t.Errorf("broken CG_WORKSPACE: got %q, want CLAUDE_PROJECT_DIR's deny", got)
+	if got, _ := hookMessage(t, pushGate(t, "", ext, "git push origin HEAD:main")); got != "" {
+		t.Errorf("broken CG_WORKSPACE: got %q, want no answer from CLAUDE_PROJECT_DIR's tables", got)
 	}
 	// Without CLAUDE_PROJECT_DIR, the cwd's workspace (one a clone could
 	// plant) doesn't stand in for it: its allow is not given.

@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,7 +20,6 @@ import (
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
-	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -322,8 +320,8 @@ func brokenSessionConfig() (dir string, broken error) {
 // readSession classifies CG_WORKSPACE (S25): usable (root set), ignored
 // (ignored says why), or broken (a .cg.json entry that exists but can't be read
 // or doesn't decode to an object: a directory, a dangling symlink, an empty
-// file, invalid JSON, null, a non-object, or a field of the wrong type). It
-// decodes .cg.json as workspace.Detect does.
+// file, invalid JSON, null, a non-object, or a field of the wrong type), as
+// workspace.Inspect tells them apart.
 func readSession() (value, root, ignored string, broken error) {
 	value, set := os.LookupEnv(envWorkspace)
 	switch {
@@ -341,30 +339,13 @@ func readSession() (value, root, ignored string, broken error) {
 		}
 		return value, "", "", sessionConfigError(dir, err)
 	}
-	p := filepath.Join(dir, workspace.ConfigFile)
-	if _, err := os.Lstat(p); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return value, "", "it names a directory with no " + workspace.ConfigFile, nil
-		}
+	switch _, err := workspace.Inspect(dir); {
+	case errors.Is(err, workspace.ErrNoConfig):
+		return value, "", "it names a directory with no " + workspace.ConfigFile, nil
+	case errors.Is(err, workspace.ErrOtherType):
+		return value, "", err.Error(), nil
+	case err != nil:
 		return value, "", "", sessionConfigError(dir, err)
-	}
-	data, err := os.ReadFile(p) //nolint:gosec // the workspace the session named
-	if err != nil {
-		return value, "", "", sessionConfigError(dir, err)
-	}
-	trimmed := bytes.TrimSpace(data)
-	switch {
-	case len(trimmed) == 0:
-		return value, "", "", sessionConfigError(dir, errors.New("it is empty"))
-	case bytes.Equal(trimmed, []byte("null")) || trimmed[0] != '{':
-		return value, "", "", sessionConfigError(dir, errors.New("it isn't a JSON object"))
-	}
-	var cfg workspace.Config
-	if err := jsonx.Unmarshal(data, &cfg); err != nil {
-		return value, "", "", sessionConfigError(dir, err)
-	}
-	if cfg.Type != workspace.TypeConsigliere {
-		return value, "", "its " + workspace.ConfigFile + " isn't a Consigliere workspace's", nil
 	}
 	return value, dir, "", nil
 }
