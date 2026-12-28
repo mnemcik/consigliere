@@ -34,6 +34,7 @@ func TestSessionCommandsRoot(t *testing.T) {
 	w := committedWorkspace(t, cfgHome)
 	wl := addBranchWorktree(t, w, "wl")
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	for _, tc := range []struct {
 		name, cwd, want string
@@ -44,15 +45,15 @@ func TestSessionCommandsRoot(t *testing.T) {
 		{"below another workspace's root", filepath.Join(x, "areas"), x},
 		{"outside any workspace", t.TempDir(), w},
 	} {
-		if got := sessionCommandsRoot(tc.cwd); !samePath(got, tc.want) {
+		if got := sessionCommandsRoot(tc.cwd, ""); !samePath(got, tc.want) {
 			t.Errorf("%s: sessionCommandsRoot = %q, want %s", tc.name, got, tc.want)
 		}
-		if got := sessionRepoRoot(tc.cwd); !samePath(got, w) {
+		if got := sessionRepoRoot(tc.cwd, ""); !samePath(got, w) {
 			t.Errorf("%s: sessionRepoRoot = %q, want the session's workspace %s", tc.name, got, w)
 		}
 	}
 	unsetEnv(t, envWorkspace)
-	if got := sessionCommandsRoot(x); !samePath(got, x) {
+	if got := sessionCommandsRoot(x, ""); !samePath(got, x) {
 		t.Errorf("without CG_WORKSPACE: %q, want %s", got, x)
 	}
 }
@@ -66,6 +67,7 @@ func TestSessionCommandsInAnotherWorkspace(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome)
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 
 	stdin := `{"prompt":"hi","session_id":"s1","cwd":"` + filepath.ToSlash(x) + `"}`
@@ -134,6 +136,7 @@ func TestWorktreeCreatedInAnotherWorkspaceLeavesRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	t.Setenv("CG_SESSION_ID", "s4")
 	if out, err := runCg(t, x, "worktree", "create", "xx"); err != nil {
@@ -155,6 +158,7 @@ func TestDispatchFromAnotherWorkspaceUsesSessionRecord(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome, []string{"alpha", "shop"})
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	xwt := addBranchWorktree(t, x, "xw")
 	if err := session.SetWorktree(x, "s5", recordPath(xwt)); err != nil {
 		t.Fatal(err)
@@ -185,6 +189,7 @@ func TestSetContextWorktreeFromAnotherWorkspace(t *testing.T) {
 	w := committedWorkspace(t, cfgHome)
 	wl := addBranchWorktree(t, w, "wl")
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	xwt := addBranchWorktree(t, x, "xw")
 	t.Setenv(envWorkspace, w)
 	out, err := runCg(t, x, "session", "set-context", "--session-id", "s6", "--area", "a", "--project", "p", "--worktree", wl)
@@ -220,6 +225,7 @@ func TestSessionHooksReachClaimInEitherFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome)
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	hook := func(id string) string {
 		return `{"session_id":"` + id + `","cwd":"` + filepath.ToSlash(x) + `","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(w, "notes.md")) + `"}}`
@@ -272,7 +278,7 @@ func TestSessionCommandsRootWithoutGit(t *testing.T) {
 	wl := addBranchWorktree(t, w, "wl")
 	t.Setenv(envWorkspace, w)
 	t.Setenv("PATH", t.TempDir()) // no git from here on
-	if got := sessionCommandsRoot(wl); !samePath(got, w) {
+	if got := sessionCommandsRoot(wl, ""); !samePath(got, w) {
 		t.Errorf("from W's linked worktree without git: %q, want %s", got, w)
 	}
 }
@@ -286,6 +292,7 @@ func TestSessionHooksWithTwoClaims(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome)
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	stdin := `{"session_id":"s11","cwd":"` + filepath.ToSlash(x) + `","tool_input":{"file_path":"` + filepath.ToSlash(filepath.Join(x, "notes.md")) + `"}}`
 	if out, err := runSession(t, w, "", "set-context", "--session-id", "s11", "--area", "a", "--project", "wproj"); err != nil {
@@ -376,6 +383,7 @@ func TestSessionEndSkipsRootWithoutFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome)
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	writeStateFile(t, x, "other", `{"area":"a","project":"o"}`) // X's state directory exists
 	if err := session.WriteContext(w, "s14", session.Claim{Area: "a", Project: "wproj"}); err != nil {
@@ -411,6 +419,7 @@ func TestSessionStateRootsIgnoreGitDir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome)
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	if err := session.WriteContext(w, "s16", session.Claim{Area: "a", Project: "wproj"}); err != nil {
 		t.Fatal(err)
@@ -436,6 +445,7 @@ func TestSessionHooksReportUninspectableStateFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome)
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	if err := session.WriteContext(w, "s17", session.Claim{Area: "a", Project: "wproj"}); err != nil {
 		t.Fatal(err)
@@ -466,6 +476,7 @@ func TestSessionHooksSkipLinkStateFile(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
 	w := committedWorkspace(t, cfgHome)
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	if err := session.WriteContext(w, "s19", session.Claim{Area: "a", Project: "wproj"}); err != nil {
 		t.Fatal(err)
@@ -505,6 +516,7 @@ func TestSessionEndIgnoresGitDirForPausedClaim(t *testing.T) {
 	w := committedWorkspace(t, cfgHome)
 	wl := addBranchWorktree(t, w, "paused")
 	x := committedWorkspace(t, cfgHome)
+	startedIn(t, x)
 	t.Setenv(envWorkspace, w)
 	resume := filepath.Join(wl, "projects", "wproj", "resume.md")
 	if err := os.MkdirAll(filepath.Dir(resume), 0o755); err != nil {

@@ -51,6 +51,7 @@ template.
 - **Exit code and output.** On Unix the agent replaces the cg process, so its exit code and signals are its own. On Windows cg waits for it and exits with its code, printing nothing of its own.
 - **Root hooks.** Bare `cg` now runs the root pre-run hook (the one-time "cg updated" notice and the background update check), also when it falls back to help. The post-run notice (a new major version) runs only when cg is still there afterwards: not on Unix, where the agent replaces cg, but on Windows it can print after the session ends.
 - **The session carries its workspace.** The agent (or launcher) runs with `CG_WORKSPACE` set to the absolute workspace root `cg start` resolved (a worktree's root when started in one), and without `CG_COMMAND`, `CG_EXTENSION_WORKSPACE` and `CG_SESSION_WORKTREE`, which describe one extension-command run. Extension commands use it to find the workspace from other directories: see [Extension commands](extensions.md#which-workspace-serves).
+- **The workspace becomes known.** Once a session was started in a workspace, sessions of other workspaces follow their agent into it: see [In another workspace](#in-another-workspace). For Claude Code, the start gate records that at the first message, for any other agent `cg start` does. When it can't, it prints a warning and starts the session.
 - **The session's Claude config folder.** A workspace can choose the Claude config folder, and with it the Claude account, its sessions use, in an uncommitted `.cg.local.json` (see [Machine-local settings](#machine-local-settings-cglocaljson)). The agent (or launcher) then runs with `CLAUDE_CONFIG_DIR` set to that folder, replacing any value it would inherit.
 - **`start` is a built-in verb.** It takes precedence over an extension subcommand with the namespace `start` and over a `cg-start` executable on `PATH`.
 - **Flags.** Root flags go before `start` (`cg --no-auto-update start`); everything after `start` goes to the agent unchanged. A root flag before `start` that doesn't parse is an error; `cg --help start` shows `start`'s help and `cg --version start` the version.
@@ -1146,22 +1147,8 @@ one `CG_WORKSPACE` names (set by `cg start`), else the current directory's, so
 a session working in an external repo still reaches its own file.
 `cg session set-context` creates it; the directory is git-ignored.
 
-The session commands (the start gate, `set-context`'s claim, `pause`,
-`release`, `cg active`) make one exception: run in another Consigliere
-workspace (not `CG_WORKSPACE`'s and not one of its linked worktrees), they use
-that workspace's file, gate and paused projects, not those of the workspace
-`CG_WORKSPACE` names. The hooks that follow the session reach both files the
-current directory leads to (that workspace's and the session's workspace's):
-`mark-dirty` marks the session's file in each, so no work goes unflagged (an
-older claim marked too stays listed until pruned), `cg session end` releases
-each clean claim in them, and the status line shows that workspace's claim,
-else the session's workspace's. That covers a
-`CG_WORKSPACE` inherited by accident, for example from a tmux server a `cg
-start` session set up. The trade-off: a session started in a workspace that
-changes into a cloned checkout with a planted `.cg.json` gets that checkout's
-gate text, paused-project prompts and `cg active`, as an agent started there
-would. The worktree record and extension dispatch are unaffected: they always
-use the session's workspace.
+In another Consigliere workspace, some of this differs: see [In another
+workspace](#in-another-workspace).
 
 ```jsonc
 {
@@ -1237,7 +1224,7 @@ use the session's workspace.
   writers are never sent there; symlinks are resolved). It may be given alone
   or with `--area` and `--project`. The worktree is recorded in the session's
   workspace's file wherever the command runs; in another Consigliere workspace
-  the claim goes to that workspace's file (above).
+  that is known the claim goes to that workspace's file ([below](#in-another-workspace)).
 - **Reading the values.** A badge file can hold any string, so readers treat
   `area`, `project` and the `repoWorktrees` fields as data. Wherever cg prints
   them to a terminal (`cg active`'s text and `--slugs` output, the status
@@ -1285,6 +1272,60 @@ use the session's workspace.
   `session.badgeFormat`.
 - The session ID comes from `--session-id`, else `$CG_SESSION_ID`, else
   `$CLAUDE_CODE_SESSION_ID`.
+
+### In another workspace
+
+The session commands (the start gate, `set-context`'s claim, `pause`,
+`release`, `cg active`) follow the agent into another Consigliere workspace, but
+only into one that is **known**: a session was started in it on this machine.
+There they use that workspace's file, gate and paused projects, not those of the
+session's own workspace. The hooks that follow the session reach both files then:
+`mark-dirty` marks the session's file in each, so no work goes unflagged (an
+older claim marked too stays listed until pruned), `cg session end` releases
+each clean claim in them, and the status line shows that workspace's claim,
+else the session's own workspace's. That covers a `CG_WORKSPACE` inherited by
+accident, for example from a tmux server a `cg start` session set up.
+
+In a workspace that isn't known, such as a repository cloned from somebody else
+that has a `.cg.json`, the session keeps its own workspace. cg reads no badge and
+no paused project there and writes nothing. The gate says so, and so do
+`set-context`, `pause`, `release` and `cg active`, on stderr. **If the workspace is
+yours, start a session in it once and send a message.** If it came from somebody
+else, leave it: a session started there runs what its files name.
+
+- **What makes a workspace known.** The start gate records the workspace around
+  the session's project folder (`CLAUDE_PROJECT_DIR`) at every message, unless
+  its `.cg.json` can't be read. Claude Code runs it only once you trust the
+  folder; `claude -p` asks nobody. `cg start` and bare `cg` record the workspace
+  too, right before the agent starts, but not for Claude Code (the program in
+  `session.agent` has the file name `claude`), where you can still say no. An
+  agent that changes into a folder, or runs a command there, records nothing.
+  A workspace that Claude Code uses without cg's gate hook doesn't become known.
+- **Where it is kept.** One small JSON file per workspace in
+  `~/.config/consigliere/known-workspaces/` (`$XDG_CONFIG_HOME/consigliere/…` when
+  that is set to an absolute path), readable by you only. It holds `dir`, the
+  repository's shared git folder (outside git, the workspace's folder), and
+  `path`, the way from the top of the checkout to the workspace. **To forget a
+  workspace, delete its file.** A folder stays known when its content is
+  replaced. Without a home folder, nothing is recorded and nothing is known.
+- **Worktrees.** All checkouts of a repository are the same workspace, without a
+  start in each. The repository's own git folder decides that: a linked worktree
+  counts when that folder names it, and a `.git` that is a link never does. Two
+  workspaces in different folders of one repository are different ones.
+- **A session started with plain `claude`** has no `CG_WORKSPACE`. In a workspace
+  that isn't known, its own workspace is then the one around its project folder.
+  Claude Code tells that folder to hooks only, so cg's hook at session start (`cg
+  session pull-latest`) passes it on to the commands the agent runs, in
+  `CG_SESSION_PROJECT` (the session ID, a colon, the folder), through Claude Code's
+  `CLAUDE_ENV_FILE`. Another session's value counts as none. A command that can't
+  tell the session's own workspace goes by the current folder and says so. That
+  can be after `--resume`, `/clear` or a fork, for which the hook isn't
+  registered, and in PowerShell on Windows. The gate doesn't need the variable.
+  A command you run in a terminal goes by the current folder without a word.
+
+The worktree record and extension dispatch always use the session's own
+workspace, except that a plain `claude` session's worktree record goes by the
+current folder outside that case.
 
 ### Lifecycle
 

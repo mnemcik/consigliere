@@ -90,7 +90,9 @@ func runActive(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	root, wsRoot, cfg := sessionCommandRoots(ctx, cwd)
+	view := viewSession(cwd, commandProject())
+	view.note(cmd.ErrOrStderr())
+	root, wsRoot, cfg := rootsOf(ctx, view.commands)
 	s := cfg.SessionSettings()
 
 	opts := session.ActiveOptions{

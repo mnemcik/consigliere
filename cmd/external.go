@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -12,14 +13,14 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"golang.org/x/text/unicode/norm"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/known"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -50,37 +51,8 @@ const (
 // program never gets them, and a session cg starts doesn't inherit them.
 var perRunVars = []string{envCommand, envExtensionWorkspace, envSessionWorktree}
 
-// samePath reports whether a and b are the same existing file or directory,
-// whatever the spelling. Both must be the same file (os.SameFile) and resolve
-// (symlinks followed) to the same path compared ignoring case and Unicode
-// normalisation (NFC vs NFD names on macOS). The file check catches a
-// different directory that happens to share a name on a case-sensitive
-// filesystem; the path check catches filesystems whose file IDs aren't unique
-// (some network, FUSE and overlay mounts). A path that can't be resolved, or
-// two spellings the string check can't equate (a bind mount, a Windows
-// junction), match nothing: the callers then fail closed.
-func samePath(a, b string) bool {
-	ra, err := filepath.EvalSymlinks(a)
-	if err != nil {
-		return false
-	}
-	rb, err := filepath.EvalSymlinks(b)
-	if err != nil {
-		return false
-	}
-	if !strings.EqualFold(norm.NFC.String(filepath.Clean(ra)), norm.NFC.String(filepath.Clean(rb))) {
-		return false
-	}
-	ia, err := os.Stat(ra) //nolint:gosec // only compared, never opened
-	if err != nil {
-		return false
-	}
-	ib, err := os.Stat(rb) //nolint:gosec // only compared, never opened
-	if err != nil {
-		return false
-	}
-	return os.SameFile(ia, ib)
-}
+// samePath is known.SamePath.
+func samePath(a, b string) bool { return known.SamePath(a, b) }
 
 // isWindowsOS selects Windows rules (case-insensitive variable names).
 const isWindowsOS = runtime.GOOS == "windows"
@@ -491,92 +463,160 @@ func sessionWorktree(sroot, dir string) bool {
 	return listedWorktreeOf(ctx, sroot, common, dir)
 }
 
-// sessionRepoRoot is the session repo root (spec Terms): the session root
-// when CG_WORKSPACE isn't ignored (usable, or naming a .cg.json that can't be
-// read), else the current directory's workspace root, else "". It decides the
-// badge root and the worktree record; dispatch uses the session root alone.
-func sessionRepoRoot(cwd string) string {
-	value, _, ignored, _ := readSession()
-	if value != "" && ignored == "" {
-		return filepath.Clean(value)
-	}
-	root, _, err := workspace.FindRoot(cwd)
-	if err != nil {
-		return ""
-	}
-	return root
+// sessionView is where a session stands: the roots its commands use, and what
+// cg says about the workspace around the current directory.
+type sessionView struct {
+	// commands is the session commands root, "" for none: it decides the badge,
+	// the gate's paused projects and cg active.
+	commands string
+	// repo is the session repo root, "" for none: it decides the worktree
+	// record. Dispatch uses the session root alone.
+	repo string
+	// passed is the workspace around the current directory that the session
+	// doesn't follow the agent into, because it isn't known; "" for none.
+	passed string
+	// followed is one that isn't known either, but is used, because the
+	// session's own workspace can't be told; "" for none.
+	followed string
 }
 
-// sessionCommandsRoot is the session commands root (spec Terms, S38c): the
-// session repo root, except when the current directory's workspace is another
-// Consigliere workspace than the session's (not the session root and not one
-// of its linked worktrees, decided as dispatch does, S21–S23): then that
-// workspace. Only the session commands use it; the worktree record and
-// dispatch keep the session repo root.
-func sessionCommandsRoot(cwd string) string {
-	srr := sessionRepoRoot(cwd)
-	value, _, ignored, _ := readSession()
-	if value == "" || ignored != "" {
-		return srr // the current directory's workspace already
-	}
-	sroot := filepath.Clean(value)
+// viewSession decides which workspace a session's commands use when the current
+// directory is cwd. It is the one place that does (specs/gh-309-workspace-trust,
+// R1, R9, R10, on top of S38c). The session's own workspace is the one
+// CG_WORKSPACE names, else the one around project, the session's project
+// directory ("" when the caller doesn't know it). Another workspace around cwd
+// counts only when it is known: a session was started in it on this machine.
+//
+// Without CG_WORKSPACE, the project directory matters only for a workspace that
+// isn't known: everywhere else the session goes by cwd.
+func viewSession(cwd, project string) sessionView {
 	root, _, err := workspace.FindRoot(cwd)
-	if err != nil || root == "" || samePath(root, sroot) {
-		return srr
+	if err != nil {
+		root = ""
 	}
-	// The hooks that use this run on every prompt, edit and status-line
-	// render: a checkout of the session's repository is recognised from its
-	// .git first, without starting git. Trusting a planted .git here only
-	// keeps the session's own state, as before the session commands root.
-	if c := commonDirOf(sroot); c != "" && gitDirIn(root, c) {
-		return srr
+	if value, _, ignored, _ := readSession(); value != "" && ignored == "" {
+		own := filepath.Clean(value)
+		v := sessionView{commands: own, repo: own}
+		switch {
+		case root == "" || sameWorkspace(own, root):
+		case known.Is(root):
+			v.commands = root
+		default:
+			v.passed = root
+		}
+		return v
 	}
-	if sessionWorktree(sroot, root) {
-		return srr
+	v := sessionView{commands: root, repo: root}
+	if root == "" || known.Is(root) {
+		return v
 	}
-	return root
+	own := ""
+	if filepath.IsAbs(project) {
+		own, _, _, _ = workspace.Locate(project)
+	}
+	switch {
+	case own == "":
+		v.followed = root
+	case samePath(own, root):
+	case sameWorkspace(own, root):
+		// Its checkout, used as such. But a .git that is a link proves nothing:
+		// an unpacked archive can bring one.
+		if fi, err := os.Lstat(filepath.Join(root, ".git")); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			v.commands, v.repo = own, own
+		}
+	default:
+		v = sessionView{commands: own, repo: own, passed: root}
+	}
+	return v
 }
 
-// commonDirOf returns the common git directory of the checkout at dir, read
-// from its .git (a directory, or a linked worktree's file and its commondir)
-// without running git, or "" when that can't be read.
-func commonDirOf(dir string) string {
-	dotGit := filepath.Join(dir, ".git")
-	info, err := os.Stat(dotGit) //nolint:gosec // a fixed name in the session's workspace
+// sameWorkspace reports whether root is the workspace at own, in the same or
+// another checkout of its repository. The hooks that ask run on every prompt,
+// edit and status-line render, so what the files say comes first, and git last.
+func sameWorkspace(own, root string) bool {
+	if samePath(root, own) {
+		return true
+	}
+	if c := known.CommonDir(own); c != "" && known.GitDirIn(root, c) {
+		return true
+	}
+	return known.PlaceOf(own).Same(known.PlaceOf(root)) || sessionWorktree(own, root)
+}
+
+// sessionRepoRoot is viewSession's session repo root.
+func sessionRepoRoot(cwd, project string) string { return viewSession(cwd, project).repo }
+
+// sessionCommandsRoot is viewSession's session commands root.
+func sessionCommandsRoot(cwd, project string) string { return viewSession(cwd, project).commands }
+
+// envSessionProject passes a session's project directory on to the commands its
+// agent runs: Claude Code gives it to hooks only. The value is the session ID, a
+// colon and the directory.
+const envSessionProject = "CG_SESSION_PROJECT"
+
+// commandProject is the project directory of the session this command runs in,
+// "" when it can't be told. A value that names another session was inherited,
+// through a terminal or a tmux server, and counts as none.
+func commandProject() string {
+	id, dir, ok := strings.Cut(os.Getenv(envSessionProject), ":")
+	if !ok || !session.ValidSessionID(id) || id != strings.TrimSpace(os.Getenv("CLAUDE_CODE_SESSION_ID")) || !filepath.IsAbs(dir) {
+		return ""
+	}
+	return dir
+}
+
+// passProjectOn adds the line that sets envSessionProject for the session's later
+// commands to the file Claude Code gives a SessionStart hook for that. Nothing
+// depends on it: without it, a command says that it can't tell the session's own
+// workspace.
+func passProjectOn(sessionID, project string) {
+	file := os.Getenv("CLAUDE_ENV_FILE")
+	if file == "" || !session.ValidSessionID(sessionID) || !filepath.IsAbs(project) || strings.ContainsFunc(project, unicode.IsControl) {
+		return
+	}
+	// Another hook may have left its last line open.
+	start := ""
+	if data, err := os.ReadFile(file); err == nil && len(data) > 0 && data[len(data)-1] != '\n' { //nolint:gosec // the file Claude Code names
+		start = "\n"
+	}
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // as above
 	if err != nil {
+		return
+	}
+	// Quoted in the one form that Claude Code also reads for PowerShell.
+	_, _ = f.WriteString(start + "export " + envSessionProject + "='" + strings.ReplaceAll(sessionID+":"+project, "'", `'"'"'`) + "'\n")
+	_ = f.Close()
+}
+
+// passedNotice says that the session doesn't follow the agent into v.passed, ""
+// when there is nothing to say.
+func (v *sessionView) passedNotice() string {
+	if v.passed == "" {
 		return ""
 	}
-	if info.IsDir() {
-		return dotGit
+	return "cg doesn't use the workspace " + session.QuotePath(v.passed) + ": no session was started in it on this machine. " +
+		"This session keeps its own, " + session.QuotePath(v.commands) + ". If the other one is the user's, a session started in it once, " +
+		"with one message, makes cg use it. If it came from somebody else, leave it: a session started there runs what its files name."
+}
+
+// note tells a command's caller about the workspace around the current
+// directory, on errw: that it is passed over, or, in an agent's session, that it
+// is used although it isn't known.
+func (v *sessionView) note(errw io.Writer) {
+	if n := v.passedNotice(); n != "" {
+		_, _ = fmt.Fprintln(errw, "note: "+n)
 	}
-	data, err := os.ReadFile(dotGit) //nolint:gosec // a fixed name in the session's workspace
-	if err != nil {
-		return ""
+	if v.followed != "" && resolveSessionID("") != "" {
+		_, _ = fmt.Fprintln(errw, "note: cg uses the workspace "+session.QuotePath(v.followed)+", around the current directory, "+
+			"because it can't tell which workspace this session was started in. No session was started in this one on this machine.")
 	}
-	gd, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
-	if !ok {
-		return ""
-	}
-	gd = filepath.FromSlash(strings.TrimSpace(gd))
-	if !filepath.IsAbs(gd) {
-		gd = filepath.Join(dir, gd)
-	}
-	cd, err := os.ReadFile(filepath.Join(gd, "commondir")) //nolint:gosec // inside the session's git directory
-	if err != nil {
-		return ""
-	}
-	common := filepath.FromSlash(strings.TrimSpace(string(cd)))
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(gd, common)
-	}
-	return filepath.Clean(common)
 }
 
 // sessionRepoWorktree reports whether dir is one of the linked worktrees of
 // the repo at repoRoot: listed by `git worktree list --porcelain` run in
 // repoRoot with git's repository variables removed, not the main checkout (the
 // list's first entry), compared after resolving symlinks, and its .git still
-// pointing back into the repo (gitDirIn). Any failure means no.
+// pointing back into the repo (known.GitDirIn). Any failure means no.
 func sessionRepoWorktree(ctx context.Context, repoRoot, dir string) bool {
 	_, ok := sessionRepoWorktreePath(ctx, repoRoot, dir)
 	return ok
@@ -617,7 +657,7 @@ func sessionRepoWorktreePath(ctx context.Context, repoRoot, dir string) (string,
 			continue
 		}
 		if samePath(p, dir) {
-			return p, gitDirIn(dir, common)
+			return p, known.GitDirIn(dir, common)
 		}
 	}
 	return "", false
@@ -625,7 +665,7 @@ func sessionRepoWorktreePath(ctx context.Context, repoRoot, dir string) (string,
 
 // listedWorktreeOf reports whether dir is listed by `git worktree list` run in
 // the session root, and its .git still belongs to the repository whose common
-// git directory is common (gitDirIn).
+// git directory is common (known.GitDirIn).
 func listedWorktreeOf(ctx context.Context, sroot, common, dir string) bool {
 	list, err := gitx.RunCleanRaw(ctx, sroot, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -637,51 +677,10 @@ func listedWorktreeOf(ctx context.Context, sroot, common, dir string) bool {
 	// that worktree counts as another workspace.
 	for _, line := range strings.Split(string(list), "\n") {
 		if p, ok := strings.CutPrefix(strings.TrimSuffix(line, "\r"), "worktree "); ok && samePath(gitx.OSPath(p), dir) {
-			return gitDirIn(dir, common)
+			return known.GitDirIn(dir, common)
 		}
 	}
 	return false
-}
-
-// gitDirIn reports whether dir's .git belongs to the repository whose common
-// git directory is common: .git is that directory (the main checkout), or a
-// file whose "gitdir:" names an entry of its worktrees/ directory whose own
-// gitdir file names dir's .git back (a linked worktree). (A main checkout made
-// with --separate-git-dir never gets here: git lists it under the git
-// directory's path, not the checkout's.)
-func gitDirIn(dir, common string) bool {
-	dotGit := filepath.Join(dir, ".git")
-	info, err := os.Stat(dotGit) //nolint:gosec // a fixed name in a listed worktree
-	if err != nil {
-		return false
-	}
-	if info.IsDir() {
-		return samePath(dotGit, common)
-	}
-	data, err := os.ReadFile(dotGit) //nolint:gosec // a fixed name in a listed worktree
-	if err != nil {
-		return false
-	}
-	gd, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
-	if !ok {
-		return false
-	}
-	gd = filepath.FromSlash(strings.TrimSpace(gd))
-	if !filepath.IsAbs(gd) {
-		gd = filepath.Join(dir, gd)
-	}
-	if !samePath(filepath.Dir(gd), filepath.Join(common, "worktrees")) {
-		return false
-	}
-	back, err := os.ReadFile(filepath.Join(gd, "gitdir")) //nolint:gosec // inside the session repo's git directory
-	if err != nil {
-		return false
-	}
-	bp := filepath.FromSlash(strings.TrimSpace(string(back)))
-	if !filepath.IsAbs(bp) {
-		bp = filepath.Join(gd, bp)
-	}
-	return samePath(bp, dotGit)
 }
 
 // danglingConfig names the first .cg.json from dir upwards, up to and

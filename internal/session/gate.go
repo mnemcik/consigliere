@@ -112,6 +112,9 @@ type GateInput struct {
 	// where paused projects are looked up (in every worktree, see LookUp).
 	// Empty skips the lookup.
 	WorkspaceRoot string
+	// Notice is the caller's word about the workspace the agent is in, added to
+	// the long and the short form; "" for none.
+	Notice string
 }
 
 // SkipsPrompt reports whether the gate lets prompt through silently (slash
@@ -167,6 +170,9 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 			}
 			short += "\n" + shortWorktreeWarning(repo)
 		}
+		if in.Notice != "" {
+			short += "\n" + in.Notice
+		}
 		return wrapGate(short), true
 	}
 
@@ -212,6 +218,10 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 		body += "\n\n⚠️ cg couldn't check every worktree for paused projects (" + paused.Incomplete + "),\n" +
 			"so one can be missing here. Before you treat a project as not paused, run\n" +
 			"cg session set-context for it, which looks again and gives git more time."
+	}
+
+	if in.Notice != "" {
+		body += "\n\n" + in.Notice
 	}
 
 	return wrapGate(body), true

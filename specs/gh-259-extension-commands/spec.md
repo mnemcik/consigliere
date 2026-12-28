@@ -209,7 +209,8 @@ commands root for the session commands (S38c).
 - **S38c** WHEN `CG_WORKSPACE` names workspace W (inherited, for example from a tmux server a `cg start` session set
   up) and the session commands (`cg session` start gate, `set-context`, `pause`, `release`, `cg active`) run in
   another Consigliere workspace X that isn't one of W's linked worktrees THEN they use X's state files, gate,
-  paused projects and badge root, not W's (the session commands root). Dispatch is unchanged: from X, W is still
+  paused projects and badge root, not W's (the session commands root). *(Changed by #309: only when a session was started
+  in X on this machine, see [its spec](../gh-309-workspace-trust/spec.md).)* Dispatch is unchanged: from X, W is still
   consulted first (S22). The worktree record is unchanged too: a worktree created while in X belongs to W's record
   only if it is one of W's linked worktrees (S35), and writers served from W get W's record (S38), never X's.
   The session hooks S38c doesn't list reach the session's state file under both the session commands root and the
@@ -303,4 +304,4 @@ commands root for the session commands (S38c).
   *Accepted trade-off:* a session started in W that changes into a cloned checkout with a planted `.cg.json` gets
   that checkout's gate text, paused-project prompts (a `resume.md` read as pickup context) and `cg active`, not
   W's: no worse than an agent started in that checkout, but worse than before for `cg start`-then-`cd`. Hardening
-  is tracked separately. *Alternative:* switch only for workspaces known to be the owner's (needs a list).
+  is tracked separately. *(Done in #309: see [its spec](../gh-309-workspace-trust/spec.md).)* *Alternative:* switch only for workspaces known to be the owner's (needs a list).

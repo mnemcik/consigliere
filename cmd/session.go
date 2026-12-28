@@ -19,6 +19,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/known"
 	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -83,7 +84,7 @@ func runSessionEnd(cmd *cobra.Command, _ []string) error {
 	// session's own before moving there): end it in both. A root without the
 	// session's file is skipped before EndSession's git calls and lock wait,
 	// which share the hook's short time budget.
-	for _, r := range sessionStateRoots(cmd.Context(), cwd) {
+	for _, r := range sessionStateRoots(cmd.Context(), cwd, hookProjectDir()) {
 		if !stateFileExists(cmd.ErrOrStderr(), "end", r.badge, in.SessionID) {
 			continue
 		}
@@ -177,7 +178,7 @@ func runSessionMarkDirty(cmd *cobra.Command, _ []string) error {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	roots := sessionStateRoots(cmd.Context(), cwd)
+	roots := sessionStateRoots(cmd.Context(), cwd, hookProjectDir())
 
 	// Ignore writes to the badge file itself — framework bookkeeping isn't work.
 	filePath := in.ToolInput.FilePath
@@ -219,8 +220,13 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	clearSessionGitEnv(cmd)
 	cmd.SilenceUsage = true
 
-	// Drain stdin so the hook driver never gets a SIGPIPE; we need no field.
-	_, _ = io.Copy(io.Discard, cmd.InOrStdin())
+	// Read in full, so the hook driver never gets a SIGPIPE. First, because the
+	// rest can take long or end early.
+	var in struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = decodeStdin(cmd.InOrStdin(), &in)
+	passProjectOn(in.SessionID, hookProjectDir())
 
 	// The session's workspace, never the current directory's repository: a
 	// repository cloned from someone else can carry a .cg.json naming its own
@@ -405,7 +411,8 @@ var sessionSetContextCmd = &cobra.Command{
 	Short: "Record the session's area and project (status-line badge) or its worktree",
 	Long: `Writes the area and project a session is working on to its badge state
 file (.claude/session-context/<session-id>.json under the main worktree root
-of the session's workspace: CG_WORKSPACE, else the current one),
+of the session's workspace: CG_WORKSPACE, else the current one; another workspace
+the agent is in counts once a session was started in it on this machine),
 creating it when absent. The status line renders the badge from this file and
 cg active lists sessions from it. Run it once the session-start gate's area and
 project are confirmed, and again whenever the session switches either one.
@@ -479,7 +486,9 @@ func runSessionPause(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	root, wsRoot, _ := sessionCommandRoots(cmd.Context(), cwd)
+	view := viewSession(cwd, commandProject())
+	view.note(cmd.ErrOrStderr())
+	root, wsRoot, _ := rootsOf(cmd.Context(), view.commands)
 	if wsRoot == "" || root == "" {
 		return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 	}
@@ -540,7 +549,9 @@ func runSessionRelease(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	root, wsRoot, _ := sessionCommandRoots(cmd.Context(), cwd)
+	view := viewSession(cwd, commandProject())
+	view.note(cmd.ErrOrStderr())
+	root, wsRoot, _ := rootsOf(cmd.Context(), view.commands)
 	if wsRoot == "" || root == "" {
 		return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 	}
@@ -584,7 +595,9 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	// The claim goes to the session commands root's state file (S38c); the
 	// worktree record stays with the session repo root's, wherever this runs
 	// (S36).
-	root, wsRoot, cfg := sessionCommandRoots(cmd.Context(), cwd)
+	view := viewSession(cwd, commandProject())
+	view.note(cmd.ErrOrStderr())
+	root, wsRoot, cfg := rootsOf(cmd.Context(), view.commands)
 	if wsRoot == "" || root == "" {
 		return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 	}
@@ -593,7 +606,7 @@ func runSessionSetContext(cmd *cobra.Command, _ []string) error {
 	// claim, so a refused path or a failed claim changes nothing about it.
 	var wtPath, wtBadge string
 	if worktreeSet {
-		badge, repoRoot, _ := sessionRoots(cmd.Context(), cwd)
+		badge, repoRoot, _ := rootsOf(cmd.Context(), view.repo)
 		if repoRoot == "" || badge == "" {
 			return fmt.Errorf("not inside a Consigliere workspace: %s", session.Neutralise(cwd))
 		}
@@ -771,6 +784,10 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
+	// The one place where Claude Code's sessions make a workspace known (R2):
+	// its hooks run only once the user trusts the folder. Before anything else,
+	// so the first message goes by it, and one the gate lets through counts.
+	recordProject(hookProjectDir())
 	// Prompts the gate lets through need no roots (and no git); stale badge
 	// pruning waits for the next prompt that shows the gate.
 	if session.SkipsPrompt(in.Prompt) {
@@ -782,7 +799,8 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	// so a session working in an external repo is told its own file. Without
 	// a session repo root, fall back to cwd's repository.
 	ctx := cmd.Context()
-	root, wsRoot, _ := sessionCommandRoots(ctx, cwd)
+	view := viewSession(cwd, hookProjectDir())
+	root, wsRoot, _ := rootsOf(ctx, view.commands)
 	if root == "" {
 		var err error
 		if root, err = gitx.CommonRoot(ctx, cwd); err != nil {
@@ -805,11 +823,35 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 		SessionID:     in.SessionID,
 		CWD:           cwd,
 		WorkspaceRoot: wsRoot,
+		Notice:        gateNotice(&view),
 	}, tpl, s.PruneDays)
 	if emit {
 		_, _ = fmt.Fprintln(cmd.OutOrStdout(), text)
 	}
 	return nil
+}
+
+// recordProject makes the workspace around a session's project directory known,
+// whatever CG_WORKSPACE says. One whose .cg.json can't be read isn't recorded.
+// A failure costs only that the workspace isn't known, which the gate says where
+// it matters.
+func recordProject(project string) {
+	if !filepath.IsAbs(project) {
+		return
+	}
+	if root, _, _, unreadable := workspace.Locate(project); root != "" && unreadable == nil {
+		_ = known.Record(root)
+	}
+}
+
+// gateNotice is what the gate says about a workspace the session doesn't follow
+// the agent into, "" for none.
+func gateNotice(v *sessionView) string {
+	n := v.passedNotice()
+	if n == "" {
+		return ""
+	}
+	return "⚠️ " + n + " That is for the user to decide: don't start one yourself."
 }
 
 // statuslineInput is the statusLine hook payload the renderer consumes.
@@ -847,10 +889,11 @@ func runSessionStatusline(cmd *cobra.Command, _ []string) error {
 	// root's (one made before moving to another workspace), which is
 	// resolved only when needed: this renders often.
 	ctx := cmd.Context()
-	root, wsRoot, _ := sessionCommandRoots(ctx, cwd)
+	view := viewSession(cwd, in.Workspace.ProjectDir)
+	root, wsRoot, _ := rootsOf(ctx, view.commands)
 	stateBadge := root
 	if !holdsClaim(root, in.SessionID) {
-		if rr := sessionRepoRoot(cwd); rr != "" && rr != wsRoot {
+		if rr := view.repo; rr != "" && rr != wsRoot {
 			if r, _, _ := rootsOf(ctx, rr); r != "" && r != root && holdsClaim(r, in.SessionID) {
 				root, stateBadge, wsRoot = r, r, rr
 			}
@@ -885,16 +928,7 @@ func runSessionStatusline(cmd *cobra.Command, _ []string) error {
 // repo. cfg is the workspace config, read from wsRoot and else from
 // badgeRoot, so a workspace nested below the git top level keeps its settings.
 func sessionRoots(ctx context.Context, cwd string) (badgeRoot, wsRoot string, cfg *workspace.Config) {
-	return rootsOf(ctx, sessionRepoRoot(cwd))
-}
-
-// sessionCommandRoots is sessionRoots for the session commands S38c lists
-// (start gate, set-context's claim, pause, release, cg active): from the
-// session commands root, so another Consigliere workspace the agent works in
-// keeps its own session state. end, mark-dirty and the status line reach both
-// roots' files (sessionStateRoots, runSessionStatusline).
-func sessionCommandRoots(ctx context.Context, cwd string) (badgeRoot, wsRoot string, cfg *workspace.Config) {
-	return rootsOf(ctx, sessionCommandsRoot(cwd))
+	return rootsOf(ctx, sessionRepoRoot(cwd, commandProject()))
 }
 
 // stateRoot is a badge root and the workspace root it belongs to.
@@ -904,10 +938,10 @@ type stateRoot struct{ badge, ws string }
 // session repo root, each once and in that order, for the commands S38c
 // doesn't switch that must reach the session's file under either root (end,
 // mark-dirty). Each root is resolved once.
-func sessionStateRoots(ctx context.Context, cwd string) []stateRoot {
+func sessionStateRoots(ctx context.Context, cwd, project string) []stateRoot {
 	var out []stateRoot
-	cr, rr := sessionCommandsRoot(cwd), sessionRepoRoot(cwd)
-	for _, ws := range []string{cr, rr} {
+	view := viewSession(cwd, project)
+	for _, ws := range []string{view.commands, view.repo} {
 		if ws == "" || slices.ContainsFunc(out, func(r stateRoot) bool { return r.ws == ws }) {
 			continue
 		}

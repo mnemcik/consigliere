@@ -1,0 +1,248 @@
+package known
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
+)
+
+// configHome gives the test a config folder of its own.
+func configHome(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	return dir
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // fixed test commands
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+// repo is a repository with a workspace folder ws below its top, and a linked
+// worktree of it.
+func repo(t *testing.T) (main, linked string) {
+	t.Helper()
+	main = filepath.Join(t.TempDir(), "main")
+	mkdir(t, filepath.Join(main, "ws"))
+	write(t, filepath.Join(main, "ws", "f"), "x")
+	git(t, main, "init", "-q")
+	git(t, main, "add", "-A")
+	git(t, main, "commit", "-qm", "i")
+	linked = filepath.Join(t.TempDir(), "linked")
+	git(t, main, "worktree", "add", "-q", "-b", "wt", linked)
+	return main, linked
+}
+
+func mkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func record(t *testing.T, root string) {
+	t.Helper()
+	if err := Record(root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantKnown(t *testing.T, what, root string, want bool) {
+	t.Helper()
+	if got := Is(root); got != want {
+		t.Errorf("%s: known = %v, want %v (place %+v)", what, got, want, PlaceOf(root))
+	}
+}
+
+// R3, A4: all checkouts of a repository are one entry, by the workspace's place
+// in it, whichever of them was recorded.
+func TestCheckoutsAreOneWorkspace(t *testing.T) {
+	main, linked := repo(t)
+	for _, tc := range []struct{ name, recorded, other, not string }{
+		{"top, from the main checkout", main, linked, filepath.Join(main, "ws")},
+		{"top, from the linked worktree", linked, main, filepath.Join(linked, "ws")},
+		{"below the top, from the main checkout", filepath.Join(main, "ws"), filepath.Join(linked, "ws"), linked},
+		{"below the top, from the linked worktree", filepath.Join(linked, "ws"), filepath.Join(main, "ws"), main},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := configHome(t)
+			wantKnown(t, "before", tc.recorded, false)
+			record(t, tc.recorded)
+			record(t, tc.other) // the same: no second entry
+			wantKnown(t, "recorded", tc.recorded, true)
+			wantKnown(t, "its other checkout", tc.other, true)
+			wantKnown(t, "another workspace of the repository", tc.not, false)
+			if files, _ := os.ReadDir(filepath.Join(home, "consigliere", "known-workspaces")); len(files) != 1 {
+				t.Errorf("%d entries, want 1: %v", len(files), files)
+			}
+		})
+	}
+}
+
+// R3, A4, A10: a folder can't pass itself off as a checkout of a known repository.
+func TestPlantedCheckoutIsNotKnown(t *testing.T) {
+	main, linked := repo(t)
+	configHome(t)
+	record(t, main)
+	pointer, err := os.ReadFile(filepath.Join(linked, ".git")) //nolint:gosec // a test fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted := func(name string, setUp func(dir string)) {
+		dir := filepath.Join(t.TempDir(), "planted")
+		mkdir(t, dir)
+		setUp(dir)
+		wantKnown(t, name, dir, false)
+	}
+	planted("a .git file naming one of its worktrees", func(dir string) { write(t, filepath.Join(dir, ".git"), string(pointer)) })
+	planted("a .git file naming its git folder", func(dir string) {
+		write(t, filepath.Join(dir, ".git"), "gitdir: "+filepath.ToSlash(filepath.Join(main, ".git"))+"\n")
+	})
+	planted("a git folder of its own that names the known one as common", func(dir string) {
+		gd := filepath.Join(dir, "gd")
+		mkdir(t, gd)
+		write(t, filepath.Join(gd, "commondir"), filepath.ToSlash(filepath.Join(main, ".git")))
+		write(t, filepath.Join(gd, "gitdir"), filepath.ToSlash(filepath.Join(dir, ".git")))
+		write(t, filepath.Join(dir, ".git"), "gitdir: gd\n")
+	})
+	planted("a repository of its own", func(dir string) { git(t, dir, "init", "-q") })
+	for _, target := range []string{filepath.Join(main, ".git"), filepath.Join(linked, ".git")} {
+		planted("a .git that is a link to "+target, func(dir string) {
+			if err := os.Symlink(target, filepath.Join(dir, ".git")); err != nil {
+				t.Skipf("no symlinks here: %v", err)
+			}
+		})
+	}
+	if runtime.GOOS == "windows" {
+		planted("a .git that is a junction", func(dir string) {
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(dir, ".git"), filepath.Join(main, ".git")).CombinedOutput(); err != nil { //nolint:gosec // a test fixture
+				t.Fatalf("mklink: %v\n%s", err, out)
+			}
+		})
+	}
+	wantKnown(t, "a folder without a .git inside the known one", filepath.Join(main, "ws"), false)
+}
+
+// R3: outside git the folder itself counts, whatever the spelling.
+func TestFolderOutsideGit(t *testing.T) {
+	configHome(t)
+	dir, other := t.TempDir(), t.TempDir()
+	record(t, dir)
+	wantKnown(t, "recorded", dir, true)
+	wantKnown(t, "another folder", other, false)
+	link := filepath.Join(other, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	wantKnown(t, "through a link", link, true)
+}
+
+// R4, A5: no config folder means that nothing is known, and an entry planted
+// where a relative one would lead isn't read.
+func TestNoConfigFolder(t *testing.T) {
+	dir := t.TempDir()
+	home := configHome(t)
+	record(t, dir)
+	t.Chdir(filepath.Dir(home))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Base(home))
+	wantKnown(t, "a relative XDG_CONFIG_HOME", dir, false)
+	if err := Record(dir); err == nil {
+		t.Error("Record with a relative XDG_CONFIG_HOME: no error")
+	}
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	wantKnown(t, "no home folder", dir, false)
+	if err := Record(dir); err == nil {
+		t.Error("Record without a home folder: no error")
+	}
+}
+
+// R5, A5: a damaged entry says nothing, doesn't hide the others, and is
+// replaced by the next record; a file in the folder's place is an error.
+func TestDamagedEntries(t *testing.T) {
+	home := configHome(t)
+	dir, other := t.TempDir(), t.TempDir()
+	record(t, dir)
+	entries := filepath.Join(home, "consigliere", "known-workspaces")
+	files, err := os.ReadDir(entries)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("entries: %v %v", files, err)
+	}
+	for _, content := range []string{"", "null", "[]", `{"dir":`, `{"dir":7}`, `{"dir":""}`, `{"dir":".","path":""}`} {
+		write(t, filepath.Join(entries, files[0].Name()), content)
+		wantKnown(t, "damaged: "+content, dir, false)
+	}
+	record(t, other)
+	wantKnown(t, "beside a damaged one", other, true)
+	record(t, dir)
+	wantKnown(t, "recorded again", dir, true)
+
+	home = configHome(t)
+	mkdir(t, filepath.Join(home, "consigliere"))
+	write(t, filepath.Join(home, "consigliere", "known-workspaces"), "")
+	wantKnown(t, "a file in the folder's place", dir, false)
+	if err := Record(dir); err == nil {
+		t.Error("Record with a file in the folder's place: no error")
+	}
+}
+
+// R4, A6: sessions that start at once don't undo each other's entries.
+func TestRecordedAtTheSameTime(t *testing.T) {
+	configHome(t)
+	dirs := make([]string, 8)
+	for i := range dirs {
+		dirs[i] = t.TempDir()
+	}
+	var wg sync.WaitGroup
+	for _, d := range append(dirs, dirs...) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := Record(d); err != nil {
+				t.Errorf("Record: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, d := range dirs {
+		wantKnown(t, d, d, true)
+	}
+}
+
+// R4: only the user can read the entries.
+func TestEntriesArePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes on Windows: only the read-only bit exists")
+	}
+	home := configHome(t)
+	record(t, t.TempDir())
+	entries := filepath.Join(home, "consigliere", "known-workspaces")
+	files, err := os.ReadDir(entries)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("entries: %v %v", files, err)
+	}
+	for p, want := range map[string]os.FileMode{entries: 0o700, filepath.Join(entries, files[0].Name()): 0o600} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: mode %v (%v), want %v", p, info.Mode().Perm(), err, want)
+		}
+	}
+}
