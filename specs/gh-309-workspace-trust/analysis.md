@@ -60,8 +60,9 @@ A linked worktree counts with its repository, so a new worktree of X needs no se
   gate in every cloned checkout.
 - **One small file per workspace** in the config folder. Two sessions that start at once can't undo each other's entry,
   and no lock is needed.
-- **Plain `claude` sessions are covered too.** Claude Code gives the project folder to hooks only, so a command the agent
-  runs can't see it. The gate hook has it and the session ID, and notes the two together in the config folder.
+- **Plain `claude` sessions are covered too.** Claude Code gives the project folder to hooks only. But a hook at session
+  start can set a variable for the commands the agent runs later
+  ([hooks](https://code.claude.com/docs/en/hooks), "Persist environment variables"), and cg ships such a hook already.
 - **No new command or setting.** Starting a session does it.
 
 Not taken:
@@ -69,9 +70,11 @@ Not taken:
 - **A mark in the workspace or its `.git` folder:** a repository can bring the first, and an unpacked archive both.
 - **Asking git who wrote the files, or where `origin` points:** neither tells the owner's repository from another one.
 - **cg's session records in X:** they are inside the checkout, so a repository can bring them.
-- **The folders the user trusts in Claude Code:** that would count existing workspaces from the start. But a folder that
-  somebody once trusted only to look at it would count too, cg's core would depend on one agent, and I found no
-  documentation of that file's format.
+- **A note per session** in the config folder, for the plain `claude` case: it can go stale, needs cleaning up, and has to
+  be found by a session ID.
+- **Setting `CG_WORKSPACE` itself at session start:** it would also change which extension commands serve such a session.
+- **The folders the user trusts in Claude Code** (`~/.claude.json`): that would count existing workspaces from the start. But a folder that
+  somebody once trusted only to look at it would count too, and cg's core would read one agent's own file.
 - **A command that marks a workspace without a session:** text in a checkout can ask the agent to run it. cg could demand
   a terminal, which stops an agent's normal shell but not one that sets up a terminal on purpose.
 - **Only the project folder, with nothing recorded:** the hooks could do without a record, but the session of W could then
@@ -98,9 +101,11 @@ After the update no workspace is known yet. For somebody with two workspaces, th
 - A folder keeps its entry when its content is replaced. A repository cloned to the path of a former workspace counts
   until the user deletes the entry.
 - `claude -p` started in a cloned repository records it, also when a script or an agent starts it.
-- A session that has neither `CG_WORKSPACE` nor a note still goes by the current folder. That is a workspace without the
-  gate hook, an agent other than Claude Code started without `cg start`, or a config folder that can't be written. The
-  commands say so where the folder's workspace isn't known.
+- A plain `claude` session that was resumed or cleared may lack the variable, because existing workspaces run cg's start
+  hook only at a new start. The gate still keeps its own workspace. The commands go by the current folder, as today, and
+  say so. The same holds for an agent without cg's hooks that wasn't started with `cg start`.
+- A script around `claude` in `session.agent` counts as another agent, so `cg start` records the workspace before the trust
+  question.
 - Extension commands keep the rules of #259 (S19 to S26): W comes first there already.
 
 ## Related issues

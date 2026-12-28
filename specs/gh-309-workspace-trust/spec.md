@@ -2,8 +2,9 @@
 
 See [analysis.md](analysis.md) and [plan.md](plan.md). Size **M**, one pull request. Written against `main` at `e7bd323`.
 
-- **W**, the session's own workspace: the one `CG_WORKSPACE` names, else the one in the session's note (R9).
-- **X**: another Consigliere workspace around the current folder. A checkout of W's repository is never X (R10).
+- **W**, the session's own workspace: the one `CG_WORKSPACE` names, else the one around the session's project folder (R9).
+- **X**: another Consigliere workspace around the current folder. The same workspace in another checkout of W's repository
+  is W, not X (R10).
 - **Known:** a session was started in the workspace on this machine (R2).
 
 This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules stay.
@@ -19,7 +20,7 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
      That is `workspace.Locate` on an absolute `CLAUDE_PROJECT_DIR`, whatever `CG_WORKSPACE` says. One whose `.cg.json`
      can't be read isn't recorded. It happens before the gate looks for W and X, so the first message goes by it.
   2. `cg start`, and bare `cg` when it starts a session, for an agent other than Claude Code: right before the agent
-     starts. For Claude Code (the program in `session.agent` is `claude`) they record nothing, because the user can still
+     starts. For Claude Code (the program in `session.agent` has the file name `claude`, on Windows with any extension) they record nothing, because the user can still
      decline to trust the folder. The gate does it after that.
 
   A worktree that `cg start` or the project folder names records its whole repository's workspace (R3).
@@ -28,14 +29,14 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
 - **R3** What is recorded is the workspace's place: its repository's shared git folder and the path from the top of the
   checkout to the workspace. So all worktrees of a repository are one entry. A linked worktree is taken for one only when
   the repository's git folder names it back. A `.git` that is a link isn't followed. Outside git, or when that can't be
-  confirmed, the folder itself is recorded. The top of the checkout is the nearest folder, from the workspace upwards, that
-  has a `.git` of any kind.
-  Paths are compared with links resolved. No git command runs for this.
+  confirmed, the folder itself is recorded, with an empty path. The top of the checkout is the nearest folder, from the workspace upwards, that
+  has a `.git` of any kind. No git command runs for this.
 - **R4** The entries are files in `known-workspaces/` in cg's config folder (`$XDG_CONFIG_HOME/consigliere`, else
-  `~/.config/consigliere`), one per workspace, readable by the user only. Each holds the path in plain text, and cg compares
-  that path as it compares worktrees today (`samePath`), not the file's name. cg writes one only when it is missing. To
+  `~/.config/consigliere`), one per workspace, readable by the user only. Each is a small JSON
+  file with the two parts of R3. cg reads them all and compares the folder as it compares worktrees today (`samePath`),
+  and the path below it exactly. A file's name means nothing. cg writes one only when it is missing. To
   forget a workspace, the user deletes its file. With no home folder, or a relative `XDG_CONFIG_HOME`, there is no config
-  folder: nothing is recorded and nothing is known. A temporary folder or one below the current folder is never used.
+  folder: nothing is recorded and nothing is known. cg never falls back to a temporary or the current folder instead.
 - **R5** WHEN the entries can't be read, or one is damaged THEN what it would have said isn't known. WHEN an entry can't
   be written, `cg start` and bare `cg` print a warning and start the session, and the gate goes on without a word.
 - **R6** WHEN R1 keeps W because X isn't known, cg says so in a short message. It names X and W, and says: if X is the
@@ -46,24 +47,26 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
 
   `end`, `mark-dirty` and the status line say nothing. The paths are neutralised, as everywhere.
 - **R7** Nothing changes in W and its worktrees, in a known X, for extension commands, and for a session without a W,
-  apart from the message of R9. In an X that isn't known, a session whose W comes from its note also keeps its worktree
-  record in W's file.
+  apart from the message of R9. The worktree record keeps its rules too, with one exception: without `CG_WORKSPACE`, in an X
+  that isn't known, it goes to W instead of X.
 - **R8** The docs say it: "Session badge file" and "`cg start` and bare `cg`" in `docs/cg-subcommands.md`. The sentence
   on the accepted trade-off goes. S38c and Q11 in the spec of #259 get a pointer to this spec.
-
-- **R9** A session started with plain `claude` has no `CG_WORKSPACE`. So the gate hook, which gets the session ID and the
-  project folder, writes a note: this session ID belongs to this workspace. The notes are in `session-workspaces/` next
-  to the entries of R4, one file per session, under the same rules. The session commands and hooks find it by their
-  session ID. A note is removed once its session hasn't sent a message for 30 days. When the note is missing:
-  - The gate and the status line get the project folder themselves, and use its workspace as W.
-  - WHEN the note can't be written THEN the gate says so, and that commands run in another workspace follow that one.
-  - WHEN a command has a session ID but finds no W, or can't read the note, and the workspace around the current folder
-    isn't known THEN it uses that workspace, as today, and says so on stderr, with the reason. `end` and `mark-dirty` do
-    the same without a message.
-  - A command without a session ID (a person in a terminal) behaves as today and says nothing.
-- **R10** All checkouts of one repository are the same workspace, from the first message and without a start in each: a
-  session started in the main checkout that works in a linked worktree, and the other way round. The repository's git
-  folder decides that, by its own list of worktrees, never what the checkout says about itself.
+- **R9** A session started with plain `claude` has no `CG_WORKSPACE`, or one that is ignored. W is then the workspace around
+  its project folder:
+  - All hooks and the status line get that folder from Claude Code and use it, `end` and `mark-dirty` too.
+  - For the commands the agent runs, the hook at session start (`cg session pull-latest`) sets `CG_PROJECT_DIR` to it, by
+    a line it adds to Claude Code's `CLAUDE_ENV_FILE` before it does anything else. The value is quoted for the shell. A
+    folder with a control character in its name isn't passed on. `cg start` removes an inherited `CG_PROJECT_DIR`.
+  - WHEN a command runs in an agent's session (`CG_SESSION_ID` or `CLAUDE_CODE_SESSION_ID` is set), finds no W, and the
+    workspace around the current folder isn't known THEN it uses that workspace, as today, and says on stderr that it does
+    and why. This is so after `--resume` and `/clear`, for which cg's hook isn't registered, and when the line couldn't be
+    written. The gate never needs the variable.
+  - A command a person runs in a terminal behaves as today and says nothing.
+- **R10** A workspace is the same in all checkouts of its repository, from the first message and without a start in each: a
+  session started in the main checkout that works in a linked worktree, and the other way round, also for a workspace below
+  the top of the repository. Two folders are the same workspace when their places (R3) are equal, so two workspaces in one
+  repository are different ones. The repository's git folder decides that, by its own list of worktrees, never what the
+  checkout says about itself. A worktree that today's check recognises stays recognised.
 
 ## Acceptance criteria
 
@@ -77,15 +80,18 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
 - **A4** A linked worktree of a known X counts, also for a workspace below the top of its repository. A clone whose `.git`
   file points into the git folder of a known X doesn't, nor does one whose `.git` is a link to that folder (on
   Windows also a junction), nor a workspace folder without its own `.git` that lies inside a known X. (R3)
-- **A5** With no home folder, a relative `XDG_CONFIG_HOME` with planted entries below the current folder, an unreadable or damaged entry, or a file where the folder should be: X isn't known, no
-  command fails, and `cg start` starts its session. (R4, R5)
+- **A5** With no home folder, a relative `XDG_CONFIG_HOME` with planted entries below the current folder, an unreadable or
+  damaged entry, or a file where the folder should be: X isn't known, no command fails, and `cg start` starts its session.
+  (R4, R5)
 - **A6** Two sessions recorded at the same time are both known afterwards. (R4)
 - **A7** The line of R6 comes in the gate's long and short form and on stderr, never for W, W's worktrees or a known X,
   and `cg active --json` stays valid JSON on stdout. (R6)
-- **A8** Without `CG_WORKSPACE`: a session whose gate ran in W keeps W in an unknown X, for every command of A1. One
-  without a note behaves as before and, with a session ID, says so. (R7, R9)
-- **A9** With a config folder that can't be written, or a damaged note, no command fails, and the messages of R9 come. (R9)
+- **A8** Without `CG_WORKSPACE`: a session with W as its project folder keeps W in an unknown X, for every hook, and with
+  `CG_PROJECT_DIR` for every command of A1. A command without it behaves as before and says so in an agent's session, and
+  only there. In a known X, `set-context --worktree` takes X's worktrees, as today. (R7, R9)
+- **A9** The line added to `CLAUDE_ENV_FILE` gives the exact folder in bash, also with spaces, quotes and `$` in its name,
+  and keeps what other hooks wrote. Without that file, or when it can't be written, session start goes on as today. (R9)
 - **A10** A session started in the main checkout and working in a new linked worktree, and the reverse, uses W without a
-  message, with `CG_WORKSPACE` and with a note. An unpacked folder whose `.git` is a link to W's git folder, or a file
+  message, with `CG_WORKSPACE` and with the project folder, at the top of the repository and below it. An unpacked folder whose `.git` is a link to W's git folder, or a file
   that names one of W's worktrees, never counts as known, and its state is never read. (R3, R10)
 - **A11** The tests pass on Linux, macOS and Windows, and no test writes to the developer's own config folder.
