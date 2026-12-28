@@ -90,30 +90,43 @@ func worktreeRootConfig(ctx context.Context, logw io.Writer, repo string) (workt
 	if err != nil {
 		return worktreeTarget{}, err
 	}
-	configured := r.Configured
-	if configured != "" && !workspace.ValidLandingStrategy(configured) {
-		return worktreeTarget{}, cgerr.New(cgerr.ExitUsage,
-			"unknown worktree.landingStrategy %q in %s (want %q, %q or %q)", configured, workspace.ConfigFile,
-			workspace.StrategyDirectToMain, workspace.StrategyPR, workspace.StrategyLocal)
-	}
-	t := worktreeTarget{cwd: cwd, root: r.Root, w: r.Config.WorktreeSettings(), outside: r.Outside}
-	t.w.LandingStrategy = r.Strategy
+	t := worktreeTarget{cwd: cwd, root: r.Root, outside: r.Outside}
 	if r.Outside {
+		t.w = r.Config.WorktreeSettings()
+		t.w.LandingStrategy = r.Strategy
 		if t.w.LandingBranch, err = worktree.OutsideLandingBranch(ctx, r.Root); err != nil {
 			return worktreeTarget{}, err
 		}
 		return t, nil
 	}
-	if err := worktree.CheckConfiguredLandingBranch(ctx, r.Root, t.w.LandingBranch); err != nil {
+	if t.w, err = landingSettings(ctx, logw, r.Root, r.Config); err != nil {
 		return worktreeTarget{}, err
 	}
-	if configured == "" && t.w.LandingStrategy == workspace.StrategyLocal {
-		if remotes, rerr := gitx.Run(ctx, r.Root, "remote"); rerr == nil && remotes != "" {
+	return t, nil
+}
+
+// landingSettings are the worktree settings of the workspace whose main
+// checkout is root and whose config is cfg, with the strategy resolved, and
+// checked. logw gets worktreeRootConfig's note.
+func landingSettings(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (workspace.WorktreeConfig, error) {
+	configured := cfg.ConfiguredLandingStrategy()
+	if configured != "" && !workspace.ValidLandingStrategy(configured) {
+		return workspace.WorktreeConfig{}, cgerr.New(cgerr.ExitUsage,
+			"unknown worktree.landingStrategy %q in %s (want %q, %q or %q)", configured, workspace.ConfigFile,
+			workspace.StrategyDirectToMain, workspace.StrategyPR, workspace.StrategyLocal)
+	}
+	w := cfg.WorktreeSettings()
+	w.LandingStrategy = worktree.EffectiveStrategy(ctx, root, configured)
+	if err := worktree.CheckConfiguredLandingBranch(ctx, root, w.LandingBranch); err != nil {
+		return workspace.WorktreeConfig{}, err
+	}
+	if configured == "" && w.LandingStrategy == workspace.StrategyLocal {
+		if remotes, rerr := gitx.Run(ctx, root, "remote"); rerr == nil && remotes != "" {
 			_, _ = fmt.Fprintf(logw, "note: no origin remote, so sessions land locally; other remotes (%s) are not pushed to — set worktree.landingStrategy in %s to choose explicitly\n",
 				session.Neutralise(strings.ReplaceAll(remotes, "\n", ", ")), workspace.ConfigFile)
 		}
 	}
-	return t, nil
+	return w, nil
 }
 
 // worktreeRepoAt resolves the repository containing repo when it is given (--repo),
