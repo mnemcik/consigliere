@@ -617,13 +617,14 @@ and the normal permission question comes.
   have different policies, it gets no allow.
 - **The address of `origin`** is the one git uses, after `url.<base>.insteadOf`;
   `git remote get-url origin` prints it. On github.com the user, `https` or `ssh`,
-  the letter case of the server, the protocol's own port, and a `/` or `.git` at
-  the end make no difference. For any other server, for `http://` and `file://`,
-  and for an absolute path, the row has to hold the address exactly as `origin`
-  has it: `git@host:x`, `git@host:x.git` and `ssh://git@host/x` are three
-  addresses. A repository that you clone in two of these ways needs two rows.
-  Never put a password or a token in a row: a clone with one in its address gets
-  the question.
+  the letter case of the server, the protocol's own port, a `/` at the start or
+  end of the path, and `.git` at its end make no difference. For any other server,
+  for `http://` and `file://`, and for an absolute path, the row has to hold the
+  address exactly as `origin` has it: `git@host:owner/x`, `git@host:owner/x.git`
+  and `ssh://git@host/owner/x` are three addresses. A repository that you clone in
+  two of these ways needs two rows.
+- **Never put a password or a token in a row.** A row for github.com doesn't need
+  it. On another server, a clone with one in its address gets the question.
 - **Names from your SSH settings.** When your clones reach GitHub through a name
   from `~/.ssh/config`, as with two accounts (`git@github-work:owner/app.git`),
   cg can't tell where that name leads, and the question comes. List such names in
