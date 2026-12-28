@@ -23,6 +23,9 @@ Size **S**: one package (`internal/known`), its tests and two sentences in the d
    | a machine that answers, without such a share (`127.0.0.1`) | 0.006 s |
    | the local disk, missing | under 0.001 s |
 
+6. **Relative paths in a git folder are joined before links are resolved.** When the path to that folder goes through a link,
+   cg takes them from another place than git does.
+
 ## Recommendation
 
 - **The kind goes into the entry and is compared.** An entry without one, written by a build from before this change, says
@@ -32,15 +35,16 @@ Size **S**: one package (`internal/known`), its tests and two sentences in the d
 - **cg doesn't look up a path on a network share or a device path that these files name,** unless the file is on the same
   share. A longer wait than about a second in a hook was the mark for doing this.
   **The catch:** when a linked worktree or its repository is on a share and the other one isn't on the same share, cg doesn't
-  recognise the worktree any more. A session of that repository then takes the worktree for another workspace. That also holds when the
-  same share is written in two ways, as a drive letter and as `\\server\share`.
+  recognise the worktree any more. A session of that repository then takes the worktree for another workspace. That also
+  holds when the same share is written in two ways, as a drive letter and as `\\server\share`.
+- **The path to the git folder is resolved once,** and everything in that folder is read from there.
 
 ## Alternatives
 
 - **Only the check for a git folder, no kind.** Smaller, but the entry still wouldn't say what it holds.
 - **Leave entries without a kind valid.** Then cg would have to guess the kind. Recording again costs the user nothing in the
   workspaces they work in.
-
+- **Resolve the links after joining, as today.** Then a relative path can lead to another place than git means.
 - **A time limit for the lookup.** Every hook would still wait for the limit, and the lookup would go on in the background.
 
 ## Related issues
@@ -51,7 +55,7 @@ cg-extensions, cg-extensions-registry and claude-marketplace; the text of all is
 
 | Issue | In common | What happens to it |
 |---|---|---|
-| [#309](https://github.com/mnemcik/consigliere/issues/309) (closed) | Brought the entries and this lookup | Its rules stay; R3 and R4 get the additions here |
+| [#309](https://github.com/mnemcik/consigliere/issues/309) (closed) | Brought the entries and this lookup | Its rules stay, with the additions to R3 and R4 and the exception to R10 here |
 | [#588](https://github.com/mnemcik/consigliere/issues/588) (open) | The same feature | Point 3 is solved here; points 1 and 2 stay there |
 | [#589](https://github.com/mnemcik/consigliere/issues/589) (open) | The gate's choice of workspace | Stays its own item; that code isn't touched |
 | [#337](https://github.com/mnemcik/consigliere/issues/337) (open) | Special files and swapped entries, in `cg init` and `cg start` | Stays its own item; other code |
