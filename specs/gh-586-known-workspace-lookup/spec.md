@@ -21,7 +21,9 @@ R4 of `specs/gh-309-workspace-trust/spec.md`; its other rules stay.
 - **R7** On Windows, WHEN a checkout's `.git` file, or `commondir` or `gitdir` in the git folder it names, names a path that
   doesn't begin with a drive letter (a network share or a device path), and the folder that holds the file isn't on the same
   share, THEN cg doesn't look that path up, and the checkout counts as not confirmed. The two shares are compared as they are
-  written, ignoring case. A relative path stays as it is. Nothing changes on Linux and macOS. The docs name it under "Worktrees".
+  written, ignoring case. A relative path stays as it is. One that begins with a single slash or
+  backslash and has no drive letter (`\dir`) counts as relative too, as today: cg looks for it below the folder that holds the
+  file. Nothing changes on Linux and macOS. The docs name it under "Worktrees".
 
 ## Acceptance criteria
 
