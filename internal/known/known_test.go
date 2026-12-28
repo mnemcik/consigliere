@@ -138,6 +138,32 @@ func TestPlantedCheckoutIsNotKnown(t *testing.T) {
 			}
 		})
 	}
+	// A known folder outside git, and in it a checkout that names it as its shared
+	// git folder: first as it is, then with what a git folder has.
+	folder := filepath.Join(t.TempDir(), "folder")
+	inside := filepath.Join(folder, "worktrees", "w")
+	mkdir(t, inside)
+	record(t, folder)
+	write(t, filepath.Join(inside, ".git"), "gitdir: .\n")
+	write(t, filepath.Join(inside, "commondir"), "../..\n")
+	write(t, filepath.Join(inside, "gitdir"), ".git\n")
+	if c := LookAt(inside); !c.In(folder) || !SamePath(c.CommonDir(), folder) {
+		t.Fatal("the checkout doesn't name the folder")
+	}
+	wantKnown(t, "a shared git folder that isn't one", inside, false)
+	if p := PlaceOf(inside); p.Kind != kindFolder {
+		t.Errorf("a shared git folder that isn't one: place %+v", p)
+	}
+	write(t, filepath.Join(folder, "HEAD"), "ref: refs/heads/main\n")
+	mkdir(t, filepath.Join(folder, "objects"))
+	mkdir(t, filepath.Join(folder, "refs"))
+	wantKnown(t, "a shared git folder that is recorded as a folder", inside, false)
+	wantKnown(t, "the folder itself", folder, true)
+	// Recorded too, it doesn't replace the folder's entry.
+	record(t, inside)
+	wantKnown(t, "the checkout, recorded", inside, true)
+	wantKnown(t, "the folder, beside it", folder, true)
+
 	wantKnown(t, "a folder without a .git inside the known one", filepath.Join(main, "ws"), false)
 }
 
@@ -187,7 +213,10 @@ func TestDamagedEntries(t *testing.T) {
 	if err != nil || len(files) != 1 {
 		t.Fatalf("entries: %v %v", files, err)
 	}
-	for _, content := range []string{"", "null", "[]", `{"dir":`, `{"dir":7}`, `{"dir":""}`, `{"dir":".","path":""}`} {
+	place := PlaceOf(dir)
+	kindless := `{"dir":"` + place.Dir + `","path":""}`
+	unknown := `{"dir":"` + place.Dir + `","path":"","kind":"other"}`
+	for _, content := range []string{"", "null", "[]", `{"dir":`, `{"dir":7}`, `{"dir":""}`, kindless, unknown, `{"dir":".","path":""}`} {
 		write(t, filepath.Join(entries, files[0].Name()), content)
 		wantKnown(t, "damaged: "+content, dir, false)
 	}
@@ -372,4 +401,37 @@ func TestWorktreeOfAMovedRepository(t *testing.T) {
 	}
 	record(t, moved)
 	wantKnown(t, "the linked worktree", linked, true)
+}
+
+// R3 (#586): the main checkout and the worktrees of a bare repository have the
+// shared git folder as their place; one that lost a part of it doesn't.
+func TestSharedGitFolder(t *testing.T) {
+	configHome(t)
+	main, linked := repo(t)
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	git(t, main, "clone", "-q", "--bare", main, bare)
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	git(t, bare, "worktree", "add", "-q", "-b", "a", a)
+	git(t, bare, "worktree", "add", "-q", "-b", "b", b)
+	record(t, a)
+	wantKnown(t, "another worktree of a bare repository", b, true)
+	for _, dir := range []string{main, linked, a} {
+		if p := PlaceOf(dir); p.Kind != kindRepository {
+			t.Errorf("%s: place %+v", dir, p)
+		}
+	}
+	for _, part := range []string{"HEAD", "objects", "refs"} {
+		at := filepath.Join(main, ".git", part)
+		if err := os.Rename(at, at+".away"); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{main, linked} {
+			if p := PlaceOf(dir); p.Kind != kindFolder {
+				t.Errorf("without %s, %s: place %+v", part, dir, p)
+			}
+		}
+		if err := os.Rename(at+".away", at); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

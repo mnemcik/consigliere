@@ -43,29 +43,40 @@ type Place struct {
 	// Path leads from the top of the checkout to the workspace, with "/"; ""
 	// when it is the top, or when Dir is the workspace's own folder.
 	Path string `json:"path"`
+	// Kind says what Dir is. An entry with neither of the two says nothing.
+	Kind string `json:"kind"`
 }
+
+// What the Dir of a Place is.
+const (
+	// kindRepository is a repository's shared git folder.
+	kindRepository = "repository"
+	// kindFolder is the workspace's own folder.
+	kindFolder = "folder"
+)
 
 // PlaceOf returns the place of the workspace at root. The top of its checkout
 // is the nearest folder with a .git of any kind. A .git that is a real folder is
 // the shared git folder; a file is followed only when the repository's git
 // folder names the checkout back; a link never is, because an unpacked archive
-// can bring one that leads to another repository.
+// can bring one that leads to another repository. Whichever it is, it counts only
+// when it is a git folder.
 //
 // The common git folder that a file names is resolved after In has confirmed it, a
-// second lookup. A writer who swaps it in between isn't caught: that needs one
-// racing cg as the same user, not content planted in advance.
+// second lookup. One swapped in between isn't caught: that needs a process that can
+// write to those folders while cg looks, not content planted in advance.
 func PlaceOf(root string) Place {
 	dir := filepath.Clean(root)
 	if r, err := evalSymlinks(dir); err == nil {
 		dir = r
 	}
-	own := Place{Dir: filepath.ToSlash(dir)}
+	own := Place{Dir: filepath.ToSlash(dir), Kind: kindFolder}
 	for top := dir; ; {
 		c := LookAt(top)
 		if c.err == nil {
 			common := ""
 			if !c.linked {
-				if d := c.CommonDir(); d != "" && c.In(d) {
+				if d := c.CommonDir(); d != "" && c.In(d) && isGitDir(d) {
 					common = d
 					// Named by a file, so its links aren't resolved yet.
 					if r, err := evalSymlinks(d); err == nil && !c.isDir {
@@ -80,7 +91,7 @@ func PlaceOf(root string) Place {
 			if rel == "." {
 				rel = ""
 			}
-			return Place{Dir: filepath.ToSlash(common), Path: filepath.ToSlash(rel)}
+			return Place{Dir: filepath.ToSlash(common), Path: filepath.ToSlash(rel), Kind: kindRepository}
 		}
 		if !errors.Is(c.err, fs.ErrNotExist) {
 			return own // it may be a checkout: nothing confirms which
@@ -93,13 +104,28 @@ func PlaceOf(root string) Place {
 	}
 }
 
+// isGitDir reports whether dir has what git looks for in a git folder. HEAD can be
+// a link that leads nowhere yet, so it isn't followed.
+func isGitDir(dir string) bool {
+	head, err := os.Lstat(filepath.Join(dir, "HEAD"))
+	if err != nil || head.IsDir() {
+		return false
+	}
+	for _, name := range []string{"objects", "refs"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
 // Same reports whether two places are the same workspace. Both folders were
 // resolved when their place was made, so their spelling decides first: a recorded
 // folder on a drive that doesn't answer is then never looked up for another
 // workspace.
 func (p Place) Same(q Place) bool {
 	a, b := filepath.FromSlash(p.Dir), filepath.FromSlash(q.Dir)
-	return p.Path == q.Path && sameSpelling(a, b) && SamePath(a, b)
+	return p.Kind == q.Kind && p.Path == q.Path && sameSpelling(a, b) && SamePath(a, b)
 }
 
 // Is reports whether a session was started in the workspace at root on this
@@ -162,7 +188,7 @@ func Record(root string) error {
 		_ = os.Remove(tmp.Name())
 		return err
 	}
-	sum := sha256.Sum256([]byte(place.Dir + "\x00" + place.Path))
+	sum := sha256.Sum256([]byte(place.Kind + "\x00" + place.Dir + "\x00" + place.Path))
 	if err := os.Rename(tmp.Name(), filepath.Join(dir, hex.EncodeToString(sum[:12])+".json")); err != nil {
 		_ = os.Remove(tmp.Name())
 		if Is(root) {
@@ -214,8 +240,8 @@ func readOpen(f *os.File) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxFile))
 }
 
-// readPointer returns the path a git pointer file holds, against base when it is
-// relative, or "".
+// readPointer returns the path a git pointer file holds, against base (the file's
+// folder) when it is relative, or "", also when it leads elsewhere.
 func readPointer(path, base string) string {
 	data, err := readSmall(path)
 	if err != nil {
@@ -234,7 +260,21 @@ func pointer(data []byte, prefix, base string) string {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
+	if elsewhere(p, base) {
+		return ""
+	}
 	return filepath.Clean(p)
+}
+
+// elsewhere reports whether p is on a network share, or is a device path, and base
+// isn't on the same one. Windows waits about 20 seconds for a machine that doesn't
+// answer, and every hook looks here. On other systems no path has a volume.
+func elsewhere(p, base string) bool {
+	vol := filepath.VolumeName(p)
+	if vol == "" || len(vol) == 2 && vol[1] == ':' {
+		return false // no volume, or a drive letter
+	}
+	return !strings.EqualFold(vol, filepath.VolumeName(base))
 }
 
 // Checkout is what the .git of a folder is, as one look found it. What is read or
