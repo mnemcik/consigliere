@@ -168,15 +168,31 @@ func TestPushGateUnreadableConfigInsideAnotherWorkspace(t *testing.T) {
 	}
 }
 
-// A project folder that can't be looked at may be a workspace of its own, so the
-// one around it only refuses.
+// A10: a project folder that can't be looked at may be a workspace of its own,
+// so the one around it only refuses.
 func TestPushGateUnseenProjectFolderGetsNoAllow(t *testing.T) {
 	if isWindowsOS {
 		t.Skip("Windows reports a path below a file as one that doesn't exist")
 	}
 	ext, ws := externalClone(t, "org/r"), policyWorkspace(t, "| org/r | pr |\n")
 	writeFile(t, ws, "file", "x")
-	for projectDir, feature := range map[string]string{ws: "allow", filepath.Join(ws, "file", "sub"): ""} {
+	writeFile(t, ws, "other/"+workspace.ConfigFile, `{"type":"other"}`)
+	features := map[string]string{
+		ws:                               "allow",
+		filepath.Join(ws, "areas"):       "allow",
+		filepath.Join(ws, "gone"):        "allow",
+		filepath.Join(ws, "other"):       "allow",
+		filepath.Join(ws, "file", "sub"): "",
+	}
+	if os.Geteuid() != 0 { // root can enter every folder
+		closed := filepath.Join(ws, "closed")
+		if err := os.Mkdir(closed, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) //nolint:gosec // so that TempDir can remove it
+		features[closed] = ""
+	}
+	for projectDir, feature := range features {
 		setHookEnv(t, "", projectDir)
 		for command, want := range map[string]string{"git push origin main": "deny", "git push origin feature": feature} {
 			if got, message := hookMessage(t, pushGate(t, "", ext, command)); got != want || message != "" {
