@@ -12,7 +12,7 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
 ## The change
 
 - **R1** WHEN the session has a W and the current folder is in X THEN the session commands use X only if X is known.
-  Otherwise they use W, as they do in a folder outside any workspace. That holds for everything that goes by the session
+  Otherwise they use W, as they do with `CG_WORKSPACE` in a folder outside any workspace. That holds for everything that goes by the session
   commands root: the gate, `set-context`, `pause`, `release`, `cg active`, `end`, `mark-dirty` and the status line. From
   an X that isn't known they read no badge and no paused project, and they write nothing there.
 - **R2** cg records a workspace as known in two places, and nowhere else:
@@ -33,7 +33,7 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
   has a `.git` of any kind. No git command runs for this.
 - **R4** The entries are files in `known-workspaces/` in cg's config folder (`$XDG_CONFIG_HOME/consigliere`, else
   `~/.config/consigliere`), one per workspace, readable by the user only. Each is a small JSON
-  file with the two parts of R3. cg reads them all and compares the folder as it compares worktrees today (`samePath`),
+  file with the two parts of R3, written with `/`. cg reads them all and compares the folder as it compares worktrees today (`samePath`),
   and the path below it exactly. A file's name means nothing. cg writes one only when it is missing. To
   forget a workspace, the user deletes its file. With no home folder, or a relative `XDG_CONFIG_HOME`, there is no config
   folder: nothing is recorded and nothing is known. cg never falls back to a temporary or the current folder instead.
@@ -49,7 +49,8 @@ This changes S38c of `specs/gh-259-extension-commands/spec.md`; its other rules 
 - **R7** Nothing changes in W and its worktrees, in a known X, for extension commands, and for a session without a W,
   apart from the message of R9. The worktree record keeps its rules too, with one exception: without `CG_WORKSPACE`, in an X
   that isn't known, it goes to W instead of X.
-- **R8** The docs say it: "Session badge file" and "`cg start` and bare `cg`" in `docs/cg-subcommands.md`. The sentence
+- **R8** The docs say it: "Session badge file" and "`cg start` and bare `cg`" in `docs/cg-subcommands.md`. They name
+  `known-workspaces/`, what is written there and when, how to forget a workspace, and `CG_SESSION_PROJECT`. The sentence
   on the accepted trade-off goes. S38c and Q11 in the spec of #259 get a pointer to this spec.
 - **R9** A session started with plain `claude` has no `CG_WORKSPACE`, or one that is ignored. W is then the workspace around
   its project folder. This W counts only while the current folder is in an X that isn't known. Everywhere else, in a
