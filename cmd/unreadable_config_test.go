@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -166,12 +167,17 @@ func TestHookWorkspaceWithoutOne(t *testing.T) {
 	t.Chdir(broken)
 	empty, otherType := t.TempDir(), t.TempDir()
 	writeFile(t, otherType, workspace.ConfigFile, `{"type":"other"}`)
+	aFile := filepath.Join(empty, "file")
+	writeFile(t, empty, "file", "x")
 	for name, tc := range map[string]struct{ cgWorkspace, projectDir, want string }{
 		"neither":                 {"", "", ""},
 		"relative":                {".", ".", ""},
 		"nothing in the folder":   {empty, valid, valid},
 		"another type":            {otherType, valid, valid},
 		"another type, both ways": {otherType, otherType, ""},
+		// A folder that can't be looked up holds no .cg.json.
+		"below a file":       {filepath.Join(aFile, "sub"), valid, valid},
+		"below a file, both": {filepath.Join(aFile, "sub"), filepath.Join(aFile, "sub"), ""},
 	} {
 		setHookEnv(t, tc.cgWorkspace, tc.projectDir)
 		if got := hookWorkspace(hookProjectDir()); got.dir != tc.want || got.unreadable != nil {
@@ -239,11 +245,41 @@ func TestPullLatestUnreadableConfig(t *testing.T) {
 				}
 				// Claude hears about the session workspace's own file.
 				own := name != "only the main checkout's"
-				if got := strings.Contains(out, "additionalContext"); got != own {
+				if got := strings.Contains(out, `"additionalContext":"`+rename.DataNotice); got != own {
 					t.Errorf("told Claude: %v, want %v\n%s", got, own, out)
 				}
 			})
 		}
+	}
+}
+
+// Session start leaves the installed git hooks alone, for every way the file
+// can't be read.
+func TestPullLatestUnreadableConfigKeepsGitHooks(t *testing.T) {
+	for _, kind := range unreadableKinds {
+		t.Run(kind, func(t *testing.T) {
+			clearSessionEnv(t)
+			ws, gitDir := hookWorkspaceFixture(t, false)
+			if msgs := ensureGitHooks(context.Background(), ws); len(msgs) > 0 {
+				t.Fatal(msgs)
+			}
+			installed := hookState(t, gitDir)
+			if !strings.Contains(installed, "cg-git-hook-dispatcher") {
+				t.Fatalf("not installed:\n%s", installed)
+			}
+			makeUnreadable(t, ws, kind)
+			setHookEnv(t, "", ws)
+			out, err := runSession(t, ws, "{}", "pull-latest")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state := hookState(t, gitDir); state != installed {
+				t.Errorf("session start changed the git hooks:\n%s", state)
+			}
+			if strings.Contains(out, "will not run") {
+				t.Errorf("told that approved scripts won't run: %s", out)
+			}
+		})
 	}
 }
 

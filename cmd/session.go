@@ -19,6 +19,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
@@ -234,9 +235,11 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	// report is collected and emitted once, at the end.
 	var notices, claudeContext []string
 	if n := ws.notice(); n != "" {
-		notices, claudeContext = append(notices, n), append(claudeContext, n)
+		// The path and the error are text from the workspace.
+		notices, claudeContext = append(notices, n), append(claudeContext, rename.DataNotice+"\n"+n)
 	}
 	var pulled session.PullResult
+	unreadable := ws.unreadable != nil // or the main worktree's .cg.json, below
 	defer func() {
 		// A fresh clone has the contributed git-hook scripts (versioned) but
 		// not the dispatcher in .git/hooks (unversioned); this runs at every
@@ -250,38 +253,44 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 			notices = append(notices, user)
 			claudeContext = append(claudeContext, claude)
 		}
+		// A rename lands by the same settings as the pull goes by.
+		if unreadable {
+			emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
+			return
+		}
 		// Last, because it can wait for a run.
 		user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled)
 		notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
 		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
 	}()
-	landingBranch := workspace.DefaultLandingBranch
-	if root, cerr := gitx.CommonRoot(cmd.Context(), cwd); cerr == nil {
-		// The landing branch and strategy are those of the main worktree's
-		// .cg.json. When it can't be read, or the session workspace's can't,
-		// nobody knows which branch to pull, or that none is wanted.
-		cfg, cfgErr := workspace.Inspect(root)
-		switch {
-		case ws.unreadable != nil: // the notice above names the file
-			notices = append(notices, "Auto-pull skipped until that is fixed.")
-			return nil
-		case workspace.Unreadable(cfgErr):
-			notices = append(notices, "Auto-pull skipped: "+cantReadConfig(root, cfgErr)+".")
-			return nil
-		}
-		landingBranch = cfg.WorktreeSettings().LandingBranch
-		configured := cfg.ConfiguredLandingStrategy()
-		// A landing branch that isn't a plain branch name is never passed to
-		// git: say so and skip the pull.
-		if verr := worktree.CheckConfiguredLandingBranch(cmd.Context(), root, landingBranch); verr != nil {
-			notices = append(notices, "Auto-pull skipped: "+verr.Error())
-			return nil
-		}
-		// Local landing moves the main worktree's branch itself, so there is
-		// nothing to pull, and no origin to fetch from.
-		if worktree.EffectiveStrategy(cmd.Context(), root, configured) == workspace.StrategyLocal {
-			return nil
-		}
+	root, err := gitx.CommonRoot(cmd.Context(), cwd)
+	if err != nil {
+		return nil // in no git repository, or git can't say: nothing to pull
+	}
+	// The landing branch and strategy are those of the main worktree's .cg.json.
+	// When it can't be read, or the session workspace's can't, nobody knows which
+	// branch to pull, or that none is wanted.
+	cfg, cfgErr := workspace.Inspect(root)
+	switch {
+	case ws.unreadable != nil: // the notice above names the file
+		notices = append(notices, "Auto-pull skipped until that is fixed.")
+		return nil
+	case workspace.Unreadable(cfgErr):
+		unreadable = true
+		notices = append(notices, "Auto-pull skipped: "+cantReadConfig(root, cfgErr)+".")
+		return nil
+	}
+	landingBranch := cfg.WorktreeSettings().LandingBranch
+	// A landing branch that isn't a plain branch name is never passed to
+	// git: say so and skip the pull.
+	if verr := worktree.CheckConfiguredLandingBranch(cmd.Context(), root, landingBranch); verr != nil {
+		notices = append(notices, "Auto-pull skipped: "+verr.Error())
+		return nil
+	}
+	// Local landing moves the main worktree's branch itself, so there is
+	// nothing to pull, and no origin to fetch from.
+	if worktree.EffectiveStrategy(cmd.Context(), root, cfg.ConfiguredLandingStrategy()) == workspace.StrategyLocal {
+		return nil
 	}
 
 	// Without waiting: the hook has little time. Any other failure to lock is no

@@ -150,12 +150,8 @@ func cantReadConfig(dir string, err error) string {
 // a repository cloned from someone else can plant a .cg.json there. With no
 // explicit root a hook acts as it does outside a workspace.
 func hookWorkspace(projectDir string) hookRoot {
-	if value, root, _, broken := readSession(); root != "" || broken != nil {
-		dir := filepath.Clean(value)
-		cfg, err := workspace.Inspect(dir)
-		if !workspace.Unreadable(err) {
-			err = nil
-		}
+	// A folder that can't be looked at gives way: nothing shows a .cg.json there.
+	if _, dir, cfg, _, err := inspectSession(); cfg != nil || workspace.Held(err) {
 		return hookRoot{dir, cfg, err}
 	}
 	// A relative project directory would be read against the current

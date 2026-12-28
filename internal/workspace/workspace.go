@@ -243,7 +243,7 @@ type PushPolicyConfig struct {
 	Source string `json:"source,omitempty"`
 	// GitHubSSHHosts lists the names from the user's SSH settings that stand
 	// for github.com. It is raw, so that a value cg can't use neither makes
-	// .cg.json unreadable, which would turn the push check off, nor gets lost
+	// .cg.json unreadable, which would lose every other setting, nor gets lost
 	// in Save. Read it with [Config.GitHubSSHHosts].
 	GitHubSSHHosts json.RawMessage `json:"githubSshHosts,omitempty"`
 }
@@ -352,7 +352,7 @@ func (c *Config) PushPolicySettings() PushPolicyConfig {
 // Returns the config if found, nil otherwise.
 func Detect(dir string) (*Config, error) {
 	path := filepath.Join(dir, ConfigFile)
-	data, err := os.ReadFile(path)
+	data, err := readConfig(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -399,6 +399,20 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 	}
 }
 
+// readConfig reads the .cg.json at path, following a link. A FIFO or a device
+// is refused: reading it could wait forever, and a hook that is waited for in
+// vain decides nothing.
+func readConfig(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() && !info.IsDir() {
+		return nil, errors.New("it isn't a regular file")
+	}
+	return os.ReadFile(path) //nolint:gosec // the workspace's own settings
+}
+
 // Why Inspect finds no workspace's .cg.json in a folder where none is broken.
 var (
 	// ErrNoConfig says that the folder has no .cg.json.
@@ -411,16 +425,18 @@ var (
 // be read from none. It returns the config of a Consigliere workspace, else
 // ErrNoConfig, ErrOtherType, or why the file that is there can't be read: it
 // can't be opened (a directory, a link that leads nowhere, no permission), is
-// empty, or doesn't decode to an object with the types cg knows.
+// empty, or doesn't decode to an object with the types cg knows. When the
+// folder can't be looked at, so that nothing shows such a file, the error is a
+// LookupError.
 func Inspect(dir string) (*Config, error) {
 	p := filepath.Join(dir, ConfigFile)
 	if _, err := os.Lstat(p); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrNoConfig
 		}
-		return nil, err
+		return nil, &LookupError{err}
 	}
-	data, err := os.ReadFile(p)
+	data, err := readConfig(p)
 	if err != nil {
 		return nil, err
 	}
@@ -441,22 +457,36 @@ func Inspect(dir string) (*Config, error) {
 	return &cfg, nil
 }
 
-// Unreadable reports whether err, from Inspect, says that a .cg.json is there
-// and can't be read.
+// LookupError says that a folder can't be looked at (a file where a folder on
+// the path should be, a folder that can't be entered).
+type LookupError struct{ Err error }
+
+func (e *LookupError) Error() string { return e.Err.Error() }
+func (e *LookupError) Unwrap() error { return e.Err }
+
+// Unreadable reports whether err, from Inspect, leaves a .cg.json unread: it is
+// there and can't be read, or the folder can't be looked at.
 func Unreadable(err error) bool {
 	return err != nil && !errors.Is(err, ErrNoConfig) && !errors.Is(err, ErrOtherType)
 }
 
-// Locate walks up from startDir as FindRoot does, but a folder whose .cg.json
-// can't be read is the workspace too: it returns that folder and why. cfg is
-// nil then, and when only the structural markers matched.
+// Held reports whether err, from Inspect, says that a .cg.json is there and
+// can't be read.
+func Held(err error) bool {
+	var lookup *LookupError
+	return Unreadable(err) && !errors.As(err, &lookup)
+}
+
+// Locate walks up from startDir as FindRoot does, but a folder that holds a
+// .cg.json that can't be read is the workspace too: it returns that folder and
+// why. cfg is nil then, and when only the structural markers matched.
 func Locate(startDir string) (root string, cfg *Config, unreadable error) {
 	for dir := filepath.Clean(startDir); ; {
 		cfg, err := Inspect(dir)
 		switch {
 		case err == nil:
 			return dir, cfg, nil
-		case Unreadable(err):
+		case Held(err):
 			return dir, nil, err
 		case HasStructuralMarkers(dir):
 			return dir, nil, nil

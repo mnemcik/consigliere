@@ -323,31 +323,44 @@ func brokenSessionConfig() (dir string, broken error) {
 // file, invalid JSON, null, a non-object, or a field of the wrong type), as
 // workspace.Inspect tells them apart.
 func readSession() (value, root, ignored string, broken error) {
+	value, dir, _, ignored, err := inspectSession()
+	switch {
+	case err != nil:
+		return value, "", "", sessionConfigError(dir, err)
+	case ignored != "" || dir == "":
+		return value, "", ignored, nil
+	}
+	return value, dir, "", nil
+}
+
+// inspectSession reads CG_WORKSPACE for readSession and the hooks: the folder
+// it names (dir) and that folder's config, why it is ignored, or why its
+// .cg.json can't be read, as workspace.Inspect says it.
+func inspectSession() (value, dir string, cfg *workspace.Config, ignored string, err error) {
 	value, set := os.LookupEnv(envWorkspace)
 	switch {
 	case !set:
-		return "", "", "", nil
+		return "", "", nil, "", nil
 	case value == "":
-		return "", "", "it is empty", nil
+		return "", "", nil, "it is empty", nil
 	case !filepath.IsAbs(value):
-		return value, "", "it is not an absolute path", nil
+		return value, "", nil, "it is not an absolute path", nil
 	}
-	dir := filepath.Clean(value)
+	dir = filepath.Clean(value)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		if err == nil || errors.Is(err, fs.ErrNotExist) {
-			return value, "", "it names a directory that doesn't exist", nil
+			return value, "", nil, "it names a directory that doesn't exist", nil
 		}
-		return value, "", "", sessionConfigError(dir, err)
+		return value, dir, nil, "", &workspace.LookupError{Err: err}
 	}
-	switch _, err := workspace.Inspect(dir); {
+	cfg, err = workspace.Inspect(dir)
+	switch {
 	case errors.Is(err, workspace.ErrNoConfig):
-		return value, "", "it names a directory with no " + workspace.ConfigFile, nil
+		return value, "", nil, "it names a directory with no " + workspace.ConfigFile, nil
 	case errors.Is(err, workspace.ErrOtherType):
-		return value, "", err.Error(), nil
-	case err != nil:
-		return value, "", "", sessionConfigError(dir, err)
+		return value, "", nil, err.Error(), nil
 	}
-	return value, dir, "", nil
+	return value, dir, cfg, "", err
 }
 
 // sessionConfigError is the usage error for a session .cg.json that can't be
