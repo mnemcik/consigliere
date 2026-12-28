@@ -1320,7 +1320,8 @@ Two exceptions, both as before:
   repository's shared git folder (outside git, the workspace's folder), and
   `path`, the way from the top of the checkout to the workspace. **To forget a
   workspace, delete its file.** A folder stays known when its content is
-  replaced. Without a home folder, nothing is recorded and nothing is known. A
+  replaced. One that was moved needs a new start, also when its old place links to
+  it. Without a home folder, nothing is recorded and nothing is known. A
   workspace whose path isn't valid UTF-8 can't be recorded.
 - **Worktrees.** All checkouts of a repository are the same workspace, without a
   start in each. The repository's own git folder decides that: a linked worktree

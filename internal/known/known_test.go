@@ -323,23 +323,37 @@ func TestLookupTouchesNoOtherFolder(t *testing.T) {
 	}
 }
 
-// What is compared must still be the entry that was looked at.
+// What is compared must still be the entry that was looked at, a folder or a file:
+// a link put in its place meanwhile counts for nothing.
 func TestCheckoutSwappedAfterTheLook(t *testing.T) {
-	main, _ := repo(t)
-	dir := t.TempDir()
-	git(t, dir, "init", "-q")
-	c := LookAt(dir)
-	dotGit := filepath.Join(dir, ".git")
-	if err := os.Rename(dotGit, filepath.Join(dir, "away")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(main, ".git"), dotGit); err != nil {
-		t.Skipf("no symlinks here: %v", err)
-	}
 	if runtime.GOOS == "windows" {
 		t.Skip("os.SameFile looks the path up again on Windows")
 	}
-	if c.In(filepath.Join(main, ".git")) {
-		t.Error("a link put in the place of the folder counts")
+	main, linked := repo(t)
+	common := filepath.Join(main, ".git")
+	pointer, err := os.ReadFile(filepath.Join(linked, ".git")) //nolint:gosec // a test fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		setUp  func(dir string)
+		target string
+	}{
+		"a folder": {func(dir string) { git(t, dir, "init", "-q") }, common},
+		"a file":   {func(dir string) { write(t, filepath.Join(dir, ".git"), string(pointer)) }, filepath.Join(linked, ".git")},
+	} {
+		dir := t.TempDir()
+		tc.setUp(dir)
+		c := LookAt(dir)
+		dotGit := filepath.Join(dir, ".git")
+		if err := os.Rename(dotGit, filepath.Join(dir, "away")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(tc.target, dotGit); err != nil {
+			t.Fatal(err)
+		}
+		if c.In(common) {
+			t.Errorf("a link put in the place of %s counts", name)
+		}
 	}
 }

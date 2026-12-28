@@ -274,6 +274,9 @@ func LookAt(dir string) Checkout {
 		data, err = readSmall(c.dotGit)
 	} else if f, oerr := nofollow.Open(c.dotGit); oerr != nil {
 		err = oerr
+	} else if info, serr := f.Stat(); serr != nil || !c.found(info) {
+		_ = f.Close()
+		return c
 	} else {
 		data, err = readOpen(f)
 	}
@@ -309,13 +312,23 @@ func (c *Checkout) CommonDir() string {
 func (c *Checkout) In(common string) bool {
 	if c.isDir {
 		info, err := os.Stat(common)
-		return err == nil && (c.linked || os.SameFile(c.entry, info)) && SamePath(c.dotGit, common)
+		return err == nil && c.found(info) && SamePath(c.dotGit, common)
 	}
 	if c.gitDir == "" || !SamePath(filepath.Dir(c.gitDir), filepath.Join(common, "worktrees")) {
 		return false
 	}
 	back := readPointer(filepath.Join(c.gitDir, "gitdir"), c.gitDir)
-	return back != "" && SamePath(back, c.dotGit)
+	if back == "" {
+		return false
+	}
+	info, err := os.Stat(back)
+	return err == nil && c.found(info) && SamePath(back, c.dotGit)
+}
+
+// found reports whether info is the entry that the look found. Of a link that says
+// nothing: it is followed.
+func (c *Checkout) found(info fs.FileInfo) bool {
+	return c.linked || os.SameFile(c.entry, info)
 }
 
 // SamePath reports whether a and b are the same existing file or directory,
