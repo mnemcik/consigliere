@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.0](https://github.com/mnemcik/consigliere/compare/v2.14.0...v2.15.0) (2026-12-28)
+
+
+### Features
+
+* a push gets an allow only from a table row that names its repository ([#571](https://github.com/mnemcik/consigliere/issues/571)) ([55999dd](https://github.com/mnemcik/consigliere/commit/55999ddc81c54c6cad16b79e0890673813d7ade0))
+
 ## [2.14.0](https://github.com/mnemcik/consigliere/compare/v2.13.0...v2.14.0) (2026-12-28)
 
 
