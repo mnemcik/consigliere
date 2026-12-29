@@ -44,7 +44,7 @@ func (m *updatedMarker) line() string {
 }
 
 // plainVersion has no room for other text, which semver allows after a "-" or "+".
-var plainVersion = regexp.MustCompile(`^v?[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
+var plainVersion = regexp.MustCompile(`^v?\d{1,6}\.\d{1,6}\.\d{1,6}$`)
 
 // from is "" for anything but a plain version: Claude is told it.
 func (m *updatedMarker) from() string {
