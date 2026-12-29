@@ -8,7 +8,7 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
 - **Looking folder:** the folder that holds the `.git`, the git file, the `.cg.json` or the marker that cg reads.
 - **Elsewhere:** a path that begins neither with a drive letter nor with the share that the looking folder is on, compared as in
   R7 of #586. The looking folder's share counts as it is written and as it resolves. A volume mounted in a folder
-  (`\\?\Volume{…}`) isn't elsewhere.
+  (`\\?\Volume{…}`) isn't elsewhere, but a link to a folder inside such a volume is.
 
 ## The change
 
@@ -17,13 +17,18 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
   looking it up. A path with more than 255 links, or with a link whose target can't be read, counts as leading elsewhere. Only
   symbolic links and junctions are links here. Any other reparse point, such as a file or folder that a sync client keeps in the
   cloud, counts as an ordinary file or folder. At a part that doesn't exist the walk ends, and the path doesn't lead elsewhere.
+  `..` in a relative target counts from where Windows counts it: past a symbolic link from its target, past a junction from
+  the folder that the junction is in. That also holds when the looking folder is reached through one.
+- **R1a** A path with a link whose target isn't plain counts as leading elsewhere, because it doesn't say for sure where Windows
+  goes. A target isn't plain when it begins with a backslash and names neither a drive nor a share, when `..` comes after a name
+  in it, or when a name in it ends in a dot or a space.
 - **R2** The parts of a path that are the looking folder itself aren't checked: whoever asks is there already.
 - **R3** Before cg follows `.git`, the path that `gitdir:`, `commondir` or `gitdir` names, one of those files, or `objects` or `refs`
   of a shared git folder, it asks R1. WHEN the path leads elsewhere THEN cg doesn't look there, and the checkout counts as not
   confirmed.
 - **R4** WHEN a folder's `.cg.json` leads elsewhere THEN cg doesn't read it, and it counts as a `.cg.json` that is there and can't be
   read, never as a missing one. The reason names the cause: its link leads to another machine or a device, and cg doesn't
-  follow it there. The path of the file is in the message, as for every such file. All commands do what they do today for one:
+  follow it there, or cg can't tell where its link leads. The path of the file is in the message, as for every such file. All commands do what they do today for one:
   the push check gives no allow.
 - **R5** WHEN `CLAUDE.md`, `areas/INDEX.md` or `projects/TODO.md` leads elsewhere THEN the folder doesn't count as a workspace by its
   markers.
@@ -68,6 +73,7 @@ A test lists the functions that may look something up, and fails when another on
 
 - Two setups change on Windows. A `.cg.json` on a local drive that is a link to a share can't be read any more. Nor can one on
   a share that is a link to the same share under another spelling of the server's name. R8 gives the way out.
+- A local link that isn't plain (R1a), such as one to `\folder` on the current drive, isn't followed any more on Windows.
 - A link that is put in place between the check and the lookup isn't noticed.
 - A drive letter that is mapped to a share counts as a drive, as in #586.
 - Other files of a workspace are read as today once cg uses it.
@@ -86,8 +92,8 @@ A test lists the functions that may look something up, and fails when another on
   junction to a local folder. (R1)
 - **A7** For a folder on a share, and for one reached through a local link to that share, links that stay on that share work as
   before, `.cg.json` included. (R2)
-- **A8** R1 is tested by itself for too many links, a link that can't be read, a missing part, `..` after a link, a mounted
-  volume, and a reparse point that is neither a symbolic link nor a junction. What CI can't make is named in the pull request as
+- **A8** R1 is tested by itself for too many links, a link that can't be read, a missing part, `..` after a symbolic link and after a junction, each target
+  that isn't plain, a mounted volume, and a reparse point that is neither a symbolic link nor a junction. What CI can't make is named in the pull request as
   not tried. (R1)
 - **A9** The test that lists the places fails when one is added, also one that calls a wrapper. (Every place)
 - **A10** The tests pass on Linux, macOS and Windows.
