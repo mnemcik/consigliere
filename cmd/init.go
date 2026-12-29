@@ -425,8 +425,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 // checkBeforeInit reads the workspace's config, nil when there is none. goOn is
 // false, and that is said, when there is one and --force isn't given. It
 // refuses a folder that a newer cg wrote, also one that has only the manifest
-// left. A manifest that can't be read is what init repairs, so only .cg.json
-// counts then.
+// left.
 func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 	cfg, err = workspace.Detect(dir)
 	if err != nil {
@@ -441,14 +440,34 @@ func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
 		return nil, false, nil
 	}
-	mf, lerr := manifest.Load(dir)
-	if lerr != nil {
-		mf = nil
+	mf, err := manifestBeforeInit(dir)
+	if err != nil {
+		return nil, false, err
 	}
 	if order, workspaceVer := versionOrder(mf, cfg); order == syncpkg.OrderOlder {
 		return nil, false, errOlder(workspaceVer)
 	}
 	return cfg, true, nil
+}
+
+// manifestBeforeInit reads the manifest of a folder that `cg init` is about to
+// write to, nil when there is none. One that doesn't parse is for init to repair,
+// so it counts as none. What cg can't read as a file (a FIFO, a device, a folder, a
+// link that leads elsewhere, a file without the permission) is an error, as it is
+// for .cg.json: init couldn't replace it, or can't tell what it says.
+func manifestBeforeInit(dir string) (*manifest.Manifest, error) {
+	data, err := workspace.ReadSettings(manifest.Path(dir), dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error reading %s/%s: %w", manifest.Dir, manifest.File, err)
+	}
+	mf, err := manifest.Parse(data)
+	if err != nil {
+		return nil, nil //nolint:nilerr // init writes a new one
+	}
+	return mf, nil
 }
 
 // initConfig builds the .cg.json that `cg init` writes. prior is the existing

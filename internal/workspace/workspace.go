@@ -354,7 +354,7 @@ func (c *Config) PushPolicySettings() PushPolicyConfig {
 // Returns the config if found, nil otherwise.
 func Detect(dir string) (*Config, error) {
 	path := filepath.Join(dir, ConfigFile)
-	data, err := readConfig(path)
+	data, err := readConfig(path, filepath.Dir(path))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -401,12 +401,12 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 	}
 }
 
-// readConfig reads the .cg.json at path, following a link. A FIFO or a device
-// is refused: reading it could wait forever, and a hook that is waited for in
-// vain decides nothing. So is a link that leads to another machine or a device: a
+// readConfig reads the .cg.json at path, following a link, for one that looks
+// from the folder root. A FIFO or a device is refused: reading it could wait
+// forever, and a hook that is waited for in vain decides nothing. So is a link that leads to another machine or a device: a
 // lookup there can take as long.
-func readConfig(path string) ([]byte, error) {
-	if err := nofollow.Leads(path, filepath.Dir(path)); err != nil {
+func readConfig(path, root string) ([]byte, error) {
+	if err := nofollow.Leads(path, root); err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	f, err := openFollowNoBlock(path)
@@ -425,6 +425,10 @@ func readConfig(path string) ([]byte, error) {
 	}
 	return io.ReadAll(f)
 }
+
+// ReadSettings reads path, a settings file of the workspace at root, as .cg.json
+// is read.
+func ReadSettings(path, root string) ([]byte, error) { return readConfig(path, root) }
 
 // Why Inspect finds no workspace's .cg.json in a folder where none is broken.
 var (
@@ -449,7 +453,7 @@ func Inspect(dir string) (*Config, error) {
 		}
 		return nil, &LookupError{err}
 	}
-	data, err := readConfig(p)
+	data, err := readConfig(p, filepath.Dir(p))
 	if err != nil {
 		return nil, err
 	}

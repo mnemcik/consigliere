@@ -238,6 +238,12 @@ func TestSyncAsksWithoutAReleaseVersion(t *testing.T) {
 		ws := copyWorkspace(t, base)
 		setVersions(t, ws, "", "")
 		wantSyncRefused(t, ws, newerCg, []string{"sync", "--apply"}, "no version recorded", "--unreleased")
+		for _, args := range [][]string{{"sync", "--apply", "--unreleased"}, {"sync", "--apply"}} {
+			if out, code := runCgAs(t, ws, newerCg, args...); code != 0 {
+				t.Fatalf("%v: %s", args, out)
+			}
+		}
+		wantVersions(t, ws, newerCg, newerCg)
 	})
 }
 

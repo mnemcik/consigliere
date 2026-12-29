@@ -140,7 +140,7 @@ versions first: its own with the manifest's `frameworkVersion` (with `version` i
   neither does `cg init` in a folder with only the manifest left.
 
 `cg sync --apply` only ever sets `version` in `.cg.json` to a release version, and
-never lowers it. `cg init` records whatever version it has, `dev` included.
+never replaces a higher release version. `cg init` records whatever version it has, `dev` included.
 A cg from before this check has none, and still rewrites a newer workspace.
 
 ### Adopting untracked files

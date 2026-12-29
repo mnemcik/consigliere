@@ -154,9 +154,9 @@ func runSync(cmd *cobra.Command, args []string) error {
 	// The manifest now records this framework version; .cg.json must agree, or
 	// cg sync and cg status keep showing the old one (consigliere#122). Only the
 	// one value is patched: re-saving the whole config would drop any key this
-	// binary does not know. Only a release version is worth recording, and never a
-	// lower one: with a higher one there, a cg that has a release version is
-	// older, and doesn't get here.
+	// binary does not know. Only a release version is worth recording, and never in
+	// place of a higher one: a cg that has a release version is older then, and
+	// doesn't get here.
 	// The sync itself is already written by now, so a .cg.json the patch cannot
 	// handle (a version that is null or missing) is a warning, not a failure
 	// that would repeat on every run.

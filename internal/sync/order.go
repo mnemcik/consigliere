@@ -25,8 +25,9 @@ const (
 
 // plainVersion is a released version: nothing may follow X.Y.Z. A build from
 // source is named after the last tag (v2.15.2-1-gabc1234), which semver orders
-// before that tag although it comes after it.
-var plainVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`) //nolint:gocritic // \d says less about which digits count
+// before that tag although it comes after it. A longer number than cg prints in
+// a version (versionLike in cmd) is damage, not a newer release.
+var plainVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`) //nolint:gocritic // \d says less about which digits count
 
 // IsPlainVersion reports whether v is X.Y.Z, with or without a leading "v".
 func IsPlainVersion(v string) bool { return plainVersion.MatchString(v) }
@@ -34,7 +35,7 @@ func IsPlainVersion(v string) bool { return plainVersion.MatchString(v) }
 // CompareVersions compares the running cg's version with the workspace's:
 // recorded, the manifest's frameworkVersion, or config, the version in .cg.json,
 // when nothing is recorded. A plain config higher than cg's version makes cg
-// older whatever is recorded, so that neither is ever lowered. It also returns
+// older whatever is recorded, so that no release version is ever lowered. It also returns
 // the workspace version that decided.
 func CompareVersions(cg, recorded, config string) (order Order, workspaceVersion string) {
 	if IsPlainVersion(cg) && IsPlainVersion(config) && comparePlain(cg, config) < 0 &&
