@@ -443,7 +443,8 @@ the agent is in counts once a session was started in it on this machine),
 creating it when absent. The status line renders the badge from this file and
 cg active lists sessions from it. Run it once the session-start gate's area and
 project are confirmed, and again whenever the session switches either one.
-Existing fields such as the dirty flag are preserved. It refuses to run
+Existing fields such as the dirty flag are preserved; a hold (cg hold) ends with
+a new area and project. It refuses to run
 outside a Consigliere workspace. The session ID must match [A-Za-z0-9_-]+.
 The file format is described in docs/cg-subcommands.md, "Session badge file".
 
@@ -493,8 +494,8 @@ var sessionPauseCmd = &cobra.Command{
 hand-over and the SessionEnd hook can tell the session that paused a project
 from another session that worked on it. Run it when a session pauses, which
 the pause-mode wrap does after writing resume.md. The session keeps its claim.
-A session without a badge file is left alone. Claiming a project with
-cg session set-context clears the marker.
+A session without a badge file is left alone. A hold (cg hold) ends. Claiming a
+project with cg session set-context clears the marker.
 
 ` + sessionIDHelp,
 	Example: `  cg session pause --session-id 1b2c...`,
@@ -818,7 +819,8 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	recordProject(hookProjectDir())
 	// Prompts the gate lets through need no roots (and no git); stale badge
 	// pruning waits for the next prompt that shows the gate.
-	if session.SkipsPrompt(in.Prompt) {
+	holdWord, holdNote, isHold := session.HoldPrompt(in.Prompt)
+	if !isHold && session.SkipsPrompt(in.Prompt) {
 		return nil
 	}
 
@@ -829,6 +831,12 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	ctx := cmd.Context()
 	view := viewSession(cwd, hookProjectDir())
 	root, wsRoot, _ := rootsOf(ctx, view.commands)
+	if isHold {
+		answerHoldPrompt(ctx, cmd.OutOrStdout(), &view, root, in.SessionID, holdWord, holdNote)
+		return nil
+	}
+	endOwnHold(ctx, &view, root, in.SessionID)
+	inWorkspace := root != ""
 	if root == "" {
 		var err error
 		if root, err = gitx.CommonRoot(ctx, cwd); err != nil {
@@ -851,6 +859,7 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 		SessionID:     in.SessionID,
 		CWD:           cwd,
 		WorkspaceRoot: wsRoot,
+		EndHold:       inWorkspace,
 		Notice:        gateNotice(&view),
 	}, tpl, s.PruneDays)
 	if emit {

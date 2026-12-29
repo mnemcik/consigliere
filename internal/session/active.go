@@ -13,7 +13,7 @@ import (
 
 // Session states reported by ActiveProjects.
 const (
-	StateLive   = "live"   // a claimed badge within its liveness window
+	StateLive   = "live"   // a claimed badge within its liveness window, or on hold
 	StatePaused = "paused" // the project has a resume.md; nobody is on it now
 	StateStale  = "stale"  // a badge outside its liveness window (listed only with All)
 )
@@ -33,6 +33,8 @@ type ActiveSession struct {
 	// RepoWorktrees are the badge's recorded worktrees of external
 	// repositories (OS path form).
 	RepoWorktrees []RepoWorktree
+	// Hold is the hold of a live session, or nil.
+	Hold *Hold
 }
 
 // ActiveOptions configures ActiveProjects.
@@ -123,7 +125,8 @@ func ActiveProjects(root string, opts ActiveOptions) (sessions []ActiveSession, 
 				continue
 			}
 		}
-		if !withinWindow(c.Dirty, mtime, &opts) {
+		s.Hold = c.Hold
+		if !isLive(c, mtime, &opts) {
 			if opts.All {
 				s.State = StateStale // listed, but covers no paused project
 				out = append(out, s)

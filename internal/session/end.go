@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -18,6 +19,8 @@ import (
 //     resumes the project. It is also kept when the lookup couldn't tell: a
 //     deleted badge doesn't come back.
 //
+// A badge that is kept loses its hold: a closed session waits for nobody.
+//
 // It reports whether the claim was released. A session without a badge file
 // is not an error.
 func EndSession(root, wsRoot, sessionID string) (bool, error) {
@@ -30,13 +33,16 @@ func EndSession(root, wsRoot, sessionID string) (bool, error) {
 	released := false
 	err := withBadgeLock(root, sessionID, func() error {
 		c, err := ReadContext(root, sessionID)
-		if err != nil || c == nil || c.Dirty {
+		if err != nil || c == nil {
 			return err
+		}
+		if c.Dirty {
+			return dropHold(root, sessionID)
 		}
 		if c.Paused {
 			found, err := l.Find(c.Project)
 			if err != nil || len(found.Resumes) > 0 || found.Unknown() {
-				return err
+				return errors.Join(err, dropHold(root, sessionID))
 			}
 		}
 		if err := removeBadge(root, sessionID); err != nil {

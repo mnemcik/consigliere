@@ -70,6 +70,10 @@ worktree (the session's recorded worktree, or ""), and repo_worktrees (the
 session's recorded worktrees of external repositories, each with repo, path
 and branch) when it records any.
 
+A session on hold (cg hold) is live whatever its age. Its line has a seventh
+field, such as "person: Alex, contract review (since 2026-12-29 14:00)", and its
+JSON record the key hold, with for, note and since (RFC 3339 in UTC).
+
 ` + sessionIDHelp,
 	Args: cobra.NoArgs,
 	RunE: runActive,
@@ -132,13 +136,15 @@ func runActive(cmd *cobra.Command, _ []string) error {
 			Worktree  string `json:"worktree"`
 			// RepoWorktrees is left out when the state file records none.
 			RepoWorktrees []repoWorktreeRec `json:"repo_worktrees,omitempty"`
+			// Hold is left out when the session isn't on hold.
+			Hold *session.Hold `json:"hold,omitempty"`
 		}
 		recs := make([]rec, 0, len(sessions))
 		for i := range sessions {
 			s := &sessions[i]
 			recs = append(recs, rec{
 				s.Project, s.Area, s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State,
-				s.MTime.Format(time.RFC3339), s.Worktree, repoWorktreeRecs(s.RepoWorktrees),
+				s.MTime.Format(time.RFC3339), s.Worktree, repoWorktreeRecs(s.RepoWorktrees), s.Hold,
 			})
 		}
 		data, merr := json.MarshalIndent(recs, "", "  ")
@@ -158,8 +164,12 @@ func runActive(cmd *cobra.Command, _ []string) error {
 	default:
 		for i := range sessions {
 			s := &sessions[i]
-			_, _ = fmt.Fprintf(out, "%s\t%s\t%t\t%s\t%s\t%s\n",
-				session.Neutralise(s.Project), session.Neutralise(s.Area), s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State)
+			held := ""
+			if s.Hold != nil {
+				held = "\t" + s.Hold.String()
+			}
+			_, _ = fmt.Fprintf(out, "%s\t%s\t%t\t%s\t%s\t%s%s\n",
+				session.Neutralise(s.Project), session.Neutralise(s.Area), s.Dirty, s.MTime.Format("2006-01-02 15:04"), s.SessionID, s.State, held)
 		}
 	}
 	return nil

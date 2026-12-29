@@ -20,7 +20,7 @@ const (
 // gateText is the gate for session s1 on an ordinary message.
 func gateText(t *testing.T, root, cwd, tmpl string) string {
 	t.Helper()
-	text, emit := Gate(context.Background(), root, &GateInput{Prompt: "go on", SessionID: "s1", CWD: cwd, WorkspaceRoot: root}, tmpl, 0)
+	text, emit := Gate(context.Background(), root, &GateInput{Prompt: "go on", SessionID: "s1", CWD: cwd, WorkspaceRoot: root, EndHold: true}, tmpl, 0)
 	if !emit {
 		t.Fatal("no gate")
 	}
