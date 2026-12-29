@@ -17,6 +17,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/manifest"
 	"github.com/mnemcik/consigliere/internal/session"
+	syncpkg "github.com/mnemcik/consigliere/internal/sync"
 	"github.com/mnemcik/consigliere/internal/wizard"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/templates"
@@ -48,8 +49,9 @@ func init() {
 var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Bootstrap a new Consigliere workspace",
-	Long:  "Create the folder structure, templates, index files, .cg.json, CLAUDE.md, and PROFILE.md in the current directory.",
-	RunE:  runInit,
+	Long: "Create the folder structure, templates, index files, .cg.json, CLAUDE.md, and PROFILE.md in the current directory.\n\n" +
+		"--force refuses when a newer cg last wrote the workspace: update cg first.",
+	RunE: runInit,
 }
 
 // runInit bootstraps a workspace in the current directory: folders, templates,
@@ -61,6 +63,9 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("cannot determine working directory: %w", err)
 	}
 
+	if cmd != nil {
+		cmd.SilenceUsage = true // what it refuses is the workspace, not the call
+	}
 	if _, goOn, err := checkBeforeInit(dir); err != nil || !goOn {
 		return err
 	}
@@ -418,7 +423,9 @@ func runInit(cmd *cobra.Command, args []string) error {
 }
 
 // checkBeforeInit reads the workspace's config, nil when there is none. goOn is
-// false, and that is said, when there is one and --force isn't given.
+// false, and that is said, when there is one and --force isn't given. With
+// --force it refuses a workspace that a newer cg wrote. A manifest that can't be
+// read is what --force repairs, so only .cg.json counts then.
 func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 	cfg, err = workspace.Detect(dir)
 	if err != nil {
@@ -428,6 +435,15 @@ func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
 		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
 		return nil, false, nil
+	}
+	if forceInit {
+		mf, lerr := manifest.Load(dir)
+		if lerr != nil {
+			mf = nil
+		}
+		if order, workspaceVer := versionOrder(mf, cfg); order == syncpkg.OrderOlder {
+			return nil, false, errOlder(workspaceVer)
+		}
 	}
 	return cfg, true, nil
 }

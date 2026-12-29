@@ -37,6 +37,15 @@ This prints each managed artifact grouped by status:
 - **removed** — the framework no longer ships it. Left in place; flag for the user.
 - **missing** — recorded but gone from disk. Flag for the user.
 
+If the report says this cg is **older** than the one that last wrote the workspace, stop. Tell the user to
+update cg (the report says how), and don't look for another way to apply: an older cg would put
+older framework content back.
+
+If the report says cg **can't tell which of the two is newer**, `cg sync --apply` needs `--unreleased`.
+Never add that flag on your own. Tell the user why cg asks (the report's note says it) and what is at stake: if
+this cg is the older one, it puts older content back. Use the flag in Step 3 and Step 4 only once the
+user has said that this cg is the newer one.
+
 If the report says everything is up to date, stop — there is nothing to sync.
 
 ## Step 2: Review incoming framework rules against the user's own rules

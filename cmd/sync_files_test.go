@@ -195,8 +195,9 @@ func TestSyncInstallsSkillMissingFromOlderWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	syncApply = true
-	defer func() { syncApply = false }()
+	// Most tests run as "dev", which has no order.
+	syncApply, syncUnreleased = true, !syncpkg.IsPlainVersion(Version)
+	defer func() { syncApply, syncUnreleased = false, false }()
 	if err := runSync(nil, nil); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}
@@ -470,7 +471,11 @@ func initForVersionTest(t *testing.T) string {
 	t.Cleanup(func() { chdir(t, origDir) })
 	chdir(t, dir)
 	forceInit = false
-	if err := runInit(nil, nil); err != nil {
+	origVersion := Version
+	Version = "1.0.0" // the workspace's
+	err := runInit(nil, nil)
+	Version = origVersion
+	if err != nil {
 		t.Fatalf("init failed: %v", err)
 	}
 	cfgPath := filepath.Join(dir, workspace.ConfigFile)
@@ -485,8 +490,9 @@ func initForVersionTest(t *testing.T) string {
 
 func runSyncApply(t *testing.T) {
 	t.Helper()
-	syncApply = true
-	defer func() { syncApply = false }()
+	// Most tests run as "dev", which has no order.
+	syncApply, syncUnreleased = true, !syncpkg.IsPlainVersion(Version)
+	defer func() { syncApply, syncUnreleased = false, false }()
 	if err := runSync(nil, nil); err != nil {
 		t.Fatalf("sync failed: %v", err)
 	}

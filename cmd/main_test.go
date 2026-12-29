@@ -17,6 +17,9 @@ const envTestAsCg = "CG_TEST_AS_CG"
 // OTHER, and end: a native program that TestProjectIsPassedOn starts from bash.
 const envTestPrintProject = "CG_TEST_PRINT_PROJECT"
 
+// envTestVersion is the version of that cg.
+const envTestVersion = "CG_TEST_VERSION"
+
 // envTestLockWait is how long that cg waits for a lock.
 const envTestLockWait = "CG_TEST_LOCK_WAIT"
 
@@ -34,6 +37,9 @@ func TestMain(m *testing.M) {
 		}
 		if d, err := time.ParseDuration(os.Getenv(envTestLockWait)); err == nil {
 			worktree.LockWait, worktree.UpdateWait = d, d
+		}
+		if v := os.Getenv(envTestVersion); v != "" {
+			Version = v
 		}
 		// As main does.
 		err := Execute()

@@ -112,7 +112,33 @@ sections in place (preserving sentinels), notes (whole-file, keeping any
 workspace frontmatter) and `.claude/` files (whole-file, with the mode `cg init`
 installs them with), inserts *new* ones, updates the manifest hashes for what it wrote, and bumps the recorded
 framework version. Drifted, removed, and missing artifacts are never modified;
-they are reported. Apply is idempotent.
+they are reported. Apply is idempotent. An older cg [never applies](#when-cg-is-older-than-the-workspace).
+
+### When cg is older than the workspace
+
+A workspace used on two machines can meet an older cg on one of them. To its
+hashes, the newer content looks like content it may update, so `cg sync` compares
+versions first: its own with the manifest's `frameworkVersion` (with `version` in
+`.cg.json` when the manifest has none, or when the one there is higher).
+
+| This cg is | `cg sync` | `cg sync --apply` |
+|---|---|---|
+| the same or newer | the report | applies |
+| older | says so and lists nothing | refuses, and changes nothing |
+| unknown | the report, with a note | asks for `--unreleased` |
+
+- **Older:** update cg, then sync. No flag gets around it. `cg init --force`
+  refuses too, since it would write the same older content. So an older cg can't
+  restore a cloned workspace's extensions until it is updated.
+- **Unknown:** one of the two has no release version: `dev`, a pre-release, or a
+  build from source, whose version is the last tag and what came after it
+  (`v2.15.2-1-g7859ad4`). cg can't tell which is newer. If yours is, run
+  `cg sync --apply --unreleased`. A released cg asks this only once: its sync
+  records a release version again. A build from source asks every time.
+  `cg init --force` doesn't ask, because `--force` is already such a flag.
+
+`version` in `.cg.json` is only ever set to a release version, and never lowered.
+A cg from before this check has none, and still rewrites a newer workspace.
 
 ### Adopting untracked files
 
