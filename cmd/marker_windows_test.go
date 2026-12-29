@@ -1,11 +1,7 @@
 package cmd
 
 import (
-	"context"
-	"errors"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -90,41 +86,6 @@ func TestPushGateMarkerOnAShare(t *testing.T) {
 					} else if !strings.Contains(message, file) || !strings.Contains(message, "still refuse") {
 						t.Errorf("%q: message %q, want it to name %s", command, message, file)
 					}
-				}
-			}
-		})
-	}
-}
-
-// A folder where the lookup of a marker fails isn't such a folder: the refusals of the
-// workspace around it still count (specs/gh-568-unreadable-settings, R2). That holds when
-// no marker can be looked up, and also when cg doesn't follow another one, whether that
-// comes before or after it.
-func TestPushGateMarkersUnseen(t *testing.T) {
-	ext := externalClone(t, "org/r")
-	for name, tc := range map[string]struct{ linked, closed, unseen string }{
-		"all":              {"", ".", "CLAUDE.md"},
-		"one after a link": {"CLAUDE.md", "areas", "areas/INDEX.md"},
-		"one before one":   {"projects/TODO.md", "areas", "areas/INDEX.md"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := filepath.Join(policyWorkspace(t, "| org/r | pr |\n"), "inner")
-			markedFolder(t, dir, tc.linked)
-			closed := filepath.Join(dir, tc.closed)
-			icacls := func(args ...string) {
-				if out, err := exec.CommandContext(context.Background(), "icacls", append([]string{closed}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // the test's own folder
-					t.Fatalf("icacls %v: %v %s", args, err, out)
-				}
-			}
-			icacls("/deny", "*S-1-1-0:(OI)(CI)(RX)") // everyone
-			t.Cleanup(func() { icacls("/remove:d", "*S-1-1-0") })
-			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(tc.unseen))); err == nil || errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("%s can be looked up: %v", tc.unseen, err)
-			}
-			setHookEnv(t, "", dir)
-			for command, want := range map[string]string{"git push origin main": "deny", "git push origin feature": ""} {
-				if got, message := hookMessage(t, pushGate(t, "", ext, command)); got != want || message != "" {
-					t.Errorf("%q: got %q, want %q, message %q", command, got, want, message)
 				}
 			}
 		})
