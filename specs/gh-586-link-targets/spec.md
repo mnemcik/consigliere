@@ -43,7 +43,8 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
   follow it there, or cg can't tell where its link leads. The path of the file is in the message, as for every such file. All commands do what they do today for one:
   the push check gives no allow.
 - **R5** WHEN `CLAUDE.md`, `areas/INDEX.md` or `projects/TODO.md` leads elsewhere THEN the folder doesn't count as a workspace by its
-  markers.
+  markers. The push check then only refuses, as when a folder on the way can't be looked at. That holds when no other marker is
+  missing: a folder that lacks one isn't a workspace either way.
 - **R6** A `gitdir:` path that passes a junction isn't followed, as today, wherever the junction leads.
 - **R7** Device names such as `CON` get no rule of their own.
 - **R8** The docs name the limit next to the one of #586, and `.cg.json` where they say what happens when it can't be read. For
@@ -54,8 +55,9 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
 
 A test lists the functions that may look something up, and fails when another one does. It covers the non-test Go code in
 `internal/known` and in `internal/workspace/workspace.go`, and watches `os.Stat`, `os.Open`, `os.OpenFile`, `os.ReadFile`,
-`os.ReadDir` and `filepath.EvalSymlinks`, and what wraps them there: `openFollowNoBlock`, `evalSymlinks`, `resolve` and
-`readSmall`. It also lists the functions that may resolve links without `resolve`, which checks the result (R1a).
+`os.ReadDir` and `filepath.EvalSymlinks`, and what wraps them there: `openFollowNoBlock`, `evalSymlinks`, `resolve`,
+`readSmall`, `SamePath` and `sameFolder`. It also lists the functions that may resolve links without `resolve`, which checks the
+result (R1a).
 
 **Asks R1 first**
 
@@ -93,6 +95,7 @@ A test lists the functions that may look something up, and fails when another on
 - When a link leads from a drive to a share, Go can lose the backslash after the share's name and look for another share name on
   the same server: after a link to the top of the share, after a relative link there, and when `..` leads back to it. That server
   is the one that the looking folder is on.
+- A path through a folder that the user may not look at isn't followed.
 - A link that is put in place between the check and the lookup isn't noticed.
 - A drive letter that is mapped to a share counts as a drive, as in #586.
 - Other files of a workspace are read as today once cg uses it.
@@ -106,7 +109,8 @@ A test lists the functions that may look something up, and fails when another on
   R1 sees where the second one leads. (R1, R6)
 - **A4** A `.cg.json` that leads elsewhere is reported as one that can't be read, with the file and the reason. In such a folder, and
   in one inside a workspace whose rules allow the push, the push check gives no allow. (R4)
-- **A5** A folder whose marker leads elsewhere isn't a workspace. (R5)
+- **A5** A folder whose marker leads elsewhere isn't a workspace. In such a folder inside a workspace whose rules allow the push,
+  the push check gives no allow; when another marker is missing, nothing changes. (R5)
 - **A6** Links to local folders and files work as before, for `.git`, the git files and `.cg.json`. So does a `.git` that is a
   junction to a local folder. (R1)
 - **A7** For a folder on a share, and for one reached through a local link to that share, links that stay on that share work as

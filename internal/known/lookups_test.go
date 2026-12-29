@@ -17,7 +17,7 @@ import (
 // first, or say in specs/gh-586-link-targets why it needn't.
 var lookups = []string{
 	// They ask first.
-	"known.LookAt", "known.Checkout.In", "known.isGitDir", "known.readPointer", "workspace.readConfig", "workspace.HasStructuralMarkers",
+	"known.LookAt", "known.Checkout.In", "known.isGitDir", "known.readPointer", "workspace.readConfig", "workspace.markers",
 	// They get a path that was asked about, or the folder that the caller is in.
 	"known.PlaceOf", "known.sameFolder", "known.SamePath", "known.Place.Same", "known.resolve", "known.readSmall", "known.openFollowNoBlock",
 	// The entries in the user's config folder.

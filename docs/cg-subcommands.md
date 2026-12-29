@@ -875,7 +875,12 @@ folder with such a file inside another workspace, that other workspace's push
 rules don't apply. What it would refuse then gets no answer, unless the nearest
 one's area files refuse it too.
 
-While the file can't be read:
+A folder without a `.cg.json` counts as a workspace when it has `CLAUDE.md`,
+`areas/INDEX.md` and `projects/TODO.md`. When all three are there and one is a link
+that cg doesn't follow, the folder isn't a workspace, but the push check only
+refuses, because it could be one. When one of the three is missing, nothing changes.
+
+While the `.cg.json` can't be read:
 
 - **The push check only refuses.** The area files' refusals still apply, to
   pushes and to landings, but no push gets an allow. What isn't refused gets no

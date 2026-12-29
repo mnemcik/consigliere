@@ -493,8 +493,8 @@ func Held(err error) bool {
 // Locate walks up from startDir as FindRoot does, but a folder that holds a
 // .cg.json that can't be read is the workspace too: it returns that folder and
 // why. cfg is nil then, and when only the structural markers matched. passed
-// says that a folder on the way up couldn't be looked at: it may be the nearer
-// workspace.
+// says that a folder on the way up couldn't be looked at, or that cg doesn't follow
+// one of its markers: it may be the nearer workspace.
 func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable error) {
 	for dir := filepath.Clean(startDir); ; {
 		cfg, err := Inspect(dir)
@@ -504,9 +504,12 @@ func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable 
 			return dir, cfg, passed, nil
 		case Held(err):
 			return dir, nil, passed, err
-		case HasStructuralMarkers(dir):
+		}
+		found, unsure := markers(dir)
+		if found {
 			return dir, nil, passed, nil
 		}
+		passed = passed || unsure
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil, passed, nil
@@ -520,21 +523,28 @@ func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable 
 // fallback FindRoot accepts. One that leads to another machine or a device doesn't
 // count.
 func HasStructuralMarkers(dir string) bool {
-	markers := []string{
+	found, _ := markers(dir)
+	return found
+}
+
+// markers is HasStructuralMarkers for a caller that has to know about a marker that
+// cg doesn't follow: unsure says that there is one and that no other is missing.
+func markers(dir string) (found, unsure bool) {
+	for _, m := range []string{
 		"CLAUDE.md",
 		filepath.Join("areas", "INDEX.md"),
 		filepath.Join("projects", "TODO.md"),
-	}
-	for _, m := range markers {
+	} {
 		p := filepath.Join(dir, m)
 		if nofollow.Leads(p, dir) != nil {
-			return false
+			unsure = true
+			continue
 		}
 		if _, err := os.Stat(p); err != nil {
-			return false
+			return false, false
 		}
 	}
-	return true
+	return !unsure, unsure
 }
 
 // MarshalFile is c as .cg.json holds it: indented JSON with repo and registry

@@ -71,3 +71,30 @@ func TestShareRootReachedThroughAVolumeName(t *testing.T) {
 		t.Errorf("the main checkout itself was checked: %v", err)
 	}
 }
+
+// R5 (specs/gh-586-link-targets): a folder with all three markers, one of them a link to
+// a share, may be a workspace of its own. In the workspace around it, the push check
+// then only refuses. A folder that lacks a marker changes nothing.
+func TestPushGateMarkerOnAShare(t *testing.T) {
+	ext, ws := externalClone(t, "org/r"), policyWorkspace(t, "| org/r | pr |\n")
+	for name, feature := range map[string]string{"all three": "", "one missing": "allow", "none linked": ""} {
+		inner := filepath.Join(ws, name)
+		writeFile(t, inner, "areas/INDEX.md", "x")
+		if name != "one missing" {
+			writeFile(t, inner, "projects/TODO.md", "x")
+		}
+		wantMain := "deny"
+		if name == "none linked" {
+			writeFile(t, inner, "CLAUDE.md", "x")
+			wantMain = "" // a workspace of its own, without a policy
+		} else if err := os.Symlink(`\\localhost\no-share\CLAUDE.md`, filepath.Join(inner, "CLAUDE.md")); err != nil {
+			t.Skipf("no symlinks here: %v", err)
+		}
+		setHookEnv(t, "", inner)
+		for command, want := range map[string]string{"git push origin main": wantMain, "git push origin feature": feature} {
+			if got, _ := hookMessage(t, pushGate(t, "", ext, command)); got != want {
+				t.Errorf("%s: %q: got %q, want %q", name, command, got, want)
+			}
+		}
+	}
+}

@@ -98,6 +98,20 @@ func TestLinkedMarkers(t *testing.T) {
 			if got := HasStructuralMarkers(dir); got != tc.want {
 				t.Errorf("%s, a link to %s: %v, want %v", linked, tc.target, got, tc.want)
 			}
+			// It may be a workspace, unless another marker is missing.
+			if _, _, passed, _ := Locate(dir); passed == tc.want {
+				t.Errorf("%s, a link to %s: passed %v", linked, tc.target, passed)
+			}
+			missing := markers[0]
+			if linked == missing {
+				missing = markers[1]
+			}
+			if err := os.Remove(filepath.Join(dir, missing)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, passed, _ := Locate(dir); passed {
+				t.Errorf("%s, a link to %s, without %s: passed", linked, tc.target, missing)
+			}
 		}
 	}
 }
