@@ -111,23 +111,28 @@ func SetHold(root, sessionID, what, note string, now time.Time) (*Hold, error) {
 		return nil, fmt.Errorf("the note has %d characters; at most %d are kept", n, maxHoldNote)
 	}
 	h := &Hold{For: what, Note: note, Since: now.UTC().Truncate(time.Second)}
-	// Looked at before the lock too, so that a refusal leaves no lock file.
-	if c, err := ReadContext(root, sessionID); err != nil {
-		return nil, err
-	} else if c == nil || strings.TrimSpace(c.Project) == "" {
-		return nil, ErrNoProject
-	}
-	return h, withBadgeLock(root, sessionID, func() error {
-		path := ContextFile(root, sessionID)
+	path := ContextFile(root, sessionID)
+	read := func() (map[string]any, error) {
 		m, err := readContextMap(path)
 		if errors.Is(err, fs.ErrNotExist) {
-			return ErrNoProject
+			return nil, ErrNoProject
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if p, _ := m[keyProject].(string); strings.TrimSpace(p) == "" {
-			return ErrNoProject
+			return nil, ErrNoProject
+		}
+		return m, nil
+	}
+	// Looked at before the lock too, so that a refusal leaves no lock file.
+	if _, err := read(); err != nil {
+		return nil, err
+	}
+	return h, withBadgeLock(root, sessionID, func() error {
+		m, err := read()
+		if err != nil {
+			return err
 		}
 		m[keyHold] = h
 		return writeJSONAtomic(path, m)

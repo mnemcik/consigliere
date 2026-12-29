@@ -81,6 +81,7 @@ func TestSetHoldRefuses(t *testing.T) {
 		"invalid ID":    {`{"project":"p"}`, "../s1", HoldPerson, ""},
 		"no project":    {`{"worktree":"/w"}`, "s1", HoldPerson, ""},
 		"blank project": {`{"project":" "}`, "s1", HoldPerson, ""},
+		"other key":     {`{"PROJECT":"p"}`, "s1", HoldPerson, ""},
 		"no badge":      {"", "s1", HoldPerson, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
