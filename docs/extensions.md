@@ -1053,7 +1053,8 @@ where:
    or `cg session set-context --worktree`; the session ID comes from
    `CG_SESSION_ID`, else `CLAUDE_CODE_SESSION_ID`), and only while it is still
    one of the session repo's linked worktrees (`git worktree list` in the
-   session's workspace lists it, and it isn't the main checkout). Without such
+   session's workspace lists it, and it isn't the main checkout; on Windows,
+   [not across network shares](cg-subcommands.md#in-another-workspace)). Without such
    a record, a session started in a linked worktree gets that worktree (the
    session's workspace itself); one started in the main checkout gets none.
    That fallback (the linked-worktree test) needs git 2.31 or later (`rev-parse

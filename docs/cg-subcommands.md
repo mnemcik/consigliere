@@ -51,7 +51,7 @@ template.
 - **Exit code and output.** On Unix the agent replaces the cg process, so its exit code and signals are its own. On Windows cg waits for it and exits with its code, printing nothing of its own.
 - **Root hooks.** Bare `cg` now runs the root pre-run hook (the one-time "cg updated" notice and the background update check), also when it falls back to help. The post-run notice (a new major version) runs only when cg is still there afterwards: not on Unix, where the agent replaces cg, but on Windows it can print after the session ends.
 - **The session carries its workspace.** The agent (or launcher) runs with `CG_WORKSPACE` set to the absolute workspace root `cg start` resolved (a worktree's root when started in one), and without `CG_COMMAND`, `CG_EXTENSION_WORKSPACE` and `CG_SESSION_WORKTREE`, which describe one extension-command run. Extension commands use it to find the workspace from other directories: see [Extension commands](extensions.md#which-workspace-serves).
-- **The workspace becomes known.** Once a session was started in a workspace, sessions of other workspaces follow their agent into it: see [In another workspace](#in-another-workspace). For Claude Code, the start gate records that at the first message, for any other agent `cg start` does. When it can't, it prints a warning and starts the session.
+- **The workspace becomes known.** Once a session was started in a workspace, sessions of other workspaces follow their agent into it: see [In another workspace](#in-another-workspace). For Claude Code, the start gate records that at the first message, for any other agent `cg start` does. When `cg start` or bare `cg` can't record it, it prints a warning and starts the session. The gate says nothing when it can't.
 - **The session's Claude config folder.** A workspace can choose the Claude config folder, and with it the Claude account, its sessions use, in an uncommitted `.cg.local.json` (see [Machine-local settings](#machine-local-settings-cglocaljson)). The agent (or launcher) then runs with `CLAUDE_CONFIG_DIR` set to that folder, replacing any value it would inherit.
 - **`start` is a built-in verb.** It takes precedence over an extension subcommand with the namespace `start` and over a `cg-start` executable on `PATH`.
 - **Flags.** Root flags go before `start` (`cg --no-auto-update start`); everything after `start` goes to the agent unchanged. A root flag before `start` that doesn't parse is an error; `cg --help start` shows `start`'s help and `cg --version start` the version.
@@ -1221,7 +1221,8 @@ workspace](#in-another-workspace).
 - `cg session set-context --worktree <path>` records a worktree the
   workspace's own scripts created; it must be one of the workspace repo's
   linked worktrees (in `git worktree list`, and not the main checkout, so
-  writers are never sent there; symlinks are resolved). It may be given alone
+  writers are never sent there; symlinks are resolved; on Windows,
+  [not across network shares](#in-another-workspace)). It may be given alone
   or with `--area` and `--project`. The worktree is recorded in the session's
   workspace's file wherever the command runs; in another Consigliere workspace
   that is known the claim goes to that workspace's file ([below](#in-another-workspace)).
@@ -1317,9 +1318,11 @@ Two exceptions, both as before:
 - **Where it is kept.** One small JSON file per workspace in
   `~/.config/consigliere/known-workspaces/` (`$XDG_CONFIG_HOME/consigliere/…` when
   that is set to an absolute path), readable by you only. It holds `dir`, the
-  repository's shared git folder (outside git, the workspace's folder), and
-  `path`, the way from the top of the checkout to the workspace. **To forget a
-  workspace, delete its file.** A folder stays known when its content is
+  repository's shared git folder (outside git, the workspace's folder), `path`,
+  the way from the top of the checkout to the workspace, and `kind`, which says
+  what `dir` is: `repository` or `folder`. A file without `kind` says nothing:
+  the next session started in the workspace writes a new one beside it. **To
+  forget a workspace, delete its file.** A folder stays known when its content is
   replaced. One that was moved needs a new start, also when its old place links to
   it. Without a home folder, nothing is recorded and nothing is known. A
   workspace whose path isn't valid UTF-8 can't be recorded.
@@ -1328,7 +1331,12 @@ Two exceptions, both as before:
   counts when that folder names it, and a `.git` that is a link never does. Two
   workspaces in different folders of one repository are different ones. The main
   checkout of a submodule, or of a repository made with `--separate-git-dir`,
-  can't be confirmed this way: it is known apart from its linked worktrees.
+  can't be confirmed this way: it is known apart from its linked worktrees. On
+  Windows, neither can a linked worktree when it or its repository is on a
+  network share and the other one isn't on the same share, written the same way:
+  cg doesn't look there, because a machine that doesn't answer would hold up
+  every hook. Such a worktree also counts as another workspace for a session of
+  its repository, and `set-context --worktree` refuses it.
 - **A session started with plain `claude`** has no `CG_WORKSPACE`. In a workspace
   that isn't known, its own workspace is then the one around its project folder.
   Claude Code tells that folder to hooks only, so cg's hook at session start (`cg
