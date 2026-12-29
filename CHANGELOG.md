@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.16.1](https://github.com/mnemcik/consigliere/compare/v2.16.0...v2.16.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* an older cg no longer rewrites a newer workspace ([#601](https://github.com/mnemcik/consigliere/issues/601)) ([8fc5aec](https://github.com/mnemcik/consigliere/commit/8fc5aec0d96fe84b1b0d6e7521f5ed0088a777a2))
+
 ## [2.16.0](https://github.com/mnemcik/consigliere/compare/v2.15.2...v2.16.0) (2026-12-29)
 
 
