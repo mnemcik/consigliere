@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.15.2](https://github.com/mnemcik/consigliere/compare/v2.15.1...v2.15.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* a workspace with a marker that cg doesn't follow keeps its own push rules ([#594](https://github.com/mnemcik/consigliere/issues/594)) ([7936a79](https://github.com/mnemcik/consigliere/commit/7936a79bafa24f9663f90c6fc93a2661737055b8))
+* an entry of a known workspace says what kind of folder it holds ([#590](https://github.com/mnemcik/consigliere/issues/590)) ([dd23f2e](https://github.com/mnemcik/consigliere/commit/dd23f2e3d588c3c0e1fe00370ae8d2f0dfa2927e))
+* cg looks at where a link leads before it follows it ([#592](https://github.com/mnemcik/consigliere/issues/592)) ([71a2bef](https://github.com/mnemcik/consigliere/commit/71a2bef73651ab0d716bc058bbbe5d67df3704ad))
+* session commands follow the agent only into a workspace a session was started in ([#585](https://github.com/mnemcik/consigliere/issues/585)) ([014d2e3](https://github.com/mnemcik/consigliere/commit/014d2e3fb3f1e3ebbaaa1eee730b264a44b2eadd))
+
 ## [2.15.1](https://github.com/mnemcik/consigliere/compare/v2.15.0...v2.15.1) (2026-12-28)
 
 
