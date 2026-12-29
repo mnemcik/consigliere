@@ -69,7 +69,7 @@ result (R1a).
 | `known.isGitDir` | `objects` and `refs` |
 | `known.PlaceOf` | the common git folder, when it resolves it |
 | `workspace.readConfig`, for `Detect`, `Inspect`, `FindRoot` and `Locate` | `.cg.json` |
-| `workspace.HasStructuralMarkers` | the three markers |
+| `workspace.markers`, for `HasStructuralMarkers`, `FindRoot` and `Locate` | the three markers |
 | `landedWorkspaceRoot` in `cmd/share.go` | the same workspace's folder in the main checkout |
 | `danglingConfig` in `cmd/external.go` | `.cg.json`; one that leads elsewhere isn't dangling, it can't be read |
 
