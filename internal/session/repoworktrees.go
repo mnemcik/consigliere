@@ -137,9 +137,8 @@ type RepoWorktreeHolder struct {
 
 // RepoWorktreeHolders lists the sessions under root, other than
 // opts.ExcludeSessionID, whose state file records a worktree of repo (its
-// main worktree root) and whose badge is live: its modification time within
-// opts.DirtyWindow when dirty, else within opts.ActiveWindow, as
-// ActiveProjects judges it. Sessions without a project count too. Results are
+// main worktree root) and whose badge is live (isLive), as ActiveProjects
+// judges it. Sessions without a project count too. Results are
 // sorted by session ID. An unreadable state file is skipped.
 //
 //nolint:gocritic // by value on purpose, as ActiveProjects
@@ -158,7 +157,7 @@ func RepoWorktreeHolders(root, repo string, opts ActiveOptions) ([]RepoWorktreeH
 			continue
 		}
 		c, mtime, rerr := readContextAt(root, id)
-		if rerr != nil || !withinWindow(c.Dirty, mtime, &opts) {
+		if rerr != nil || !isLive(c, mtime, &opts) {
 			continue
 		}
 		var paths []string
@@ -175,11 +174,15 @@ func RepoWorktreeHolders(root, repo string, opts ActiveOptions) ([]RepoWorktreeH
 	return out, nil
 }
 
-// withinWindow reports whether a badge last written at mtime is live: within
-// opts.DirtyWindow when dirty, else within opts.ActiveWindow.
-func withinWindow(dirty bool, mtime time.Time, opts *ActiveOptions) bool {
+// isLive reports whether a badge last written at mtime is live: whatever its age
+// when the session is on hold, else within opts.DirtyWindow when dirty and
+// within opts.ActiveWindow when clean.
+func isLive(c *Context, mtime time.Time, opts *ActiveOptions) bool {
+	if c.Hold != nil {
+		return true
+	}
 	window := opts.ActiveWindow
-	if dirty {
+	if c.Dirty {
 		window = opts.DirtyWindow
 	}
 	return opts.Now.Sub(mtime) <= window

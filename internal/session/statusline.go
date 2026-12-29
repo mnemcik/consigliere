@@ -24,7 +24,8 @@ type StatuslineInput struct {
 
 // Statusline renders the status line: the upstream output (if an upstream is
 // configured) followed by a colored "[area/project]" badge for the active
-// session, with a trailing red ● when the session is dirty. It returns the base
+// session, with a trailing red ● when the session is dirty and a mark when it is
+// on hold. It returns the base
 // output unchanged when there is no workspace or no badge context. Ports
 // statusline.sh (the workspace-specific caveman badge is intentionally dropped —
 // a workspace can re-add it via its own wrapper). badgeFormat uses {area} and
@@ -125,6 +126,9 @@ func renderBadge(root string, c *Context, badgeFormat string) string {
 	badge := fmt.Sprintf("\033[1;%dm%s\033[0m", code, label)
 	if c.Dirty {
 		badge += " \033[1;31m●\033[0m"
+	}
+	if c.Hold != nil {
+		badge += " " + c.Hold.mark()
 	}
 	return badge
 }
