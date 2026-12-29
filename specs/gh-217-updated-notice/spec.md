@@ -37,8 +37,9 @@ For a change that cg makes to a workspace in the background. Nothing writes one 
 
 - **R11** The record is one file, `cg-notice.json` in the git folder that all worktrees share: the commit, a text for the user, and
   one for Claude. Writing a record replaces the one before it, shown or not.
-- **R12** Session start shows the record when the commit checked out in the main checkout is that commit or comes after it. Then it
-  deletes the record. It looks after its pull. Until then the record stays, and nothing is said.
+- **R12** Session start shows the record when the commit checked out in the main checkout is that commit or comes after it. Until
+  then the record stays, and nothing is said. It looks after its pull, as its last step before the output, like R6. It deletes the
+  record first and shows it only when that worked: at most once, as in R4.
 - **R13** The texts go where the other lines of session start go: after the line of R6, before the rest. They are neutralised there.
 - **R14** Showing and writing take turns through a lock held only for that, so of two session starts one shows the record, and a
   record written meanwhile isn't lost. When the lock is held, session start doesn't wait for it: the next one shows the record.
@@ -85,8 +86,8 @@ For a change that cg makes to a workspace in the background. Nothing writes one 
   printed. (R9, R10)
 - **A8** A record isn't shown while its commit isn't in the main checkout, also when the session is in a worktree that has it. It is
   shown once it is there, also when the pull of the same start brings it, and is gone after that. (R12)
-- **A9** A second record replaces the first. Two session starts at once show one record once. With the lock held, session start
-  goes on without the record, and it is still there. (R11, R14)
+- **A9** A record that can't be deleted isn't shown. A second record replaces the first. Two session starts at once show one record once. With the lock held, session start
+  goes on without the record, and it is still there. (R11, R12, R14)
 - **A10** A record that is a link, is too big, isn't valid or names something other than a full hash is neither shown nor passed to
   git. (R15)
 - **A11** `make e2e-autoupdate` covers the marker from a real update to both places. The tests pass on Linux, macOS and Windows.
