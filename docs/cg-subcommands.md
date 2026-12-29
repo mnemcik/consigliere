@@ -35,6 +35,7 @@ template.
 | `cg session end` (SessionEnd hook body) | none | **shipped** |
 | `cg session pause [--session-id …]` | none | **shipped** |
 | `cg session repo-gate` (PreToolUse hook body) | none | **shipped** |
+| `cg hold <session\|person\|sleep\|clear> [note] [--session-id …]` | none | **shipped** |
 | `cg push-policy lookup <owner/repo>` | `lookup-push-policy.sh` | **shipped** |
 | `cg push-policy gate` | `external-repo-push-policy.sh` | **shipped** |
 | `cg active [--slugs\|--json] [--all] [--session-id …]` | `active-projects.sh` | **shipped** |
@@ -1177,6 +1178,10 @@ workspace](#in-another-workspace).
   "paused": true,           // only on the badge of the session that paused
   "pausedAt": "2026-09-29T14:00:00Z", //   its project (`cg session pause`);
                             //   cleared by `cg session set-context`
+  "hold": {                 // only while the session is on hold (`cg hold`,
+                            //   below)
+    "for": "person", "note": "Alex, contract review", "since": "2026-12-29T14:00:00Z"
+  },
   "worktree": "/home/me/ws--api-gateway", // the session's worktree (absolute):
                             //   set by `cg worktree create` and `cg session
                             //   set-context --worktree`, cleared from every
@@ -1244,7 +1249,7 @@ workspace](#in-another-workspace).
   workspace's file wherever the command runs; in another Consigliere workspace
   that is known the claim goes to that workspace's file ([below](#in-another-workspace)).
 - **Reading the values.** A badge file can hold any string, so readers treat
-  `area`, `project` and the `repoWorktrees` fields as data. Wherever cg prints
+  `area`, `project`, a hold's `note` and the `repoWorktrees` fields as data. Wherever cg prints
   them to a terminal (`cg active`'s text and `--slugs` output, the status
   line, `set-context`'s confirmation and resume notice, `cg worktree create`'s
   warning about another session, `cg worktree list --session`, the
@@ -1289,7 +1294,7 @@ workspace](#in-another-workspace).
   file before it was removed notices after locking and retries on the new
   file, so two writers never hold locks on different files.
 - `cg session statusline` renders `area` and `project` through
-  `session.badgeFormat`.
+  `session.badgeFormat`, then a red dot when `dirty`, then the mark of a hold.
 - The session ID comes from `--session-id`, else `$CG_SESSION_ID`, else
   `$CLAUDE_CODE_SESSION_ID`.
 
@@ -1374,15 +1379,57 @@ to the one around the project folder. **Extension commands don't ask whether a
 workspace is known:** [Which workspace serves](extensions.md#which-workspace-serves)
 says where they come from.
 
+### A session on hold (`cg hold`)
+
+An open session that waits, or that you set aside, can say so:
+
+```text
+cg hold person Alex, contract review
+cg hold session waits for the test results
+cg hold sleep
+cg hold clear
+```
+
+`person` means that it waits for a person, `session` that it waits for another
+session, `sleep` that it was set aside on purpose. The note is optional and has at
+most 200 characters. The state is the `hold` key of the session's badge file and
+is recorded nowhere else. The session needs a recorded project.
+
+- **Typed as a prompt** in Claude Code, on one line, the text never reaches the
+  model: the start gate runs it, blocks the prompt and shows the outcome. What
+  follows the first word is the note as typed. It isn't a shell line, so quotes
+  aren't needed, and flags aren't recognised. A `!` command works too, but Claude
+  Code answers its output unless `respondToBashCommands` is `false`.
+- **As a command**, in a terminal or run by the agent, it takes `--session-id` or
+  the environment's session ID, as `cg session pause` does.
+- **The next prompt ends the hold**, except a slash command and the other prompts
+  the gate lets through silently. Claude Code also runs the gate for prompts that
+  nobody typed (a scheduled one, a subagent's or a background task's report, a
+  message from another session) and doesn't say which it is, so these end a hold
+  too. `cg session set-context` with an area and project, `cg session pause` and
+  whatever deletes the badge end it as well.
+- **`cg active`** lists the session as `live`, whatever its age, so its project
+  counts as taken. The text line gets a seventh column, `person: Alex, contract
+  review (since 2026-12-29 14:00)`, in local time; the `--json` record gets the key
+  `hold` with `for`, `note` (`""` for none) and `since` (UTC).
+- **The status line** shows `⏳` (session), `👤` (person) or `💤` (sleep) and up to 40
+  characters of the note.
+
+A session that crashed on hold stays listed until its badge is removed, by the
+start gate `session.pruneDays` after its last write. That also ends the hold of a
+session that waited that long. Without the start gate's hook, only the command works,
+and no prompt ends a hold. A `hold` that cg can't read counts as none.
+
 ### Lifecycle
 
 | Step | Command | Effect |
 |------|---------|--------|
-| Claim | `cg session set-context` | Creates or updates the badge and clears its pause marker. If the project is paused (`projects/<slug>/resume.md` exists in any worktree of the workspace), the pausing session's badge is deleted: this session is resuming it, and the `cg worktree create <session-slug>` command for the worktree that holds the paused work is printed with the path of each `resume.md` (the command only when the slug taken from that worktree's branch, under the session branch prefix, is one `cg worktree create` accepts; for a branch under the prefix whose slug it doesn't accept, the notice says no command is given; the worktree's directory is always named). A renamed project is found under both names; the notice says so when its folder there still has the old one. |
+| Claim | `cg session set-context` | Creates or updates the badge and clears its pause marker and its hold. If the project is paused (`projects/<slug>/resume.md` exists in any worktree of the workspace), the pausing session's badge is deleted: this session is resuming it, and the `cg worktree create <session-slug>` command for the worktree that holds the paused work is printed with the path of each `resume.md` (the command only when the slug taken from that worktree's branch, under the session branch prefix, is one `cg worktree create` accepts; for a branch under the prefix whose slug it doesn't accept, the notice says no command is given; the worktree's directory is always named). A renamed project is found under both names; the notice says so when its folder there still has the old one. |
 | Work | `cg session mark-dirty` (PostToolUse hook) | Sets `dirty` on the first file edit. |
+| Hold | `cg hold` ([above](#a-session-on-hold-cg-hold)) | Records that the open session waits or was set aside. The next prompt ends it. |
 | End | `cg session release` (end-mode wrap) | Deletes the badge. |
 | Session closes | `cg session end` (Claude Code `SessionEnd` hook: exit, `/clear`, `/resume`, logout) | Deletes the badge if it is clean and the session did not pause its project. The pausing session's badge also stays when cg can't tell whether the project is still paused. A dirty badge stays, because the worktree may hold unlanded work. |
-| Pause | `cg session pause` (pause-mode wrap) | Sets the pause marker (`"paused": true`, `"pausedAt"`) on the badge, which stays. `cg active` reports the project as paused while `resume.md` exists. |
+| Pause | `cg session pause` (pause-mode wrap) | Sets the pause marker (`"paused": true`, `"pausedAt"`) on the badge, which stays, and ends a hold. `cg active` reports the project as paused while `resume.md` exists. |
 
 `resume.md` is looked up in the caller's checkout and in the same workspace
 directory of every other worktree of the repository (`git worktree list`). The
@@ -1457,8 +1504,8 @@ including a parallel session that never paused and a session resuming it
 before it has deleted `resume.md`. A pause made with a cg release that
 predates the marker has no marked badge: its badge counts as `live` until its
 window expires. A paused project with no badge, and no live session resuming
-it, is listed from its `resume.md`. Otherwise a badge is `live` while its
-modification time is within `session.activeWindowMin`, or within
+it, is listed from its `resume.md`. Otherwise a badge is `live` while the session
+is on hold, or while its modification time is within `session.activeWindowMin`, or within
 `session.dirtyWindowMin` when `dirty` is true. The windows only matter for
 claims that were never released (crash, closed terminal, no wrap). Files older
 than `session.pruneDays` are removed by the session gate.
@@ -1472,8 +1519,8 @@ or `paused` badge covers its project, so a `stale` badge doesn't hide the
 project's paused entry. `--all` can't be combined with `--slugs`, which stays
 "live projects only". A badge that is there but can't be read isn't listed; a
 warning on stderr names its session. Entries sort by project (badges without one first), then
-state, then session ID; the text output keeps its six columns, an empty
-project or area as an empty field.
+state, then session ID; the text output keeps its six columns (a session on hold
+has a seventh), an empty project or area as an empty field.
 
 Each `cg active --json` record, with or without `--all`, has the keys
 `project`, `area`, `dirty`, `mtime` (`2006-01-02 15:04`), `session_id` and
@@ -1481,7 +1528,8 @@ Each `cg active --json` record, with or without `--all`, has the keys
 `2026-12-03T17:12:42+01:00`, or `Z` when the local zone is UTC) and `worktree`
 (the badge's recorded worktree, in the OS's path form, or `""`). A record whose
 state file has `repoWorktrees` entries adds `repo_worktrees`, an array of
-`{repo, path, branch}` in the OS's path form; the key is left out otherwise. A
+`{repo, path, branch}` in the OS's path form; the key is left out otherwise. The
+record of a session [on hold](#a-session-on-hold-cg-hold) adds `hold`. A
 paused entry without a badge has `session_id` and `worktree` `""`.
 
 ### Claude Code adapter: the `SessionEnd` hook

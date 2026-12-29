@@ -34,6 +34,8 @@ Rank within a priority bucket is **mutable and user-owned**. Claude may suggest 
 
 **Paused projects** are not live: nobody is working on them, so they are pickable. Picking one up means resuming it: run `cg session set-context` on it, which releases the pausing session's claim and prints the `cg worktree create` command for its worktree and the path of its `resume.md`, then follow Session-Start step 5.
 
+**Sessions on hold** are live: a session that waits for a person or another session, or was set aside (`cg hold`), is still open, so its project isn't free. `cg active` lists it whatever its age, with the reason and since when in a seventh column (`hold` in `--json`).
+
 **Liveness windows** only matter for claims that were never released (crash, closed terminal, no wrap): such a claim counts as live while its badge was written recently, within 48h by default when `dirty` and 4h when clean. Both are configurable in `.cg.json` under `session.dirtyWindowMin` / `session.activeWindowMin`.
 
 ### When to consult it

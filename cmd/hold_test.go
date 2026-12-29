@@ -1,0 +1,208 @@
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/mnemcik/consigliere/internal/session"
+)
+
+// runHoldCmd runs `cg hold <args>` in dir.
+func runHoldCmd(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	t.Chdir(dir)
+	holdCmd.Flags().VisitAll(func(f *pflag.Flag) {
+		_ = f.Value.Set(f.DefValue)
+		f.Changed = false
+	})
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&out)
+	rootCmd.SetIn(strings.NewReader(""))
+	rootCmd.SetArgs(append([]string{"hold"}, args...))
+	err := rootCmd.Execute()
+	return out.String(), err
+}
+
+// holdFixture is a workspace whose session s1 has recorded its project.
+func holdFixture(t *testing.T) string {
+	t.Helper()
+	clearSessionEnv(t)
+	unsetEnv(t, envWorkspace)
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "ws"), ".", `{"type":"consigliere"}`)
+	startedIn(t, repo)
+	if err := session.WriteContext(repo, "s1", session.Claim{Area: "ops", Project: "api"}); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+// heldBy is the hold of session s1.
+func heldBy(t *testing.T, repo string) *session.Hold {
+	t.Helper()
+	c, err := session.ReadContext(repo, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c == nil {
+		return nil
+	}
+	return c.Hold
+}
+
+func TestHoldCommand(t *testing.T) {
+	repo := holdFixture(t)
+	t.Setenv("CG_SESSION_ID", "s1")
+	out, err := runHoldCmd(t, addWorktree(t, repo), "person", "Alex,", "contract", "review")
+	if err != nil || !strings.HasPrefix(out, "Session on hold: person: Alex, contract review (since ") {
+		t.Fatalf("hold: %v\n%s", err, out)
+	}
+	if h := heldBy(t, repo); h == nil || h.For != session.HoldPerson || h.Note != "Alex, contract review" {
+		t.Fatalf("recorded %+v", h)
+	}
+	for _, args := range [][]string{{}, {"colleague"}, {"clear", "now"}, {"sleep", strings.Repeat("x", 201)}, {"sleep", "--session-id", "a.b"}} {
+		if out, err := runHoldCmd(t, repo, args...); err == nil {
+			t.Errorf("cg hold %q succeeded: %s", args, out)
+		}
+	}
+	if h := heldBy(t, repo); h == nil || h.For != session.HoldPerson {
+		t.Errorf("a refused command changed the hold: %+v", h)
+	}
+	for _, want := range []string{"The session is no longer on hold", "The session isn't on hold"} {
+		if out, err := runHoldCmd(t, repo, "clear"); err != nil || strings.TrimSpace(out) != want {
+			t.Errorf("clear: %q (%v), want %q", out, err, want)
+		}
+	}
+
+	_, err = runHoldCmd(t, repo, "sleep", "--session-id", "s2")
+	if err == nil || !strings.Contains(err.Error(), "cg session set-context --session-id s2 ") {
+		t.Errorf("a session without a project: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(session.ContextDir(repo), "s2*")); len(left) > 0 {
+		t.Errorf("left behind: %v", left)
+	}
+	if _, err := runHoldCmd(t, t.TempDir(), "sleep"); err == nil {
+		t.Error("cg hold outside a workspace succeeded")
+	}
+}
+
+func TestHoldPromptInGate(t *testing.T) {
+	repo := holdFixture(t)
+	gate := func(id, prompt string) string {
+		t.Helper()
+		in, err := json.Marshal(map[string]string{"session_id": id, "cwd": repo, "prompt": prompt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := runSession(t, repo, string(in), "start-gate")
+		if err != nil {
+			t.Fatalf("%q: %v", prompt, err)
+		}
+		return out
+	}
+	blocked := func(id, prompt string) string {
+		t.Helper()
+		out := gate(id, prompt)
+		var m map[string]string
+		if err := json.Unmarshal([]byte(out), &m); err != nil || len(m) != 2 || m["decision"] != "block" || m["reason"] == "" {
+			t.Fatalf("%q isn't blocked: %v\n%s", prompt, err, out)
+		}
+		return m["reason"]
+	}
+	const spaced = `cg hold person "Alex  & <b>"`
+	if r := blocked("s1", spaced); !strings.HasPrefix(r, "Session on hold: person: Alex  & <b> (since ") {
+		t.Errorf("reason %q", r)
+	}
+	if h := heldBy(t, repo); h == nil || h.Note != "Alex  & <b>" {
+		t.Fatalf("recorded %+v", h)
+	}
+	for _, tc := range []struct{ id, prompt, want string }{
+		{"s1", "cg hold", "use cg hold"},
+		{"s1", "cg hold colleague Alex", `unknown word "colleague"`},
+		{"s1", "cg hold a\x1bb", `unknown word "a?b"`},
+		{"s2", "cg hold sleep", "set-context --session-id s2"},
+		{"a.b", "cg hold sleep", "session ID"},
+	} {
+		if r := blocked(tc.id, tc.prompt); !strings.Contains(r, tc.want) {
+			t.Errorf("%q: reason %q, want %q in it", tc.prompt, r, tc.want)
+		}
+	}
+	if h := heldBy(t, repo); h == nil {
+		t.Fatal("a refused prompt ended the hold")
+	}
+	if r := blocked("s1", "cg hold clear"); r != "The session is no longer on hold" {
+		t.Errorf("reason %q", r)
+	}
+	for _, prompt := range []string{"cg holding", "run cg hold sleep", "cg hold sleep\nand go on"} {
+		if out := gate("s1", prompt); !strings.Contains(out, "<user-prompt-submit-hook>") {
+			t.Errorf("%q got no gate: %q", prompt, out)
+		}
+		if heldBy(t, repo) != nil {
+			t.Errorf("%q put the session on hold", prompt)
+		}
+	}
+	blocked("s1", "cg hold sleep")
+	if heldBy(t, repo) == nil {
+		t.Fatal("not on hold")
+	}
+	gate("s1", "go on")
+	if heldBy(t, repo) != nil {
+		t.Error("an ordinary prompt left the hold")
+	}
+}
+
+func TestActiveShowsHold(t *testing.T) {
+	repo, _, _, _ := activeFixture(t)
+	old := time.Now().Add(-100 * time.Hour)
+	plain, _, err := runActiveCmd(t, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const since = "2026-12-20T14:00:00Z"
+	at, _ := time.Parse(time.RFC3339, since)
+	writeBadge(t, repo, "held", `{"area":"a","project":"z","dirty":false,"hold":{"for":"person","note":"Alex\tB","since":"`+since+`"}}`, old)
+
+	out, _, err := runActiveCmd(t, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := "z\ta\tfalse\t" + old.Format("2006-01-02 15:04") + "\theld\tlive\tperson: Alex?B (since " + at.Local().Format("2006-01-02 15:04") + ")\n"
+	if out != plain+line {
+		t.Errorf("cg active:\n%s\nwant:\n%s", out, plain+line)
+	}
+	if out, _, err := runActiveCmd(t, repo, "--slugs"); err != nil || !strings.Contains(out, "z\n") {
+		t.Errorf("--slugs: %q (%v)", out, err)
+	}
+	out, _, err = runActiveCmd(t, repo, "--json", "--all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, raw := decodeActive(t, out)
+	for _, r := range raw {
+		h, has := r["hold"].(map[string]any)
+		if r["session_id"] != "held" {
+			if _, there := r["hold"]; there {
+				t.Errorf("a hold on %v", r)
+			}
+			continue
+		}
+		if !has || r["state"] != "live" || len(h) != 3 || h["for"] != "person" || h["note"] != "Alex\tB" || h["since"] != since {
+			t.Errorf("record %v", r)
+		}
+	}
+	// Without the hold it is outside its window.
+	if err := os.Remove(session.ContextFile(repo, "held")); err != nil {
+		t.Fatal(err)
+	}
+	writeBadge(t, repo, "held", `{"area":"a","project":"z","dirty":false}`, old)
+	if out, _, err := runActiveCmd(t, repo); err != nil || out != plain {
+		t.Errorf("without a hold:\n%s\nwant:\n%s (%v)", out, plain, err)
+	}
+}

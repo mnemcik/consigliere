@@ -112,6 +112,7 @@ const (
 	keyPaused   = "paused"
 	keyPausedAt = "pausedAt"
 	keyWorktree = "worktree"
+	keyHold     = "hold"
 	// keyRepoWorktrees holds the session's worktrees of external repositories
 	// (cg worktree create in a repository other than the workspace's).
 	keyRepoWorktrees = "repoWorktrees"
@@ -143,6 +144,9 @@ type Context struct {
 	// leniently, so a malformed value never costs the badge; nothing renders
 	// it.
 	RepoWorktrees []RepoWorktree `json:"-"`
+	// Hold is set while the session waits or is set aside (cg hold). It is read
+	// as leniently as RepoWorktrees.
+	Hold *Hold `json:"-"`
 }
 
 // Claim is what a session records in its badge when it takes on work: the
@@ -255,6 +259,7 @@ func parseContext(data []byte) (*Context, error) {
 	}
 	c.Worktree = filepath.FromSlash(c.Worktree)
 	c.RepoWorktrees = parseRepoWorktrees(data)
+	c.Hold = parseHold(data)
 	return &c, nil
 }
 
@@ -299,7 +304,7 @@ func ValidSessionID(id string) bool {
 // file, creating the session-context directory and file when absent. Fields
 // already present (dirty, or keys added by other tools) are preserved, so it
 // is safe to call again when a session switches area or project. The pause
-// marker is cleared.
+// marker and a hold are cleared.
 func WriteContext(root, sessionID string, c Claim) error {
 	if !ValidSessionID(sessionID) {
 		return fmt.Errorf("invalid session id %q", sessionID)
@@ -322,6 +327,7 @@ func WriteContext(root, sessionID string, c Claim) error {
 		// session resuming its own pause (session IDs survive a resume).
 		delete(m, keyPaused)
 		delete(m, keyPausedAt)
+		delete(m, keyHold)
 		if _, ok := m[keyDirty]; !ok {
 			m[keyDirty] = false
 		}

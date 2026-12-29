@@ -224,6 +224,7 @@ func MarkPaused(root, sessionID string, now time.Time) (bool, error) {
 		}
 		m[keyPaused] = true
 		m[keyPausedAt] = now.UTC().Format(time.RFC3339)
+		delete(m, keyHold) // handed over: nobody waits here any more
 		marked = true
 		return writeJSONAtomic(path, m)
 	})

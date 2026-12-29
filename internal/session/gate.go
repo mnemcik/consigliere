@@ -137,6 +137,12 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 		return "", false
 	}
 
+	// Somebody works in the session again. After the pruning, which goes by the
+	// badge's age. A failure leaves the hold, and the prompt goes on.
+	if ValidSessionID(in.SessionID) {
+		_, _ = ClearHold(root, in.SessionID)
+	}
+
 	body := defaultGate
 	if gateTemplatePath != "" {
 		path := gateTemplatePath
