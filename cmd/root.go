@@ -29,10 +29,14 @@ var rootCmd = &cobra.Command{
 	Long:    "Consigliere (cg) is a personal workspace management framework.\nIt provides structure, templates, and conventions for organizing projects, ideas, notes, areas, and insights.",
 	Version: Version,
 	// Runs before every subcommand: surface a one-shot "updated" notice from a
-	// prior background install, then fire off the detached freshness check.
+	// prior background install, then fire off the detached freshness check. Nobody
+	// sees what a hook or a completion request writes to stderr, so they don't use
+	// the notice up.
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-		autoupdate.PrintUpdatedNoticeIfAny(cmd.ErrOrStderr())
-		autoupdate.Bootstrap(autoUpdateDisabled(cmd))
+		if !isHookCommand(cmd) {
+			autoupdate.PrintUpdatedNoticeIfAny(cmd.ErrOrStderr(), Version)
+		}
+		bootstrap(autoUpdateDisabled(cmd))
 		return nil
 	},
 	// After the command's own output, surface the persistent major-available
@@ -43,6 +47,22 @@ var rootCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// bootstrap is a variable for a test.
+var bootstrap = autoupdate.Bootstrap
+
+// annotationHook marks a command that neither a person nor an agent starts: the
+// body of a hook or of the status line, or a run that one of them leaves behind.
+const annotationHook = "cg:hook"
+
+// hookMark is the Annotations of such a command.
+func hookMark() map[string]string { return map[string]string{annotationHook: "yes"} }
+
+// isHookCommand is true for a shell's completion request too. cobra adds that command
+// while it runs, so it has no mark; its variant without descriptions is an alias.
+func isHookCommand(cmd *cobra.Command) bool {
+	return cmd.Annotations[annotationHook] != "" || cmd.Name() == cobra.ShellCompRequestCmd
 }
 
 func init() {

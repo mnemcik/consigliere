@@ -45,9 +45,14 @@ func LastCheckPath() string { return filepath.Join(StateDir(), "last-update-chec
 // LockPath is the worker's pidfile, guarding against concurrent workers.
 func LockPath() string { return filepath.Join(StateDir(), "autoupdate.lock") }
 
-// UpdatedMarkerPath is the one-shot "✅ Updated to vX" marker the worker writes
-// after a successful background install; the next cg run prints and clears it.
+// UpdatedMarkerPath is the marker the worker writes after a successful background
+// install. It stays until the next one replaces it.
 func UpdatedMarkerPath() string { return filepath.Join(StateDir(), "updated.json") }
+
+// shownCommandPath and shownSessionPath are copies of the marker that a command's
+// stderr and the session start showed last.
+func shownCommandPath() string { return filepath.Join(StateDir(), "updated-shown-command") }
+func shownSessionPath() string { return filepath.Join(StateDir(), "updated-shown-session") }
 
 // MajorAvailablePath is the persistent warn-only marker for an available major
 // (breaking) release the worker won't auto-install.

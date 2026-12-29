@@ -340,6 +340,19 @@ command is replaced with a note, and there is no badge file. cg adds a line
 of its own after the template that shows the ID in quotes, with `?` for such
 characters, cut after 64 characters.
 
+## What cg did in the background, at session start
+
+`cg session pull-latest` begins with what is new since the last session start, for the user and for Claude:
+
+- **An update of cg itself:** `✅ cg updated to vX (from vY)`, in one session per machine. A `cg` command shows it
+  once too ([auto-update](auto-update.md#where-the-updated-notice-shows)).
+- **A change cg made to the workspace:** the notice in `cg-notice.json` in the repository's shared git folder. It names a
+  commit, and shows at the first session start whose main checkout has that commit, then cg deletes it. A newer notice
+  replaces one that wasn't shown. No released command writes one yet.
+
+Commands that a hook or the status line runs are marked as such in the code (`hookMark` in `cmd/root.go`), and don't use
+up the notice about cg. A new one needs the mark too.
+
 ## Remote-free workspaces (`local` strategy)
 
 A workspace with no `origin` remote lands sessions onto its local landing
