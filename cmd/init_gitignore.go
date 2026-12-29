@@ -87,8 +87,8 @@ func gitignoreLeftAlone(err error) bool {
 
 // syncLocalConfigIgnore is `cg sync`'s part of keeping .cg.local.json out of
 // git: a workspace made before `cg init` added the entry gets it here (listed
-// by the dry run, added by --apply).
-func syncLocalConfigIgnore(dir string, apply bool) error {
+// by the dry run, which names the command that applies, and added by --apply).
+func syncLocalConfigIgnore(dir string, apply bool, command string) error {
 	changed, err := ensureGitignoreEntry(dir, workspace.LocalConfigFile, localConfigIgnoreComment, apply)
 	if gitignoreLeftAlone(err) {
 		_, _ = fmt.Fprintf(stderr(), "warning: %v: add %s to it by hand\n", err, workspace.LocalConfigFile)
@@ -103,7 +103,7 @@ func syncLocalConfigIgnore(dir string, apply bool) error {
 	if apply {
 		_, _ = fmt.Fprintf(stdout(), "\n.gitignore:\n  - Added %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
 	} else {
-		_, _ = fmt.Fprintf(stdout(), "\n.gitignore (run `cg sync --apply` to fix):\n  - Would add %s (machine-local settings, never committed)\n", workspace.LocalConfigFile)
+		_, _ = fmt.Fprintf(stdout(), "\n.gitignore (run `%s` to fix):\n  - Would add %s (machine-local settings, never committed)\n", command, workspace.LocalConfigFile)
 	}
 	return nil
 }

@@ -306,6 +306,11 @@ func Load(dir string) (*Manifest, error) {
 		}
 		return nil, err
 	}
+	return Parse(data)
+}
+
+// Parse reads a manifest from data.
+func Parse(data []byte) (*Manifest, error) {
 	var m Manifest
 	if err := jsonx.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parsing manifest: %w", err)

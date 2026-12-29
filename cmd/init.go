@@ -17,6 +17,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/manifest"
 	"github.com/mnemcik/consigliere/internal/session"
+	syncpkg "github.com/mnemcik/consigliere/internal/sync"
 	"github.com/mnemcik/consigliere/internal/wizard"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/templates"
@@ -48,8 +49,9 @@ func init() {
 var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Bootstrap a new Consigliere workspace",
-	Long:  "Create the folder structure, templates, index files, .cg.json, CLAUDE.md, and PROFILE.md in the current directory.",
-	RunE:  runInit,
+	Long: "Create the folder structure, templates, index files, .cg.json, CLAUDE.md, and PROFILE.md in the current directory.\n\n" +
+		"It refuses a folder that a newer cg last wrote, also with --force: update cg first.",
+	RunE: runInit,
 }
 
 // runInit bootstraps a workspace in the current directory: folders, templates,
@@ -61,6 +63,9 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("cannot determine working directory: %w", err)
 	}
 
+	if cmd != nil {
+		cmd.SilenceUsage = true // what it refuses is the workspace, not the call
+	}
 	if _, goOn, err := checkBeforeInit(dir); err != nil || !goOn {
 		return err
 	}
@@ -418,18 +423,51 @@ func runInit(cmd *cobra.Command, args []string) error {
 }
 
 // checkBeforeInit reads the workspace's config, nil when there is none. goOn is
-// false, and that is said, when there is one and --force isn't given.
+// false, and that is said, when there is one and --force isn't given. It
+// refuses a folder that a newer cg wrote, also one that has only the manifest
+// left.
 func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 	cfg, err = workspace.Detect(dir)
 	if err != nil {
 		return nil, false, fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
 	}
 	if cfg != nil && !forceInit {
-		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
+		version := shownVersion(cfg.Version)
+		if version == cfg.Version {
+			version = "version " + version
+		}
+		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (%s).\n", version)
 		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
 		return nil, false, nil
 	}
+	mf, err := manifestBeforeInit(dir)
+	if err != nil {
+		return nil, false, err
+	}
+	if order, workspaceVer := versionOrder(mf, cfg); order == syncpkg.OrderOlder {
+		return nil, false, errOlder(workspaceVer)
+	}
 	return cfg, true, nil
+}
+
+// manifestBeforeInit reads the manifest of a folder that `cg init` is about to
+// write to, nil when there is none. One that doesn't parse is for init to repair,
+// so it counts as none. What cg can't read as a file (a FIFO, a device, a folder, a
+// link that leads elsewhere, a file without the permission) is an error, as it is
+// for .cg.json: init couldn't replace it, or can't tell what it says.
+func manifestBeforeInit(dir string) (*manifest.Manifest, error) {
+	data, err := workspace.ReadSettings(manifest.Path(dir), dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("error reading %s/%s: %w", manifest.Dir, manifest.File, err)
+	}
+	mf, err := manifest.Parse(data)
+	if err != nil {
+		return nil, nil //nolint:nilerr // init writes a new one
+	}
+	return mf, nil
 }
 
 // initConfig builds the .cg.json that `cg init` writes. prior is the existing

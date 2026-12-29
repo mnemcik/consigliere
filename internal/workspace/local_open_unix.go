@@ -14,7 +14,8 @@ func openNoBlock(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0) //nolint:gosec // fixed name in the workspace's main checkout
 }
 
-// openFollowNoBlock is openNoBlock for a path that may be a link.
+// openFollowNoBlock is openNoBlock for a path that may be a link. A terminal that
+// it leads to doesn't become cg's own.
 func openFollowNoBlock(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // the workspace's own settings
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0) //nolint:gosec // the workspace's own settings
 }

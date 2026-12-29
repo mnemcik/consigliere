@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/mnemcik/consigliere/internal/autoupdate"
+	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/manifest"
@@ -21,11 +21,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var syncApply bool
+var (
+	syncApply      bool
+	syncUnreleased bool
+)
 
 func init() {
 	syncCmd.Flags().BoolVar(&syncApply, "apply", false,
 		"apply the safe changes (update untouched framework sections/notes, add new ones); drifted artifacts are never touched")
+	syncCmd.Flags().BoolVar(&syncUnreleased, "unreleased", false,
+		"with --apply: apply although this cg, or the one that last wrote the workspace, has no release version, so cg can't tell which is newer")
 	rootCmd.AddCommand(syncCmd)
 }
 
@@ -42,13 +47,21 @@ replace the binary itself.
 Without --apply, 'cg sync' is a dry run: it classifies each managed artifact and
 prints what would change, writing nothing. With --apply, it updates framework
 sections/notes you have not edited and adds new ones, but never clobbers an
-artifact you have edited (those are reported for you to resolve).`,
+artifact you have edited (those are reported for you to resolve).
+
+A cg that is older than the one that last wrote the workspace never applies:
+update it first. When one of the two has no release version (a build from
+source, a pre-release), cg can't tell which is newer, and --apply asks for
+--unreleased.`,
 	RunE: runSync,
 }
 
 // runSync reports, and with --apply writes, the reconciliation of the
 // workspace's framework content with what this binary ships.
 func runSync(cmd *cobra.Command, args []string) error {
+	if syncUnreleased && !syncApply {
+		return cgerr.New(cgerr.ExitUsage, "--unreleased only goes with --apply: run `%s`", applyUnreleased)
+	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -76,14 +89,27 @@ func runSync(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	mf, err := manifest.Load(dir)
-	if err != nil {
-		return fmt.Errorf("reading manifest: %w", err)
+	// Before anything is written, and under the lock when this applies. Without a
+	// manifest that can be read, .cg.json can still say that this cg is older.
+	mf, mfErr := manifest.Load(dir)
+	order, workspaceVer := versionOrder(mf, cfg)
+	if order == syncpkg.OrderOlder {
+		if syncApply {
+			return errOlder(workspaceVer)
+		}
+		printOlderReport(workspaceVer)
+		return nil
+	}
+	if mfErr != nil {
+		return fmt.Errorf("reading manifest: %w", mfErr)
 	}
 	if mf == nil {
 		_, _ = fmt.Fprintln(stdout(), "This workspace has no sync manifest (.cg/manifest.json).")
 		_, _ = fmt.Fprintln(stdout(), "It predates `cg sync`; run `cg init --force` to seed one, then re-run `cg sync`.")
 		return nil
+	}
+	if syncApply && order == syncpkg.OrderUnknown && !syncUnreleased {
+		return errUnknownOrder(workspaceVer)
 	}
 
 	frameworkCLAUDE, frameworkNotes, err := embeddedFramework()
@@ -101,23 +127,17 @@ func runSync(cmd *cobra.Command, args []string) error {
 	printGitBashWarning(commandErr(cmd), dir)
 
 	if !syncApply {
-		// The manifest is what sync itself records, so it is the accurate
-		// framework version even for a workspace .cg.json still disagrees with.
-		workspaceVer := mf.FrameworkVersion
-		if workspaceVer == "" {
-			workspaceVer = cfg.Version
-		}
-		printSyncReport(report, workspaceVer, Version)
+		printSyncReport(report, order, workspaceVer)
 		pending, herr := extension.NormalizeHookCommands(dir, false)
 		if herr != nil {
 			return fmt.Errorf("checking hook command paths: %w", herr)
 		}
-		printHookNormalizeDryRun(pending)
-		if err := syncLineEndings(commandContext(cmd), dir, false); err != nil {
+		printHookNormalizeDryRun(pending, applyFor(order))
+		if err := syncLineEndings(commandContext(cmd), dir, false, applyFor(order)); err != nil {
 			return err
 		}
 		printUnwiredHooks(unwiredHookWrappers(dir, report))
-		return syncLocalConfigIgnore(dir, false)
+		return syncLocalConfigIgnore(dir, false, applyFor(order))
 	}
 
 	frameworkNoteBytes, err := embeddedNoteContents()
@@ -134,11 +154,13 @@ func runSync(cmd *cobra.Command, args []string) error {
 	// The manifest now records this framework version; .cg.json must agree, or
 	// cg sync and cg status keep showing the old one (consigliere#122). Only the
 	// one value is patched: re-saving the whole config would drop any key this
-	// binary does not know. A dev build has no version worth recording.
+	// binary does not know. Only a release version is worth recording, and never in
+	// place of a higher one: a cg that has a release version is older then, and
+	// doesn't get here.
 	// The sync itself is already written by now, so a .cg.json the patch cannot
 	// handle (a version that is null or missing) is a warning, not a failure
 	// that would repeat on every run.
-	if cfg.Version != Version && autoupdate.IsReleaseVersion(Version) {
+	if cfg.Version != Version && syncpkg.IsPlainVersion(Version) {
 		if serr := workspace.SetVersion(dir, Version); serr != nil {
 			_, _ = fmt.Fprintf(stderr(), "warning: could not record version %s in %s (%v); set \"version\" there by hand\n",
 				Version, workspace.ConfigFile, serr)
@@ -150,11 +172,11 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("normalizing hook command paths: %w", herr)
 	}
 	printHookNormalizeApplied(normalized)
-	if err := syncLineEndings(commandContext(cmd), dir, true); err != nil {
+	if err := syncLineEndings(commandContext(cmd), dir, true, ""); err != nil {
 		return err
 	}
 	printUnwiredHooks(unwiredHookWrappers(dir, report))
-	return syncLocalConfigIgnore(dir, true)
+	return syncLocalConfigIgnore(dir, true, "")
 }
 
 // hookWiringDocs is where the settings.json entry for each hook wrapper is
@@ -226,8 +248,9 @@ func printUnwiredHooks(wrappers []string) {
 
 // syncLineEndings keeps cg's block in .gitattributes, which checks shell
 // scripts out with LF, and rewrites any script a checkout made before the block
-// left with CRLF (consigliere#170). With apply false it only reports.
-func syncLineEndings(ctx context.Context, dir string, apply bool) error {
+// left with CRLF (consigliere#170). With apply false it only reports, and names
+// the command that applies.
+func syncLineEndings(ctx context.Context, dir string, apply bool, command string) error {
 	attrs, err := extension.EnsureGitattributes(dir, apply)
 	if err != nil {
 		return fmt.Errorf("updating .gitattributes: %w", err)
@@ -239,7 +262,7 @@ func syncLineEndings(ctx context.Context, dir string, apply bool) error {
 	if !attrs && len(scripts) == 0 {
 		return nil
 	}
-	lead, update, convert := "\nLine endings (run `cg sync --apply` to fix):", "Would update", "Would convert"
+	lead, update, convert := "\nLine endings (run `"+command+"` to fix):", "Would update", "Would convert"
 	if apply {
 		lead, update, convert = "\nLine endings:", "Updated", "Converted"
 	}
@@ -254,8 +277,8 @@ func syncLineEndings(ctx context.Context, dir string, apply bool) error {
 }
 
 // printHookNormalizeDryRun reports settings.json hook/statusLine commands that
-// `cg sync --apply` would pin to $CLAUDE_PROJECT_DIR (cwd-independent).
-func printHookNormalizeDryRun(pending []string) {
+// command would pin to $CLAUDE_PROJECT_DIR (cwd-independent).
+func printHookNormalizeDryRun(pending []string, command string) {
 	if len(pending) == 0 {
 		return
 	}
@@ -263,7 +286,7 @@ func printHookNormalizeDryRun(pending []string) {
 	for _, cmd := range pending {
 		_, _ = fmt.Fprintf(stdout(), "  - %s\n", session.Neutralise(cmd))
 	}
-	_, _ = fmt.Fprintln(stdout(), "(run `cg sync --apply` to rewrite them)")
+	_, _ = fmt.Fprintf(stdout(), "(run `%s` to rewrite them)\n", command)
 }
 
 // printHookNormalizeApplied reports the settings.json commands that were pinned.
@@ -796,9 +819,12 @@ var reportSections = []struct {
 	{syncpkg.StatusRemoved, "Removed (framework no longer ships these)"},
 }
 
-func printSyncReport(report syncpkg.Report, workspaceVer, binaryVer string) {
-	_, _ = fmt.Fprintf(stdout(), "Workspace framework version: %s\n", session.Neutralise(workspaceVer))
-	_, _ = fmt.Fprintf(stdout(), "This cg binary ships:        %s\n\n", binaryVer)
+func printSyncReport(report syncpkg.Report, order syncpkg.Order, workspaceVer string) {
+	printVersions(workspaceVer)
+	if order == syncpkg.OrderUnknown {
+		_, _ = fmt.Fprintf(stdout(), "Note: %s. Nothing is broken, but `cg sync --apply` needs --unreleased: use it if this cg is the newer one.%s\n\n",
+			unknownReason(workspaceVer), askedOnce())
+	}
 
 	if !report.Actionable() {
 		_, _ = fmt.Fprintln(stdout(), "Everything is up to date — nothing to sync.")
@@ -818,5 +844,5 @@ func printSyncReport(report syncpkg.Report, workspaceVer, binaryVer string) {
 		_, _ = fmt.Fprintln(stdout())
 	}
 
-	_, _ = fmt.Fprintln(stdout(), "(dry run — no changes written. Run `cg sync --apply` to apply the safe changes.)")
+	_, _ = fmt.Fprintf(stdout(), "(dry run — no changes written. Run `%s` to apply the safe changes.)\n", applyFor(order))
 }

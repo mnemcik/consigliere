@@ -300,7 +300,7 @@ func TestCommandsTakeTheLock(t *testing.T) {
 		{[]string{"extension", "remove", "alpha"}, ""},
 		{[]string{"extension", "resolve", "alpha", "notes/alpha.md", "--take"}, ".cg/ext/alpha.json"},
 		{[]string{"init", "--force"}, ""},
-		{[]string{"sync", "--apply"}, ".cg/manifest.json"},
+		{[]string{"sync", "--apply", "--unreleased"}, ".cg/manifest.json"},
 		{[]string{"migrate", "--apply"}, "ideas/one.md"},
 	} {
 		args := c.args

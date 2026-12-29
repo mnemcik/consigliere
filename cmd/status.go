@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/nofollow"
-	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/spf13/cobra"
 )
@@ -39,7 +38,11 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	_, _ = fmt.Fprintf(stdout(), "Consigliere workspace (v%s)\n\n", session.Neutralise(cfg.Version))
+	version := shownVersion(cfg.Version)
+	if first, _, dotted := strings.Cut(version, "."); dotted && first[0] != 'v' {
+		version = "v" + version
+	}
+	_, _ = fmt.Fprintf(stdout(), "Consigliere workspace (%s)\n\n", version)
 
 	// Count projects
 	if indexPath, ok := cfg.Indexes["projects"]; ok {
