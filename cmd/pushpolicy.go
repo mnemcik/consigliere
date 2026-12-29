@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/pushpolicy"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -123,26 +125,38 @@ type hookRoot struct {
 	// cfg is its .cg.json, nil when that can't be read, or when only the
 	// structural markers show the workspace.
 	cfg *workspace.Config
-	// unreadable says why the .cg.json that is there can't be read. The hook
-	// then goes on with the defaults, and the push check only refuses.
+	// unreadable says why the .cg.json that is there can't be read, or, for a
+	// folder without one, which marker cg doesn't follow (a
+	// workspace.MarkerError). The hook then goes on with the defaults, and the
+	// push check only refuses.
 	unreadable error
 	// passed says that a folder nearer to the project directory couldn't be
-	// looked at, or that cg doesn't follow one of its markers. It may be the
-	// workspace: the push check then only refuses too.
+	// looked at. It may be the workspace: the push check then only refuses too.
 	passed bool
 }
 
-// notice is what a hook says about a .cg.json that can't be read, "" when
-// there is nothing to say.
+// notice is what a hook says about a .cg.json that can't be read, or a marker
+// that cg doesn't follow, "" when there is nothing to say.
 func (r *hookRoot) notice() string {
 	if r.unreadable == nil {
 		return ""
 	}
-	n := cantReadConfig(r.dir, r.unreadable) + ". Until that is fixed, cg's hooks use the defaults for its settings. "
-	if !workspace.Held(r.unreadable) { // the whole folder can't be looked at
+	files := "the area files"
+	n, rules := cantReadConfig(r.dir, r.unreadable), workspace.Held(r.unreadable) // else the whole folder can't be looked at
+	var marker *workspace.MarkerError
+	if errors.As(r.unreadable, &marker) {
+		n = fmt.Sprintf("cg doesn't read %s (%s), so it can't tell whether that folder is a workspace",
+			session.Neutralise(filepath.Join(r.dir, marker.File)), session.Neutralise(marker.Err.Error()))
+		rules = nofollow.IsDir(filepath.Join(r.dir, "areas")) // the push check reads no linked one
+		if filepath.Dir(marker.File) == "areas" {
+			files = "the other area files"
+		}
+	}
+	n += ". Until that is fixed, cg's hooks use the defaults for its settings. "
+	if !rules {
 		return n + "The push rules in the area files there can't be read either."
 	}
-	return n + "The push rules in the area files still refuse, but cg lets no push through on its own."
+	return n + "The push rules in " + files + " still refuse, but cg lets no push through on its own."
 }
 
 // cantReadConfig says that dir's .cg.json can't be read, and why.
@@ -155,7 +169,8 @@ func cantReadConfig(dir string, err error) string {
 // session's project directory, absolute: $CLAUDE_PROJECT_DIR for a hook,
 // workspace.project_dir for the status line). In both, a .cg.json that is
 // there but can't be read still makes its folder the workspace: a mistake in
-// it must not turn off the refusals in the area files (#568). It never looks
+// it must not turn off the refusals in the area files (#568). Nor must a marker
+// that cg doesn't follow, around projectDir (LocateForHook). It never looks
 // at the current directory: a hook runs wherever the session has cd'd to, and
 // a repository cloned from someone else can plant a .cg.json there. With no
 // explicit root a hook acts as it does outside a workspace.
@@ -168,7 +183,7 @@ func hookWorkspace(projectDir string) hookRoot {
 	// A relative project directory would be read against the current
 	// directory: ignored, as a relative CG_WORKSPACE is.
 	if filepath.IsAbs(projectDir) {
-		if dir, cfg, passed, err := workspace.Locate(projectDir); dir != "" {
+		if dir, cfg, passed, err := workspace.LocateForHook(projectDir); dir != "" {
 			return hookRoot{dir: dir, cfg: cfg, unreadable: err, passed: passed}
 		}
 	}
