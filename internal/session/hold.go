@@ -118,14 +118,18 @@ func SetHold(root, sessionID, what, note string, now time.Time) (*Hold, error) {
 			return nil, ErrNoProject
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		if p, _ := m[keyProject].(string); strings.TrimSpace(p) == "" {
 			return nil, ErrNoProject
 		}
 		return m, nil
 	}
-	// Looked at before the lock too, so that a refusal leaves no lock file.
+	// Looked at before the lock too, so that a refusal leaves no lock file. A badge
+	// that cg active and the status line can't read would show no hold.
+	if _, err := ReadContext(root, sessionID); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if _, err := read(); err != nil {
 		return nil, err
 	}

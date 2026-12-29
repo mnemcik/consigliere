@@ -82,6 +82,7 @@ func TestSetHoldRefuses(t *testing.T) {
 		"no project":    {`{"worktree":"/w"}`, "s1", HoldPerson, ""},
 		"blank project": {`{"project":" "}`, "s1", HoldPerson, ""},
 		"other key":     {`{"PROJECT":"p"}`, "s1", HoldPerson, ""},
+		"wrong type":    {`{"project":"p","dirty":"yes"}`, "s1", HoldPerson, ""},
 		"no badge":      {"", "s1", HoldPerson, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -102,6 +103,12 @@ func TestSetHoldRefuses(t *testing.T) {
 		})
 	}
 	root := t.TempDir()
+	for _, damaged := range []string{"broken", `{"project":"p","area":5}`} {
+		path := writeRaw(t, root, damaged)
+		if _, err := SetHold(root, "s1", HoldPerson, "", holdTime); err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("badge %s: %v, want an error that names the file", damaged, err)
+		}
+	}
 	writeRaw(t, root, `{"project":"p"}`)
 	if _, err := SetHold(root, "s1", HoldPerson, strings.Repeat("é", 200), holdTime); err != nil {
 		t.Errorf("a note of 200 characters: %v", err)

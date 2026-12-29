@@ -143,7 +143,7 @@ func ownHoldRoot(ctx context.Context, view *sessionView, root string) string {
 		return ""
 	}
 	badge, _, _ := rootsOf(ctx, view.repo)
-	if badge == root {
+	if badge == root || samePath(badge, root) {
 		return ""
 	}
 	return badge

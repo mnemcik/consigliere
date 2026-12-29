@@ -296,6 +296,28 @@ func TestHoldInWorkspacesOfOneRepository(t *testing.T) {
 	}
 }
 
+// The same with CG_WORKSPACE in another case than the folder's, where the file
+// system ignores the case.
+func TestHoldInWorkspacesOfOneRepositoryOtherCase(t *testing.T) {
+	requireGit(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	clearSessionEnv(t)
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "both"), "w", `{"type":"consigliere"}`)
+	writeFile(t, repo, "x/.cg.json", `{"type":"consigliere"}`)
+	typed := filepath.Join(filepath.Dir(repo), "BOTH", "w")
+	if _, err := os.Stat(typed); err != nil {
+		t.Skip("the file system tells upper from lower case")
+	}
+	x := filepath.Join(repo, "x")
+	startedIn(t, filepath.Join(repo, "w"), x)
+	t.Setenv(envWorkspace, typed)
+	writeBadge(t, repo, "s1", "broken", time.Now())
+	_, err := runHoldCmd(t, x, "clear", "--session-id", "s1")
+	if err == nil || strings.Count(err.Error(), "s1.json") != 1 {
+		t.Errorf("clear with a damaged badge: %v", err)
+	}
+}
+
 // Where cg accepts no workspace, a prompt doesn't write a badge that the current
 // folder's repository brought.
 func TestPromptOutsideWorkspaceKeepsHold(t *testing.T) {
