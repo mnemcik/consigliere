@@ -12,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 )
 
 const ConfigFile = ".cg.json"
@@ -402,8 +403,12 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 
 // readConfig reads the .cg.json at path, following a link. A FIFO or a device
 // is refused: reading it could wait forever, and a hook that is waited for in
-// vain decides nothing.
+// vain decides nothing. So is a link that leads to another machine or a device: a
+// lookup there can take as long.
 func readConfig(path string) ([]byte, error) {
+	if err := nofollow.Leads(path, filepath.Dir(path)); err != nil {
+		return nil, err
+	}
 	f, err := openFollowNoBlock(path)
 	if err != nil {
 		return nil, err
@@ -512,7 +517,8 @@ func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable 
 
 // HasStructuralMarkers reports whether dir carries the markers of a workspace
 // that predates .cg.json (CLAUDE.md, areas/INDEX.md, projects/TODO.md), the
-// fallback FindRoot accepts.
+// fallback FindRoot accepts. One that leads to another machine or a device doesn't
+// count.
 func HasStructuralMarkers(dir string) bool {
 	markers := []string{
 		"CLAUDE.md",
@@ -520,7 +526,11 @@ func HasStructuralMarkers(dir string) bool {
 		filepath.Join("projects", "TODO.md"),
 	}
 	for _, m := range markers {
-		if _, err := os.Stat(filepath.Join(dir, m)); err != nil {
+		p := filepath.Join(dir, m)
+		if nofollow.Leads(p, dir) != nil {
+			return false
+		}
+		if _, err := os.Stat(p); err != nil {
 			return false
 		}
 	}

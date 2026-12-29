@@ -2,6 +2,7 @@ package known
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,5 +63,181 @@ func TestWorktreeOnAShare(t *testing.T) {
 	wantKnown(t, "the linked worktree", slinked, true)
 	if c := LookAt(linked); c.CommonDir() != "" {
 		t.Errorf("a local checkout's folder on a share was looked up: %q", c.CommonDir())
+	}
+}
+
+// onShare is the folder or file p, spelled as on a share of this machine.
+func onShare(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := `\\localhost\` + strings.Replace(r, ":", "$", 1)
+	if _, err := os.Stat(s); err != nil {
+		t.Skipf("no share for the drive here: %v", err)
+	}
+	return s
+}
+
+func symlink(t *testing.T, target, at string) {
+	t.Helper()
+	if err := os.Symlink(target, at); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+}
+
+func junction(t *testing.T, target, at string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", at, target).CombinedOutput(); err != nil { //nolint:gosec // a test fixture
+		t.Fatalf("junction: %v %s", err, out)
+	}
+}
+
+// replace puts a link to its own content on the share in the place of p.
+func replace(t *testing.T, p string) {
+	t.Helper()
+	away := p + ".away"
+	if err := os.Rename(p, away); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, onShare(t, away), p)
+}
+
+// R3, A1, A2, A3 (specs/gh-586-link-targets): cg takes nothing from where a link
+// leads elsewhere. Everything it leads to is a real repository.
+func TestLinksElsewhereAreNotFollowed(t *testing.T) {
+	const entry = "worktrees"
+	// at makes dir's .git name the linked worktree's git folder through name.
+	at := func(t *testing.T, dir, main, name string) {
+		t.Helper()
+		names, err := os.ReadDir(filepath.Join(main, ".git", entry))
+		if err != nil || len(names) != 1 {
+			t.Fatalf("worktrees: %v %v", names, err)
+		}
+		write(t, filepath.Join(dir, ".git"), "gitdir: "+name+"/.git/worktrees/"+names[0].Name()+"\n")
+	}
+	none := func(t *testing.T, dir string) {
+		t.Helper()
+		if c := LookAt(dir); c.isDir || c.gitDir != "" || c.CommonDir() != "" {
+			t.Errorf("isDir %v, git folder %q, common %q", c.isDir, c.gitDir, c.CommonDir())
+		}
+	}
+	for name, tc := range map[string]func(t *testing.T, dir, main, linked string){
+		".git, to a folder": func(t *testing.T, dir, main, _ string) {
+			symlink(t, onShare(t, filepath.Join(main, ".git")), filepath.Join(dir, ".git"))
+			none(t, dir)
+		},
+		".git, to a file": func(t *testing.T, dir, _, linked string) {
+			symlink(t, onShare(t, filepath.Join(linked, ".git")), filepath.Join(dir, ".git"))
+			none(t, dir)
+		},
+		"on the way to the git folder": func(t *testing.T, dir, main, _ string) {
+			symlink(t, onShare(t, main), filepath.Join(dir, "l"))
+			at(t, dir, main, "l")
+			none(t, dir)
+		},
+		"through another link": func(t *testing.T, dir, main, _ string) {
+			symlink(t, onShare(t, main), filepath.Join(dir, "l"))
+			symlink(t, filepath.Join(dir, "l"), filepath.Join(dir, "m"))
+			at(t, dir, main, "m")
+			none(t, dir)
+		},
+		"through a junction": func(t *testing.T, dir, main, _ string) {
+			symlink(t, onShare(t, main), filepath.Join(dir, "l"))
+			junction(t, filepath.Join(dir, "l"), filepath.Join(dir, "j"))
+			at(t, dir, main, "j")
+			none(t, dir)
+		},
+		"a junction to a local folder": func(t *testing.T, dir, main, _ string) {
+			junction(t, main, filepath.Join(dir, "j"))
+			at(t, dir, main, "j")
+			none(t, dir)
+		},
+		"on the way to the shared git folder": func(t *testing.T, dir, main, _ string) {
+			symlink(t, onShare(t, main), filepath.Join(dir, "l"))
+			mkdir(t, filepath.Join(dir, "g"))
+			write(t, filepath.Join(dir, "g", "commondir"), "../l/.git\n")
+			write(t, filepath.Join(dir, ".git"), "gitdir: g\n")
+			if c := LookAt(dir); c.gitDir == "" || c.CommonDir() != "" {
+				t.Errorf("git folder %q, common %q", c.gitDir, c.CommonDir())
+			}
+		},
+		"commondir": func(t *testing.T, _, main, linked string) {
+			c := LookAt(linked)
+			if c.CommonDir() == "" {
+				t.Fatal("not a linked worktree")
+			}
+			replace(t, filepath.Join(c.gitDir, "commondir"))
+			if d := c.CommonDir(); d != "" {
+				t.Errorf("common %q", d)
+			}
+		},
+		"gitdir": func(t *testing.T, _, main, linked string) {
+			c := LookAt(linked)
+			if !c.In(filepath.Join(main, ".git")) {
+				t.Fatal("not a linked worktree")
+			}
+			replace(t, filepath.Join(c.gitDir, "gitdir"))
+			if c.In(filepath.Join(main, ".git")) {
+				t.Error("confirmed")
+			}
+		},
+		"in the path gitdir names": func(t *testing.T, dir, _, linked string) {
+			symlink(t, onShare(t, linked), filepath.Join(dir, "l"))
+			write(t, filepath.Join(dir, "gitdir"), "l/.git\n")
+			if p := readPointer(filepath.Join(dir, "gitdir"), dir); p != "" {
+				t.Errorf("%q", p)
+			}
+		},
+		"objects": func(t *testing.T, _, main, _ string) { isFolder(t, main, "objects") },
+		"refs":    func(t *testing.T, _, main, _ string) { isFolder(t, main, "refs") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			main, linked := repo(t)
+			tc(t, dir, main, linked)
+		})
+	}
+}
+
+// isFolder checks that main's git folder doesn't count with a link to a share in the
+// place of part.
+func isFolder(t *testing.T, main, part string) {
+	t.Helper()
+	if p := PlaceOf(main); p.Kind != kindRepository {
+		t.Fatalf("place %+v", p)
+	}
+	replace(t, filepath.Join(main, ".git", part))
+	if p := PlaceOf(main); p.Kind != kindFolder {
+		t.Errorf("place %+v", p)
+	}
+}
+
+// A6: a .git that is a junction to a local folder is followed as before.
+func TestGitJunctionToALocalFolder(t *testing.T) {
+	main, _ := repo(t)
+	dir := t.TempDir()
+	junction(t, filepath.Join(main, ".git"), filepath.Join(dir, ".git"))
+	if c := LookAt(dir); !c.Linked() || !c.isDir {
+		t.Errorf("linked %v, isDir %v", c.linked, c.isDir)
+	}
+}
+
+// R2, A7: a checkout on a share that is reached through a local link is known.
+func TestCheckoutThroughALinkToAShare(t *testing.T) {
+	configHome(t)
+	main, _ := repo(t)
+	smain := onShare(t, main)
+	at := filepath.Join(t.TempDir(), "l")
+	symlink(t, smain, at)
+	record(t, smain)
+	wantKnown(t, "the checkout through a link", at, true)
+	if c := LookAt(at); !c.In(filepath.Join(smain, ".git")) {
+		t.Error("its .git isn't confirmed")
 	}
 }

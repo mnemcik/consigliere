@@ -1016,7 +1016,8 @@ A `CG_WORKSPACE` that is relative, names a directory that doesn't exist (a workt
 session started), one without a `.cg.json`, or one whose `.cg.json` isn't a
 Consigliere workspace's is ignored, and the unknown-command hint says so. One
 whose `.cg.json` exists but can't be read or decoded (a directory, a dangling
-symlink, an empty file, invalid JSON, `null`, a non-object, a field of the wrong
+symlink, on Windows [a link to another network share](cg-subcommands.md#a-cgjson-that-cant-be-read),
+an empty file, invalid JSON, `null`, a non-object, a field of the wrong
 type) stops dispatch, naming the file, with no fallback to another workspace or
 `$PATH`; only inside one of the session's worktrees does that worktree's own
 `.cg.json` serve instead.

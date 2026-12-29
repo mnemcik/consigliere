@@ -78,7 +78,8 @@ func PlaceOf(root string) Place {
 			if !c.linked {
 				if d := c.CommonDir(); d != "" && c.In(d) && isGitDir(d) {
 					common = d
-					// Named by a file, so its links aren't resolved yet.
+					// Named by a file, so its links aren't resolved yet. CommonDir
+					// has looked at where they lead.
 					if r, err := evalSymlinks(d); err == nil && !c.isDir {
 						common = r
 					}
@@ -112,7 +113,11 @@ func isGitDir(dir string) bool {
 		return false
 	}
 	for _, name := range []string{"objects", "refs"} {
-		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.IsDir() {
+		p := filepath.Join(dir, name)
+		if nofollow.Leads(p, dir) != nil {
+			return false
+		}
+		if info, err := os.Stat(p); err != nil || !info.IsDir() {
 			return false
 		}
 	}
@@ -241,8 +246,11 @@ func readOpen(f *os.File) ([]byte, error) {
 }
 
 // readPointer returns the path a git pointer file holds, against base (the file's
-// folder) when it is relative, or "", also when it leads elsewhere.
+// folder) when it is relative, or "", also when it or the file leads elsewhere.
 func readPointer(path, base string) string {
+	if nofollow.Leads(path, base) != nil {
+		return ""
+	}
 	data, err := readSmall(path)
 	if err != nil {
 		return ""
@@ -260,21 +268,10 @@ func pointer(data []byte, prefix, base string) string {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	if elsewhere(p, base) {
+	if nofollow.Leads(p, base) != nil {
 		return ""
 	}
 	return filepath.Clean(p)
-}
-
-// elsewhere reports whether p is on a network share, or is a device path, and base
-// isn't on the same one. Windows waits about 20 seconds for a machine that doesn't
-// answer, and every hook looks here. On other systems no path has a volume.
-func elsewhere(p, base string) bool {
-	vol := filepath.VolumeName(p)
-	if vol == "" || len(vol) == 2 && vol[1] == ':' {
-		return false // no volume, or a drive letter
-	}
-	return !strings.EqualFold(vol, filepath.VolumeName(base))
 }
 
 // Checkout is what the .git of a folder is, as one look found it. What is read or
@@ -310,6 +307,9 @@ func LookAt(dir string) Checkout {
 	c.isDir = entry.IsDir()
 	if !c.isDir && !nofollow.IsRegular(entry) {
 		c.linked = true
+		if nofollow.Leads(c.dotGit, dir) != nil {
+			return c
+		}
 		info, err := os.Stat(c.dotGit)
 		c.isDir = err == nil && info.IsDir()
 	}
@@ -368,7 +368,8 @@ func (c *Checkout) In(common string) bool {
 		info, err := os.Stat(common)
 		return err == nil && c.found(info) && SamePath(c.dotGit, common)
 	}
-	if c.gitDir == "" || !SamePath(filepath.Dir(c.gitDir), filepath.Join(common, "worktrees")) {
+	worktrees := filepath.Join(common, "worktrees")
+	if c.gitDir == "" || nofollow.Leads(worktrees, common) != nil || !SamePath(filepath.Dir(c.gitDir), worktrees) {
 		return false
 	}
 	back := readPointer(filepath.Join(c.gitDir, "gitdir"), c.gitDir)

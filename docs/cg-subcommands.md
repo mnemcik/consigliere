@@ -860,7 +860,12 @@ project there (the [short form](#the-gates-short-form)).
 
 One mistake in `.cg.json` makes the whole file unreadable: a comma too many, a
 value of the wrong type in any setting, an empty file, or a link that leads
-nowhere. For the settings and the push rules that the hooks and the status line
+nowhere. On Windows, so does a link that leads to a device, or to a network share
+other than the folder's own (written the same way): a lookup there can hold up
+every hook, so cg doesn't follow it. Put a real file in the folder instead of the
+link.
+
+For the settings and the push rules that the hooks and the status line
 read, the folder with that file is still the workspace, whether `CG_WORKSPACE` or the project directory leads to it. As
 with a valid file, the nearest one counts: when the project directory lies in a
 folder with such a file inside another workspace, that other workspace's push
@@ -1335,7 +1340,8 @@ Two exceptions, both as before:
   Windows, neither can a linked worktree when it or its repository is on a
   network share and the other one isn't on the same share, written the same way:
   cg doesn't look there, because a machine that doesn't answer would hold up
-  every hook. Such a worktree also counts as another workspace for a session of
+  every hook. A link that leads there isn't followed either: a `.git`, a file or
+  folder in the git folder, or a folder on the way. Such a worktree also counts as another workspace for a session of
   its repository, and `set-context --worktree` refuses it.
 - **A session started with plain `claude`** has no `CG_WORKSPACE`. In a workspace
   that isn't known, its own workspace is then the one around its project folder.

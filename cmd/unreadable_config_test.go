@@ -144,7 +144,7 @@ func TestPushGateUnreadableSessionWorkspaceStays(t *testing.T) {
 func TestPushGateUnreadableConfigInsideAnotherWorkspace(t *testing.T) {
 	ext := externalClone(t, "org/r")
 	commands := []string{"git push origin main", "git push origin feature", directLand}
-	for _, kind := range []string{"null", "dangling symlink", "invalid JSON"} {
+	for _, kind := range []string{"null", "dangling symlink", "invalid JSON", "link to a share"} {
 		for row, want := range map[string][]string{
 			"| org/r | direct |\n": {"", "", ""},
 			"| org/r | pr |\n":     {"deny", "", "deny"},
