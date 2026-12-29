@@ -183,3 +183,40 @@ func TestSessionStartShowsTheNoticeAboutACommit(t *testing.T) {
 		t.Errorf("again: %q, and to Claude %q", user, claude)
 	}
 }
+
+// The hook can be ended while git runs, so the update counts as shown only after that.
+func TestUpdateCountsAsShownAfterGit(t *testing.T) {
+	state := updatedCg(t)
+	was := takeNotice
+	defer func() { takeNotice = was }()
+	taken := false
+	takeNotice = func(ctx context.Context, dir string) *notice.Record {
+		taken = true
+		if _, err := os.Stat(filepath.Join(state, "updated-shown-session")); !os.IsNotExist(err) {
+			t.Errorf("it counts as shown before git ran (%v)", err)
+		}
+		return was(ctx, dir)
+	}
+	ws := namedWorkspace(t)
+	if user, _ := startSession(t, ws); !taken || user != updatedLine {
+		t.Errorf("taken %v, the user is told %q", taken, user)
+	}
+}
+
+// R5: a hook still starts the background check for updates.
+func TestHooksStartTheUpdateCheck(t *testing.T) {
+	updatedCg(t)
+	ws := namedWorkspace(t)
+	t.Setenv("CLAUDE_PROJECT_DIR", ws)
+	was := bootstrap
+	defer func() { bootstrap = was }()
+	started := 0
+	bootstrap = func(disabled bool) {
+		if !disabled {
+			started++
+		}
+	}
+	if _, err := runSession(t, ws, "{}", "mark-dirty"); err != nil || started != 1 {
+		t.Errorf("started %d times (%v)", started, err)
+	}
+}

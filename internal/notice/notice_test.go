@@ -133,6 +133,7 @@ func TestBrokenRecordsAreNone(t *testing.T) {
 		"a branch":        valid("main", "x"),
 		"an option":       valid("--all", "x"),
 		"a line after it": valid(head+"\n", "x"),
+		"without a text":  valid(head, ""),
 		"too big":         valid(head, strings.Repeat("x", maxBytes)),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -145,7 +146,7 @@ func TestBrokenRecordsAreNone(t *testing.T) {
 			}
 		})
 	}
-	for _, r := range []Record{{Commit: head[:12]}, {Commit: "main"}, {Commit: head, User: strings.Repeat("x", maxBytes)}} {
+	for _, r := range []Record{{Commit: head[:12], User: "x"}, {Commit: "main", User: "x"}, {Commit: head}, {Commit: head, User: strings.Repeat("x", maxBytes)}} {
 		if err := Write(context.Background(), repo, &r); err == nil {
 			t.Errorf("a record for %q was written", r.Commit)
 		}
@@ -165,6 +166,28 @@ func TestLinkedRecordIsNone(t *testing.T) {
 	wantTaken(t, repo, "")
 	if _, err := os.Stat(other); err != nil {
 		t.Error(err)
+	}
+}
+
+// A cloned repository can track a folder that git takes for a bare repository.
+func TestRecordInATrackedFolderIsNone(t *testing.T) {
+	repo := newRepo(t)
+	head := git(t, repo, "rev-parse", "HEAD")
+	dir := filepath.Join(repo, "ws")
+	git(t, repo, "init", "-q", "--bare", "ws")
+	data, err := json.Marshal(Record{Commit: head, User: "x", Claude: "for Claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, file), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantTaken(t, dir, "")
+	if _, err := os.Stat(filepath.Join(dir, "cg-notice.lock")); !os.IsNotExist(err) {
+		t.Errorf("a lock file was left (%v)", err)
+	}
+	if err := Write(context.Background(), dir, &Record{Commit: head, User: "x"}); err == nil {
+		t.Error("a record was written there")
 	}
 }
 

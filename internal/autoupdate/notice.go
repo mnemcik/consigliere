@@ -2,12 +2,15 @@ package autoupdate
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
 )
 
@@ -56,21 +59,57 @@ func takeUpdated(version, shown string) (*updatedMarker, bool) {
 	if os.Getenv("CONSIGLIERE_NO_UPDATE_NOTICE") == "1" {
 		return nil, false
 	}
-	raw, err := os.ReadFile(UpdatedMarkerPath())
+	raw, err := readSmall(UpdatedMarkerPath())
 	if err != nil {
 		return nil, false
 	}
 	var m updatedMarker
-	if jsonx.Unmarshal(raw, &m) != nil || m.ToVersion == "" || Normalize(m.ToVersion) != Normalize(version) {
+	if jsonx.Unmarshal(raw, &m) != nil || !IsReleaseVersion(m.ToVersion) || Normalize(m.ToVersion) != Normalize(version) {
 		return nil, false
 	}
-	if last, err := os.ReadFile(shown); err == nil && bytes.Equal(last, raw) {
+	if m.FromVersion != "" && !IsReleaseVersion(m.FromVersion) {
+		return nil, false // Claude is told it, so it is a version and no other text
+	}
+	if last, err := readSmall(shown); err == nil && bytes.Equal(last, raw) {
 		return nil, false
 	}
-	if err := os.WriteFile(shown, raw, 0o600); err != nil { //nolint:gosec // a fixed name in cg's own config folder
+	if err := replaceFile(shown, raw); err != nil {
 		return nil, false
 	}
 	return &m, true
+}
+
+// maxMarkerBytes is far more than a marker has.
+const maxMarkerBytes = 64 << 10
+
+// readSmall reads a file of the notice: a regular one, not through a link.
+func readSmall(path string) ([]byte, error) {
+	f, err := nofollow.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxMarkerBytes+1))
+	if err == nil && len(raw) > maxMarkerBytes {
+		err = errors.New("the file is too big")
+	}
+	return raw, err
+}
+
+// replaceFile puts a new file at path, so a link there isn't written through.
+func replaceFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Close()); err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
 }
 
 // PrintMajorNoticeIfAny emits a persistent, warn-only two-line notice when a

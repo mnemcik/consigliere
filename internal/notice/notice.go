@@ -37,12 +37,18 @@ func Write(ctx context.Context, dir string, r *Record) error {
 	if !fullHash.MatchString(r.Commit) {
 		return errors.New("a notice needs the full hash of its commit")
 	}
+	if r.User == "" {
+		return errors.New("a notice needs a text for the user")
+	}
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
 	if len(data) > maxBytes {
 		return errors.New("the notice is too long")
+	}
+	if !gitx.FoundByDotGit(ctx, dir) {
+		return errors.New("no repository with a .git here, so Take would read no notice")
 	}
 	common, err := gitx.OwnCommonDir(ctx, dir)
 	if err != nil {
@@ -70,7 +76,8 @@ func Write(ctx context.Context, dir string, r *Record) error {
 // Take returns the record of the repository dir is in and deletes it, once the
 // commit that is checked out in the main checkout is the record's or comes after it.
 // Else it returns nil, also when the record can't be deleted: it would be shown at
-// every start. It doesn't wait for another process that reads or writes the record.
+// every start. When ctx ends first, the record stays. It doesn't wait for another process
+// that reads or writes the record.
 func Take(ctx context.Context, dir string) *Record {
 	common, err := gitx.OwnCommonDir(ctx, dir)
 	if err != nil {
@@ -78,6 +85,9 @@ func Take(ctx context.Context, dir string) *Record {
 	}
 	if _, err := os.Lstat(filepath.Join(common, file)); err != nil {
 		return nil // the usual case, without a lock file left behind
+	}
+	if !gitx.FoundByDotGit(ctx, dir) {
+		return nil // files that a cloned repository tracks can look like a git folder
 	}
 	release, err := worktree.TryLockNotice(common)
 	if err != nil {
@@ -93,7 +103,12 @@ func Take(ctx context.Context, dir string) *Record {
 		return nil
 	}
 	head, err := gitx.RevParse(ctx, root, "HEAD")
-	if err != nil || !gitx.IsAncestor(ctx, root, r.Commit, head) {
+	if err != nil {
+		return nil
+	}
+	// As gitx.IsAncestor, but in a partial clone git doesn't ask the remote for a commit
+	// that was dropped.
+	if _, err := gitx.HistoryEnv(ctx, root, []string{"GIT_NO_LAZY_FETCH=1"}, "merge-base", "--is-ancestor", r.Commit, head); err != nil {
 		return nil
 	}
 	if os.Remove(filepath.Join(common, file)) != nil {
@@ -113,7 +128,7 @@ func read(common string) *Record {
 		return nil
 	}
 	var r Record
-	if jsonx.Unmarshal(data, &r) != nil || !fullHash.MatchString(r.Commit) {
+	if jsonx.Unmarshal(data, &r) != nil || !fullHash.MatchString(r.Commit) || r.User == "" {
 		return nil
 	}
 	return &r

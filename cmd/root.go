@@ -35,7 +35,7 @@ var rootCmd = &cobra.Command{
 		if !isHookCommand(cmd) {
 			autoupdate.PrintUpdatedNoticeIfAny(cmd.ErrOrStderr(), Version)
 		}
-		autoupdate.Bootstrap(autoUpdateDisabled(cmd))
+		bootstrap(autoUpdateDisabled(cmd))
 		return nil
 	},
 	// After the command's own output, surface the persistent major-available
@@ -47,6 +47,9 @@ var rootCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// bootstrap is a variable for a test.
+var bootstrap = autoupdate.Bootstrap
 
 // annotationHook marks a command that neither a person nor an agent starts: the
 // body of a hook or of the status line, or a run that one of them leaves behind.

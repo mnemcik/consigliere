@@ -105,12 +105,13 @@ for development builds, and when opted out.
 
 In two places, once in each, whichever comes first:
 
-- **In a terminal:** on stderr of the next `cg` command.
+- **From a command:** on stderr of the next `cg` command, also one that Claude or a
+  script runs.
 - **In a Claude Code session:** at the start of the next session in a workspace,
   from the SessionStart hook (`cg session pull-latest`). Claude is told too, with
   the address of the release notes, and doesn't raise it by itself.
 
-cg's hooks and the status line don't use the terminal's notice up: nobody sees
+cg's hooks and the status line don't use the command's notice up: nobody sees
 what they write to stderr. The notice shows only in the version it names, so it is
 gone after a later update by hand.
 

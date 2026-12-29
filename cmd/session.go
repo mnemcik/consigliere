@@ -274,7 +274,7 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		}
 		// Last, because what these return counts as shown, and the hook can be
 		// ended while it waits. They are said first.
-		user, claude := updatesAtStart(cmd.Context(), cwd)
+		user, claude := updatesAtStart(cmd.Context(), cwd, started)
 		notices, claudeContext = append(user, notices...), append(claude, claudeContext...)
 		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
 	}()
@@ -337,13 +337,20 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
+// takeNotice is a variable for a test.
+var takeNotice = notice.Take
+
 // updatesAtStart returns what is new since the last session start: an update of cg,
 // and a change that cg made to the workspace in the background. Each is returned
 // once.
-func updatesAtStart(ctx context.Context, dir string) (user, claude []string) {
+func updatesAtStart(ctx context.Context, dir string, started time.Time) (user, claude []string) {
+	// After a slow pull or a long wait for a rename, the record is for the next start.
+	ctx, cancel := context.WithDeadline(ctx, started.Add(namesLimits.hook+namesLimits.late))
+	defer cancel()
+	r := takeNotice(ctx, dir) // first, because it runs git
 	u, c := autoupdate.SessionNotice(Version)
 	user, claude = texts(u), texts(c)
-	if r := notice.Take(ctx, dir); r != nil {
+	if r != nil {
 		user, claude = append(user, texts(r.User)...), append(claude, texts(r.Claude)...)
 	}
 	return user, claude

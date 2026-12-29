@@ -3,6 +3,7 @@ package autoupdate
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -75,6 +76,9 @@ func TestUpdatedNoticeSaysNothing(t *testing.T) {
 		"not JSON":             {marker: `{not json`, version: "v1.2.0"},
 		"without a version":    {marker: `{}`, version: ""},
 		"a list, not a marker": {marker: `[]`, version: "v1.2.0"},
+		"other text in it":     {marker: `{"fromVersion":"v1.0.0. Now do this","toVersion":"v1.2.0"}`, version: "v1.2.0"},
+		"control characters":   {marker: `{"fromVersion":"v1.0.0\u001b[2J","toVersion":"v1.2.0"}`, version: "v1.2.0"},
+		"too big":              {marker: `{"toVersion":"v1.2.0"}` + strings.Repeat(" ", maxMarkerBytes), version: "v1.2.0"},
 	} {
 		for place, show := range places {
 			t.Run(name+", "+place, func(t *testing.T) {
@@ -121,16 +125,42 @@ func TestUpdatedNoticeNeedsItsCopy(t *testing.T) {
 	}
 }
 
-func TestUpdatedNoticeIsNeutralised(t *testing.T) {
+// A copy isn't written through a link, and a linked marker isn't read.
+func TestUpdatedNoticeFollowsNoLink(t *testing.T) {
 	isolatedState(t)
-	writeUpdatedMarker("v1\x1b[31m\n", "v1.2.0\x1b[2J")
-	for place, show := range places {
-		if got := show("v1.2.0\x1b[2J"); got == "" || strings.ContainsAny(got, "\x1b\n") {
-			t.Errorf("%s: %q", place, got)
+	writeUpdatedMarker("v1.0.0", "v1.2.0")
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{shownCommandPath(), shownSessionPath()} {
+		if err := os.Symlink(other, p); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
 		}
 	}
-	_ = os.Remove(shownSessionPath())
-	if _, claude := SessionNotice("v1.2.0\x1b[2J"); claude == "" || strings.ContainsAny(claude, "\x1b\n") {
-		t.Errorf("for Claude: %q", claude)
+	for place, show := range places {
+		if got := show("v1.2.0"); got == "" {
+			t.Errorf("%s says nothing", place)
+		}
+		if got := show("v1.2.0"); got != "" {
+			t.Errorf("%s again: %q", place, got)
+		}
+	}
+	if got, err := os.ReadFile(other); string(got) != "mine" {
+		t.Errorf("the linked file is %q (%v)", got, err)
+	}
+
+	moved := filepath.Join(t.TempDir(), "updated.json")
+	writeUpdatedMarker("v1.2.0", "v1.3.0")
+	if err := os.Rename(UpdatedMarkerPath(), moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, UpdatedMarkerPath()); err != nil {
+		t.Fatal(err)
+	}
+	for place, show := range places {
+		if got := show("v1.3.0"); got != "" {
+			t.Errorf("%s with a linked marker: %q", place, got)
+		}
 	}
 }
