@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // The tests of R5 and A5 (specs/gh-586-link-targets): a folder with all three markers,
@@ -98,46 +96,30 @@ func TestPushGateMarkerOnAShare(t *testing.T) {
 	}
 }
 
-// A project folder that can't be looked at isn't such a folder: the refusals of the
-// workspace around it still count (specs/gh-568-unreadable-settings, R2).
+// A folder where the lookup of a marker fails isn't such a folder: the refusals of the
+// workspace around it still count (specs/gh-568-unreadable-settings, R2). That holds when
+// no marker can be looked up, and also when cg doesn't follow another one, whether that
+// comes before or after it.
 func TestPushGateMarkersUnseen(t *testing.T) {
-	ext, ws := externalClone(t, "org/r"), policyWorkspace(t, "| org/r | pr |\n")
-	a, b := filepath.Join(ws, "a"), filepath.Join(ws, "b")
-	for at, target := range map[string]string{a: b, b: a} { // each leads to the other
-		if out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", at, target).CombinedOutput(); err != nil { //nolint:gosec // a test fixture
-			t.Fatalf("junction: %v %s", err, out)
-		}
-	}
-	var lookup *workspace.LookupError
-	if _, err := workspace.Inspect(a); !errors.As(err, &lookup) {
-		t.Fatalf("the folder can be looked at: %v", err)
-	}
-	setHookEnv(t, "", a)
-	for command, want := range map[string]string{"git push origin main": "deny", "git push origin feature": ""} {
-		if got, message := hookMessage(t, pushGate(t, "", ext, command)); got != want || message != "" {
-			t.Errorf("%q: got %q, want %q, message %q", command, got, want, message)
-		}
-	}
-}
-
-// Nor is one where the lookup of a marker fails, whether a marker that cg doesn't follow
-// comes before it or after it.
-func TestPushGateOneMarkerUnseen(t *testing.T) {
 	ext := externalClone(t, "org/r")
-	for _, linked := range []string{"CLAUDE.md", "projects/TODO.md"} {
-		t.Run(linked, func(t *testing.T) {
+	for name, tc := range map[string]struct{ linked, closed, unseen string }{
+		"all":              {"", ".", "CLAUDE.md"},
+		"one after a link": {"CLAUDE.md", "areas", "areas/INDEX.md"},
+		"one before one":   {"projects/TODO.md", "areas", "areas/INDEX.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(policyWorkspace(t, "| org/r | pr |\n"), "inner")
-			markedFolder(t, dir, linked)
-			areas := filepath.Join(dir, "areas")
+			markedFolder(t, dir, tc.linked)
+			closed := filepath.Join(dir, tc.closed)
 			icacls := func(args ...string) {
-				if out, err := exec.CommandContext(context.Background(), "icacls", append([]string{areas}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // the test's own folder
+				if out, err := exec.CommandContext(context.Background(), "icacls", append([]string{closed}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // the test's own folder
 					t.Fatalf("icacls %v: %v %s", args, err, out)
 				}
 			}
 			icacls("/deny", "*S-1-1-0:(OI)(CI)(RX)") // everyone
 			t.Cleanup(func() { icacls("/remove:d", "*S-1-1-0") })
-			if _, err := os.Lstat(filepath.Join(areas, "INDEX.md")); err == nil || errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("the index can be looked up: %v", err)
+			if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(tc.unseen))); err == nil || errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("%s can be looked up: %v", tc.unseen, err)
 			}
 			setHookEnv(t, "", dir)
 			for command, want := range map[string]string{"git push origin main": "deny", "git push origin feature": ""} {
