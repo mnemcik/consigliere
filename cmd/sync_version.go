@@ -2,18 +2,28 @@ package cmd
 
 import (
 	"fmt"
-	"strings"
+	"regexp"
 
 	"github.com/mnemcik/consigliere/internal/cgerr"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/manifest"
-	"github.com/mnemcik/consigliere/internal/session"
 	syncpkg "github.com/mnemcik/consigliere/internal/sync"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
-// applyUnreleased is the command that applies although the versions have no order.
-const applyUnreleased = "cg sync --apply --unreleased"
+const (
+	applyCommand = "cg sync --apply"
+	// applyUnreleased applies although the versions have no order.
+	applyUnreleased = applyCommand + " --unreleased"
+)
+
+// applyFor is the command that applies in a workspace with this order.
+func applyFor(order syncpkg.Order) string {
+	if order == syncpkg.OrderUnknown {
+		return applyUnreleased
+	}
+	return applyCommand
+}
 
 // versionOrder compares this cg with the cg that last wrote the workspace. Both
 // records can be nil.
@@ -68,12 +78,19 @@ func errUnknownOrder(workspaceVer string) error {
 		unknownReason(workspaceVer), applyUnreleased, askedOnce())
 }
 
-// shownVersion is v for a message: safe to print, and never empty.
+// versionLike has no room for a sentence. The versions come from files that
+// someone else can have written, and Claude reads what cg prints about them.
+var versionLike = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,64}$`)
+
+// shownVersion is v for a message, or a fixed text for what can't be a version.
 func shownVersion(v string) string {
-	if strings.TrimSpace(v) == "" {
+	switch {
+	case v == "":
 		return "no version recorded"
+	case !versionLike.MatchString(v):
+		return "an unreadable version"
 	}
-	return session.Neutralise(v)
+	return v
 }
 
 // printOlderReport is the whole report of an older cg. A list would call the
@@ -84,6 +101,6 @@ func printOlderReport(workspaceVer string) {
 }
 
 func printVersions(workspaceVer string) {
-	_, _ = fmt.Fprintf(stdout(), "Workspace framework version: %s\n", session.Neutralise(workspaceVer))
+	_, _ = fmt.Fprintf(stdout(), "Workspace framework version: %s\n", shownVersion(workspaceVer))
 	_, _ = fmt.Fprintf(stdout(), "This cg binary ships:        %s\n\n", Version)
 }

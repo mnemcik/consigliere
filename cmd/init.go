@@ -50,7 +50,7 @@ var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Bootstrap a new Consigliere workspace",
 	Long: "Create the folder structure, templates, index files, .cg.json, CLAUDE.md, and PROFILE.md in the current directory.\n\n" +
-		"--force refuses when a newer cg last wrote the workspace: update cg first.",
+		"It refuses a folder that a newer cg last wrote, also with --force: update cg first.",
 	RunE: runInit,
 }
 
@@ -423,9 +423,10 @@ func runInit(cmd *cobra.Command, args []string) error {
 }
 
 // checkBeforeInit reads the workspace's config, nil when there is none. goOn is
-// false, and that is said, when there is one and --force isn't given. With
-// --force it refuses a workspace that a newer cg wrote. A manifest that can't be
-// read is what --force repairs, so only .cg.json counts then.
+// false, and that is said, when there is one and --force isn't given. It
+// refuses a folder that a newer cg wrote, also one that has only the manifest
+// left. A manifest that can't be read is what init repairs, so only .cg.json
+// counts then.
 func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 	cfg, err = workspace.Detect(dir)
 	if err != nil {
@@ -436,14 +437,12 @@ func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
 		return nil, false, nil
 	}
-	if forceInit {
-		mf, lerr := manifest.Load(dir)
-		if lerr != nil {
-			mf = nil
-		}
-		if order, workspaceVer := versionOrder(mf, cfg); order == syncpkg.OrderOlder {
-			return nil, false, errOlder(workspaceVer)
-		}
+	mf, lerr := manifest.Load(dir)
+	if lerr != nil {
+		mf = nil
+	}
+	if order, workspaceVer := versionOrder(mf, cfg); order == syncpkg.OrderOlder {
+		return nil, false, errOlder(workspaceVer)
 	}
 	return cfg, true, nil
 }

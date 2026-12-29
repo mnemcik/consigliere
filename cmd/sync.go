@@ -89,11 +89,9 @@ func runSync(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	mf, err := manifest.Load(dir)
-	if err != nil {
-		return fmt.Errorf("reading manifest: %w", err)
-	}
-	// Before anything is written, and under the lock when this applies.
+	// Before anything is written, and under the lock when this applies. Without a
+	// manifest that can be read, .cg.json can still say that this cg is older.
+	mf, mfErr := manifest.Load(dir)
 	order, workspaceVer := versionOrder(mf, cfg)
 	if order == syncpkg.OrderOlder {
 		if syncApply {
@@ -101,6 +99,9 @@ func runSync(cmd *cobra.Command, args []string) error {
 		}
 		printOlderReport(workspaceVer)
 		return nil
+	}
+	if mfErr != nil {
+		return fmt.Errorf("reading manifest: %w", mfErr)
 	}
 	if mf == nil {
 		_, _ = fmt.Fprintln(stdout(), "This workspace has no sync manifest (.cg/manifest.json).")
@@ -131,12 +132,12 @@ func runSync(cmd *cobra.Command, args []string) error {
 		if herr != nil {
 			return fmt.Errorf("checking hook command paths: %w", herr)
 		}
-		printHookNormalizeDryRun(pending)
-		if err := syncLineEndings(commandContext(cmd), dir, false); err != nil {
+		printHookNormalizeDryRun(pending, applyFor(order))
+		if err := syncLineEndings(commandContext(cmd), dir, false, applyFor(order)); err != nil {
 			return err
 		}
 		printUnwiredHooks(unwiredHookWrappers(dir, report))
-		return syncLocalConfigIgnore(dir, false)
+		return syncLocalConfigIgnore(dir, false, applyFor(order))
 	}
 
 	frameworkNoteBytes, err := embeddedNoteContents()
@@ -171,11 +172,11 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("normalizing hook command paths: %w", herr)
 	}
 	printHookNormalizeApplied(normalized)
-	if err := syncLineEndings(commandContext(cmd), dir, true); err != nil {
+	if err := syncLineEndings(commandContext(cmd), dir, true, ""); err != nil {
 		return err
 	}
 	printUnwiredHooks(unwiredHookWrappers(dir, report))
-	return syncLocalConfigIgnore(dir, true)
+	return syncLocalConfigIgnore(dir, true, "")
 }
 
 // hookWiringDocs is where the settings.json entry for each hook wrapper is
@@ -247,8 +248,9 @@ func printUnwiredHooks(wrappers []string) {
 
 // syncLineEndings keeps cg's block in .gitattributes, which checks shell
 // scripts out with LF, and rewrites any script a checkout made before the block
-// left with CRLF (consigliere#170). With apply false it only reports.
-func syncLineEndings(ctx context.Context, dir string, apply bool) error {
+// left with CRLF (consigliere#170). With apply false it only reports, and names
+// the command that applies.
+func syncLineEndings(ctx context.Context, dir string, apply bool, command string) error {
 	attrs, err := extension.EnsureGitattributes(dir, apply)
 	if err != nil {
 		return fmt.Errorf("updating .gitattributes: %w", err)
@@ -260,7 +262,7 @@ func syncLineEndings(ctx context.Context, dir string, apply bool) error {
 	if !attrs && len(scripts) == 0 {
 		return nil
 	}
-	lead, update, convert := "\nLine endings (run `cg sync --apply` to fix):", "Would update", "Would convert"
+	lead, update, convert := "\nLine endings (run `"+command+"` to fix):", "Would update", "Would convert"
 	if apply {
 		lead, update, convert = "\nLine endings:", "Updated", "Converted"
 	}
@@ -275,8 +277,8 @@ func syncLineEndings(ctx context.Context, dir string, apply bool) error {
 }
 
 // printHookNormalizeDryRun reports settings.json hook/statusLine commands that
-// `cg sync --apply` would pin to $CLAUDE_PROJECT_DIR (cwd-independent).
-func printHookNormalizeDryRun(pending []string) {
+// command would pin to $CLAUDE_PROJECT_DIR (cwd-independent).
+func printHookNormalizeDryRun(pending []string, command string) {
 	if len(pending) == 0 {
 		return
 	}
@@ -284,7 +286,7 @@ func printHookNormalizeDryRun(pending []string) {
 	for _, cmd := range pending {
 		_, _ = fmt.Fprintf(stdout(), "  - %s\n", session.Neutralise(cmd))
 	}
-	_, _ = fmt.Fprintln(stdout(), "(run `cg sync --apply` to rewrite them)")
+	_, _ = fmt.Fprintf(stdout(), "(run `%s` to rewrite them)\n", command)
 }
 
 // printHookNormalizeApplied reports the settings.json commands that were pinned.
@@ -819,9 +821,7 @@ var reportSections = []struct {
 
 func printSyncReport(report syncpkg.Report, order syncpkg.Order, workspaceVer string) {
 	printVersions(workspaceVer)
-	apply := "cg sync --apply"
 	if order == syncpkg.OrderUnknown {
-		apply = applyUnreleased
 		_, _ = fmt.Fprintf(stdout(), "Note: %s. Nothing is broken, but `cg sync --apply` needs --unreleased: use it if this cg is the newer one.%s\n\n",
 			unknownReason(workspaceVer), askedOnce())
 	}
@@ -844,5 +844,5 @@ func printSyncReport(report syncpkg.Report, order syncpkg.Order, workspaceVer st
 		_, _ = fmt.Fprintln(stdout())
 	}
 
-	_, _ = fmt.Fprintf(stdout(), "(dry run — no changes written. Run `%s` to apply the safe changes.)\n", apply)
+	_, _ = fmt.Fprintf(stdout(), "(dry run — no changes written. Run `%s` to apply the safe changes.)\n", applyFor(order))
 }

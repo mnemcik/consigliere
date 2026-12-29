@@ -128,7 +128,8 @@ versions first: its own with the manifest's `frameworkVersion` (with `version` i
 | unknown | the report, with a note | asks for `--unreleased` |
 
 - **Older:** update cg, then sync. No flag gets around it. `cg init --force`
-  refuses too, since it would write the same older content. So an older cg can't
+  refuses too, since it would write the same older content, and so does `cg init`
+  when only `.cg/manifest.json` is left of a workspace. So an older cg can't
   restore a cloned workspace's extensions until it is updated.
 - **Unknown:** one of the two has no release version: `dev`, a pre-release, or a
   build from source, whose version is the last tag and what came after it
@@ -137,8 +138,8 @@ versions first: its own with the manifest's `frameworkVersion` (with `version` i
   records a release version again. A build from source asks every time.
   `cg init --force` doesn't ask, because `--force` is already such a flag.
 
-`version` in `.cg.json` is only ever set to a release version, and never lowered.
-A cg from before this check has none, and still rewrites a newer workspace.
+`cg sync --apply` only ever sets `version` in `.cg.json` to a release version, and
+never lowers it. `cg init` records whatever version it has, `dev` included. A cg from before this check has none, and still rewrites a newer workspace.
 
 ### Adopting untracked files
 
