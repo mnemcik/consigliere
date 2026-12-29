@@ -288,3 +288,31 @@ func TestGitJunctionWithABackslash(t *testing.T) {
 		t.Errorf("linked %v, isDir %v", c.linked, c.isDir)
 	}
 }
+
+// R1a: a path that Go resolved is a new one. It isn't used when it isn't written in the
+// form that is followed. Not parallel: it changes what a path resolves to.
+func TestResolvedPathInAnotherForm(t *testing.T) {
+	main, linked := repo(t)
+	common := filepath.Join(main, ".git")
+	if c := LookAt(linked); !c.In(common) {
+		t.Fatal("not a linked worktree")
+	}
+	t.Cleanup(func() { evalSymlinks = filepath.EvalSymlinks })
+	for what, end := range map[string]string{
+		"the git folder":        `\worktrees\` + filepath.Base(linked),
+		"the common git folder": `\main\.git`,
+	} {
+		changed := false
+		evalSymlinks = func(p string) (string, error) {
+			r, err := filepath.EvalSymlinks(p)
+			if strings.HasSuffix(r, end) {
+				changed = true
+				r = strings.Replace(r, `\main\`, `\main.\`, 1)
+			}
+			return r, err
+		}
+		if p := PlaceOf(linked); p.Kind != kindFolder || !changed {
+			t.Errorf("%s: place %+v, changed %v", what, p, changed)
+		}
+	}
+}

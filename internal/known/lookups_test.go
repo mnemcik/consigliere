@@ -19,7 +19,7 @@ var lookups = []string{
 	// They ask first.
 	"known.LookAt", "known.Checkout.In", "known.isGitDir", "known.readPointer", "workspace.readConfig", "workspace.HasStructuralMarkers",
 	// They get a path that was asked about, or the folder that the caller is in.
-	"known.PlaceOf", "known.SamePath", "known.readSmall", "known.openFollowNoBlock",
+	"known.PlaceOf", "known.SamePath", "known.resolve", "known.readSmall", "known.openFollowNoBlock",
 	// The entries in the user's config folder.
 	"known.Is",
 	// It writes a config that was read before.
@@ -29,11 +29,23 @@ var lookups = []string{
 // watched are the calls that follow a link, and what wraps them here.
 var watched = []string{
 	"os.Stat", "os.Open", "os.OpenFile", "os.ReadFile", "os.ReadDir", "filepath.EvalSymlinks",
-	"openFollowNoBlock", "evalSymlinks", "readSmall",
+	"openFollowNoBlock", "evalSymlinks", "resolve", "readSmall",
 }
 
-// callers returns the functions in the Go source src that use a watched call.
-func callers(t *testing.T, name string, src any) []string {
+// resolvers are the functions that may resolve links themselves. All others use
+// resolve, which looks at the result too.
+var resolvers = []string{
+	"known.resolve",
+	"known.PlaceOf",         // the folder that the caller is in
+	"known.SamePath",        // it only compares the results
+	"workspace.Config.Save", // it writes a config that was read before
+}
+
+// resolving are the calls that resolve links.
+var resolving = []string{"filepath.EvalSymlinks", "evalSymlinks"}
+
+// callers returns the functions in the Go source src that use one of calls.
+func callers(t *testing.T, name string, src any, calls []string) []string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
 	if err != nil {
@@ -69,7 +81,7 @@ func callers(t *testing.T, name string, src any) []string {
 			case *ast.Ident:
 				use = n.Name
 			}
-			if slices.Contains(watched, use) {
+			if slices.Contains(calls, use) {
 				found[f.Name.Name+"."+in] = true
 			}
 			return true
@@ -93,7 +105,12 @@ func TestLookupsAreListed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, fn := range callers(t, file, src) {
+		for _, fn := range callers(t, file, src, resolving) {
+			if !slices.Contains(resolvers, fn) {
+				t.Errorf("%s: %q resolves links without resolve", file, fn)
+			}
+		}
+		for _, fn := range callers(t, file, src, watched) {
 			seen[fn] = true
 			if !slices.Contains(lookups, fn) {
 				t.Errorf("%s: %q looks up a path and isn't in the list", file, fn)
@@ -106,7 +123,7 @@ func TestLookupsAreListed(t *testing.T) {
 		}
 	}
 	for _, call := range watched {
-		if got := callers(t, "new.go", "package p\nfunc (c *T) added() { _ = "+call+"(p) }"); !slices.Equal(got, []string{"p.T.added"}) {
+		if got := callers(t, "new.go", "package p\nfunc (c *T) added() { _ = "+call+"(p) }", watched); !slices.Equal(got, []string{"p.T.added"}) {
 			t.Errorf("a new caller of %s isn't noticed: %v", call, got)
 		}
 	}

@@ -1344,8 +1344,10 @@ Two exceptions, both as before:
   network share and the other one isn't on the same share, written the same way:
   cg doesn't look there, because a machine that doesn't answer would hold up
   every hook. A link that leads there isn't followed either: a `.git`, a file or
-  folder in the git folder, or a folder on the way. Such a worktree also counts as another workspace for a session of
-  its repository, and `set-context --worktree` refuses it.
+  folder in the git folder, or a folder on the way. Nor is one there when cg can't
+  tell for sure where it leads ([which ones](#a-cgjson-that-cant-be-read)). Such a
+  worktree also counts as another workspace for a session of its repository, and
+  `set-context --worktree` refuses it.
 - **A session started with plain `claude`** has no `CG_WORKSPACE`. In a workspace
   that isn't known, its own workspace is then the one around its project folder.
   Claude Code tells that folder to hooks only, so cg's hook at session start (`cg

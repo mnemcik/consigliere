@@ -28,8 +28,20 @@ import (
 // more than a path takes.
 const maxFile = 64 << 10
 
-// evalSymlinks resolves a path on disk. A test counts what is looked up.
+// evalSymlinks resolves a path on disk. A test counts what is looked up. Use resolve,
+// unless the result is only compared.
 var evalSymlinks = filepath.EvalSymlinks
+
+// resolve returns p, which nofollow.Leads has looked at, with its links resolved. On
+// Windows the result can have names that p didn't, so it is an error when it isn't
+// written in the form that is followed.
+func resolve(p string) (string, error) {
+	r, err := evalSymlinks(p)
+	if err == nil && !nofollow.Written(r) {
+		return "", nofollow.ErrLinks
+	}
+	return r, err
+}
 
 // errNoConfigDir says that there is no config folder to keep entries in.
 var errNoConfigDir = errors.New("no config folder: the home folder isn't known, or XDG_CONFIG_HOME isn't an absolute path")
@@ -80,7 +92,11 @@ func PlaceOf(root string) Place {
 					common = d
 					// Named by a file, so its links aren't resolved yet. CommonDir
 					// has looked at where they lead.
-					if r, err := evalSymlinks(d); err == nil && !c.isDir {
+					if !c.isDir {
+						r, err := resolve(d)
+						if err != nil {
+							return own
+						}
 						common = r
 					}
 				}
@@ -330,7 +346,7 @@ func LookAt(dir string) Checkout {
 	}
 	if err == nil {
 		if d := pointer(data, "gitdir:", dir); d != "" {
-			if r, err := evalSymlinks(d); err == nil {
+			if r, err := resolve(d); err == nil {
 				c.gitDir = r
 			}
 		}
@@ -408,11 +424,12 @@ func SamePath(a, b string) bool {
 	if !sameSpelling(ra, rb) {
 		return false
 	}
-	ia, err := os.Stat(ra)
+	// Not ra and rb: on Windows they can have names that nobody has checked.
+	ia, err := os.Stat(a)
 	if err != nil {
 		return false
 	}
-	ib, err := os.Stat(rb)
+	ib, err := os.Stat(b)
 	if err != nil {
 		return false
 	}

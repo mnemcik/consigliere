@@ -1,6 +1,7 @@
 package nofollow
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unicode/utf16"
 )
 
 // folder returns a new folder with its links and short names resolved.
@@ -68,6 +70,10 @@ func TestLeads(t *testing.T) {
 	symlink(t, `real.`, at("dot"))
 	symlink(t, at("real"), at("local"))
 	symlink(t, `real\none`, at("missing"))
+	symlink(t, `.\real\sub`, at("here"))
+	symlink(t, `.\..\real`, at(`real\sub\here`))
+	symlink(t, `.\share`, at("hereshare"))
+	symlink(t, `.\..\share`, at(`real\upshare`))
 	symlink(t, "loop", at("loop"))
 	symlink(t, `\\?\UNC\localhost\no-such-share\x`, at("long"))
 	symlink(t, `\\.\pipe\x`, at("device"))
@@ -86,6 +92,10 @@ func TestLeads(t *testing.T) {
 		{"local", nil},
 		{`local\sub`, nil},
 		{"missing", nil},
+		{"here", nil},
+		{`real\sub\here`, nil},
+		{"hereshare", ErrElsewhere},
+		{`real\upshare`, ErrElsewhere},
 		{`jlocal\sub`, nil},
 		{`jslash\sub`, nil},
 		{"jmissing", nil},
@@ -113,6 +123,12 @@ func TestLeads(t *testing.T) {
 		if err := Leads(at(tc.path), folder(t)); !errors.Is(err, tc.want) {
 			t.Errorf("%s from another folder: %v, want %v", tc.path, err, tc.want)
 		}
+	}
+	// Windows reads "." the same way.
+	if a, err := os.Stat(at("here")); err != nil {
+		t.Error(err)
+	} else if b, err := os.Stat(at(`real\sub`)); err != nil || !os.SameFile(a, b) {
+		t.Errorf("another folder: %v", err)
 	}
 	// The folder that looks isn't checked, and its share counts as it resolves.
 	there := onShare(at("real"))
@@ -223,11 +239,11 @@ func TestWrittenForm(t *testing.T) {
 	for p, want := range map[string]bool{
 		`C:\`: true, `c:\a`: true, `C:\a b\c.d\`: true, `C:\.git\a~1`: true,
 		`\\host\share`: true, `\\host\c$\a`: true, `\\host\share\`: true,
-		`a`: true, `a\b\`: true, `..`: true, `..\`: true, `..\..\a`: true, `..a`: true,
+		`a`: true, `a\b\`: true, `..`: true, `..\`: true, `..\..\a`: true, `..a`: true, `.\a`: true, `.\..\a`: true,
 
 		``: false, `C:`: false, `C:a`: false, `C:..\a`: false, `C:\\a`: false, `C:\a\\b`: false,
 		`C:/a`: false, `a/b`: false, `../a`: false, `\`: false, `\a`: false, `\Device\a`: false,
-		`.`: false, `.\a`: false, `a\.\b`: false, `a\..`: false, `a\..\b`: false, `..\a\..\b`: false, `..\\a`: false,
+		`.`: false, `.\`: false, `.\.\a`: false, `..\.\a`: false, `a\.\b`: false, `a\..`: false, `a\..\b`: false, `..\a\..\b`: false, `..\\a`: false,
 		`C:\..\a`: false, `a.`: false, `a.\b`: false, `a...\b`: false, `...`: false, `a `: false, `a \b`: false, `.. \a`: false, ` `: false,
 		`a:b`: false, `C:\a:b`: false, `a*`: false, `a?`: false, `a|b`: false, `"a"`: false, `<a`: false, "a\x01": false, "a\x00": false,
 		`\\host\share \a`: false, `\\host.\share\a`: false, `\\?\C:\a`: false, `\\.\C:\a`: false, `\??\C:\a`: false,
@@ -308,30 +324,126 @@ func TestLeadsThroughAMountedVolume(t *testing.T) {
 	if err := Leads(filepath.Join(at, "Windows"), dir); err != nil {
 		t.Errorf("a mounted volume: %v", err)
 	}
+	info, err := os.Lstat(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target, kind := linkTarget(at, info); target != "" || kind != notALink {
+		t.Errorf("a mounted volume: %q %v", target, kind)
+	}
+	if read, err := os.Readlink(at); err != nil || !strings.HasPrefix(read, volumePrefix) {
+		t.Errorf("not a mounted volume: %q %v", read, err)
+	}
 	junction(t, strings.TrimSpace(string(out))+`Windows\`, filepath.Join(dir, "inside"))
 	if err := Leads(filepath.Join(dir, "inside"), dir); !errors.Is(err, ErrElsewhere) {
 		t.Errorf("a folder in a volume: %v", err)
 	}
 }
 
-// A8: a reparse point that is neither a symbolic link nor a junction isn't a link.
-// CI has no sync client to make one, so its kind is made up.
-func TestLeadsOtherReparsePoint(t *testing.T) {
-	info := fakeInfo{mode: os.ModeIrregular}
-	p := filepath.Join(folder(t), "f")
-	if err := os.WriteFile(p, nil, 0o600); err != nil {
+// reparse is the data of a reparse point with target at offset from in the names, and
+// length bytes long.
+func reparse(tag uint32, target string, relative bool, from, length int) []byte {
+	le := binary.LittleEndian
+	var names []byte
+	for _, c := range utf16.Encode([]rune(target)) {
+		names = le.AppendUint16(names, c)
+	}
+	body := le.AppendUint16(le.AppendUint16(nil, uint16(from)), uint16(length)) //nolint:gosec // small
+	body = le.AppendUint32(body, 0)
+	if tag == tagSymlink {
+		flags := uint32(0)
+		if relative {
+			flags = relativeFlag
+		}
+		body = le.AppendUint32(body, flags)
+	}
+	body = append(body, names...)
+	data := le.AppendUint16(le.AppendUint32(nil, tag), uint16(len(body))) //nolint:gosec // small
+	return append(le.AppendUint16(data, 0), body...)
+}
+
+// R1, R1a, A8: a link's data as anyone could have written it.
+func TestParseReparse(t *testing.T) {
+	whole := func(tag uint32, target string, relative bool) []byte {
+		return reparse(tag, target, relative, 0, 2*len(target))
+	}
+	const a = `\??\C:\a`
+	for name, tc := range map[string]struct {
+		data   []byte
+		target string
+		kind   int
+	}{
+		"a drive":                  {whole(tagSymlink, a, false), `C:\a`, symbolicLink},
+		"a share":                  {whole(tagSymlink, `\??\UNC\h\s`, false), `\\h\s`, symbolicLink},
+		"relative":                 {whole(tagSymlink, `..\a`, true), `..\a`, symbolicLink},
+		"a junction":               {whole(tagMountPoint, a+`\`, false), `C:\a\`, junctionLink},
+		"a mounted volume":         {whole(tagMountPoint, `\??\Volume{1}\`, false), "", notALink},
+		"a folder in a volume":     {whole(tagMountPoint, `\??\Volume{1}\a\`, false), `\\?\Volume{1}\a\`, junctionLink},
+		"a link to a volume":       {whole(tagSymlink, `\??\Volume{1}\`, false), `\\?\Volume{1}\`, symbolicLink},
+		"part of the names":        {reparse(tagSymlink, "xx"+a+"yy", false, 4, 2*len(a)), `C:\a`, symbolicLink},
+		"a file in the cloud":      {whole(0x9000001A, "x", false), "", notALink},
+		"another tag, no data":     {reparse(0x9000001A, "", false, 0, 0)[:8], "", notALink},
+		"a zero":                   {whole(tagSymlink, "a\x00\\..\\..\\b", true), "", symbolicLink},
+		"a zero at the end":        {whole(tagMountPoint, a+"\x00", false), "", junctionLink},
+		"no target":                {whole(tagSymlink, "", true), "", symbolicLink},
+		"not from the object tree": {whole(tagSymlink, `C:\a`, false), "", symbolicLink},
+		"not marked relative":      {whole(tagSymlink, `a`, false), "", symbolicLink},
+		"longer than the names":    {reparse(tagSymlink, a, false, 0, 2*len(a)+2), "", symbolicLink},
+		"from behind the names":    {reparse(tagMountPoint, a, false, 0xFFFE, 0xFFFE), "", junctionLink},
+		"an odd length":            {reparse(tagSymlink, a, false, 0, 2*len(a)-1), "", symbolicLink},
+		"an odd offset":            {reparse(tagSymlink, a, false, 1, 2), "", symbolicLink},
+		"nothing":                  {nil, "", symbolicLink},
+	} {
+		if target, kind := parseReparse(tc.data); target != tc.target || kind != tc.kind {
+			t.Errorf("%s: %q %v, want %q %v", name, target, kind, tc.target, tc.kind)
+		}
+	}
+	// Cut short anywhere, a link has no target.
+	for _, tag := range []uint32{tagSymlink, tagMountPoint} {
+		data := whole(tag, a, false)
+		for n := range data {
+			if target, kind := parseReparse(data[:n]); target != "" || kind == notALink {
+				t.Errorf("%x, %d bytes: %q %v", tag, n, target, kind)
+			}
+		}
+	}
+	// So has one whose own length is shorter than its names.
+	data := whole(tagSymlink, a, false)
+	data[4] -= 2
+	if target, _ := parseReparse(data); target != "" {
+		t.Errorf("a short length: %q", target)
+	}
+}
+
+// R1, A8: an ordinary link's target is the one that Go reads.
+func TestLinkTargetIsWhatGoReads(t *testing.T) {
+	dir := folder(t)
+	at := func(rel string) string { return filepath.Join(dir, rel) }
+	if err := os.Mkdir(at("real"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if target, kind := linkTarget(p, info); target != "" || kind != notALink {
-		t.Errorf("an irregular file: %q %v", target, kind)
+	symlink(t, at("real"), at("absolute"))
+	symlink(t, `.\real`, at("relative"))
+	symlink(t, `\\localhost\no-such-share\x`, at("share"))
+	junction(t, at("real"), at("junction"))
+	for name, want := range map[string]int{"absolute": symbolicLink, "relative": symbolicLink, "share": symbolicLink, "junction": junctionLink, "real": notALink} {
+		info, err := os.Lstat(at(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, kind := linkTarget(at(name), info)
+		read, err := os.Readlink(at(name))
+		if kind != want || target != read || (err == nil) != (want != notALink) {
+			t.Errorf("%s: %q %v, Go reads %q %v", name, target, kind, read, err)
+		}
 	}
-	// A symbolic link whose target can't be read still counts as one.
-	if target, kind := linkTarget(p, fakeInfo{mode: os.ModeSymlink}); kind != symbolicLink || target != "" {
-		t.Errorf("a link that can't be read: %q %v", target, kind)
-	}
-	// So does an entry that Windows can't say the kind of.
-	if target, kind := linkTarget(p+"none", info); target != "" || kind != junctionLink {
-		t.Errorf("an entry of an unknown kind: %q %v", target, kind)
+	// An entry that can't be read counts as a link, with no target.
+	for _, mode := range []os.FileMode{os.ModeSymlink, os.ModeIrregular} {
+		for _, name := range []string{"real", "none"} {
+			if target, kind := linkTarget(at(name), fakeInfo{mode: mode}); target != "" || kind == notALink {
+				t.Errorf("%s as %v: %q %v", name, mode, target, kind)
+			}
+		}
 	}
 }
 

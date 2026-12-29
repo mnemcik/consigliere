@@ -23,12 +23,13 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
   cg asks about, below the looking folder, and for the target of each link. Anything else counts as leading elsewhere, before
   anything is looked up under that name. The form is:
   - It begins with a drive letter, a colon and a backslash, or with a server and a share. A link's target can also be relative:
-    then it begins with a name, or with one or more `..`, which stand nowhere else.
+    then it begins with a name, or with one or more `..`, which stand nowhere else. One `.\` may stand before either.
   - The separator is a backslash. No name ends in a dot or a space, and none has a control character or one of `<>:"|?*`.
   - `..` doesn't lead out of a folder that is a junction, nor out of a drive or a share.
 
   A path from one of git's files is first put into the form (`/` turned into `\`, then cleaned), and exactly that form is checked
-  and looked up.
+  and looked up. When cg resolves such a path, the result is a new path: it is used only when it is in the form too, else the
+  checkout counts as not confirmed. The target of a link is read in full: one with a zero character in it isn't in the form.
 - **R2** The parts of a path that are the looking folder itself aren't checked: whoever asks is there already. They are the looking
   folder only when they are written exactly like it. In another spelling, upper and lower case included, they are checked.
 - **R3** Before cg follows `.git`, the path that `gitdir:`, `commondir` or `gitdir` names, one of those files, or `objects` or `refs`

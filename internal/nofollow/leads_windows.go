@@ -8,17 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 // maxLinks is how many links Leads goes through, as filepath.EvalSymlinks does.
 const maxLinks = 255
-
-// tagMountPoint marks a junction, or a volume mounted in a folder.
-const tagMountPoint = 0xA0000003
-
-// volumePrefix starts the target of a volume that is mounted in a folder.
-const volumePrefix = `\\?\Volume{`
 
 // Leads looks at where path leads before a caller follows it, for one that looks
 // from the folder base. It reads the target of each symbolic link and junction on
@@ -128,8 +121,8 @@ func (w *walk) resolved() (string, error) {
 	return w.real, nil
 }
 
-// from walks rest from at, a folder that was walked already, and returns where it leads. rest is names, after ".."
-// when it comes from a link's target.
+// from walks rest from at, a folder that was walked already, and returns where it
+// leads. rest is names, after ".." when it comes from a link's target.
 func (w *walk) from(at, rest string) (string, error) {
 	parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '\\' })
 	for i, part := range parts {
@@ -174,6 +167,7 @@ func (w *walk) from(at, rest string) (string, error) {
 		if vol := filepath.VolumeName(target); vol != "" {
 			return w.from(vol+`\`, target[len(vol):]+left)
 		}
+		target = strings.TrimPrefix(target, `.\`)
 		if w.base != "" && strings.HasPrefix(target, "..") {
 			// It may lead out of base, which wasn't resolved.
 			if in, ok := below(at, w.base); ok || at == w.base {
@@ -203,16 +197,22 @@ func up(at string) (string, error) {
 	return dir, nil
 }
 
+// Written reports whether the absolute path p is written in the one form that is
+// followed. A path that was resolved is a new one: Go puts long names in the place of
+// short ones.
+func Written(p string) bool { return filepath.VolumeName(p) != "" && written(p) }
+
 // written reports whether p is written in the one form that is followed, which Go and
 // Windows read the same way: a drive and a backslash, or a server and a share, and
 // then names. The target of a symbolic link can also be relative: names, with ".."
-// only before them.
+// only before them, and one "." before everything.
 func written(p string) bool {
 	vol := filepath.VolumeName(p)
 	rest := p[len(vol):]
 	switch {
 	case vol == "":
 		up := false
+		rest = strings.TrimPrefix(rest, `.\`)
 		for rest == ".." || strings.HasPrefix(rest, `..\`) {
 			rest, up = strings.TrimPrefix(rest[2:], `\`), true
 		}
@@ -252,49 +252,4 @@ func sameShare(a, b string) bool {
 		return r
 	}
 	return strings.Map(lower, a) == strings.Map(lower, b)
-}
-
-// The kinds of an entry that linkTarget tells apart.
-const (
-	notALink = iota
-	symbolicLink
-	junctionLink
-)
-
-// linkTarget returns where the entry at path leads when it is a symbolic link or a
-// junction, "" when its target can't be read. Anything else isn't a link: also a file
-// or folder that a sync client keeps in the cloud, and a volume mounted in a folder.
-func linkTarget(path string, info fs.FileInfo) (target string, kind int) {
-	if info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
-		return "", notALink
-	}
-	target, err := os.Readlink(path) // fails for every other kind
-	switch {
-	case info.Mode()&fs.ModeSymlink != 0:
-		return target, symbolicLink
-	case err != nil:
-		if ok, ferr := isMountPoint(path); ferr == nil && !ok {
-			return "", notALink
-		}
-		return "", junctionLink
-	}
-	if strings.HasPrefix(target, volumePrefix) && strings.Count(target[len(volumePrefix):], `\`) == 1 && strings.HasSuffix(target, `}\`) {
-		return "", notALink
-	}
-	return target, junctionLink
-}
-
-// isMountPoint reports whether the entry at path is marked as a junction.
-func isMountPoint(path string) (bool, error) {
-	p, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return false, err
-	}
-	var data syscall.Win32finddata
-	h, err := syscall.FindFirstFile(p, &data)
-	if err != nil {
-		return false, err
-	}
-	_ = syscall.FindClose(h)
-	return data.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 && data.Reserved0 == tagMountPoint, nil
 }
