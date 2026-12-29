@@ -877,8 +877,12 @@ one's area files refuse it too.
 
 A folder without a `.cg.json` counts as a workspace when it has `CLAUDE.md`,
 `areas/INDEX.md` and `projects/TODO.md`. When all three are there and one is a link
-that cg doesn't follow, the folder isn't a workspace, but the push check only
-refuses, because it could be one. When one of the three is missing, nothing changes.
+that cg doesn't follow, the folder isn't a workspace for cg's commands, but it could
+be one. When the project directory leads to it, the hooks treat it like one whose
+`.cg.json` can't be read: the push check goes by that folder's own refusals, gives no
+allow, and says which file isn't followed. The push rules of a workspace around it
+don't apply then. If `areas` itself is the link, its push rules can't be read. When
+one of the three is missing, nothing changes.
 
 While the `.cg.json` can't be read:
 
