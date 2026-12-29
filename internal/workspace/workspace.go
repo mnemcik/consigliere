@@ -554,8 +554,9 @@ func HasStructuralMarkers(dir string) bool {
 
 // markers is HasStructuralMarkers for a caller that has to know when no marker is
 // missing, as far as cg can tell, but not all were found. unsure is a MarkerError for
-// the first one that cg doesn't follow. When one can't be looked up, it is why: nothing
-// shows then that the folder has all three.
+// the first one that cg doesn't follow. When cg can't look at where one leads, which
+// only Windows needs, it is why: nothing shows then that the folder has all three. One
+// that os.Stat can't look up counts as missing.
 func markers(dir string) (found bool, unsure error) {
 	for _, m := range []string{
 		"CLAUDE.md",

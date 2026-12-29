@@ -882,8 +882,7 @@ be one. When the project directory leads to it, the hooks treat it like one whos
 `.cg.json` can't be read: the push check goes by that folder's own refusals, gives no
 allow, and says which file isn't followed. The push rules of a workspace around it
 don't apply then. If `areas` itself is the link, its push rules can't be read. When
-one of the three is missing, nothing changes. When the lookup of one fails
-for another reason, the workspace around it counts, but only its refusals.
+one of the three is missing, nothing changes.
 
 While the `.cg.json` can't be read:
 

@@ -141,18 +141,22 @@ func (r *hookRoot) notice() string {
 	if r.unreadable == nil {
 		return ""
 	}
+	files := "the area files"
 	n, rules := cantReadConfig(r.dir, r.unreadable), workspace.Held(r.unreadable) // else the whole folder can't be looked at
 	var marker *workspace.MarkerError
 	if errors.As(r.unreadable, &marker) {
 		n = fmt.Sprintf("cg doesn't read %s (%s), so it can't tell whether that folder is a workspace",
 			session.Neutralise(filepath.Join(r.dir, marker.File)), session.Neutralise(marker.Err.Error()))
 		rules = nofollow.IsDir(filepath.Join(r.dir, "areas")) // the push check reads no linked one
+		if filepath.Dir(marker.File) == "areas" {
+			files = "the other area files"
+		}
 	}
 	n += ". Until that is fixed, cg's hooks use the defaults for its settings. "
 	if !rules {
 		return n + "The push rules in the area files there can't be read either."
 	}
-	return n + "The push rules in the area files still refuse, but cg lets no push through on its own."
+	return n + "The push rules in " + files + " still refuse, but cg lets no push through on its own."
 }
 
 // cantReadConfig says that dir's .cg.json can't be read, and why.

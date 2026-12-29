@@ -69,7 +69,10 @@ func TestPushGateMarkerOnAShare(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			file := filepath.Join(dir, filepath.FromSlash(tc.linked))
+			file, rules := filepath.Join(dir, filepath.FromSlash(tc.linked)), "in the area files still refuse"
+			if tc.linked == "areas/INDEX.md" {
+				rules = "in the other area files still refuse"
+			}
 			for _, project := range []string{dir, filepath.Join(dir, "projects")} {
 				setHookEnv(t, "", project)
 				for command, want := range map[string]string{
@@ -83,8 +86,8 @@ func TestPushGateMarkerOnAShare(t *testing.T) {
 						if message != "" {
 							t.Errorf("%q: message %q, want none", command, message)
 						}
-					} else if !strings.Contains(message, file) || !strings.Contains(message, "still refuse") {
-						t.Errorf("%q: message %q, want it to name %s", command, message, file)
+					} else if !strings.Contains(message, file) || !strings.Contains(message, rules) {
+						t.Errorf("%q: message %q, want %s and %q", command, message, file, rules)
 					}
 				}
 			}
@@ -110,10 +113,10 @@ func TestPushGateAreasOnAShare(t *testing.T) {
 }
 
 // The reminder of the repo-gate comes in such a folder too, and session start names the
-// file. For the session commands the folder is still no workspace.
+// file and pulls nothing. For the session commands the folder is still no workspace.
 func TestOtherHooksMarkerOnAShare(t *testing.T) {
 	clearSessionEnv(t)
-	dir := t.TempDir()
+	dir := externalClone(t, "org/w") // a repository, so that there is something to pull
 	markedFolder(t, dir, "CLAUDE.md")
 	setHookEnv(t, "", dir)
 	ext := externalClone(t, "org/r")
@@ -126,8 +129,8 @@ func TestOtherHooksMarkerOnAShare(t *testing.T) {
 		t.Errorf("an add: %q, want the reminder", out)
 	}
 	out := runHook(t, dir, map[string]any{"session_id": "s"}, "session", "pull-latest")
-	if _, message := hookMessage(t, out); !strings.Contains(message, filepath.Join(dir, "CLAUDE.md")) {
-		t.Errorf("session start doesn't name the file: %q", out)
+	if _, message := hookMessage(t, out); !strings.Contains(message, filepath.Join(dir, "CLAUDE.md")) || !strings.Contains(message, "Auto-pull skipped") {
+		t.Errorf("session start doesn't name the file, or pulls: %q", out)
 	}
 	if v := viewSession(dir, dir); v.commands != "" || v.repo != "" {
 		t.Errorf("the commands take the folder for a workspace: %+v", v)
