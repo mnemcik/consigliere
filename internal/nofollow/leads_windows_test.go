@@ -268,15 +268,26 @@ func TestWrittenForm(t *testing.T) {
 	}
 }
 
+// volume returns the name of the volume that p is on, with a backslash at its end.
+func volume(t *testing.T, p string) string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "mountvol", filepath.VolumeName(p)+`\`, "/L").Output() //nolint:gosec // a test fixture
+	if err != nil {
+		t.Skipf("no volume name: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // R2, A8: the looking folder isn't checked, but it is when it is written in another case.
+// Here it is a junction that would be refused.
 func TestLeadsFromAnotherSpelling(t *testing.T) {
 	dir := folder(t)
-	symlink(t, `\\localhost\no-such-share\x`, filepath.Join(dir, "ws"))
 	at, other := filepath.Join(dir, "ws"), filepath.Join(dir, "WS")
+	junction(t, volume(t, dir)+`Windows\`, at)
 	for _, tc := range []struct {
 		path string
 		want error
-	}{{at, nil}, {other, ErrElsewhere}, {other + `\a`, ErrElsewhere}} {
+	}{{at, nil}, {at + `\none`, nil}, {other, ErrElsewhere}, {other + `\none`, ErrElsewhere}} {
 		if err := Leads(tc.path, at); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.path, err, tc.want)
 		}
@@ -309,15 +320,12 @@ func TestLeadsThroughManyLinks(t *testing.T) {
 // A8: a volume that is mounted in a folder is part of the path like any folder.
 func TestLeadsThroughAMountedVolume(t *testing.T) {
 	dir := folder(t)
-	out, err := exec.CommandContext(t.Context(), "mountvol", filepath.VolumeName(dir)+`\`, "/L").Output() //nolint:gosec // a test fixture
-	if err != nil {
-		t.Skipf("no volume name: %v", err)
-	}
+	vol := volume(t, dir)
 	at := filepath.Join(dir, "vol")
 	if err := os.Mkdir(at, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.CommandContext(t.Context(), "mountvol", at, strings.TrimSpace(string(out))).CombinedOutput(); err != nil { //nolint:gosec // as above
+	if out, err := exec.CommandContext(t.Context(), "mountvol", at, vol).CombinedOutput(); err != nil { //nolint:gosec // a test fixture
 		t.Skipf("can't mount a volume here: %v %s", err, out)
 	}
 	t.Cleanup(func() { _ = exec.Command("mountvol", at, "/D").Run() }) //nolint:gosec,noctx // as above, after the test's context ended
@@ -334,7 +342,7 @@ func TestLeadsThroughAMountedVolume(t *testing.T) {
 	if read, err := os.Readlink(at); err != nil || !strings.HasPrefix(read, volumePrefix) {
 		t.Errorf("not a mounted volume: %q %v", read, err)
 	}
-	junction(t, strings.TrimSpace(string(out))+`Windows\`, filepath.Join(dir, "inside"))
+	junction(t, vol+`Windows\`, filepath.Join(dir, "inside"))
 	if err := Leads(filepath.Join(dir, "inside"), dir); !errors.Is(err, ErrElsewhere) {
 		t.Errorf("a folder in a volume: %v", err)
 	}

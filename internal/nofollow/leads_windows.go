@@ -55,10 +55,14 @@ func absolute(p string) (string, error) {
 	return filepath.Join(dir+`\`, p), nil
 }
 
-// below returns the part of path below the folder base, both clean. In another case,
-// base can be another folder.
+// below returns the part of path below the folder base, both clean, "" when path isn't
+// below it. In another case, base can be another folder.
 func below(path, base string) (string, bool) {
-	return strings.CutPrefix(path, strings.TrimSuffix(base, `\`)+`\`)
+	rest, ok := strings.CutPrefix(path, strings.TrimSuffix(base, `\`)+`\`)
+	if !ok {
+		return "", false
+	}
+	return rest, true
 }
 
 // walk goes along a path as Windows does: a symbolic link is replaced by its target,
