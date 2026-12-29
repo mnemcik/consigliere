@@ -53,34 +53,39 @@ func (h *Hold) MarshalJSON() ([]byte, error) {
 func (h *Hold) String() string {
 	s := h.For
 	if h.Note != "" {
-		s += ": " + Neutralise(h.Note)
+		s += ": " + h.shortNote(maxHoldNote)
 	}
 	return s + " (since " + h.Since.Local().Format("2006-01-02 15:04") + ")"
 }
 
 // mark is the hold as the status line shows it.
 func (h *Hold) mark() string {
-	note := []rune(Neutralise(h.Note))
-	if len(note) == 0 {
+	if h.Note == "" {
 		return holdMarks[h.For]
 	}
-	if len(note) > shownHoldNote {
-		note = append(note[:shownHoldNote:shownHoldNote], '…')
+	return holdMarks[h.For] + " " + h.shortNote(shownHoldNote)
+}
+
+// shortNote is the note, neutralised and cut to limit characters: a badge file
+// that cg hold didn't write can hold a longer one.
+func (h *Hold) shortNote(limit int) string {
+	note := []rune(Neutralise(h.Note))
+	if len(note) > limit {
+		note = append(note[:limit:limit], '…')
 	}
-	return holdMarks[h.For] + " " + string(note)
+	return string(note)
 }
 
 // parseHold reads the "hold" key of a state file. A value of another shape, or
-// one that names something else to wait for, is no hold.
+// one that names something else to wait for, is no hold. The key is read by its
+// exact name, as ClearHold removes it.
 func parseHold(data []byte) *Hold {
-	var f struct {
-		Hold json.RawMessage `json:"hold"`
-	}
-	if jsonx.Unmarshal(data, &f) != nil || len(f.Hold) == 0 {
+	var f map[string]json.RawMessage
+	if jsonx.Unmarshal(data, &f) != nil || len(f[keyHold]) == 0 {
 		return nil
 	}
 	var r holdRecord
-	if jsonx.Unmarshal(f.Hold, &r) != nil || holdMarks[r.For] == "" {
+	if jsonx.Unmarshal(f[keyHold], &r) != nil || holdMarks[r.For] == "" {
 		return nil
 	}
 	since, err := time.Parse(time.RFC3339, r.Since)
@@ -106,11 +111,10 @@ func SetHold(root, sessionID, what, note string, now time.Time) (*Hold, error) {
 		return nil, fmt.Errorf("the note has %d characters; at most %d are kept", n, maxHoldNote)
 	}
 	h := &Hold{For: what, Note: note, Since: now.UTC().Truncate(time.Second)}
-	// Looked at before the lock too, so that a session without a badge gets no
-	// lock file.
+	// Looked at before the lock too, so that a refusal leaves no lock file.
 	if c, err := ReadContext(root, sessionID); err != nil {
 		return nil, err
-	} else if c == nil {
+	} else if c == nil || strings.TrimSpace(c.Project) == "" {
 		return nil, ErrNoProject
 	}
 	return h, withBadgeLock(root, sessionID, func() error {

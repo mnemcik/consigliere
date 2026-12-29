@@ -69,6 +69,9 @@ Not changed: `.cg.json`, every hook and its settings, and the gate's text.
   in, and the one `CG_WORKSPACE` names. A hold in any other workspace the session was in stays until its badge is pruned,
   or until `cg hold clear --session-id <id>` runs there.
 - A session that moved to another workspace and recorded no project there can't be put on hold until it does so.
+- In the VS Code extension, Claude Code can put the open file's path or the selected text before a prompt. A `cg hold`
+  prompt isn't recognised then: it reaches the model and ends an earlier hold. The command in a terminal works, and so does
+  the prompt with the extension's settings Attach Open File and Attach Selection turned off.
 - With another agent than Claude Code, or a workspace without the gate hook, only the command works, and only
   `clear`, `set-context` or `pause` end a hold.
 

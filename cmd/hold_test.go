@@ -252,7 +252,64 @@ func TestPromptInAnotherWorkspaceEndsHold(t *testing.T) {
 	if _, err := runHoldCmd(t, x, "clear", "--session-id", "s1"); err == nil || !strings.Contains(err.Error(), session.ContextFile(x, "s1")) || heldBy(t, w) != nil {
 		t.Errorf("clear past a damaged badge: %v", err)
 	}
+	// Both damaged: both are named, on one line.
+	writeBadge(t, w, "s1", "broken", time.Now())
+	if _, err := runHoldCmd(t, x, "clear", "--session-id", "s1"); err == nil || strings.Contains(err.Error(), "\n") ||
+		!strings.Contains(err.Error(), session.ContextFile(x, "s1")) || !strings.Contains(err.Error(), "; "+session.ContextFile(w, "s1")) {
+		t.Errorf("clear with two damaged badges: %v", err)
+	}
+	if err := os.Remove(session.ContextFile(w, "s1")); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := runHoldCmd(t, x, "sleep", "--session-id", "s1"); err == nil || heldBy(t, w) != nil {
 		t.Errorf("a hold without a project in X: %s", out)
+	}
+}
+
+// Two workspaces of one repository share their badges: the badge is handled
+// once, and an old one is pruned with its hold instead of renewed.
+func TestHoldInWorkspacesOfOneRepository(t *testing.T) {
+	requireGit(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	clearSessionEnv(t)
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "both"), "w", `{"type":"consigliere"}`)
+	writeFile(t, repo, "x/.cg.json", `{"type":"consigliere"}`)
+	w, x := filepath.Join(repo, "w"), filepath.Join(repo, "x")
+	startedIn(t, w, x)
+	t.Setenv(envWorkspace, w)
+	if v := viewSession(x, ""); v.commands != x || v.repo != w {
+		t.Fatalf("the fixture has one workspace: %+v", v)
+	}
+
+	writeBadge(t, repo, "s1", "broken", time.Now())
+	_, err := runHoldCmd(t, x, "clear", "--session-id", "s1")
+	if err == nil || strings.Count(err.Error(), session.ContextFile(repo, "s1")) != 1 {
+		t.Errorf("clear with a damaged badge: %v", err)
+	}
+
+	writeBadge(t, repo, "s1", `{"area":"a","project":"p","hold":{"for":"sleep","note":"","since":"2026-12-20T14:00:00Z"}}`, time.Now().Add(-30*24*time.Hour))
+	if _, err := runSession(t, x, `{"session_id":"s1","cwd":"`+filepath.ToSlash(x)+`","prompt":"go on"}`, "start-gate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(session.ContextFile(repo, "s1")); !os.IsNotExist(err) {
+		t.Errorf("the old badge is still there (%v)", err)
+	}
+}
+
+// Where cg accepts no workspace, a prompt doesn't write a badge that the current
+// folder's repository brought.
+func TestPromptOutsideWorkspaceKeepsHold(t *testing.T) {
+	requireGit(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	clearSessionEnv(t)
+	unsetEnv(t, envWorkspace)
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "plain"), "", "")
+	writeBadge(t, repo, "s1", `{"area":"a","project":"p","hold":{"for":"sleep","note":"","since":"2026-12-20T14:00:00Z"}}`, time.Now())
+	out, err := runSession(t, repo, `{"session_id":"s1","cwd":"`+filepath.ToSlash(repo)+`","prompt":"go on"}`, "start-gate")
+	if err != nil || !strings.Contains(out, "<user-prompt-submit-hook>") {
+		t.Fatalf("no gate: %v\n%s", err, out)
+	}
+	if heldBy(t, repo) == nil {
+		t.Error("the prompt ended the hold")
 	}
 }

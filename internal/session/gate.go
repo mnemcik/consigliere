@@ -112,6 +112,9 @@ type GateInput struct {
 	// where paused projects are looked up (in every worktree, see LookUp).
 	// Empty skips the lookup.
 	WorkspaceRoot string
+	// EndHold ends the session's hold. Not set when root is only the current
+	// folder's repository, which cg accepts as no workspace.
+	EndHold bool
 	// Notice is the caller's word about the workspace the agent is in, added to
 	// the long and the short form; "" for none.
 	Notice string
@@ -139,7 +142,7 @@ func Gate(ctx context.Context, root string, in *GateInput, gateTemplatePath stri
 
 	// Somebody works in the session again. After the pruning, which goes by the
 	// badge's age. A failure leaves the hold, and the prompt goes on.
-	if ValidSessionID(in.SessionID) {
+	if in.EndHold && ValidSessionID(in.SessionID) {
 		_, _ = ClearHold(root, in.SessionID)
 	}
 

@@ -1397,13 +1397,18 @@ session, `sleep` that it was set aside on purpose. The note is optional and has 
 most 200 characters. The state is the `hold` key of the session's badge file and
 is recorded nowhere else. The session needs a recorded project.
 
-- **Typed as a prompt** in Claude Code, on one line, the text never reaches the
+- **Typed as a prompt** in Claude Code, on one line, the text doesn't reach the
   model: the start gate runs it, blocks the prompt and shows the outcome. What
   follows the first word is the note as typed. It isn't a shell line, so quotes
   aren't needed, and flags aren't recognised. A `!` command works too, but Claude
   Code answers its output unless `respondToBashCommands` is `false`.
+- **In the VS Code extension**, Claude Code can put the open file's path or the
+  selected text before a prompt. The start gate doesn't recognise the prompt then:
+  it reaches the model and ends an earlier hold. Run the command in a terminal, or
+  turn off the extension's settings Attach Open File and Attach Selection.
 - **As a command**, in a terminal or run by the agent, it takes `--session-id` or
-  the environment's session ID, as `cg session pause` does.
+  the environment's session ID, as `cg session pause` does. A note with a word that
+  starts with `-` goes after `--`: `cg hold person -- back in -5 min`.
 - **The next prompt ends the hold**, except a slash command and the other prompts
   the gate lets through silently. Claude Code also runs the gate for prompts that
   nobody typed (a scheduled one, a subagent's or a background task's report, a

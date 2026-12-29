@@ -42,7 +42,11 @@ whatever its age, with the hold and since when.
 
 Typed as a prompt in a session, on one line, the same text costs no model turn:
 the session-start gate runs it and the prompt goes no further. There, everything
-after the first word is the note, and flags aren't recognised.
+after the first word is the note, and flags aren't recognised. In the VS Code
+extension the prompt can reach the model, when Claude Code puts the open file or
+the selected text before it: run the command in a terminal there.
+
+On the command line, a note with a word that starts with - goes after --.
 
 The next prompt in the session ends the hold, except a slash command and the
 other prompts the gate lets through. So does a prompt that the agent's program
@@ -55,6 +59,7 @@ The session must have recorded its project (cg session set-context).
 ` + sessionIDHelp,
 	Example: `  cg hold person Alex, contract review
   cg hold session waits for the test results
+  cg hold person -- back in -5 min
   cg hold clear`,
 	RunE: runHold,
 }
@@ -107,9 +112,14 @@ func hold(ctx context.Context, view *sessionView, root, id, word, note string) (
 			return "", fmt.Errorf("clear takes no note; %s", holdUsage)
 		}
 		cleared, err := session.ClearHold(root, id)
-		if own := ownHoldRoot(ctx, view); own != "" {
+		if own := ownHoldRoot(ctx, view, root); own != "" {
 			there, ownErr := session.ClearHold(own, id)
-			cleared, err = cleared || there, errors.Join(err, ownErr)
+			cleared = cleared || there
+			if err != nil && ownErr != nil {
+				err = fmt.Errorf("%w; %w", err, ownErr) // on one line, for the gate's answer
+			} else if ownErr != nil {
+				err = ownErr
+			}
 		}
 		if err != nil {
 			return "", err
@@ -125,19 +135,24 @@ func hold(ctx context.Context, view *sessionView, root, id, word, note string) (
 }
 
 // ownHoldRoot is the badge root of the session's own workspace when the agent is
-// in another one, else "". A hold can be in the badge there, too.
-func ownHoldRoot(ctx context.Context, view *sessionView) string {
+// in another one, else "". A hold can be in the badge there, too. It is "" as well
+// when that is root, the one the caller handles: two workspaces of one repository
+// share their badges.
+func ownHoldRoot(ctx context.Context, view *sessionView, root string) string {
 	if view.repo == "" || view.repo == view.commands {
 		return ""
 	}
 	badge, _, _ := rootsOf(ctx, view.repo)
+	if badge == root {
+		return ""
+	}
 	return badge
 }
 
 // endOwnHold ends the session's hold in its own workspace, for an agent that is
 // in another one: session.Gate ends only the hold there. A failure leaves it.
-func endOwnHold(ctx context.Context, view *sessionView, id string) {
-	if own := ownHoldRoot(ctx, view); own != "" && session.ValidSessionID(id) {
+func endOwnHold(ctx context.Context, view *sessionView, root, id string) {
+	if own := ownHoldRoot(ctx, view, root); own != "" && session.ValidSessionID(id) {
 		_, _ = session.ClearHold(own, id)
 	}
 }

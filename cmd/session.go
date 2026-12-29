@@ -807,7 +807,8 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 		answerHoldPrompt(ctx, cmd.OutOrStdout(), &view, root, in.SessionID, holdWord, holdNote)
 		return nil
 	}
-	endOwnHold(ctx, &view, in.SessionID)
+	endOwnHold(ctx, &view, root, in.SessionID)
+	inWorkspace := root != ""
 	if root == "" {
 		var err error
 		if root, err = gitx.CommonRoot(ctx, cwd); err != nil {
@@ -830,6 +831,7 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 		SessionID:     in.SessionID,
 		CWD:           cwd,
 		WorkspaceRoot: wsRoot,
+		EndHold:       inWorkspace,
 		Notice:        gateNotice(&view),
 	}, tpl, s.PruneDays)
 	if emit {

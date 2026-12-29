@@ -95,6 +95,9 @@ func TestSetHoldRefuses(t *testing.T) {
 			if string(data) != tc.badge || (err != nil) != (tc.badge == "") {
 				t.Errorf("badge = %q (%v), want it unchanged", data, err)
 			}
+			if locks, _ := filepath.Glob(filepath.Join(ContextDir(root), "*.lock")); len(locks) > 0 {
+				t.Errorf("left %v", locks)
+			}
 		})
 	}
 	root := t.TempDir()
@@ -142,6 +145,22 @@ func TestDamagedHoldKeepsBadge(t *testing.T) {
 		if !strings.HasSuffix(got, "[ops/api]\x1b[0m") {
 			t.Errorf("hold %s: status line %q", v, got)
 		}
+	}
+}
+
+// Only the exact key counts: ClearHold couldn't end another one.
+func TestHoldKeyIsExact(t *testing.T) {
+	root := t.TempDir()
+	writeRaw(t, root, `{"project":"api","HOLD":{"for":"person","note":"","since":"2026-12-29T14:00:00Z"}}`)
+	if c, err := ReadContext(root, "s1"); err != nil || c.Hold != nil {
+		t.Errorf("read %+v (%v)", c, err)
+	}
+}
+
+func TestLongNoteIsCut(t *testing.T) {
+	h := &Hold{For: HoldPerson, Note: strings.Repeat("é", 201), Since: holdTime}
+	if got := h.String(); !strings.HasPrefix(got, "person: "+strings.Repeat("é", 200)+"… (since ") {
+		t.Errorf("printed as %q", got)
 	}
 }
 
@@ -211,7 +230,7 @@ func TestGateEndsHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, prompt := range []string{"/compact", "just a quick question"} {
-		if _, emit := Gate(t.Context(), root, &GateInput{Prompt: prompt, SessionID: "s1", CWD: root}, "", 0); emit {
+		if _, emit := Gate(t.Context(), root, &GateInput{Prompt: prompt, SessionID: "s1", CWD: root, EndHold: true}, "", 0); emit {
 			t.Errorf("%q got the gate", prompt)
 		}
 		if _, held := readRaw(t, root)["hold"]; !held {
@@ -233,7 +252,7 @@ func TestGateEndsHold(t *testing.T) {
 	if err := os.Chtimes(path, older, older); err != nil {
 		t.Fatal(err)
 	}
-	Gate(t.Context(), root, &GateInput{Prompt: "go on", SessionID: "s1", CWD: root}, "", 7)
+	Gate(t.Context(), root, &GateInput{Prompt: "go on", SessionID: "s1", CWD: root, EndHold: true}, "", 7)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the old badge is still there (%v)", err)
 	}
@@ -258,6 +277,18 @@ func TestSessionEndDropsHoldOfKeptBadge(t *testing.T) {
 	}
 	if fi, err := os.Stat(path); err != nil || !fi.ModTime().Equal(old) {
 		t.Errorf("the badge's time changed (%v)", err)
+	}
+}
+
+func TestSessionEndDropsHoldOfPausedBadge(t *testing.T) {
+	root := t.TempDir()
+	writeRaw(t, root, `{"area":"ops","project":"api","paused":true,"hold":{"for":"sleep","note":"","since":"2026-12-29T14:00:00Z"}}`)
+	writeResume(t, root, "api", time.Now())
+	if released, err := EndSession(root, root, "s1"); err != nil || released {
+		t.Fatalf("EndSession = %v, %v", released, err)
+	}
+	if m := readRaw(t, root); m["hold"] != nil || m["paused"] != true {
+		t.Errorf("badge after the end: %v", m)
 	}
 }
 
@@ -288,13 +319,7 @@ func TestSessionEndDropsHoldWhenLookupFails(t *testing.T) {
 func TestPausedBadgeWithHoldIsPaused(t *testing.T) {
 	root := t.TempDir()
 	writeRaw(t, root, `{"area":"ops","project":"api","paused":true,"hold":{"for":"sleep","note":"","since":"2026-12-29T14:00:00Z"}}`)
-	resume := ResumeFile(root, "api")
-	if err := os.MkdirAll(filepath.Dir(resume), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(resume, []byte("cursor\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeResume(t, root, "api", time.Now())
 	got, _, err := ActiveProjects(root, ActiveOptions{WorkspaceRoot: root, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour})
 	if err != nil || len(got) != 1 || got[0].State != StatePaused || got[0].Hold != nil {
 		t.Errorf("listed as %+v (%v)", got, err)

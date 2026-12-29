@@ -136,7 +136,7 @@ The CLAUDE.md rules instruct AI assistants to:
 | `cg` / `cg start [args…]` | 🤖 Start the workspace's AI session (`session.agent`, default `claude`); bare `cg` does this only inside a workspace from a terminal, otherwise prints help. An uncommitted `.cg.local.json` can choose the session's Claude config folder ([details](docs/cg-subcommands.md#machine-local-settings-cglocaljson)) |
 | `cg match <prompt>` | 🔍 Find a project matching your description |
 | `cg status` | 📊 Workspace overview |
-| `cg hold <session\|person\|sleep> [note]` | ⏳ Mark an open session as waiting for another session or a person, or as set aside; typed as a prompt in the session, it costs no model turn ([details](docs/cg-subcommands.md#a-session-on-hold-cg-hold)) |
+| `cg hold <session\|person\|sleep> [note]` | ⏳ Mark an open session as waiting for another session or a person, or as set aside; typed as a prompt in the session, it normally costs no model turn ([details](docs/cg-subcommands.md#a-session-on-hold-cg-hold)) |
 | `cg migrate [--apply]` | 🗂️ Convert items from `## Meta` blocks to YAML frontmatter; dry run unless `--apply`, and refreshes unedited item templates |
 | `cg migrate names [--apply [--name <ID>=<new name>]]` | 🏷️ List project folders and area files whose names the next major version refuses, with a proposed name and where each is used; with `--apply`, rename them and everything that refers to them. Mostly cg does this by itself when a session starts ([how it works](docs/renaming-projects-and-areas.md)) |
 | `cg version` | ℹ️ Print installed version |
