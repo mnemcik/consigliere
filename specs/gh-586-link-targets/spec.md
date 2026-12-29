@@ -17,12 +17,20 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
   looking it up. A path with more than 255 links, or with a link whose target can't be read, counts as leading elsewhere. Only
   symbolic links and junctions are links here. Any other reparse point, such as a file or folder that a sync client keeps in the
   cloud, counts as an ordinary file or folder. At a part that doesn't exist the walk ends, and the path doesn't lead elsewhere.
-  `..` in a relative target counts from where Windows counts it: past a symbolic link from its target, past a junction from
-  the folder that the junction is in. That also holds when the looking folder is reached through one.
-- **R1a** A path with a link whose target isn't plain counts as leading elsewhere, because it doesn't say for sure where Windows
-  goes. A target isn't plain when it begins with a backslash and names neither a drive nor a share, when `..` comes after a name
-  in it, or when a name in it ends in a dot or a space.
-- **R2** The parts of a path that are the looking folder itself aren't checked: whoever asks is there already.
+  `..` in a relative target counts from the target of a symbolic link before it, also when the looking folder is reached
+  through one. The path that was checked is the one that is looked up afterwards, in the same spelling.
+- **R1a** Only one form of a path is followed, the one that cg, Go and Windows all read the same way. It holds for the path that
+  cg asks about, below the looking folder, and for the target of each link. Anything else counts as leading elsewhere, before
+  anything is looked up under that name. The form is:
+  - It begins with a drive letter, a colon and a backslash, or with a server and a share. A link's target can also be relative:
+    then it begins with a name, or with one or more `..`, which stand nowhere else.
+  - The separator is a backslash. No name ends in a dot or a space, and none has a control character or one of `<>:"|?*`.
+  - `..` doesn't lead out of a folder that is a junction, nor out of a drive or a share.
+
+  A path from one of git's files is first put into the form (`/` turned into `\`, then cleaned), and exactly that form is checked
+  and looked up.
+- **R2** The parts of a path that are the looking folder itself aren't checked: whoever asks is there already. They are the looking
+  folder only when they are written exactly like it. In another spelling, upper and lower case included, they are checked.
 - **R3** Before cg follows `.git`, the path that `gitdir:`, `commondir` or `gitdir` names, one of those files, or `objects` or `refs`
   of a shared git folder, it asks R1. WHEN the path leads elsewhere THEN cg doesn't look there, and the checkout counts as not
   confirmed.
@@ -35,7 +43,8 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
 - **R6** A `gitdir:` path that passes a junction isn't followed, as today, wherever the junction leads.
 - **R7** Device names such as `CON` get no rule of their own.
 - **R8** The docs name the limit next to the one of #586, and `.cg.json` where they say what happens when it can't be read. For
-  `.cg.json` they also give the way out: a real file in the folder instead of the link.
+  `.cg.json` they also give the way out: a real file in the folder instead of the link, or for a local file a link whose target
+  is written with its drive.
 
 ## Every place that reads `.git`, `.cg.json` or a marker
 
@@ -54,6 +63,7 @@ A test lists the functions that may look something up, and fails when another on
 | `known.PlaceOf` | the common git folder, when it resolves it |
 | `workspace.readConfig`, for `Detect`, `Inspect`, `FindRoot` and `Locate` | `.cg.json` |
 | `workspace.HasStructuralMarkers` | the three markers |
+| `landedWorkspaceRoot` in `cmd/share.go` | the same workspace's folder in the main checkout |
 | `danglingConfig` in `cmd/external.go` | `.cg.json`; one that leads elsewhere isn't dangling, it can't be read |
 
 **Doesn't, and why**
@@ -73,7 +83,8 @@ A test lists the functions that may look something up, and fails when another on
 
 - Two setups change on Windows. A `.cg.json` on a local drive that is a link to a share can't be read any more. Nor can one on
   a share that is a link to the same share under another spelling of the server's name. R8 gives the way out.
-- A local link that isn't plain (R1a), such as one to `\folder` on the current drive, isn't followed any more on Windows.
+- A local link that isn't written in the form of R1a isn't followed any more on Windows. Examples are one to `\folder` on the
+  current drive, and one that leads up with `..` out of a folder that is a junction. A target with the drive in it works.
 - A link that is put in place between the check and the lookup isn't noticed.
 - A drive letter that is mapped to a share counts as a drive, as in #586.
 - Other files of a workspace are read as today once cg uses it.
@@ -92,8 +103,8 @@ A test lists the functions that may look something up, and fails when another on
   junction to a local folder. (R1)
 - **A7** For a folder on a share, and for one reached through a local link to that share, links that stay on that share work as
   before, `.cg.json` included. (R2)
-- **A8** R1 is tested by itself for too many links, a link that can't be read, a missing part, `..` after a symbolic link and after a junction, each target
-  that isn't plain, a mounted volume, and a reparse point that is neither a symbolic link nor a junction. What CI can't make is named in the pull request as
+- **A8** R1 is tested by itself for too many links, a link that can't be read, a missing part, `..` after a symbolic link and out of a junction, each part
+  of the form in R1a, for a path and for a target, a looking folder in another spelling, a mounted volume, and a reparse point that is neither a symbolic link nor a junction. What CI can't make is named in the pull request as
   not tried. (R1)
 - **A9** The test that lists the places fails when one is added, also one that calls a wrapper. (Every place)
 - **A10** The tests pass on Linux, macOS and Windows.

@@ -73,6 +73,7 @@ func TestLeads(t *testing.T) {
 	symlink(t, `\\.\pipe\x`, at("device"))
 	symlink(t, `\Device\Mup\localhost\no-such-share`, at("object"))
 	junction(t, at("real"), at("jlocal"))
+	junction(t, at("real")+`\`, at("jslash"))
 	junction(t, at("share"), at("jshare"))
 	junction(t, `C:\no-such-folder`, at("jmissing"))
 
@@ -86,6 +87,7 @@ func TestLeads(t *testing.T) {
 		{`local\sub`, nil},
 		{"missing", nil},
 		{`jlocal\sub`, nil},
+		{`jslash\sub`, nil},
 		{"jmissing", nil},
 		{"share", ErrElsewhere},
 		{`share\a\b`, ErrElsewhere},
@@ -146,66 +148,126 @@ func TestLeads(t *testing.T) {
 	}
 }
 
-// R1, A8: ".." in a link's target leads where Windows goes: through a symbolic link
-// it counts from the target, through a junction from the folder the junction is in.
-// Each case has a decoy where the other reading leads. What a plain read finds shows
-// which one Windows takes.
-// The names have no comma: mklink would split the folder there.
-func TestLeadsUpFromALink(t *testing.T) {
+// R1, A8: ".." in a link's target counts from the target of a symbolic link before it.
+// The decoy is where the path as it is written would lead. A plain read shows that
+// Windows does the same.
+func TestLeadsUpPastASymbolicLink(t *testing.T) {
+	dir := folder(t)
+	at := func(rel string) string { return filepath.Join(dir, rel) }
+	for _, d := range []string{`near\s`, `far\ws`, `far\s`} {
+		if err := os.MkdirAll(at(d), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink(t, at(`far\ws`), at(`near\ws`))
+	symlink(t, `..\s`, at(`far\ws\up`))
+	if err := os.WriteFile(at(`far\s\f`), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(at(`near\ws\up\f`)); err != nil {
+		t.Errorf("Windows goes the other way: %v", err)
+	}
+	check := func(want error) {
+		t.Helper()
+		for _, base := range []string{at(`near\ws`), at("near")} {
+			if err := Leads(at(`near\ws\up`), base); !errors.Is(err, want) {
+				t.Errorf("from %s: %v, want %v", base, err, want)
+			}
+		}
+	}
+	elsewhere := func(p string) {
+		t.Helper()
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+		symlink(t, `\\localhost\no-such-share\x`, p)
+	}
+	check(nil)
+	elsewhere(at(`near\s`))
+	check(nil)
+	elsewhere(at(`far\s`))
+	check(ErrElsewhere)
+}
+
+// R1a, A8: ".." doesn't lead out of a junction, nor out of a drive.
+func TestLeadsUpOutOfAJunction(t *testing.T) {
+	dir := folder(t)
+	at := func(rel string) string { return filepath.Join(dir, rel) }
+	if err := os.MkdirAll(at(`real\sub`), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	junction(t, at("real"), at("j"))
+	symlink(t, `..\x`, at(`real\up`))
+	symlink(t, `..\sub`, at(`real\sub\in`))
+	symlink(t, `..\..\x`, at(`real\sub\out`))
+	symlink(t, strings.Repeat(`..\`, 40)+"x", at("top"))
 	for _, tc := range []struct {
-		name string
-		make func(t *testing.T, target, at string)
-		// real says that Windows counts from the target.
-		real bool
-	}{{"symlink", symlink, true}, {"junction", junction, false}} {
-		for _, below := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s above=%v", tc.name, below), func(t *testing.T) {
-				dir := folder(t)
-				at := func(rel string) string { return filepath.Join(dir, rel) }
-				for _, d := range []string{`near`, `far\ws`} {
-					if err := os.MkdirAll(at(d), 0o750); err != nil {
-						t.Fatal(err)
-					}
-				}
-				tc.make(t, at(`far\ws`), at(`near\ws`))
-				symlink(t, `..\s`, at(`far\ws\up`))
-				taken, other := at(`near\s`), at(`far\s`)
-				if tc.real {
-					taken, other = other, taken
-				}
-				base := at(`near\ws`)
-				if below {
-					base = at("near")
-				}
-				check := func(want error) {
-					t.Helper()
-					if err := Leads(at(`near\ws\up`), base); !errors.Is(err, want) {
-						t.Errorf("%v, want %v", err, want)
-					}
-				}
-				for _, d := range []string{taken, other} {
-					if err := os.Mkdir(d, 0o750); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := os.WriteFile(filepath.Join(taken, "f"), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := os.Stat(at(`near\ws\up\f`)); err != nil {
-					t.Errorf("Windows goes the other way: %v", err)
-				}
-				check(nil)
-				if err := os.Remove(other); err != nil {
-					t.Fatal(err)
-				}
-				symlink(t, `\\localhost\no-such-share\x`, other)
-				check(nil)
-				if err := os.RemoveAll(taken); err != nil {
-					t.Fatal(err)
-				}
-				symlink(t, `\\localhost\no-such-share\x`, taken)
-				check(ErrElsewhere)
-			})
+		path, base string
+		want       error
+	}{
+		{`real\up`, "real", nil},
+		{`j\up`, "j", ErrLinks},
+		{`j\up`, "", ErrLinks},
+		{`j\sub\in`, "j", nil},
+		{`j\sub\out`, `j\sub`, ErrLinks},
+		{"top", "", ErrLinks},
+	} {
+		if err := Leads(at(tc.path), at(tc.base)); !errors.Is(err, tc.want) {
+			t.Errorf("%s from %s: %v, want %v", tc.path, tc.base, err, tc.want)
+		}
+	}
+}
+
+// R1a, A8: the one form that is followed, for a link's target and for a path.
+func TestWrittenForm(t *testing.T) {
+	for p, want := range map[string]bool{
+		`C:\`: true, `c:\a`: true, `C:\a b\c.d\`: true, `C:\.git\a~1`: true,
+		`\\host\share`: true, `\\host\c$\a`: true, `\\host\share\`: true,
+		`a`: true, `a\b\`: true, `..`: true, `..\`: true, `..\..\a`: true, `..a`: true,
+
+		``: false, `C:`: false, `C:a`: false, `C:..\a`: false, `C:\\a`: false, `C:\a\\b`: false,
+		`C:/a`: false, `a/b`: false, `../a`: false, `\`: false, `\a`: false, `\Device\a`: false,
+		`.`: false, `.\a`: false, `a\.\b`: false, `a\..`: false, `a\..\b`: false, `..\a\..\b`: false, `..\\a`: false,
+		`C:\..\a`: false, `a.`: false, `a.\b`: false, `a...\b`: false, `...`: false, `a `: false, `a \b`: false, `.. \a`: false, ` `: false,
+		`a:b`: false, `C:\a:b`: false, `a*`: false, `a?`: false, `a|b`: false, `"a"`: false, `<a`: false, "a\x01": false, "a\x00": false,
+		`\\host\share \a`: false, `\\host.\share\a`: false, `\\?\C:\a`: false, `\\.\C:\a`: false, `\??\C:\a`: false,
+	} {
+		if got := written(p); got != want {
+			t.Errorf("%q: %v", p, got)
+		}
+	}
+	dir := folder(t)
+	for name, want := range map[string]error{
+		`a`: nil, `a\b`: nil, `a `: ErrLinks, `a \b`: ErrLinks, `a.\b`: ErrLinks, `...\b`: ErrLinks, `a:b`: ErrLinks, `a*`: ErrLinks,
+	} {
+		for _, base := range []string{dir, filepath.Join(dir, "other")} {
+			if err := Leads(dir+`\`+name, base); !errors.Is(err, want) {
+				t.Errorf("%q from %s: %v, want %v", name, base, err, want)
+			}
+		}
+		t.Chdir(dir)
+		if err := Leads(name, "."); !errors.Is(err, want) {
+			t.Errorf("%q from the current folder: %v, want %v", name, err, want)
+		}
+	}
+}
+
+// R2, A8: the looking folder isn't checked, but it is when it is written in another case.
+func TestLeadsFromAnotherSpelling(t *testing.T) {
+	dir := folder(t)
+	symlink(t, `\\localhost\no-such-share\x`, filepath.Join(dir, "ws"))
+	at, other := filepath.Join(dir, "ws"), filepath.Join(dir, "WS")
+	for _, tc := range []struct {
+		path string
+		want error
+	}{{at, nil}, {other, ErrElsewhere}, {other + `\a`, ErrElsewhere}} {
+		if err := Leads(tc.path, at); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.path, err, tc.want)
+		}
+	}
+	for b, want := range map[string]bool{`\\HOST\Share`: true, "\\\\ho\u017ft\\share": false} {
+		if sameShare(`\\host\share`, b) != want {
+			t.Errorf("%q: %v", b, !want)
 		}
 	}
 }
@@ -263,9 +325,13 @@ func TestLeadsOtherReparsePoint(t *testing.T) {
 	if target, kind := linkTarget(p, info); target != "" || kind != notALink {
 		t.Errorf("an irregular file: %q %v", target, kind)
 	}
-	// A symbolic link whose target can't be read is still one.
-	if target, kind := linkTarget(p, fakeInfo{mode: os.ModeSymlink}); kind != symbolicLink || plain(target) {
+	// A symbolic link whose target can't be read still counts as one.
+	if target, kind := linkTarget(p, fakeInfo{mode: os.ModeSymlink}); kind != symbolicLink || target != "" {
 		t.Errorf("a link that can't be read: %q %v", target, kind)
+	}
+	// So does an entry that Windows can't say the kind of.
+	if target, kind := linkTarget(p+"none", info); target != "" || kind != junctionLink {
+		t.Errorf("an entry of an unknown kind: %q %v", target, kind)
 	}
 }
 

@@ -862,12 +862,15 @@ One mistake in `.cg.json` makes the whole file unreadable: a comma too many, a
 value of the wrong type in any setting, an empty file, or a link that leads
 nowhere. On Windows, so does a link that leads to a device, or to a network share
 other than the folder's own (written the same way): a lookup there can hold up
-every hook, so cg doesn't follow it. Put a real file in the folder instead of the
-link.
+every hook, so cg doesn't follow it. Nor does it follow a link when it can't tell
+for sure where that leads: one to `\folder` without a drive, for example, or one
+that goes up with `..` out of a folder that is a junction. Put a real file in the
+folder instead of the link, or for a local file write the link's target with its
+drive (`C:\shared\cg.json`).
 
 For the settings and the push rules that the hooks and the status line
-read, the folder with that file is still the workspace, whether `CG_WORKSPACE` or the project directory leads to it. As
-with a valid file, the nearest one counts: when the project directory lies in a
+read, the folder with that file is still the workspace, whether `CG_WORKSPACE` or
+the project directory leads to it. As with a valid file, the nearest one counts: when the project directory lies in a
 folder with such a file inside another workspace, that other workspace's push
 rules don't apply. What it would refuse then gets no answer, unless the nearest
 one's area files refuse it too.

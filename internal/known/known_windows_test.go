@@ -261,3 +261,30 @@ func TestWorktreesFolderElsewhereIsNotLookedUp(t *testing.T) {
 		t.Error("confirmed")
 	}
 }
+
+// R1a: git writes its files with "/". A linked worktree as git makes it is confirmed,
+// and its paths are put into the form that is followed.
+func TestWorktreeAsGitMakesIt(t *testing.T) {
+	configHome(t)
+	main, linked := repo(t)
+	data, err := os.ReadFile(filepath.Join(linked, ".git")) //nolint:gosec // a test fixture
+	if err != nil || !strings.Contains(string(data), ":/") || strings.Contains(string(data), `\`) {
+		t.Fatalf("the git file: %q %v", data, err)
+	}
+	c := LookAt(linked)
+	if c.gitDir == "" || strings.Contains(c.gitDir, "/") || !c.In(filepath.Join(main, ".git")) {
+		t.Errorf("not confirmed: %q", c.gitDir)
+	}
+	record(t, main)
+	wantKnown(t, "the linked worktree", linked, true)
+}
+
+// A6: the same for a junction whose target ends in a backslash.
+func TestGitJunctionWithABackslash(t *testing.T) {
+	main, _ := repo(t)
+	dir := t.TempDir()
+	junction(t, filepath.Join(main, ".git")+`\`, filepath.Join(dir, ".git"))
+	if c := LookAt(dir); !c.Linked() || !c.isDir {
+		t.Errorf("linked %v, isDir %v", c.linked, c.isDir)
+	}
+}

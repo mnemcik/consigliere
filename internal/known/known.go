@@ -268,10 +268,11 @@ func pointer(data []byte, prefix, base string) string {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
+	p = filepath.Clean(p) // git writes "/"; what is checked is what is looked up
 	if nofollow.Leads(p, base) != nil {
 		return ""
 	}
-	return filepath.Clean(p)
+	return p
 }
 
 // Checkout is what the .git of a folder is, as one look found it. What is read or

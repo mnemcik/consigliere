@@ -1,10 +1,15 @@
 package cmd
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
@@ -20,5 +25,49 @@ func TestLinkToAShareIsNotDangling(t *testing.T) {
 		if got := danglingConfig(dir, dir); (got == p) != want {
 			t.Errorf("%s: %q", target, got)
 		}
+	}
+}
+
+// R1, R2 (specs/gh-586-link-targets): cg share looks at where the workspace's folder in
+// the main checkout leads, but not at the main checkout's own folder.
+func TestShareRootBehindALink(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	repo := newGitRepo(t, filepath.Join(t.TempDir(), "repo"), "kb", `{"type":"consigliere"}`)
+	wt := addWorktree(t, repo)
+	kb := filepath.Join(repo, "kb")
+	if err := os.Rename(kb, kb+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(`\\localhost\no-share\kb`, kb); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	t.Chdir(filepath.Join(wt, "kb"))
+	_, err := landedWorkspaceRoot(cmdIn(t))
+	if !errors.Is(err, nofollow.ErrElsewhere) || !strings.Contains(err.Error(), "kb") {
+		t.Errorf("a link to a share: %v", err)
+	}
+}
+
+func TestShareRootReachedThroughAVolumeName(t *testing.T) {
+	if !gitx.Available() {
+		t.Skip("git not available")
+	}
+	dir := t.TempDir()
+	repo := newGitRepo(t, filepath.Join(dir, "repo"), ".", `{"type":"consigliere"}`)
+	vol := filepath.VolumeName(repo)
+	out, err := exec.CommandContext(t.Context(), "mountvol", vol+`\`, "/L").Output() //nolint:gosec // a test fixture
+	if err != nil {
+		t.Skipf("no volume name: %v", err)
+	}
+	at := filepath.Join(dir, "j")
+	target := strings.TrimSpace(string(out)) + strings.TrimPrefix(repo, vol+`\`)
+	if out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", at, target).CombinedOutput(); err != nil { //nolint:gosec // as above
+		t.Fatalf("junction: %v %s", err, out)
+	}
+	t.Chdir(at)
+	if _, err := landedWorkspaceRoot(cmdIn(t)); err != nil {
+		t.Errorf("the main checkout itself was checked: %v", err)
 	}
 }
