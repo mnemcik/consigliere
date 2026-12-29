@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.16.0](https://github.com/mnemcik/consigliere/compare/v2.15.2...v2.16.0) (2026-12-29)
+
+
+### Features
+
+* cg hold marks an open session as waiting or set aside ([#595](https://github.com/mnemcik/consigliere/issues/595)) ([352f303](https://github.com/mnemcik/consigliere/commit/352f303d4b7816d93c96cdc0b6a9eb299a187f68))
+
+
+### Bug Fixes
+
+* the "cg updated" notice reaches Claude Code sessions ([#596](https://github.com/mnemcik/consigliere/issues/596)) ([7859ad4](https://github.com/mnemcik/consigliere/commit/7859ad4f5b9e24ac80bef39b231de123b14e27bc))
+
 ## [2.15.2](https://github.com/mnemcik/consigliere/compare/v2.15.1...v2.15.2) (2026-12-29)
 
 
