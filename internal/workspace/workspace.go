@@ -12,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 )
 
 const ConfigFile = ".cg.json"
@@ -402,8 +403,12 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 
 // readConfig reads the .cg.json at path, following a link. A FIFO or a device
 // is refused: reading it could wait forever, and a hook that is waited for in
-// vain decides nothing.
+// vain decides nothing. So is a link that leads to another machine or a device: a
+// lookup there can take as long.
 func readConfig(path string) ([]byte, error) {
+	if err := nofollow.Leads(path, filepath.Dir(path)); err != nil {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
 	f, err := openFollowNoBlock(path)
 	if err != nil {
 		return nil, err
@@ -488,8 +493,8 @@ func Held(err error) bool {
 // Locate walks up from startDir as FindRoot does, but a folder that holds a
 // .cg.json that can't be read is the workspace too: it returns that folder and
 // why. cfg is nil then, and when only the structural markers matched. passed
-// says that a folder on the way up couldn't be looked at: it may be the nearer
-// workspace.
+// says that a folder on the way up couldn't be looked at, or that cg doesn't follow
+// one of its markers: it may be the nearer workspace.
 func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable error) {
 	for dir := filepath.Clean(startDir); ; {
 		cfg, err := Inspect(dir)
@@ -499,9 +504,12 @@ func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable 
 			return dir, cfg, passed, nil
 		case Held(err):
 			return dir, nil, passed, err
-		case HasStructuralMarkers(dir):
+		}
+		found, unsure := markers(dir)
+		if found {
 			return dir, nil, passed, nil
 		}
+		passed = passed || unsure
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil, passed, nil
@@ -512,19 +520,31 @@ func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable 
 
 // HasStructuralMarkers reports whether dir carries the markers of a workspace
 // that predates .cg.json (CLAUDE.md, areas/INDEX.md, projects/TODO.md), the
-// fallback FindRoot accepts.
+// fallback FindRoot accepts. One that leads to another machine or a device doesn't
+// count.
 func HasStructuralMarkers(dir string) bool {
-	markers := []string{
+	found, _ := markers(dir)
+	return found
+}
+
+// markers is HasStructuralMarkers for a caller that has to know about a marker that
+// cg doesn't follow: unsure says that there is one and that no other is missing.
+func markers(dir string) (found, unsure bool) {
+	for _, m := range []string{
 		"CLAUDE.md",
 		filepath.Join("areas", "INDEX.md"),
 		filepath.Join("projects", "TODO.md"),
-	}
-	for _, m := range markers {
-		if _, err := os.Stat(filepath.Join(dir, m)); err != nil {
-			return false
+	} {
+		p := filepath.Join(dir, m)
+		if nofollow.Leads(p, dir) != nil {
+			unsure = true
+			continue
+		}
+		if _, err := os.Stat(p); err != nil {
+			return false, false
 		}
 	}
-	return true
+	return !unsure, unsure
 }
 
 // MarshalFile is c as .cg.json holds it: indented JSON with repo and registry

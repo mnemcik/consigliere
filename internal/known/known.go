@@ -28,8 +28,20 @@ import (
 // more than a path takes.
 const maxFile = 64 << 10
 
-// evalSymlinks resolves a path on disk. A test counts what is looked up.
+// evalSymlinks resolves a path on disk. A test counts what is looked up. Use resolve,
+// unless the result is only compared.
 var evalSymlinks = filepath.EvalSymlinks
+
+// resolve returns p, which nofollow.Leads has looked at, with its links resolved. On
+// Windows the result can have names that p didn't, so it is an error when it isn't
+// written in the form that is followed.
+func resolve(p string) (string, error) {
+	r, err := evalSymlinks(p)
+	if err == nil && !nofollow.Written(r) {
+		return "", nofollow.ErrLinks
+	}
+	return r, err
+}
 
 // errNoConfigDir says that there is no config folder to keep entries in.
 var errNoConfigDir = errors.New("no config folder: the home folder isn't known, or XDG_CONFIG_HOME isn't an absolute path")
@@ -38,7 +50,7 @@ var errNoConfigDir = errors.New("no config folder: the home folder isn't known, 
 type Place struct {
 	// Dir is the repository's shared git folder, or the workspace's own folder
 	// outside git and where the checkout can't be confirmed. Its links are
-	// resolved.
+	// resolved, unless cg couldn't tell that the result is the same folder.
 	Dir string `json:"dir"`
 	// Path leads from the top of the checkout to the workspace, with "/"; ""
 	// when it is the top, or when Dir is the workspace's own folder.
@@ -68,6 +80,10 @@ const (
 func PlaceOf(root string) Place {
 	dir := filepath.Clean(root)
 	if r, err := evalSymlinks(dir); err == nil {
+		if !nofollow.Written(r) && (nofollow.Written(dir) || !filepath.IsAbs(dir)) || !sameFolder(dir, r) {
+			// Not the name that the caller is in, or not the folder: nobody has checked it.
+			return Place{Dir: filepath.ToSlash(dir), Kind: kindFolder}
+		}
 		dir = r
 	}
 	own := Place{Dir: filepath.ToSlash(dir), Kind: kindFolder}
@@ -78,8 +94,13 @@ func PlaceOf(root string) Place {
 			if !c.linked {
 				if d := c.CommonDir(); d != "" && c.In(d) && isGitDir(d) {
 					common = d
-					// Named by a file, so its links aren't resolved yet.
-					if r, err := evalSymlinks(d); err == nil && !c.isDir {
+					// Named by a file, so its links aren't resolved yet. CommonDir
+					// has looked at where they lead.
+					if !c.isDir {
+						r, err := resolve(d)
+						if err != nil {
+							return own
+						}
 						common = r
 					}
 				}
@@ -112,17 +133,21 @@ func isGitDir(dir string) bool {
 		return false
 	}
 	for _, name := range []string{"objects", "refs"} {
-		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.IsDir() {
+		p := filepath.Join(dir, name)
+		if nofollow.Leads(p, dir) != nil {
+			return false
+		}
+		if info, err := os.Stat(p); err != nil || !info.IsDir() {
 			return false
 		}
 	}
 	return true
 }
 
-// Same reports whether two places are the same workspace. Both folders were
-// resolved when their place was made, so their spelling decides first: a recorded
-// folder on a drive that doesn't answer is then never looked up for another
-// workspace.
+// Same reports whether two places are the same workspace. Their spelling decides
+// first: a recorded folder on a drive that doesn't answer is then never looked up for
+// another workspace. Both folders were resolved when their place was made, but for one
+// that PlaceOf left as it was given: that one can only match the same spelling.
 func (p Place) Same(q Place) bool {
 	a, b := filepath.FromSlash(p.Dir), filepath.FromSlash(q.Dir)
 	return p.Kind == q.Kind && p.Path == q.Path && sameSpelling(a, b) && SamePath(a, b)
@@ -241,8 +266,11 @@ func readOpen(f *os.File) ([]byte, error) {
 }
 
 // readPointer returns the path a git pointer file holds, against base (the file's
-// folder) when it is relative, or "", also when it leads elsewhere.
+// folder) when it is relative, or "", also when it or the file leads elsewhere.
 func readPointer(path, base string) string {
+	if nofollow.Leads(path, base) != nil {
+		return ""
+	}
 	data, err := readSmall(path)
 	if err != nil {
 		return ""
@@ -260,21 +288,11 @@ func pointer(data []byte, prefix, base string) string {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(base, p)
 	}
-	if elsewhere(p, base) {
+	p = filepath.Clean(p) // git writes "/"; what is checked is what is looked up
+	if nofollow.Leads(p, base) != nil {
 		return ""
 	}
-	return filepath.Clean(p)
-}
-
-// elsewhere reports whether p is on a network share, or is a device path, and base
-// isn't on the same one. Windows waits about 20 seconds for a machine that doesn't
-// answer, and every hook looks here. On other systems no path has a volume.
-func elsewhere(p, base string) bool {
-	vol := filepath.VolumeName(p)
-	if vol == "" || len(vol) == 2 && vol[1] == ':' {
-		return false // no volume, or a drive letter
-	}
-	return !strings.EqualFold(vol, filepath.VolumeName(base))
+	return p
 }
 
 // Checkout is what the .git of a folder is, as one look found it. What is read or
@@ -310,6 +328,9 @@ func LookAt(dir string) Checkout {
 	c.isDir = entry.IsDir()
 	if !c.isDir && !nofollow.IsRegular(entry) {
 		c.linked = true
+		if nofollow.Leads(c.dotGit, dir) != nil {
+			return c
+		}
 		info, err := os.Stat(c.dotGit)
 		c.isDir = err == nil && info.IsDir()
 	}
@@ -329,7 +350,7 @@ func LookAt(dir string) Checkout {
 	}
 	if err == nil {
 		if d := pointer(data, "gitdir:", dir); d != "" {
-			if r, err := evalSymlinks(d); err == nil {
+			if r, err := resolve(d); err == nil {
 				c.gitDir = r
 			}
 		}
@@ -368,7 +389,8 @@ func (c *Checkout) In(common string) bool {
 		info, err := os.Stat(common)
 		return err == nil && c.found(info) && SamePath(c.dotGit, common)
 	}
-	if c.gitDir == "" || !SamePath(filepath.Dir(c.gitDir), filepath.Join(common, "worktrees")) {
+	worktrees := filepath.Join(common, "worktrees")
+	if c.gitDir == "" || nofollow.Leads(worktrees, common) != nil || !SamePath(filepath.Dir(c.gitDir), worktrees) {
 		return false
 	}
 	back := readPointer(filepath.Join(c.gitDir, "gitdir"), c.gitDir)
@@ -383,6 +405,17 @@ func (c *Checkout) In(common string) bool {
 // nothing: it is followed.
 func (c *Checkout) found(info fs.FileInfo) bool {
 	return c.linked || os.SameFile(c.entry, info)
+}
+
+// sameFolder reports whether resolved is the folder dir. On Windows Go can resolve a
+// path to another one than the system opens.
+func sameFolder(dir, resolved string) bool {
+	a, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(resolved)
+	return err == nil && os.SameFile(a, b)
 }
 
 // SamePath reports whether a and b are the same existing file or directory,
@@ -406,11 +439,12 @@ func SamePath(a, b string) bool {
 	if !sameSpelling(ra, rb) {
 		return false
 	}
-	ia, err := os.Stat(ra)
+	// Not ra and rb: on Windows they can have names that nobody has checked.
+	ia, err := os.Stat(a)
 	if err != nil {
 		return false
 	}
-	ib, err := os.Stat(rb)
+	ib, err := os.Stat(b)
 	if err != nil {
 		return false
 	}

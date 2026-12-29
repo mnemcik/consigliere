@@ -127,7 +127,8 @@ type hookRoot struct {
 	// then goes on with the defaults, and the push check only refuses.
 	unreadable error
 	// passed says that a folder nearer to the project directory couldn't be
-	// looked at, and may be the workspace: the push check then only refuses too.
+	// looked at, or that cg doesn't follow one of its markers. It may be the
+	// workspace: the push check then only refuses too.
 	passed bool
 }
 

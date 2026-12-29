@@ -669,6 +669,20 @@ func breakConfig(t *testing.T, dir, kind string) bool {
 		write(`["consigliere"]`)
 	case "wrong field type":
 		write(`{"type": 5}`)
+	case "link to a share":
+		if !isWindowsOS {
+			return false
+		}
+		// It leads to a valid file on a share of this machine.
+		there, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, there, "c.json", `{"type":"consigliere"}`)
+		target := `\\localhost\` + strings.Replace(filepath.Join(there, "c.json"), ":", "$", 1)
+		if err := os.Symlink(target, p); err != nil {
+			return false // no right to make one
+		}
 	case "unreadable":
 		if isWindowsOS || os.Geteuid() == 0 {
 			return false
@@ -684,7 +698,7 @@ func breakConfig(t *testing.T, dir, kind string) bool {
 	return true
 }
 
-var brokenConfigCases = []string{"directory", "dangling symlink", "empty", "invalid JSON", "null", "non-object", "wrong field type", "unreadable"}
+var brokenConfigCases = []string{"directory", "dangling symlink", "empty", "invalid JSON", "null", "non-object", "wrong field type", "unreadable", "link to a share"}
 
 // S25: a session .cg.json that exists but can't be read or decoded stops
 // dispatch where the session root is consulted (S20, S22, S24), naming the

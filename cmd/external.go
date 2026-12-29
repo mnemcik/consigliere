@@ -21,6 +21,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/known"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
 )
@@ -695,11 +696,12 @@ func listedWorktreeOf(ctx context.Context, sroot, common, dir string, checkout *
 
 // danglingConfig names the first .cg.json from dir upwards, up to and
 // including stop (the root FindRoot found; "" walks to the filesystem root),
-// that is an entry whose target doesn't exist (a dangling symlink), or "".
+// that is an entry whose target doesn't exist (a dangling symlink), or "". One that
+// leads to another machine or a device isn't: it can't be read.
 func danglingConfig(dir, stop string) string {
 	for d := filepath.Clean(dir); ; {
 		p := filepath.Join(d, workspace.ConfigFile)
-		if _, lerr := os.Lstat(p); lerr == nil {
+		if _, lerr := os.Lstat(p); lerr == nil && nofollow.Leads(p, d) == nil {
 			if _, serr := os.Stat(p); errors.Is(serr, fs.ErrNotExist) {
 				return p
 			}
