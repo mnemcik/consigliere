@@ -78,9 +78,11 @@ func errUnknownOrder(workspaceVer string) error {
 		unknownReason(workspaceVer), applyUnreleased, askedOnce())
 }
 
-// versionLike has no room for a sentence. The versions come from files that
-// someone else can have written, and Claude reads what cg prints about them.
-var versionLike = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,64}$`)
+// versionLike matches what a build of cg can call itself: dev, a version with or
+// without a suffix, or the bare commit that `git describe --always` prints. The
+// versions come from files that someone else can have written, and Claude reads
+// what cg prints about them, so free text doesn't get through.
+var versionLike = regexp.MustCompile(`^(dev|v?[0-9]{1,9}(\.[0-9]{1,9}){2}([-+][0-9A-Za-z.+-]{1,40})?|[0-9a-f]{7,40}(-dirty)?)$`)
 
 // shownVersion is v for a message, or a fixed text for what can't be a version.
 func shownVersion(v string) string {

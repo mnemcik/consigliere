@@ -433,7 +433,7 @@ func checkBeforeInit(dir string) (cfg *workspace.Config, goOn bool, err error) {
 		return nil, false, fmt.Errorf("error reading %s: %w", workspace.ConfigFile, err)
 	}
 	if cfg != nil && !forceInit {
-		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (version %s).\n", session.Neutralise(cfg.Version))
+		_, _ = fmt.Fprintf(stdout(), "This directory is already a Consigliere workspace (version %s).\n", shownVersion(cfg.Version))
 		_, _ = fmt.Fprintln(stdout(), "Use `cg init --force` to re-initialize.")
 		return nil, false, nil
 	}

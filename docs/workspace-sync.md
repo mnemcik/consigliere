@@ -136,10 +136,12 @@ versions first: its own with the manifest's `frameworkVersion` (with `version` i
   (`v2.15.2-1-g7859ad4`). cg can't tell which is newer. If yours is, run
   `cg sync --apply --unreleased`. A released cg asks this only once: its sync
   records a release version again. A build from source asks every time.
-  `cg init --force` doesn't ask, because `--force` is already such a flag.
+  `cg init --force` doesn't ask, because `--force` is already such a flag, and
+  neither does `cg init` in a folder with only the manifest left.
 
 `cg sync --apply` only ever sets `version` in `.cg.json` to a release version, and
-never lowers it. `cg init` records whatever version it has, `dev` included. A cg from before this check has none, and still rewrites a newer workspace.
+never lowers it. `cg init` records whatever version it has, `dev` included.
+A cg from before this check has none, and still rewrites a newer workspace.
 
 ### Adopting untracked files
 
