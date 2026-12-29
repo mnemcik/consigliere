@@ -28,7 +28,7 @@ func Leads(path, base string) error {
 	if base, err = absolute(base); err != nil || path == base {
 		return err
 	}
-	w := walk{base: base}
+	w := walk{base: base, start: filepath.VolumeName(path)}
 	if rest, ok := below(path, base); !ok {
 		err = w.whole(path)
 	} else if !names(rest) {
@@ -72,7 +72,9 @@ type walk struct {
 	// is refused for where it leads.
 	base string
 	// real is base with its symbolic links resolved, "" until it is needed.
-	real  string
+	real string
+	// start is the volume of the path that is looked at.
+	start string
 	links int
 }
 
@@ -146,7 +148,7 @@ func (w *walk) from(at, rest string) (string, error) {
 			return "", err
 		}
 		target, kind := linkTarget(next, info)
-		if kind == notALink {
+		if kind == notALink || kind == mountedVolume {
 			at = next
 			continue
 		}
@@ -171,6 +173,9 @@ func (w *walk) from(at, rest string) (string, error) {
 		if vol := filepath.VolumeName(target); vol != "" {
 			return w.from(vol+`\`, target[len(vol):]+left)
 		}
+		if err := w.sameVolume(at); err != nil {
+			return "", err
+		}
 		target = strings.TrimPrefix(target, `.\`)
 		if w.base != "" && strings.HasPrefix(target, "..") {
 			// It may lead out of base, which wasn't resolved.
@@ -187,8 +192,30 @@ func (w *walk) from(at, rest string) (string, error) {
 	return at, nil
 }
 
+// sameVolume returns ErrLinks for a relative target in the folder at when the path
+// began on a share and a link has led to another volume, the parts that are base
+// included. filepath.EvalSymlinks then goes on from the root of that volume, not from
+// at: it counts with the length of the volume that it began with.
+func (w *walk) sameVolume(at string) error {
+	if w.base == "" || isDrive(w.start) {
+		return nil
+	}
+	if _, ok := below(at, w.base); ok || at == w.base {
+		r, err := w.resolved()
+		if err != nil {
+			return err
+		}
+		at = r
+	}
+	if !sameShare(filepath.VolumeName(at), w.start) {
+		return ErrLinks
+	}
+	return nil
+}
+
 // up returns the folder that at is in. ".." out of a junction leads to another folder
-// for Go than for Windows, and there is nothing above a drive or a share.
+// for Go than for Windows. Out of a mounted volume it may, and there is nothing above a
+// drive or a share.
 func up(at string) (string, error) {
 	info, err := os.Lstat(at)
 	if err != nil {

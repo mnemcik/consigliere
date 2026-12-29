@@ -80,6 +80,10 @@ const (
 func PlaceOf(root string) Place {
 	dir := filepath.Clean(root)
 	if r, err := evalSymlinks(dir); err == nil {
+		if !nofollow.Written(r) && (nofollow.Written(dir) || !filepath.IsAbs(dir)) {
+			// Not the name that the caller is in: nobody has checked it.
+			return Place{Dir: filepath.ToSlash(dir), Kind: kindFolder}
+		}
 		dir = r
 	}
 	own := Place{Dir: filepath.ToSlash(dir), Kind: kindFolder}

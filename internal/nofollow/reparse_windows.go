@@ -15,6 +15,7 @@ const (
 	notALink = iota
 	symbolicLink
 	junctionLink
+	mountedVolume // not a link, but ".." doesn't lead out of it
 )
 
 // The tags of a symbolic link, and of a junction or a volume mounted in a folder.
@@ -121,7 +122,7 @@ func parseReparse(data []byte) (target string, kind int) {
 	}
 	target = `\\?\` + target
 	if kind == junctionLink && strings.HasPrefix(target, volumePrefix) && strings.HasSuffix(target, `}\`) && strings.Count(target[len(volumePrefix):], `\`) == 1 {
-		return "", notALink
+		return "", mountedVolume
 	}
 	return target, kind
 }

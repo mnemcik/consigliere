@@ -293,26 +293,34 @@ func TestGitJunctionWithABackslash(t *testing.T) {
 // form that is followed. Not parallel: it changes what a path resolves to.
 func TestResolvedPathInAnotherForm(t *testing.T) {
 	main, linked := repo(t)
-	common := filepath.Join(main, ".git")
-	if c := LookAt(linked); !c.In(common) {
+	if c := LookAt(linked); !c.In(filepath.Join(main, ".git")) {
 		t.Fatal("not a linked worktree")
 	}
 	t.Cleanup(func() { evalSymlinks = filepath.EvalSymlinks })
-	for what, end := range map[string]string{
-		"the git folder":        `\worktrees\` + filepath.Base(linked),
-		"the common git folder": `\main\.git`,
-	} {
+	// dotted puts a dot after the folder name in each resolved path that ends in end.
+	dotted := func(name, end string) *bool {
 		changed := false
 		evalSymlinks = func(p string) (string, error) {
 			r, err := filepath.EvalSymlinks(p)
 			if strings.HasSuffix(r, end) {
 				changed = true
-				r = strings.Replace(r, `\main\`, `\main.\`, 1)
+				r = strings.Replace(r+`\`, `\`+name+`\`, `\`+name+`.\`, 1)
+				r = strings.TrimSuffix(r, `\`)
 			}
 			return r, err
 		}
-		if p := PlaceOf(linked); p.Kind != kindFolder || !changed {
-			t.Errorf("%s: place %+v, changed %v", what, p, changed)
-		}
+		return &changed
+	}
+	changed := dotted("main", `\worktrees\`+filepath.Base(linked))
+	if c := LookAt(linked); c.gitDir != "" || !*changed {
+		t.Errorf("the git folder: %q, changed %v", c.gitDir, *changed)
+	}
+	changed = dotted("main", `\main\.git`)
+	if p := PlaceOf(linked); p.Kind != kindFolder || !*changed {
+		t.Errorf("the common git folder: place %+v, changed %v", p, *changed)
+	}
+	changed = dotted("main", `\main`)
+	if p := PlaceOf(main); p.Kind != kindFolder || p.Dir != filepath.ToSlash(main) || !*changed {
+		t.Errorf("the folder itself: place %+v, changed %v", p, *changed)
 	}
 }

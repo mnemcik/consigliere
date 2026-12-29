@@ -25,7 +25,9 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
   - It begins with a drive letter, a colon and a backslash, or with a server and a share. A link's target can also be relative:
     then it begins with a name, or with one or more `..`, which stand nowhere else. One `.\` may stand before either.
   - The separator is a backslash. No name ends in a dot or a space, and none has a control character or one of `<>:"|?*`.
-  - `..` doesn't lead out of a folder that is a junction, nor out of a drive or a share.
+  - `..` doesn't lead out of a folder that is a junction, nor out of a drive, a share or a volume that is mounted in a folder.
+  - A target isn't relative when the path began on a share and a link on the way has led to another volume. The looking folder's
+    own path counts for that too.
 
   A path from one of git's files is first put into the form (`/` turned into `\`, then cleaned), and exactly that form is checked
   and looked up. When cg resolves such a path, the result is a new path: it is used only when it is in the form too, else the
@@ -51,7 +53,8 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
 
 A test lists the functions that may look something up, and fails when another one does. It covers the non-test Go code in
 `internal/known` and in `internal/workspace/workspace.go`, and watches `os.Stat`, `os.Open`, `os.OpenFile`, `os.ReadFile`,
-`os.ReadDir` and `filepath.EvalSymlinks`, and what wraps them there: `openFollowNoBlock`, `evalSymlinks` and `readSmall`.
+`os.ReadDir` and `filepath.EvalSymlinks`, and what wraps them there: `openFollowNoBlock`, `evalSymlinks`, `resolve` and
+`readSmall`. It also lists the functions that may resolve links without `resolve`, which checks the result (R1a).
 
 **Asks R1 first**
 
@@ -86,6 +89,8 @@ A test lists the functions that may look something up, and fails when another on
   a share that is a link to the same share under another spelling of the server's name. R8 gives the way out.
 - A local link that isn't written in the form of R1a isn't followed any more on Windows. Examples are one to `\folder` on the
   current drive, and one that leads up with `..` out of a folder that is a junction. A target with the drive in it works.
+- A link to the top of a share, written without a backslash at its end, can make Go look for another share name on the same
+  server. That server is the one that the looking folder is on.
 - A link that is put in place between the check and the lookup isn't noticed.
 - A drive letter that is mapped to a share counts as a drive, as in #586.
 - Other files of a workspace are read as today once cg uses it.
@@ -104,8 +109,9 @@ A test lists the functions that may look something up, and fails when another on
   junction to a local folder. (R1)
 - **A7** For a folder on a share, and for one reached through a local link to that share, links that stay on that share work as
   before, `.cg.json` included. (R2)
-- **A8** R1 is tested by itself for too many links, a link that can't be read, a missing part, `..` after a symbolic link and out of a junction, each part
-  of the form in R1a, for a path and for a target, a looking folder in another spelling, a mounted volume, and a reparse point that is neither a symbolic link nor a junction. What CI can't make is named in the pull request as
-  not tried. (R1)
+- **A8** R1 is tested by itself for too many links, a link that can't be read, a missing part, `..` after a symbolic link and out
+  of a junction, a relative target on another volume than the path began on, each part of the form in R1a, for a path and for a
+  target, a looking folder in another spelling, a mounted volume, and a reparse point that is neither a symbolic link nor a
+  junction. What CI can't make is named in the pull request as not tried. (R1)
 - **A9** The test that lists the places fails when one is added, also one that calls a wrapper. (Every place)
 - **A10** The tests pass on Linux, macOS and Windows.

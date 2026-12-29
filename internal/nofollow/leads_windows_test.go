@@ -205,6 +205,51 @@ func TestLeadsUpPastASymbolicLink(t *testing.T) {
 	check(ErrElsewhere)
 }
 
+// R1a, A8: a relative target isn't followed when the path began on a share and a link
+// has led to another volume.
+func TestLeadsOnAnotherVolume(t *testing.T) {
+	dir := folder(t)
+	at := func(rel string) string { return filepath.Join(dir, rel) }
+	if err := os.MkdirAll(at(`real\sub`), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	there := onShare(dir)
+	other := strings.Replace(there, "localhost", "127.0.0.1", 1)
+	for _, p := range []string{there, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Skipf("no share for the drive here: %v", err)
+		}
+	}
+	symlink(t, "sub", at(`real\rel`))
+	symlink(t, at("real"), at("drive"))
+	symlink(t, there+`\real`, at("share"))
+	for _, tc := range []struct {
+		what, path, base string
+		want             error
+	}{
+		{"on a share", there + `\real\rel`, there, nil},
+		{"to a drive, no relative target", there + `\drive\sub`, there, nil},
+		{"to a drive", there + `\drive\rel`, there, ErrLinks},
+		{"to a drive, in the looking folder's path", there + `\drive\rel`, there + `\drive`, ErrLinks},
+		{"to the share as it resolves", other + `\share\sub`, other + `\share`, nil},
+		{"to another name of the share, in the looking folder's path", other + `\share\rel`, other + `\share`, ErrLinks},
+		{"from a drive", at(`drive\rel`), dir, nil},
+		{"from a drive to a share", at(`share\rel`), at("share"), nil},
+	} {
+		if err := Leads(tc.path, tc.base); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.what, err, tc.want)
+		}
+	}
+	// From the share as it is written to the share as it resolves, below the looking folder.
+	symlink(t, there+`\real`, at(`real\again`))
+	if err := Leads(other+`\share\again\rel`, other+`\share`); !errors.Is(err, ErrLinks) {
+		t.Errorf("to the share as it resolves, then relative: %v", err)
+	}
+	if err := Leads(other+`\share\again\sub`, other+`\share`); err != nil {
+		t.Errorf("to the share as it resolves: %v", err)
+	}
+}
+
 // R1a, A8: ".." doesn't lead out of a junction, nor out of a drive.
 func TestLeadsUpOutOfAJunction(t *testing.T) {
 	dir := folder(t)
@@ -336,8 +381,21 @@ func TestLeadsThroughAMountedVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target, kind := linkTarget(at, info); target != "" || kind != notALink {
+	if target, kind := linkTarget(at, info); target != "" || kind != mountedVolume {
 		t.Errorf("a mounted volume: %q %v", target, kind)
+	}
+	// The volume is the one that dir is on, so dir is in it too. ".." leads up to its
+	// root, but not out of it.
+	inside := strings.TrimPrefix(dir, filepath.VolumeName(dir)+`\`)
+	up := strings.Repeat(`..\`, strings.Count(inside, `\`)+1)
+	symlink(t, up+"none", filepath.Join(dir, "root"))
+	symlink(t, up+`..\none`, filepath.Join(dir, "out"))
+	for name, want := range map[string]error{"root": nil, "out": ErrLinks} {
+		for _, base := range []string{dir, at, filepath.Join(at, inside)} {
+			if err := Leads(filepath.Join(at, inside, name), base); !errors.Is(err, want) {
+				t.Errorf("%s from %s: %v, want %v", name, base, err, want)
+			}
+		}
 	}
 	if read, err := os.Readlink(at); err != nil || !strings.HasPrefix(read, volumePrefix) {
 		t.Errorf("not a mounted volume: %q %v", read, err)
@@ -385,7 +443,7 @@ func TestParseReparse(t *testing.T) {
 		"a share":                  {whole(tagSymlink, `\??\UNC\h\s`, false), `\\h\s`, symbolicLink},
 		"relative":                 {whole(tagSymlink, `..\a`, true), `..\a`, symbolicLink},
 		"a junction":               {whole(tagMountPoint, a+`\`, false), `C:\a\`, junctionLink},
-		"a mounted volume":         {whole(tagMountPoint, `\??\Volume{1}\`, false), "", notALink},
+		"a mounted volume":         {whole(tagMountPoint, `\??\Volume{1}\`, false), "", mountedVolume},
 		"a folder in a volume":     {whole(tagMountPoint, `\??\Volume{1}\a\`, false), `\\?\Volume{1}\a\`, junctionLink},
 		"a link to a volume":       {whole(tagSymlink, `\??\Volume{1}\`, false), `\\?\Volume{1}\`, symbolicLink},
 		"part of the names":        {reparse(tagSymlink, "xx"+a+"yy", false, 4, 2*len(a)), `C:\a`, symbolicLink},
