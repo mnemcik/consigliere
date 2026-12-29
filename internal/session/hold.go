@@ -98,6 +98,16 @@ func parseHold(data []byte) *Hold {
 // ErrNoProject is SetHold's error for a session that has recorded no project.
 var ErrNoProject = errors.New("this session has recorded no project")
 
+// badgeError is an error from reading the badge at path, with the path named once
+// and neutralised: a folder's name can hold a line break.
+func badgeError(path string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("%s %s: %w", pe.Op, Neutralise(pe.Path), pe.Err)
+	}
+	return fmt.Errorf("%s: %w", Neutralise(path), err)
+}
+
 // SetHold puts a session on hold, in place of an earlier hold. note is trimmed.
 func SetHold(root, sessionID, what, note string, now time.Time) (*Hold, error) {
 	if !ValidSessionID(sessionID) {
@@ -118,7 +128,7 @@ func SetHold(root, sessionID, what, note string, now time.Time) (*Hold, error) {
 			return nil, ErrNoProject
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
+			return nil, badgeError(path, err)
 		}
 		if p, _ := m[keyProject].(string); strings.TrimSpace(p) == "" {
 			return nil, ErrNoProject
@@ -128,7 +138,7 @@ func SetHold(root, sessionID, what, note string, now time.Time) (*Hold, error) {
 	// Looked at before the lock too, so that a refusal leaves no lock file. A badge
 	// that cg active and the status line can't read would show no hold.
 	if _, err := ReadContext(root, sessionID); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, badgeError(path, err)
 	}
 	if _, err := read(); err != nil {
 		return nil, err
@@ -156,7 +166,7 @@ func ClearHold(root, sessionID string) (bool, error) {
 			return nil, false, nil
 		}
 		if err != nil { // cg hold clear reads two badges: say which
-			return nil, false, fmt.Errorf("%s: %w", path, err)
+			return nil, false, badgeError(path, err)
 		}
 		_, held := m[keyHold]
 		return m, held, nil

@@ -2,6 +2,8 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -112,6 +114,36 @@ func TestSetHoldRefuses(t *testing.T) {
 	writeRaw(t, root, `{"project":"p"}`)
 	if _, err := SetHold(root, "s1", HoldPerson, strings.Repeat("é", 200), holdTime); err != nil {
 		t.Errorf("a note of 200 characters: %v", err)
+	}
+}
+
+func TestBadgeError(t *testing.T) {
+	path := filepath.Join("a\nb", "s1.json")
+	shown := filepath.Join("a?b", "s1.json")
+	open := &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
+	if err := badgeError(path, open); err.Error() != "open "+shown+": "+fs.ErrPermission.Error() || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("an open error: %q", err)
+	}
+	if err := badgeError(path, errors.New("damaged")); err.Error() != shown+": damaged" {
+		t.Errorf("another error: %q", err)
+	}
+}
+
+// The badge's folder has a line break in its name, which no error passes on.
+func TestHoldErrorsNeutralisePath(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "a\nb")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Skipf("no line break in a folder's name here (Windows): %v", err)
+	}
+	for _, damaged := range []string{"broken", `{"project":"p","area":5}`} {
+		writeRaw(t, root, damaged)
+		if _, err := SetHold(root, "s1", HoldPerson, "", holdTime); err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "a?b") {
+			t.Errorf("SetHold, badge %s: %q", damaged, err)
+		}
+	}
+	writeRaw(t, root, "broken")
+	if _, err := ClearHold(root, "s1"); err == nil || strings.Contains(err.Error(), "\n") || !strings.Contains(err.Error(), "a?b") {
+		t.Errorf("ClearHold: %q", err)
 	}
 }
 
