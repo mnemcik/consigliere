@@ -31,7 +31,8 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
 
   A path from one of git's files is first put into the form (`/` turned into `\`, then cleaned), and exactly that form is checked
   and looked up. When cg resolves such a path, the result is a new path: it is used only when it is in the form too, else the
-  checkout counts as not confirmed. The target of a link is read in full: one with a zero character in it isn't in the form.
+  checkout counts as not confirmed. A workspace's own folder counts under its resolved name only when that is the same folder.
+  The target of a link is read in full: one with a zero character in it isn't in the form.
 - **R2** The parts of a path that are the looking folder itself aren't checked: whoever asks is there already. They are the looking
   folder only when they are written exactly like it. In another spelling, upper and lower case included, they are checked.
 - **R3** Before cg follows `.git`, the path that `gitdir:`, `commondir` or `gitdir` names, one of those files, or `objects` or `refs`
@@ -89,8 +90,9 @@ A test lists the functions that may look something up, and fails when another on
   a share that is a link to the same share under another spelling of the server's name. R8 gives the way out.
 - A local link that isn't written in the form of R1a isn't followed any more on Windows. Examples are one to `\folder` on the
   current drive, and one that leads up with `..` out of a folder that is a junction. A target with the drive in it works.
-- A link to the top of a share, written without a backslash at its end, can make Go look for another share name on the same
-  server. That server is the one that the looking folder is on.
+- When a link leads from a drive to a share, Go can lose the backslash after the share's name and look for another share name on
+  the same server: after a link to the top of the share, after a relative link there, and when `..` leads back to it. That server
+  is the one that the looking folder is on.
 - A link that is put in place between the check and the lookup isn't noticed.
 - A drive letter that is mapped to a share counts as a drive, as in #586.
 - Other files of a workspace are read as today once cg uses it.

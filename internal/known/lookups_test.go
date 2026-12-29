@@ -19,7 +19,7 @@ var lookups = []string{
 	// They ask first.
 	"known.LookAt", "known.Checkout.In", "known.isGitDir", "known.readPointer", "workspace.readConfig", "workspace.HasStructuralMarkers",
 	// They get a path that was asked about, or the folder that the caller is in.
-	"known.PlaceOf", "known.SamePath", "known.resolve", "known.readSmall", "known.openFollowNoBlock",
+	"known.PlaceOf", "known.sameFolder", "known.SamePath", "known.resolve", "known.readSmall", "known.openFollowNoBlock",
 	// The entries in the user's config folder.
 	"known.Is",
 	// It writes a config that was read before.

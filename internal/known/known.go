@@ -80,8 +80,8 @@ const (
 func PlaceOf(root string) Place {
 	dir := filepath.Clean(root)
 	if r, err := evalSymlinks(dir); err == nil {
-		if !nofollow.Written(r) && (nofollow.Written(dir) || !filepath.IsAbs(dir)) {
-			// Not the name that the caller is in: nobody has checked it.
+		if !nofollow.Written(r) && (nofollow.Written(dir) || !filepath.IsAbs(dir)) || !sameFolder(dir, r) {
+			// Not the name that the caller is in, or not the folder: nobody has checked it.
 			return Place{Dir: filepath.ToSlash(dir), Kind: kindFolder}
 		}
 		dir = r
@@ -405,6 +405,17 @@ func (c *Checkout) In(common string) bool {
 // nothing: it is followed.
 func (c *Checkout) found(info fs.FileInfo) bool {
 	return c.linked || os.SameFile(c.entry, info)
+}
+
+// sameFolder reports whether resolved is the folder dir. On Windows Go can resolve a
+// path to another one than the system opens.
+func sameFolder(dir, resolved string) bool {
+	a, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(resolved)
+	return err == nil && os.SameFile(a, b)
 }
 
 // SamePath reports whether a and b are the same existing file or directory,

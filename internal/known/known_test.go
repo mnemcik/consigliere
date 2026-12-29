@@ -483,3 +483,32 @@ func TestRelativePathsInTheGitFolder(t *testing.T) {
 		t.Error("through a link to the git folder: it belongs to the repository")
 	}
 }
+
+// R1a (specs/gh-586-link-targets): cg checks that a resolved folder is the folder it was
+// given. Not parallel: it changes what a path resolves to.
+func TestResolvedFolderIsTheOneGiven(t *testing.T) {
+	configHome(t)
+	dir := t.TempDir()
+	ws, other, link := filepath.Join(dir, "ws"), filepath.Join(dir, "other"), filepath.Join(dir, "link")
+	mkdir(t, ws)
+	mkdir(t, other)
+	record(t, ws)
+	wantKnown(t, "another folder", other, false)
+	if err := os.Symlink(ws, link); err != nil {
+		t.Logf("no symlinks here: %v", err)
+	} else {
+		wantKnown(t, "a link to the workspace", link, true)
+	}
+	t.Cleanup(func() { evalSymlinks = filepath.EvalSymlinks })
+	evalSymlinks = func(p string) (string, error) {
+		if p == other {
+			p = ws
+		}
+		return filepath.EvalSymlinks(p)
+	}
+	wantKnown(t, "a folder that resolves to the workspace and isn't it", other, false)
+	if p := PlaceOf(other); p.Kind != kindFolder || p.Dir != filepath.ToSlash(other) {
+		t.Errorf("place %+v", p)
+	}
+	wantKnown(t, "the workspace", ws, true)
+}
