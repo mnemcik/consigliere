@@ -65,6 +65,9 @@ Not changed: `.cg.json`, every hook and its settings, and the gate's text.
   prompt does: the hook isn't told which it is.
 - The badge is pruned `session.pruneDays` (7 by default) after its last write, and the hold with it (#232).
 - A session that crashed on hold is listed until then.
+- A prompt, `clear` and the end of the session reach the same workspaces as cg's other session hooks: the one the agent is
+  in, and the one `CG_WORKSPACE` names. A hold in any other workspace the session was in stays until its badge is pruned,
+  or until `cg hold clear --session-id <id>` runs there.
 - A session that moved to another workspace and recorded no project there can't be put on hold until it does so.
 - With another agent than Claude Code, or a workspace without the gate hook, only the command works, and only
   `clear`, `set-context` or `pause` end a hold.

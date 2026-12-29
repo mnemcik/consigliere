@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -40,11 +41,8 @@ func EndSession(root, wsRoot, sessionID string) (bool, error) {
 		}
 		if c.Paused {
 			found, err := l.Find(c.Project)
-			if err != nil {
-				return err
-			}
-			if len(found.Resumes) > 0 || found.Unknown() {
-				return dropHold(root, sessionID)
+			if err != nil || len(found.Resumes) > 0 || found.Unknown() {
+				return errors.Join(err, dropHold(root, sessionID))
 			}
 		}
 		if err := removeBadge(root, sessionID); err != nil {

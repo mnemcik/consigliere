@@ -1324,7 +1324,7 @@ Two exceptions, both as before:
 
 - A session that has no workspace of its own, neither from `CG_WORKSPACE` nor
   around its project folder, goes by the current folder there too. The gate
-  doesn't say so; the four commands do in an agent's session.
+  doesn't say so; the commands above do in an agent's session.
 - A repository whose `.cg.json` can't be read counts as no workspace. Without
   `CG_WORKSPACE`, the gate then uses the badge folder of the current folder's
   repository, and says nothing.
@@ -1413,7 +1413,11 @@ is recorded nowhere else. The session needs a recorded project.
   badge stays (unwrapped work, or a pause); the badge's age stays as it was.
 - **In [another workspace](#in-another-workspace)** a hold is set in that
   workspace's file, so the session needs a project recorded there. A prompt and
-  `cg hold clear` end the hold in the session's own workspace too.
+  `cg hold clear` also end one in the workspace that `CG_WORKSPACE` names. They
+  reach no further, as the other session hooks: when the agent has left a
+  workspace where the session is on hold, or `CG_WORKSPACE` isn't set, that hold
+  stays until its badge is removed. To end it, run `cg hold clear --session-id
+  <id>` in that workspace.
 - **`cg active`** lists the session as `live`, whatever its age, so its project
   counts as taken. The text line gets a seventh column, `person: Alex, contract
   review (since 2026-12-29 14:00)`, in local time; the `--json` record gets the key

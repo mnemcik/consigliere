@@ -261,6 +261,29 @@ func TestSessionEndDropsHoldOfKeptBadge(t *testing.T) {
 	}
 }
 
+// The lookup of the pause fails: the badge stays, and its hold ends all the same.
+func TestSessionEndDropsHoldWhenLookupFails(t *testing.T) {
+	root := t.TempDir()
+	writeRaw(t, root, `{"area":"ops","project":"api","paused":true,"hold":{"for":"sleep","note":"","since":"2026-12-29T14:00:00Z"}}`)
+	dir := filepath.Join(root, "projects", "api")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // a folder needs its execute bit
+	if _, err := os.Stat(filepath.Join(dir, "resume.md")); os.IsNotExist(err) {
+		t.Skip("folder permissions aren't enforced here (Windows, or root)")
+	}
+	if released, err := EndSession(root, root, "s1"); released || err == nil {
+		t.Fatalf("EndSession = %v, %v, want a failed lookup", released, err)
+	}
+	if _, held := readRaw(t, root)["hold"]; held {
+		t.Error("still on hold")
+	}
+}
+
 // A paused project's badge is paused, whatever else it says.
 func TestPausedBadgeWithHoldIsPaused(t *testing.T) {
 	root := t.TempDir()

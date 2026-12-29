@@ -107,15 +107,12 @@ func hold(ctx context.Context, view *sessionView, root, id, word, note string) (
 			return "", fmt.Errorf("clear takes no note; %s", holdUsage)
 		}
 		cleared, err := session.ClearHold(root, id)
+		if own := ownHoldRoot(ctx, view); own != "" {
+			there, ownErr := session.ClearHold(own, id)
+			cleared, err = cleared || there, errors.Join(err, ownErr)
+		}
 		if err != nil {
 			return "", err
-		}
-		if own := ownHoldRoot(ctx, view); own != "" {
-			there, err := session.ClearHold(own, id)
-			if err != nil {
-				return "", err
-			}
-			cleared = cleared || there
 		}
 		if !cleared {
 			return "The session isn't on hold", nil
