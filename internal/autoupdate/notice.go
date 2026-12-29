@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/mnemcik/consigliere/internal/jsonx"
@@ -42,11 +43,15 @@ func (m *updatedMarker) line() string {
 	return fmt.Sprintf("✅ cg updated to %s%s", session.Neutralise(m.ToVersion), m.from())
 }
 
+// plainVersion has no room for other text, which semver allows after a "-" or "+".
+var plainVersion = regexp.MustCompile(`^v?[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
+
+// from is "" for anything but a plain version: Claude is told it.
 func (m *updatedMarker) from() string {
-	if m.FromVersion == "" {
+	if !plainVersion.MatchString(m.FromVersion) {
 		return ""
 	}
-	return fmt.Sprintf(" (from %s)", session.Neutralise(m.FromVersion))
+	return fmt.Sprintf(" (from %s)", m.FromVersion)
 }
 
 // takeUpdated returns the marker of the last update, unless the running version is
@@ -66,9 +71,6 @@ func takeUpdated(version, shown string) (*updatedMarker, bool) {
 	var m updatedMarker
 	if jsonx.Unmarshal(raw, &m) != nil || !IsReleaseVersion(m.ToVersion) || Normalize(m.ToVersion) != Normalize(version) {
 		return nil, false
-	}
-	if m.FromVersion != "" && !IsReleaseVersion(m.FromVersion) {
-		return nil, false // Claude is told it, so it is a version and no other text
 	}
 	if last, err := readSmall(shown); err == nil && bytes.Equal(last, raw) {
 		return nil, false

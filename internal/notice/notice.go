@@ -32,7 +32,8 @@ const maxBytes = 64 << 10
 var fullHash = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // Write keeps r for the next session start of the repository dir is in. It replaces
-// the record before it, shown or not.
+// the record before it, shown or not. As for a hook, the environment must name no
+// repository (gitx.ClearRepoLocation).
 func Write(ctx context.Context, dir string, r *Record) error {
 	if !fullHash.MatchString(r.Commit) {
 		return errors.New("a notice needs the full hash of its commit")
@@ -107,7 +108,7 @@ func Take(ctx context.Context, dir string) *Record {
 		return nil
 	}
 	// As gitx.IsAncestor, but in a partial clone git doesn't ask the remote for a commit
-	// that was dropped.
+	// that was dropped. git before 2.45 may not know this setting; ctx ends it then.
 	if _, err := gitx.HistoryEnv(ctx, root, []string{"GIT_NO_LAZY_FETCH=1"}, "merge-base", "--is-ancestor", r.Commit, head); err != nil {
 		return nil
 	}

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mnemcik/consigliere/internal/notice"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -200,6 +201,23 @@ func TestUpdateCountsAsShownAfterGit(t *testing.T) {
 	ws := namedWorkspace(t)
 	if user, _ := startSession(t, ws); !taken || user != updatedLine {
 		t.Errorf("taken %v, the user is told %q", taken, user)
+	}
+}
+
+// After the hook's time, the record is for the next start, and the update still shows.
+func TestNoticeAboutACommitEndsWithTheHooksTime(t *testing.T) {
+	updatedCg(t)
+	ctx := context.Background()
+	ws := namedWorkspace(t)
+	hash := strings.TrimSpace(gitOut(t, ws, "rev-parse", "HEAD"))
+	if err := notice.Write(ctx, ws, &notice.Record{Commit: hash, User: "for the user", Claude: "for Claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if user, _ := updatesAtStart(ctx, ws, time.Now().Add(-time.Hour)); len(user) != 1 || user[0] != updatedLine {
+		t.Errorf("late, the user is told %q", user)
+	}
+	if user, _ := startSession(t, ws); user != "for the user" {
+		t.Errorf("at the next start, the user is told %q", user)
 	}
 }
 

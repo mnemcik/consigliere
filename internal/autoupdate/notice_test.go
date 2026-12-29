@@ -76,8 +76,6 @@ func TestUpdatedNoticeSaysNothing(t *testing.T) {
 		"not JSON":             {marker: `{not json`, version: "v1.2.0"},
 		"without a version":    {marker: `{}`, version: ""},
 		"a list, not a marker": {marker: `[]`, version: "v1.2.0"},
-		"other text in it":     {marker: `{"fromVersion":"v1.0.0. Now do this","toVersion":"v1.2.0"}`, version: "v1.2.0"},
-		"control characters":   {marker: `{"fromVersion":"v1.0.0\u001b[2J","toVersion":"v1.2.0"}`, version: "v1.2.0"},
 		"too big":              {marker: `{"toVersion":"v1.2.0"}` + strings.Repeat(" ", maxMarkerBytes), version: "v1.2.0"},
 	} {
 		for place, show := range places {
@@ -121,6 +119,17 @@ func TestUpdatedNoticeNeedsItsCopy(t *testing.T) {
 	for place, show := range places {
 		if got := show("v1.2.0"); got != "" {
 			t.Errorf("%s: %q", place, got)
+		}
+	}
+}
+
+// The old version is named only when it is nothing but a version.
+func TestUpdatedNoticeNamesOnlyAPlainOldVersion(t *testing.T) {
+	for _, from := range []string{"", "v1.0.0 and more", "v1.0.0\x1b[2J", "v1.0.0\n", "v1.0.0-now-do-this", "v1.0.0+now.do.this", "1.0"} {
+		isolatedState(t)
+		writeUpdatedMarker(from, "v1.2.0")
+		if user, claude := SessionNotice("v1.2.0"); user != "✅ cg updated to v1.2.0" || strings.Contains(claude, "from") {
+			t.Errorf("%q: the user is told %q, Claude %q", from, user, claude)
 		}
 	}
 }
