@@ -44,8 +44,9 @@ rules stay. It applies on Windows. Nothing changes on Linux and macOS.
   the push check gives no allow.
 - **R5** WHEN `CLAUDE.md`, `areas/INDEX.md` or `projects/TODO.md` leads elsewhere THEN the folder doesn't count as a workspace by its
   markers. The push check then goes by that folder's own refusals, gives no allow, and says which file isn't followed. That
-  holds when no other marker is missing: a folder that lacks one isn't a workspace either way. The hooks treat the folder like
-  one whose `.cg.json` can't be read; for every other command it isn't a workspace.
+  holds when no other marker is missing: a folder that lacks one isn't a workspace either way. When the project directory leads to
+  the folder, the hooks treat it like one whose `.cg.json` can't be read; for every other command it isn't a workspace. A folder
+  that can't be looked at isn't such a folder: the refusals of the workspace around it still count.
 - **R6** A `gitdir:` path that passes a junction isn't followed, as today, wherever the junction leads.
 - **R7** Device names such as `CON` get no rule of their own.
 - **R8** The docs name the limit next to the one of #586, and `.cg.json` where they say what happens when it can't be read. For
@@ -69,8 +70,8 @@ result (R1a).
 | `known.Checkout.In` | `gitdir`, the path in it, and the common git folder |
 | `known.isGitDir` | `objects` and `refs` |
 | `known.PlaceOf` | the common git folder, when it resolves it |
-| `workspace.readConfig`, for `Detect`, `Inspect`, `FindRoot` and `Locate` | `.cg.json` |
-| `workspace.markers`, for `HasStructuralMarkers`, `FindRoot` and `Locate` | the three markers |
+| `workspace.readConfig`, for `Detect`, `Inspect`, `FindRoot`, `Locate` and `LocateForHook` | `.cg.json` |
+| `workspace.markers`, for `HasStructuralMarkers`, `FindRoot`, `Locate` and `LocateForHook` | the three markers |
 | `landedWorkspaceRoot` in `cmd/share.go` | the same workspace's folder in the main checkout |
 | `danglingConfig` in `cmd/external.go` | `.cg.json`; one that leads elsewhere isn't dangling, it can't be read |
 

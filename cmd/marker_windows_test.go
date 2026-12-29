@@ -1,10 +1,14 @@
 package cmd
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // The tests of R5 and A5 (specs/gh-586-link-targets): a folder with all three markers,
@@ -89,6 +93,28 @@ func TestPushGateMarkerOnAShare(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A project folder that can't be looked at isn't such a folder: the refusals of the
+// workspace around it still count (specs/gh-568-unreadable-settings, R2).
+func TestPushGateMarkersUnseen(t *testing.T) {
+	ext, ws := externalClone(t, "org/r"), policyWorkspace(t, "| org/r | pr |\n")
+	a, b := filepath.Join(ws, "a"), filepath.Join(ws, "b")
+	for at, target := range map[string]string{a: b, b: a} { // each leads to the other
+		if out, err := exec.CommandContext(t.Context(), "cmd", "/c", "mklink", "/J", at, target).CombinedOutput(); err != nil { //nolint:gosec // a test fixture
+			t.Fatalf("junction: %v %s", err, out)
+		}
+	}
+	var lookup *workspace.LookupError
+	if _, err := workspace.Inspect(a); !errors.As(err, &lookup) {
+		t.Fatalf("the folder can be looked at: %v", err)
+	}
+	setHookEnv(t, "", a)
+	for command, want := range map[string]string{"git push origin main": "deny", "git push origin feature": ""} {
+		if got, message := hookMessage(t, pushGate(t, "", ext, command)); got != want || message != "" {
+			t.Errorf("%q: got %q, want %q, message %q", command, got, want, message)
+		}
 	}
 }
 

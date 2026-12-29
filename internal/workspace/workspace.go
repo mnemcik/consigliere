@@ -526,14 +526,15 @@ func locate(startDir string, forHook bool) (root string, cfg *Config, passed boo
 		case Held(err):
 			return dir, nil, passed, err
 		}
-		found, unfollowed := markers(dir)
+		found, unsure := markers(dir)
+		var unfollowed *MarkerError
 		switch {
 		case found:
 			return dir, nil, passed, nil
-		case unfollowed != nil && forHook:
+		case forHook && errors.As(unsure, &unfollowed):
 			return dir, nil, passed, unfollowed
 		}
-		passed = passed || unfollowed != nil
+		passed = passed || unsure != nil
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil, passed, nil
@@ -551,9 +552,11 @@ func HasStructuralMarkers(dir string) bool {
 	return found
 }
 
-// markers is HasStructuralMarkers for a caller that has to know about a marker that
-// cg doesn't follow: unfollowed is the first such marker, nil when another is missing.
-func markers(dir string) (found bool, unfollowed *MarkerError) {
+// markers is HasStructuralMarkers for a caller that has to know when no marker is
+// missing, as far as cg can tell, but not all were found. unsure is a MarkerError for
+// the first one that cg doesn't follow. When one can't be looked up, it is why: nothing
+// shows then that the folder has all three.
+func markers(dir string) (found bool, unsure error) {
 	for _, m := range []string{
 		"CLAUDE.md",
 		filepath.Join("areas", "INDEX.md"),
@@ -561,8 +564,11 @@ func markers(dir string) (found bool, unfollowed *MarkerError) {
 	} {
 		p := filepath.Join(dir, m)
 		if err := nofollow.Leads(p, dir); err != nil {
-			if unfollowed == nil {
-				unfollowed = &MarkerError{File: m, Err: err}
+			switch {
+			case !errors.Is(err, nofollow.ErrElsewhere) && !errors.Is(err, nofollow.ErrLinks):
+				unsure = err
+			case unsure == nil:
+				unsure = &MarkerError{File: m, Err: err}
 			}
 			continue
 		}
@@ -570,7 +576,7 @@ func markers(dir string) (found bool, unfollowed *MarkerError) {
 			return false, nil
 		}
 	}
-	return unfollowed == nil, unfollowed
+	return unsure == nil, unsure
 }
 
 // MarshalFile is c as .cg.json holds it: indented JSON with repo and registry
