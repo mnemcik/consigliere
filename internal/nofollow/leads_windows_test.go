@@ -113,14 +113,14 @@ func TestLeads(t *testing.T) {
 		}
 	}
 	// The folder that looks isn't checked, and its share counts as it resolves.
-	if err := Leads(at(`share\f`), at("share")); err != nil {
-		t.Errorf("the looking folder itself was checked: %v", err)
-	}
 	there := onShare(at("real"))
 	if _, err := os.Stat(there); err != nil {
 		t.Fatalf("no share for the drive here: %v", err)
 	}
 	symlink(t, there, at("there"))
+	if err := Leads(at(`there\sub`), at("there")); err != nil {
+		t.Errorf("the looking folder itself was checked: %v", err)
+	}
 	for _, tc := range []struct {
 		path, base string
 		want       error
@@ -150,15 +150,16 @@ func TestLeads(t *testing.T) {
 // it counts from the target, through a junction from the folder the junction is in.
 // Each case has a decoy where the other reading leads. What a plain read finds shows
 // which one Windows takes.
+// The names have no comma: mklink would split the folder there.
 func TestLeadsUpFromALink(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		make func(t *testing.T, target, at string)
 		// real says that Windows counts from the target.
 		real bool
-	}{{"symbolic link", symlink, true}, {"junction", junction, false}} {
+	}{{"symlink", symlink, true}, {"junction", junction, false}} {
 		for _, below := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, the looking folder above it: %v", tc.name, below), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s above=%v", tc.name, below), func(t *testing.T) {
 				dir := folder(t)
 				at := func(rel string) string { return filepath.Join(dir, rel) }
 				for _, d := range []string{`near`, `far\ws`} {

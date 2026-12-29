@@ -12,7 +12,7 @@ import (
 // device path, isn't looked up: a machine that doesn't answer would hold up every
 // hook.
 func TestPathsElsewhereAreNotLookedUp(t *testing.T) {
-	const local, share = `C:\w`, `\\localhost\no-share\w`
+	const local, share = `C:\w`, `\\localhost\C$\w`
 	for _, tc := range []struct{ path, base, want string }{
 		{"//192.0.2.1/share/r", local, ""},
 		{`\\192.0.2.1\share\r`, local, ""},
@@ -21,11 +21,11 @@ func TestPathsElsewhereAreNotLookedUp(t *testing.T) {
 		{`\\.\pipe\r`, local, ""},
 		{`\??\UNC\192.0.2.1\share\r`, local, ""},
 		{"//localhost/no-other/r", share, ""},
-		{"//LOCALHOST/No-Share/r", share, `\\LOCALHOST\No-Share\r`},
-		{"../r", share, `\\localhost\no-share\r`},
+		{"//LOCALHOST/c$/r", share, `\\LOCALHOST\c$\r`},
+		{"../r", share, `\\localhost\C$\r`},
 		{"../r", local, `C:\r`},
 		{`\r`, local, `C:\w\r`},
-		{"/r", share, `\\localhost\no-share\w\r`},
+		{"/r", share, `\\localhost\C$\w\r`},
 		{"D:/r", local, `D:\r`},
 		{"D:/r", share, `D:\r`},
 	} {
