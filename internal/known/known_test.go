@@ -512,3 +512,20 @@ func TestResolvedFolderIsTheOneGiven(t *testing.T) {
 	}
 	wantKnown(t, "the workspace", ws, true)
 }
+
+// SamePath opens the paths it was given, not what they resolve to: on Windows that can
+// have names that nobody has checked. Not parallel: it changes what a path resolves to.
+func TestSamePathOpensTheGivenPaths(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	mkdir(t, a)
+	mkdir(t, b)
+	t.Cleanup(func() { evalSymlinks = filepath.EvalSymlinks })
+	evalSymlinks = func(string) (string, error) { return filepath.Join(dir, "none"), nil }
+	if !SamePath(a, a) {
+		t.Error("the resolved path was opened")
+	}
+	if SamePath(a, b) {
+		t.Error("two folders are one")
+	}
+}

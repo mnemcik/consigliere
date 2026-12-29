@@ -50,7 +50,7 @@ var errNoConfigDir = errors.New("no config folder: the home folder isn't known, 
 type Place struct {
 	// Dir is the repository's shared git folder, or the workspace's own folder
 	// outside git and where the checkout can't be confirmed. Its links are
-	// resolved.
+	// resolved, unless cg couldn't tell that the result is the same folder.
 	Dir string `json:"dir"`
 	// Path leads from the top of the checkout to the workspace, with "/"; ""
 	// when it is the top, or when Dir is the workspace's own folder.
@@ -144,10 +144,10 @@ func isGitDir(dir string) bool {
 	return true
 }
 
-// Same reports whether two places are the same workspace. Both folders were
-// resolved when their place was made, so their spelling decides first: a recorded
-// folder on a drive that doesn't answer is then never looked up for another
-// workspace.
+// Same reports whether two places are the same workspace. Their spelling decides
+// first: a recorded folder on a drive that doesn't answer is then never looked up for
+// another workspace. Both folders were resolved when their place was made, but for one
+// that PlaceOf left as it was given: that one can only match the same spelling.
 func (p Place) Same(q Place) bool {
 	a, b := filepath.FromSlash(p.Dir), filepath.FromSlash(q.Dir)
 	return p.Kind == q.Kind && p.Path == q.Path && sameSpelling(a, b) && SamePath(a, b)

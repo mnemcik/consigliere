@@ -19,7 +19,7 @@ var lookups = []string{
 	// They ask first.
 	"known.LookAt", "known.Checkout.In", "known.isGitDir", "known.readPointer", "workspace.readConfig", "workspace.HasStructuralMarkers",
 	// They get a path that was asked about, or the folder that the caller is in.
-	"known.PlaceOf", "known.sameFolder", "known.SamePath", "known.resolve", "known.readSmall", "known.openFollowNoBlock",
+	"known.PlaceOf", "known.sameFolder", "known.SamePath", "known.Place.Same", "known.resolve", "known.readSmall", "known.openFollowNoBlock",
 	// The entries in the user's config folder.
 	"known.Is",
 	// It writes a config that was read before.
@@ -29,7 +29,7 @@ var lookups = []string{
 // watched are the calls that follow a link, and what wraps them here.
 var watched = []string{
 	"os.Stat", "os.Open", "os.OpenFile", "os.ReadFile", "os.ReadDir", "filepath.EvalSymlinks",
-	"openFollowNoBlock", "evalSymlinks", "resolve", "readSmall",
+	"openFollowNoBlock", "evalSymlinks", "resolve", "readSmall", "SamePath", "sameFolder",
 }
 
 // resolvers are the functions that may resolve links themselves. All others use
