@@ -142,8 +142,11 @@ func ClearHold(root, sessionID string) (bool, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, nil
 		}
+		if err != nil { // cg hold clear reads two badges: say which
+			return nil, false, fmt.Errorf("%s: %w", path, err)
+		}
 		_, held := m[keyHold]
-		return m, held, err
+		return m, held, nil
 	}
 	// The gate asks on every prompt: most sessions need no lock.
 	if _, held, err := read(); err != nil || !held {

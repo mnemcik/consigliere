@@ -246,6 +246,12 @@ func TestPromptInAnotherWorkspaceEndsHold(t *testing.T) {
 	if out, err := runHoldCmd(t, x, "clear", "--session-id", "s1"); err != nil || !strings.Contains(out, "no longer on hold") || heldBy(t, w) != nil {
 		t.Errorf("clear as a command: %s (%v)", out, err)
 	}
+	// A damaged badge in X is named, and W's hold ends all the same.
+	writeBadge(t, x, "s1", "broken", time.Now())
+	set()
+	if _, err := runHoldCmd(t, x, "clear", "--session-id", "s1"); err == nil || !strings.Contains(err.Error(), session.ContextFile(x, "s1")) || heldBy(t, w) != nil {
+		t.Errorf("clear past a damaged badge: %v", err)
+	}
 	if out, err := runHoldCmd(t, x, "sleep", "--session-id", "s1"); err == nil || heldBy(t, w) != nil {
 		t.Errorf("a hold without a project in X: %s", out)
 	}

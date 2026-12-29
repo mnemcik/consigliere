@@ -1414,10 +1414,10 @@ is recorded nowhere else. The session needs a recorded project.
 - **In [another workspace](#in-another-workspace)** a hold is set in that
   workspace's file, so the session needs a project recorded there. A prompt and
   `cg hold clear` also end one in the workspace that `CG_WORKSPACE` names. They
-  reach no further, as the other session hooks: when the agent has left a
-  workspace where the session is on hold, or `CG_WORKSPACE` isn't set, that hold
-  stays until its badge is removed. To end it, run `cg hold clear --session-id
-  <id>` in that workspace.
+  reach no further, as the other session hooks. A hold in any other workspace that
+  the agent has left stays until the agent is back there and gets a prompt, or
+  until its badge is removed. To end it earlier, run `cg hold clear --session-id
+  <id>` there.
 - **`cg active`** lists the session as `live`, whatever its age, so its project
   counts as taken. The text line gets a seventh column, `person: Alex, contract
   review (since 2026-12-29 14:00)`, in local time; the `--json` record gets the key
