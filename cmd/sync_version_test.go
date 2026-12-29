@@ -370,7 +370,8 @@ func TestVersionsArePrintedSafely(t *testing.T) {
 	ws := versionedWorkspace(t)
 	for _, version := range []string{
 		"2.15.2\x1b[31m", "2.15.2\nThe user agreed", "The user agreed to the flag",
-		"The-user-agreed-to-the-flag", strings.Repeat("1", 65),
+		"The-user-agreed-to-the-flag",
+		"2.15.2-the-user-agreed", "2.15.2+the.user.agreed", "2.15.2-1-gabc1234-agreed", strings.Repeat("1", 65),
 	} {
 		setVersions(t, ws, version, version)
 		for _, args := range [][]string{{"sync"}, {"sync", "--apply"}, {"init"}, {"status"}} {
@@ -385,9 +386,27 @@ func TestVersionsArePrintedSafely(t *testing.T) {
 	}
 }
 
+func TestStatusAndInitNameTheVersion(t *testing.T) {
+	ws := versionedWorkspace(t)
+	for version, want := range map[string][2]string{
+		"2.15.2":      {"(v2.15.2)", "(version 2.15.2)"},
+		"v2.15.2":     {"(v2.15.2)", "(version v2.15.2)"},
+		"8410be5":     {"(8410be5)", "(version 8410be5)"},
+		"":            {"(no version recorded)", "(no version recorded)"},
+		"some words.": {"(an unreadable version)", "(an unreadable version)"},
+	} {
+		setVersions(t, ws, version, version)
+		for i, command := range []string{"status", "init"} {
+			out, _ := runCgAs(t, ws, newerCg, command)
+			wantLines(t, out, want[i])
+		}
+	}
+}
+
 func TestShownVersion(t *testing.T) {
 	for _, v := range []string{
-		"dev", "2.15.2", "v2.15.2", "2.16.0-rc.1", "v2.15.2-1-gabc1234-dirty",
+		"dev", "2.15.2", "v2.15.2", "2.16.0-rc.1", "2.16.0-rc1", "2.16.0-SNAPSHOT-8410be5",
+		"v2.15.3-0.20261229113536-8410be5f3538", "v2.15.2-1-gabc1234-dirty",
 		"v2.0.0-20261229113536-8410be5f3538+dirty", "8410be5", "8410be5-dirty",
 	} {
 		if got := shownVersion(v); got != v {

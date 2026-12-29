@@ -81,8 +81,9 @@ func errUnknownOrder(workspaceVer string) error {
 // versionLike matches what a build of cg can call itself: dev, a version with or
 // without a suffix, or the bare commit that `git describe --always` prints. The
 // versions come from files that someone else can have written, and Claude reads
-// what cg prints about them, so free text doesn't get through.
-var versionLike = regexp.MustCompile(`^(dev|v?[0-9]{1,9}(\.[0-9]{1,9}){2}([-+][0-9A-Za-z.+-]{1,40})?|[0-9a-f]{7,40}(-dirty)?)$`)
+// what cg prints about them, so a suffix has only numbers, commits and the
+// words listed here.
+var versionLike = regexp.MustCompile(`^(dev|v?[0-9]{1,9}(\.[0-9]{1,9}){2}([-+.](alpha|beta|rc|next|SNAPSHOT|dirty|[0-9]{1,14}|(rc|g)?[0-9a-f]{1,40})){0,6}|[0-9a-f]{7,40}(-dirty)?)$`)
 
 // shownVersion is v for a message, or a fixed text for what can't be a version.
 func shownVersion(v string) string {

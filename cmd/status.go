@@ -39,7 +39,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	version := shownVersion(cfg.Version)
-	if version[0] >= '0' && version[0] <= '9' {
+	if first, _, dotted := strings.Cut(version, "."); dotted && first[0] != 'v' {
 		version = "v" + version
 	}
 	_, _ = fmt.Fprintf(stdout(), "Consigliere workspace (%s)\n\n", version)
