@@ -117,8 +117,11 @@ func TestSetHoldRefuses(t *testing.T) {
 	}
 }
 
+// brokenName is a folder name with a line break, shown as a?b.
+const brokenName = "a\nb"
+
 func TestBadgeError(t *testing.T) {
-	path := filepath.Join("a\nb", "s1.json")
+	path := filepath.Join(brokenName, "s1.json")
 	shown := filepath.Join("a?b", "s1.json")
 	open := &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission}
 	if err := badgeError(path, open); err.Error() != "open "+shown+": "+fs.ErrPermission.Error() || !errors.Is(err, fs.ErrPermission) {
@@ -131,7 +134,7 @@ func TestBadgeError(t *testing.T) {
 
 // The badge's folder has a line break in its name, which no error passes on.
 func TestHoldErrorsNeutralisePath(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "a\nb")
+	root := filepath.Join(t.TempDir(), brokenName)
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Skipf("no line break in a folder's name here (Windows): %v", err)
 	}
