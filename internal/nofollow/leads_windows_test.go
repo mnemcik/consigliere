@@ -61,7 +61,11 @@ func TestLeads(t *testing.T) {
 	}
 	symlink(t, share, at("share"))
 	symlink(t, "share", at("chain"))
+	symlink(t, `..\share`, at(`real\up`))
 	symlink(t, `real\..\share`, at("dots"))
+	symlink(t, `none\..\share`, at("dotsmissing"))
+	symlink(t, `\no-such-folder`, at("rooted"))
+	symlink(t, `real.`, at("dot"))
 	symlink(t, at("real"), at("local"))
 	symlink(t, `real\none`, at("missing"))
 	symlink(t, "loop", at("loop"))
@@ -86,13 +90,18 @@ func TestLeads(t *testing.T) {
 		{"share", ErrElsewhere},
 		{`share\a\b`, ErrElsewhere},
 		{"chain", ErrElsewhere},
-		{"dots", ErrElsewhere},
+		{`real\up`, ErrElsewhere},
+		{`local\up`, ErrElsewhere},
+		{"dots", ErrLinks},
+		{"dotsmissing", ErrLinks},
+		{"rooted", ErrLinks},
+		{"dot", ErrLinks},
 		{`local\..\share`, ErrElsewhere},
 		{"jshare", ErrElsewhere},
 		{`jshare\a`, ErrElsewhere},
 		{"long", ErrElsewhere},
 		{"device", ErrElsewhere},
-		{"object", ErrElsewhere},
+		{"object", ErrLinks},
 		{"loop", ErrLinks},
 	} {
 		if err := Leads(at(tc.path), dir); !errors.Is(err, tc.want) {
@@ -137,6 +146,69 @@ func TestLeads(t *testing.T) {
 	}
 }
 
+// R1, A8: ".." in a link's target leads where Windows goes: through a symbolic link
+// it counts from the target, through a junction from the folder the junction is in.
+// Each case has a decoy where the other reading leads. What a plain read finds shows
+// which one Windows takes.
+func TestLeadsUpFromALink(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		make func(t *testing.T, target, at string)
+		// real says that Windows counts from the target.
+		real bool
+	}{{"symbolic link", symlink, true}, {"junction", junction, false}} {
+		for _, below := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, the looking folder above it: %v", tc.name, below), func(t *testing.T) {
+				dir := folder(t)
+				at := func(rel string) string { return filepath.Join(dir, rel) }
+				for _, d := range []string{`near`, `far\ws`} {
+					if err := os.MkdirAll(at(d), 0o750); err != nil {
+						t.Fatal(err)
+					}
+				}
+				tc.make(t, at(`far\ws`), at(`near\ws`))
+				symlink(t, `..\s`, at(`far\ws\up`))
+				taken, other := at(`near\s`), at(`far\s`)
+				if tc.real {
+					taken, other = other, taken
+				}
+				base := at(`near\ws`)
+				if below {
+					base = at("near")
+				}
+				check := func(want error) {
+					t.Helper()
+					if err := Leads(at(`near\ws\up`), base); !errors.Is(err, want) {
+						t.Errorf("%v, want %v", err, want)
+					}
+				}
+				for _, d := range []string{taken, other} {
+					if err := os.Mkdir(d, 0o750); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(taken, "f"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(at(`near\ws\up\f`)); err != nil {
+					t.Errorf("Windows goes the other way: %v", err)
+				}
+				check(nil)
+				if err := os.Remove(other); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, `\\localhost\no-such-share\x`, other)
+				check(nil)
+				if err := os.RemoveAll(taken); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, `\\localhost\no-such-share\x`, taken)
+				check(ErrElsewhere)
+			})
+		}
+	}
+}
+
 // A8: more links than Leads goes through, and as many as it does.
 func TestLeadsThroughManyLinks(t *testing.T) {
 	dir := folder(t)
@@ -173,6 +245,10 @@ func TestLeadsThroughAMountedVolume(t *testing.T) {
 	if err := Leads(filepath.Join(at, "Windows"), dir); err != nil {
 		t.Errorf("a mounted volume: %v", err)
 	}
+	junction(t, strings.TrimSpace(string(out))+`Windows\`, filepath.Join(dir, "inside"))
+	if err := Leads(filepath.Join(dir, "inside"), dir); !errors.Is(err, ErrElsewhere) {
+		t.Errorf("a folder in a volume: %v", err)
+	}
 }
 
 // A8: a reparse point that is neither a symbolic link nor a junction isn't a link.
@@ -183,12 +259,12 @@ func TestLeadsOtherReparsePoint(t *testing.T) {
 	if err := os.WriteFile(p, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if target, link, err := linkTarget(p, info); target != "" || link || err != nil {
-		t.Errorf("an irregular file: %q %v %v", target, link, err)
+	if target, kind := linkTarget(p, info); target != "" || kind != notALink {
+		t.Errorf("an irregular file: %q %v", target, kind)
 	}
 	// A symbolic link whose target can't be read is still one.
-	if _, link, err := linkTarget(p, fakeInfo{mode: os.ModeSymlink}); !link || err == nil {
-		t.Errorf("a link that can't be read: %v %v", link, err)
+	if target, kind := linkTarget(p, fakeInfo{mode: os.ModeSymlink}); kind != symbolicLink || plain(target) {
+		t.Errorf("a link that can't be read: %q %v", target, kind)
 	}
 }
 

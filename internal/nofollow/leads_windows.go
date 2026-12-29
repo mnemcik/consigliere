@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -24,9 +25,9 @@ const volumePrefix = `\\?\Volume{`
 // from the folder base. It reads the target of each symbolic link and junction on
 // the way without following it, and returns ErrElsewhere when path or a target is a
 // device path or on a network share other than base's: a lookup there can hold up a
-// hook for about 20 seconds. The parts of path that are base itself aren't checked.
-// It returns nil for a path that doesn't exist. A link swapped in after the look
-// isn't noticed.
+// hook for about 20 seconds. It returns ErrLinks when it can't tell for sure where
+// Windows would go. The parts of path that are base itself aren't checked. It returns
+// nil for a path that doesn't exist. A link swapped in after the look isn't noticed.
 func Leads(path, base string) error {
 	path, err := absolute(path)
 	if err != nil {
@@ -37,9 +38,11 @@ func Leads(path, base string) error {
 	}
 	w := walk{base: base}
 	if rest, ok := below(path, base); ok {
-		return w.from(base, rest)
+		_, err = w.from(base, rest)
+	} else {
+		_, err = w.whole(path)
 	}
-	return w.whole(path)
+	return err
 }
 
 // absolute returns p clean, from the current folder when it names no volume.
@@ -61,34 +64,54 @@ func below(path, base string) (string, bool) {
 	return path[len(base):], true
 }
 
-// walk is one run of Leads.
+// walk goes along a path as Windows does: a symbolic link is replaced by its target,
+// and a junction stays in the path, so that ".." after it leads out of the folder it
+// is in.
 type walk struct {
-	base  string
+	// base is the folder that looks, "" on a walk along base itself, where nothing
+	// is refused for where it leads.
+	base string
+	// real is base with its symbolic links resolved, "" until it is needed.
+	real  string
 	links int
 }
 
-// whole walks the absolute path p.
-func (w *walk) whole(p string) error {
+// whole walks the absolute path p and returns where it leads.
+func (w *walk) whole(p string) (string, error) {
 	vol := filepath.VolumeName(p)
-	if w.elsewhere(vol) {
-		return ErrElsewhere
+	if elsewhere, err := w.elsewhere(vol); err != nil {
+		return "", err
+	} else if elsewhere {
+		return "", ErrElsewhere
 	}
 	return w.from(vol+`\`, p[len(vol):])
 }
 
 // elsewhere reports whether the volume vol is neither a drive letter nor the share
 // that base is on, as it is written or as it resolves.
-func (w *walk) elsewhere(vol string) bool {
-	if len(vol) == 2 && vol[1] == ':' || strings.EqualFold(vol, filepath.VolumeName(w.base)) {
-		return false
+func (w *walk) elsewhere(vol string) (bool, error) {
+	if w.base == "" || len(vol) == 2 && vol[1] == ':' || strings.EqualFold(vol, filepath.VolumeName(w.base)) {
+		return false, nil
 	}
-	r, err := filepath.EvalSymlinks(w.base)
-	return err != nil || !strings.EqualFold(vol, filepath.VolumeName(r))
+	r, err := w.resolved()
+	return !strings.EqualFold(vol, filepath.VolumeName(r)), err
+}
+
+// resolved returns base with its symbolic links resolved.
+func (w *walk) resolved() (string, error) {
+	if w.real == "" {
+		r, err := (&walk{}).whole(w.base)
+		if err != nil {
+			return "", err
+		}
+		w.real = r
+	}
+	return w.real, nil
 }
 
 // from walks rest from at, a folder that was walked already.
-func (w *walk) from(at, rest string) error {
-	parts := strings.FieldsFunc(rest, func(r rune) bool { return r == '\\' || r == '/' })
+func (w *walk) from(at, rest string) (string, error) {
+	parts := split(rest)
 	for i, part := range parts {
 		switch part {
 		case ".":
@@ -100,71 +123,107 @@ func (w *walk) from(at, rest string) error {
 		next := filepath.Join(at, part)
 		info, err := os.Lstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return filepath.Join(append([]string{next}, parts[i+1:]...)...), nil
 		}
-		target, link := "", false
-		if err == nil {
-			if target, link, err = linkTarget(next, info); err != nil {
-				return ErrLinks
-			}
+		if err != nil {
+			return "", err
 		}
-		if !link {
+		target, kind := linkTarget(next, info)
+		if kind == notALink {
 			at = next
 			continue
 		}
 		w.links++
-		if w.links > maxLinks {
-			return ErrLinks
+		if w.links > maxLinks || !plain(target) {
+			return "", ErrLinks
+		}
+		if kind == junctionLink {
+			// Whether its target leads elsewhere, and then on from the junction.
+			if w.base != "" {
+				if _, err := w.whole(target); err != nil {
+					return "", err
+				}
+			}
+			at = next
+			continue
 		}
 		left := `\` + strings.Join(parts[i+1:], `\`)
-		vol := filepath.VolumeName(target)
-		switch {
-		case vol != "":
+		if filepath.VolumeName(target) != "" {
 			return w.whole(target + left)
-		case target != "" && os.IsPathSeparator(target[0]):
-			if isObjectPath(target) {
-				return ErrElsewhere
+		}
+		if w.base != "" && slices.Contains(split(target), "..") {
+			// It may lead out of base, which wasn't resolved.
+			if in, ok := below(at, w.base); ok || strings.EqualFold(at, w.base) {
+				r, err := w.resolved()
+				if err != nil {
+					return "", err
+				}
+				at = filepath.Join(r, in)
 			}
-			return w.from(filepath.VolumeName(at)+`\`, target+left)
 		}
 		return w.from(at, target+left)
 	}
-	return nil
+	return at, nil
 }
 
-// isObjectPath reports whether a link's target is a name of Windows' own object
-// tree, which only looks like a path on the current drive: a share or a device can
-// be written that way too.
-func isObjectPath(target string) bool {
-	first, _, _ := strings.Cut(target[1:], `\`)
-	for _, n := range []string{"Device", "DosDevices", "GLOBAL??", "??"} {
-		if strings.EqualFold(first, n) {
-			return true
+// split returns the parts of p.
+func split(p string) []string {
+	return strings.FieldsFunc(p, func(r rune) bool { return r == '\\' || r == '/' })
+}
+
+// plain reports whether a link's target is one that Windows and Leads read the same
+// way. It isn't when it is empty, when it begins with a separator and not with a
+// volume (such a name can be a path on the current drive, or one in Windows' own
+// object tree, where shares and devices are too), when ".." comes after a name
+// (Windows takes both away without a look at the name), or when a name ends in a dot
+// or a space (Windows drops it only in some places).
+func plain(target string) bool {
+	vol := filepath.VolumeName(target)
+	if target == "" || vol == "" && os.IsPathSeparator(target[0]) {
+		return false
+	}
+	names := vol != ""
+	for _, part := range split(target[len(vol):]) {
+		switch {
+		case part == ".":
+		case part == "..":
+			if names {
+				return false
+			}
+		case strings.HasSuffix(part, ".") || strings.HasSuffix(part, " "):
+			return false
+		default:
+			names = true
 		}
 	}
-	return false
+	return true
 }
+
+// The kinds of an entry that linkTarget tells apart.
+const (
+	notALink = iota
+	symbolicLink
+	junctionLink
+)
 
 // linkTarget returns where the entry at path leads when it is a symbolic link or a
-// junction. Anything else isn't a link: also a file or folder that a sync client
-// keeps in the cloud, and a volume mounted in a folder. The error says that it is a
-// link whose target can't be read.
-func linkTarget(path string, info fs.FileInfo) (target string, link bool, err error) {
-	symlink := info.Mode()&fs.ModeSymlink != 0
-	if !symlink && info.Mode()&fs.ModeIrregular == 0 {
-		return "", false, nil
+// junction, "" when its target can't be read. Anything else isn't a link: also a file
+// or folder that a sync client keeps in the cloud, and a volume mounted in a folder.
+func linkTarget(path string, info fs.FileInfo) (target string, kind int) {
+	if info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
+		return "", notALink
 	}
-	target, err = os.Readlink(path)
-	if err != nil {
-		if symlink || isMountPoint(path) {
-			return "", true, err
-		}
-		return "", false, nil
+	target, err := os.Readlink(path) // fails for every other kind
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		return target, symbolicLink
+	case err != nil && !isMountPoint(path):
+		return "", notALink
 	}
-	if len(target) >= len(volumePrefix) && strings.EqualFold(target[:len(volumePrefix)], volumePrefix) {
-		return "", false, nil
+	if strings.HasPrefix(target, volumePrefix) && len(split(target[len(volumePrefix):])) == 1 {
+		return "", notALink
 	}
-	return target, true, nil
+	return target, junctionLink
 }
 
 // isMountPoint reports whether the entry at path is marked as a junction.

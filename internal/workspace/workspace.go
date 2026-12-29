@@ -407,7 +407,7 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 // lookup there can take as long.
 func readConfig(path string) ([]byte, error) {
 	if err := nofollow.Leads(path, filepath.Dir(path)); err != nil {
-		return nil, err
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	f, err := openFollowNoBlock(path)
 	if err != nil {

@@ -59,7 +59,7 @@ func TestLinkedConfig(t *testing.T) {
 	if cfg, err := Detect(elsewhere); cfg != nil || !errors.Is(err, nofollow.ErrElsewhere) {
 		t.Errorf("Detect: %v, %v", cfg, err)
 	}
-	if root, _, err := FindRoot(elsewhere); root != "" || err == nil {
+	if root, _, err := FindRoot(elsewhere); root != "" || err == nil || !strings.Contains(err.Error(), filepath.Join(elsewhere, ConfigFile)) {
 		t.Errorf("FindRoot: %q, %v", root, err)
 	}
 	if root, _, _, err := Locate(elsewhere); root != elsewhere || err == nil {

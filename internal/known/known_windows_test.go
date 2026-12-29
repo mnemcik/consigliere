@@ -12,7 +12,7 @@ import (
 // device path, isn't looked up: a machine that doesn't answer would hold up every
 // hook.
 func TestPathsElsewhereAreNotLookedUp(t *testing.T) {
-	const local, share = `C:\w`, `\\srv\share\w`
+	const local, share = `C:\w`, `\\localhost\no-share\w`
 	for _, tc := range []struct{ path, base, want string }{
 		{"//192.0.2.1/share/r", local, ""},
 		{`\\192.0.2.1\share\r`, local, ""},
@@ -20,12 +20,12 @@ func TestPathsElsewhereAreNotLookedUp(t *testing.T) {
 		{`\\?\C:\r`, local, ""},
 		{`\\.\pipe\r`, local, ""},
 		{`\??\UNC\192.0.2.1\share\r`, local, ""},
-		{"//srv/other/r", share, ""},
-		{"//SRV/Share/r", share, `\\SRV\Share\r`},
-		{"../r", share, `\\srv\share\r`},
+		{"//localhost/no-other/r", share, ""},
+		{"//LOCALHOST/No-Share/r", share, `\\LOCALHOST\No-Share\r`},
+		{"../r", share, `\\localhost\no-share\r`},
 		{"../r", local, `C:\r`},
 		{`\r`, local, `C:\w\r`},
-		{"/r", share, `\\srv\share\w\r`},
+		{"/r", share, `\\localhost\no-share\w\r`},
 		{"D:/r", local, `D:\r`},
 		{"D:/r", share, `D:\r`},
 	} {
@@ -239,5 +239,25 @@ func TestCheckoutThroughALinkToAShare(t *testing.T) {
 	wantKnown(t, "the checkout through a link", at, true)
 	if c := LookAt(at); !c.In(filepath.Join(smain, ".git")) {
 		t.Error("its .git isn't confirmed")
+	}
+}
+
+// R3: a worktrees folder that is a link to a share isn't looked up. Not parallel: it
+// counts what is.
+func TestWorktreesFolderElsewhereIsNotLookedUp(t *testing.T) {
+	main, linked := repo(t)
+	c := LookAt(linked)
+	common := filepath.Join(main, ".git")
+	if !c.In(common) {
+		t.Fatal("not a linked worktree")
+	}
+	replace(t, filepath.Join(common, "worktrees"))
+	t.Cleanup(func() { evalSymlinks = filepath.EvalSymlinks })
+	evalSymlinks = func(p string) (string, error) {
+		t.Errorf("looked up %s", p)
+		return filepath.EvalSymlinks(p)
+	}
+	if c.In(common) {
+		t.Error("confirmed")
 	}
 }

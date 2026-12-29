@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/share"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -345,6 +346,9 @@ func landedWorkspaceRoot(cmd *cobra.Command) (string, error) {
 		return current, nil // the workspace is outside this repo
 	}
 	candidate := filepath.Join(main, rel)
+	if err := nofollow.Leads(candidate, main); err != nil {
+		return "", fmt.Errorf("%s: %w", session.Neutralise(candidate), err)
+	}
 	cfg, derr := workspace.Detect(candidate)
 	if derr != nil {
 		return "", fmt.Errorf("%s: %w", session.Neutralise(filepath.Join(candidate, workspace.ConfigFile)), derr)

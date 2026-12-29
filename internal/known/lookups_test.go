@@ -17,13 +17,13 @@ import (
 // first, or say in specs/gh-586-link-targets why it needn't.
 var lookups = []string{
 	// They ask first.
-	"LookAt", "Checkout.In", "isGitDir", "readPointer", "readConfig", "HasStructuralMarkers",
+	"known.LookAt", "known.Checkout.In", "known.isGitDir", "known.readPointer", "workspace.readConfig", "workspace.HasStructuralMarkers",
 	// They get a path that was asked about, or the folder that the caller is in.
-	"PlaceOf", "SamePath", "readSmall", "openFollowNoBlock",
+	"known.PlaceOf", "known.SamePath", "known.readSmall", "known.openFollowNoBlock",
 	// The entries in the user's config folder.
-	"Is",
+	"known.Is",
 	// It writes a config that was read before.
-	"Config.Save",
+	"workspace.Config.Save",
 }
 
 // watched are the calls that follow a link, and what wraps them here.
@@ -70,7 +70,7 @@ func callers(t *testing.T, name string, src any) []string {
 				use = n.Name
 			}
 			if slices.Contains(watched, use) {
-				found[in] = true
+				found[f.Name.Name+"."+in] = true
 			}
 			return true
 		})
@@ -106,7 +106,7 @@ func TestLookupsAreListed(t *testing.T) {
 		}
 	}
 	for _, call := range watched {
-		if got := callers(t, "new.go", "package p\nfunc (c *T) added() { _ = "+call+"(p) }"); !slices.Equal(got, []string{"T.added"}) {
+		if got := callers(t, "new.go", "package p\nfunc (c *T) added() { _ = "+call+"(p) }"); !slices.Equal(got, []string{"p.T.added"}) {
 			t.Errorf("a new caller of %s isn't noticed: %v", call, got)
 		}
 	}
