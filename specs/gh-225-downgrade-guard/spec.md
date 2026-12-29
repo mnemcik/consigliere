@@ -21,7 +21,10 @@ See [analysis.md](analysis.md). One pull request, no plan.
 - **R4** Older: it refuses and changes no file of the workspace: no content, manifest, `.cg.json`, `settings.json`, git hooks,
   `.gitignore`, `.gitattributes` or line endings. The error names both versions and says how to update cg. The exit code is the one
   for a usage error. No flag gets around it.
-- **R5** Unknown: it refuses in the same way, but names the flag `--unreleased`. With the flag it applies as today.
+- **R5** Unknown: it refuses in the same way, but names the flag `--unreleased`. With the flag it applies as today. The message
+  says why cg asks, so that nobody takes it for a fault: which side has no release version (this cg, or the cg that last wrote
+  the workspace), that cg therefore can't tell which of the two is newer, and that nothing was changed. When it is the workspace's
+  side and cg's own version is plain, it adds that this is asked once: after this sync the workspace has a release version again.
 - **R6** The check comes after cg has its lock and has read the files again, so a sync that ran meanwhile counts.
 - **R7** `version` in `.cg.json` is written only when cg's version is plain, and never lowered.
 - **R8** `--unreleased` without `--apply` is a usage error.
@@ -30,8 +33,8 @@ See [analysis.md](analysis.md). One pull request, no plan.
 
 - **R9** Older: it prints both versions, says that this cg is older than the workspace and that nothing can be synced until it is
   updated, and how to do that. It lists no items and names no `--apply`. The exit code stays 0.
-- **R10** Unknown: the report is as today, and says in addition that the order can't be told and that `--apply` needs `--unreleased`.
-  Its last line names the command with the flag.
+- **R10** Unknown: the report is as today, and gives the same reason as R5 and says that `--apply` needs `--unreleased`. Its last
+  line names the command with the flag.
 
 ### `cg init --force`
 
@@ -55,7 +58,8 @@ Versions from the workspace's files are neutralised before they are printed.
 ## Known limits
 
 - A cg from before this change has no guard, so it still rewrites a newer workspace.
-- A build from source needs the flag on every `--apply`, and so does the first released cg after it, once.
+- A build from source needs the flag on every `--apply`, and so does the first released cg after it, once. The
+  message says so (R5).
 - With `--unreleased`, or with `cg init --force` from a build that isn't plain, older content can still be written. cg can't tell.
 - After `--unreleased` with a build from source, the manifest records that build, while `.cg.json` keeps the last plain version.
 
@@ -65,7 +69,8 @@ Versions from the workspace's files are neutralised before they are printed.
   `--unreleased`. The error has both versions and the way to update. (R1, R4)
 - **A2** The same and a newer version apply as today and record cg's version in both files. (R1, R7)
 - **A3** `dev`, a pre-release, a build from source and an unparseable or empty version, on either side: `--apply` changes nothing
-  and names the flag; with the flag it applies. (R2, R5)
+  and names the flag; with the flag it applies. The message names the right side, and says "once" only when that is true: the next
+  `--apply` of a plain version then needs no flag. (R2, R5)
 - **A4** A newer plain `version` in `.cg.json` beside an older manifest: refused. An odd one there beside a plain manifest: applied.
   (R1, R2)
 - **A5** With the flag, a build from source leaves `version` in `.cg.json` as it was. (R7)

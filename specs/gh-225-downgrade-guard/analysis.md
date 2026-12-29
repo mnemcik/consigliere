@@ -36,6 +36,15 @@ can disagree (#122). The manifest decides; `.cg.json` counts too when it is the 
    half new.
 3. **The report of an older cg shows no list (proposed).** The list would call the newer content "safe to update".
 
+## Is it breaking?
+
+No, a `fix`. The refusal for an older cg stops a command that did damage; nobody could want its result. Refusing without a plain
+version does stop something that worked: `cg sync --apply` of a cg built from source, in someone's script for example. That is for
+people who build cg themselves, one flag solves it, and the message names it. No install route that the README offers for users is
+affected in its normal use: `install.sh` and Homebrew install plain versions, and one that lags behind is refused only where it
+would do damage. `go install …@latest`, which it also names, installs cg 1.32.1, from before this change, so it never gets the
+guard; that is a separate mistake (#600).
+
 ## Related issues
 
 Searched: the titles of all open issues and of those closed since 2026-09-30 in this repository, cg-extensions, the extension
