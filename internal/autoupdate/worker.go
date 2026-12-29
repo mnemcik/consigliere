@@ -23,8 +23,8 @@ const (
 	lockMaxAge = 1 * time.Hour
 )
 
-// updatedMarker is written after a successful background install and consumed
-// (printed + cleared) by PrintUpdatedNoticeIfAny on the next cg run.
+// updatedMarker is written after a successful background install. A command and
+// the session start each show it once (takeUpdated).
 type updatedMarker struct {
 	FromVersion string `json:"fromVersion"`
 	ToVersion   string `json:"toVersion"`

@@ -68,7 +68,7 @@ JSON
 }
 reset_old() { # rebuild a v1.0.0 install + clean state; $1=selfmanaged|plain
   ( cd "$REPO_ROOT" && go build -ldflags "-X $PKG.Version=1.0.0" -o "$INSTALL/cg" . )
-  rm -f "$CFG/consigliere/"{last-update-check,autoupdate.lock,updated.json,major-available.json,major-ignored.json,autoupdate.log}
+  rm -f "$CFG/consigliere/"{last-update-check,autoupdate.lock,updated.json,updated-shown-command,updated-shown-session,major-available.json,major-ignored.json,autoupdate.log}
   if [ "${1:-}" = "selfmanaged" ]; then mark_installed_sh; else rm -f "$CFG/consigliere/installed.json"; fi
 }
 
@@ -140,7 +140,16 @@ check "worker installed v1.1.0" '[[ "$(ver_of)" == "1.1.0" ]]'
 check "updated.json written"    '[[ -f "$CFG/consigliere/updated.json" ]]'
 note="$(XDG_CONFIG_HOME=$CFG CONSIGLIERE_AUTO_UPDATE=0 "$INSTALL/cg" status 2>&1)"
 check "prints 'updated to v1.1.0'" '[[ "$note" == *"updated to v1.1.0"* ]]'
-check "updated.json cleared"       '[[ ! -f "$CFG/consigliere/updated.json" ]]'
+note="$(XDG_CONFIG_HOME=$CFG CONSIGLIERE_AUTO_UPDATE=0 "$INSTALL/cg" status 2>&1)"
+check "prints it once"             '[[ "$note" != *"updated to"* ]]'
+WS="$(mktemp -d)"
+printf '{"type":"consigliere"}' >"$WS/.cg.json"
+start_session() { (cd "$WS" && env -u CG_WORKSPACE XDG_CONFIG_HOME="$CFG" CONSIGLIERE_AUTO_UPDATE=0 CLAUDE_PROJECT_DIR="$WS" "$INSTALL/cg" session pull-latest <<<'{}' 2>/dev/null); }
+note="$(start_session)"
+check "session start shows it too" '[[ "$note" == *systemMessage*"updated to v1.1.0 (from v1.0.0)"* ]]'
+note="$(start_session)"
+check "session start shows it once" '[[ "$note" != *"updated to"* ]]'
+rm -rf "$WS"
 
 echo "5) background worker — MAJOR bump is gated (no auto-install)"
 reset_old selfmanaged; set_latest v2.0.0

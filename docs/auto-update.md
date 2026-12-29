@@ -91,7 +91,7 @@ session, stdio closed) and the foreground command returns immediately. The worke
 - runs at most once per **24h** (a debounce stamp), guarded by a pidfile lock
   with PID-liveness + stale-takeover so two workers never race;
 - for `install.sh`-managed installs, **auto-installs minor/patch** releases and
-  writes a one-shot marker so the next `cg` run prints `✅ cg updated to vX`;
+  writes a marker, so cg says `✅ cg updated to vX` (below);
 - for a **major** release, writes a warn-only marker instead of installing (see
   below);
 - never installs for Homebrew/unknown installs;
@@ -100,6 +100,23 @@ session, stdio closed) and the foreground command returns immediately. The worke
 
 The background check is skipped for the `version`, `help`, and `update` commands,
 for development builds, and when opted out.
+
+### Where the "updated" notice shows
+
+In two places, once in each, whichever comes first:
+
+- **In a terminal:** on stderr of the next `cg` command.
+- **In a Claude Code session:** at the start of the next session in a workspace,
+  from the SessionStart hook (`cg session pull-latest`). Claude is told too, with
+  the address of the release notes, and doesn't raise it by itself.
+
+cg's hooks and the status line don't use the terminal's notice up: nobody sees
+what they write to stderr. The notice shows only in the version it names, so it is
+gone after a later update by hand.
+
+A headless run (`claude -p`) in a workspace uses up the session's notice, and cg
+can't tell that nobody is watching. Set `CONSIGLIERE_NO_UPDATE_NOTICE=1` for such a
+run to keep the notice for the next session.
 
 ## Major-version gate
 
@@ -121,7 +138,7 @@ major (whether via upgrade or a later release).
 |---|---|
 | `--no-auto-update` (flag) | Skip the background check for this run. |
 | `CONSIGLIERE_AUTO_UPDATE=0` | Disable the background worker entirely. |
-| `CONSIGLIERE_NO_UPDATE_NOTICE=1` | Silence the updated + major notices. |
+| `CONSIGLIERE_NO_UPDATE_NOTICE=1` | Silence the updated + major notices. An update stays unshown until a run without it. |
 
 ### Advanced overrides (forks / testing)
 
@@ -140,7 +157,8 @@ All under `${XDG_CONFIG_HOME:-$HOME/.config}/consigliere/`:
 | `installed.json` | `install.sh`; refreshed after a self-update | Install method, version, tag, path. The provenance signal for self-replace. |
 | `last-update-check` | worker | Unix-millis debounce stamp (24h window). |
 | `autoupdate.lock` | worker | Pidfile guarding against concurrent workers. |
-| `updated.json` | worker | One-shot "updated to vX" marker; printed + cleared on the next run. |
+| `updated.json` | worker | The last background update. It stays until the next one replaces it. |
+| `updated-shown-command`, `updated-shown-session` | the next command; session start | Copies of the `updated.json` that each place showed last, so it shows an update once. |
 | `major-available.json` | worker | Pending major-release marker (+ optional `snoozeUntil`). |
 | `major-ignored.json` | `cg update ignore --major` | Major versions permanently dismissed. |
 | `autoupdate.log` | worker | Append-only best-effort error log for background failures. |

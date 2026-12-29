@@ -226,6 +226,21 @@ func AcquireRenameStateLock(ctx context.Context, dir string) (func(), error) {
 	return acquireLock(ctx, path, "session start", func(string, ...any) {})
 }
 
+// noticeLockName is the lock on the notice about a commit (internal/notice). It is
+// held only while that is read, deleted or written.
+const noticeLockName = "cg-notice.lock"
+
+// AcquireNoticeLock waits for the notice's lock in the shared git folder common.
+func AcquireNoticeLock(ctx context.Context, common string) (func(), error) {
+	return pollLock(ctx, filepath.Join(common, noticeLockName), LockWait, nil)
+}
+
+// TryLockNotice is AcquireNoticeLock without waiting. It fails with ErrBusy when
+// another process has the lock.
+func TryLockNotice(common string) (func(), error) {
+	return tryLock(filepath.Join(common, noticeLockName))
+}
+
 // landFile is the file name in the shared git folder of the repository git
 // takes dir to be in.
 func landFile(ctx context.Context, dir, name string) (string, error) {

@@ -47,11 +47,12 @@ var startNamesRun = func(root string) (<-chan struct{}, error) {
 }
 
 var sessionRenameCmd = &cobra.Command{
-	Use:    "rename-names <workspace>",
-	Short:  "Rename old project and area names; started by cg session pull-latest",
-	Args:   cobra.ExactArgs(1),
-	RunE:   runSessionRename,
-	Hidden: true, // started by the SessionStart hook, not interactively
+	Use:         "rename-names <workspace>",
+	Short:       "Rename old project and area names; started by cg session pull-latest",
+	Args:        cobra.ExactArgs(1),
+	RunE:        runSessionRename,
+	Hidden:      true, // started by the SessionStart hook, not interactively
+	Annotations: hookMark(),
 }
 
 // runSessionRename does what cg migrate names --apply does, and leaves what

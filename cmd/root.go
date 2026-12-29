@@ -29,9 +29,12 @@ var rootCmd = &cobra.Command{
 	Long:    "Consigliere (cg) is a personal workspace management framework.\nIt provides structure, templates, and conventions for organizing projects, ideas, notes, areas, and insights.",
 	Version: Version,
 	// Runs before every subcommand: surface a one-shot "updated" notice from a
-	// prior background install, then fire off the detached freshness check.
+	// prior background install, then fire off the detached freshness check. Nobody
+	// sees what a hook writes to stderr, so a hook doesn't use the notice up.
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-		autoupdate.PrintUpdatedNoticeIfAny(cmd.ErrOrStderr())
+		if !isHookCommand(cmd) {
+			autoupdate.PrintUpdatedNoticeIfAny(cmd.ErrOrStderr(), Version)
+		}
 		autoupdate.Bootstrap(autoUpdateDisabled(cmd))
 		return nil
 	},
@@ -44,6 +47,15 @@ var rootCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// annotationHook marks a command that neither a person nor an agent starts: the
+// body of a hook or of the status line, or a run that one of them leaves behind.
+const annotationHook = "cg:hook"
+
+// hookMark is the Annotations of such a command.
+func hookMark() map[string]string { return map[string]string{annotationHook: "yes"} }
+
+func isHookCommand(cmd *cobra.Command) bool { return cmd.Annotations[annotationHook] != "" }
 
 func init() {
 	rootCmd.InitDefaultVersionFlag()

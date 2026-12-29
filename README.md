@@ -171,7 +171,8 @@ Notes:    12
 to install the latest release in place (the binary is downloaded from GitHub and
 SHA-256-verified before it replaces itself). Installs done via `install.sh` also
 **auto-update in the background** — a detached, debounced check that installs new
-minor/patch releases and prints `✅ cg updated to vX` on your next run. Major
+minor/patch releases and says `✅ cg updated to vX` on your next run and at the start
+of your next Claude Code session. Major
 (breaking) releases are never auto-installed; you get a heads-up and choose when.
 
 Homebrew installs aren't self-replaced — `cg` points you at `brew upgrade --cask cg`.

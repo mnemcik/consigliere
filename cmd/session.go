@@ -16,10 +16,12 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mnemcik/consigliere/internal/autoupdate"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/known"
+	"github.com/mnemcik/consigliere/internal/notice"
 	"github.com/mnemcik/consigliere/internal/rename"
 	"github.com/mnemcik/consigliere/internal/session"
 	"github.com/mnemcik/consigliere/internal/workspace"
@@ -63,9 +65,10 @@ Releases the session's claim unless the session has unwrapped work (dirty) or
 paused its project, so cg active stops listing a session that ended without a
 wrap. It prints nothing on success, because Claude Code shows a SessionEnd
 hook's output to the user.`,
-	Args:   cobra.NoArgs,
-	RunE:   runSessionEnd,
-	Hidden: true, // invoked by the hook wrapper, not interactively
+	Args:        cobra.NoArgs,
+	RunE:        runSessionEnd,
+	Hidden:      true, // invoked by the hook wrapper, not interactively
+	Annotations: hookMark(),
 }
 
 func runSessionEnd(cmd *cobra.Command, _ []string) error {
@@ -117,9 +120,10 @@ other than the session's workspace repo is denied, with a reason that points at
 cg worktree create --repo <repo> <slug>; a retry is let through. Anything it
 can't decide (malformed input, no session ID, no workspace, a git or file
 error) leaves the call alone.`,
-	Args:   cobra.NoArgs,
-	RunE:   runSessionRepoGate,
-	Hidden: true, // invoked by the hook wrapper, not interactively
+	Args:        cobra.NoArgs,
+	RunE:        runSessionRepoGate,
+	Hidden:      true, // invoked by the hook wrapper, not interactively
+	Annotations: hookMark(),
 }
 
 func runSessionRepoGate(cmd *cobra.Command, _ []string) error {
@@ -158,11 +162,12 @@ type markDirtyInput struct {
 }
 
 var sessionMarkDirtyCmd = &cobra.Command{
-	Use:    "mark-dirty",
-	Short:  "PostToolUse hook: flag the session as having unwrapped work",
-	Args:   cobra.NoArgs,
-	RunE:   runSessionMarkDirty,
-	Hidden: true, // invoked by the hook wrapper, not interactively
+	Use:         "mark-dirty",
+	Short:       "PostToolUse hook: flag the session as having unwrapped work",
+	Args:        cobra.NoArgs,
+	RunE:        runSessionMarkDirty,
+	Hidden:      true, // invoked by the hook wrapper, not interactively
+	Annotations: hookMark(),
 }
 
 func runSessionMarkDirty(cmd *cobra.Command, _ []string) error {
@@ -208,11 +213,12 @@ func runSessionMarkDirty(cmd *cobra.Command, _ []string) error {
 }
 
 var sessionPullLatestCmd = &cobra.Command{
-	Use:    "pull-latest",
-	Short:  "SessionStart hook: fast-forward the main worktree's landing branch",
-	Args:   cobra.NoArgs,
-	RunE:   runSessionPullLatest,
-	Hidden: true,
+	Use:         "pull-latest",
+	Short:       "SessionStart hook: fast-forward the main worktree's landing branch",
+	Args:        cobra.NoArgs,
+	RunE:        runSessionPullLatest,
+	Hidden:      true,
+	Annotations: hookMark(),
 }
 
 func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
@@ -261,13 +267,15 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 			claudeContext = append(claudeContext, claude)
 		}
 		// A rename lands by the same settings as the pull goes by.
-		if unreadable {
-			emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
-			return
+		if !unreadable {
+			// Late, because it can wait for a run.
+			user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled, !brought)
+			notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
 		}
-		// Last, because it can wait for a run.
-		user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled, !brought)
-		notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
+		// Last, because what these return counts as shown, and the hook can be
+		// ended while it waits. They are said first.
+		user, claude := updatesAtStart(cmd.Context(), cwd)
+		notices, claudeContext = append(user, notices...), append(claude, claudeContext...)
 		emitHookOutput(cmd.OutOrStdout(), strings.Join(notices, "\n"), strings.Join(claudeContext, "\n\n"))
 	}()
 	root, err := gitx.CommonRoot(cmd.Context(), cwd)
@@ -327,6 +335,18 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 		notices = append(notices, cantReadConfig(root, err)+". Until that is fixed, session start pulls nothing and renames nothing.")
 	}
 	return nil
+}
+
+// updatesAtStart returns what is new since the last session start: an update of cg,
+// and a change that cg made to the workspace in the background. Each is returned
+// once.
+func updatesAtStart(ctx context.Context, dir string) (user, claude []string) {
+	u, c := autoupdate.SessionNotice(Version)
+	user, claude = texts(u), texts(c)
+	if r := notice.Take(ctx, dir); r != nil {
+		user, claude = append(user, texts(r.User)...), append(claude, texts(r.Claude)...)
+	}
+	return user, claude
 }
 
 // pendingFilesNotice reports extension files that both the user and the
@@ -765,11 +785,12 @@ type startGateInput struct {
 }
 
 var sessionStartGateCmd = &cobra.Command{
-	Use:    "start-gate",
-	Short:  "UserPromptSubmit hook: emit the session-start gate reminder",
-	Args:   cobra.NoArgs,
-	RunE:   runSessionStartGate,
-	Hidden: true,
+	Use:         "start-gate",
+	Short:       "UserPromptSubmit hook: emit the session-start gate reminder",
+	Args:        cobra.NoArgs,
+	RunE:        runSessionStartGate,
+	Hidden:      true,
+	Annotations: hookMark(),
 }
 
 func runSessionStartGate(cmd *cobra.Command, _ []string) error {
@@ -866,11 +887,12 @@ type statuslineInput struct {
 }
 
 var sessionStatuslineCmd = &cobra.Command{
-	Use:    "statusline",
-	Short:  "statusLine hook: render the area/project badge",
-	Args:   cobra.NoArgs,
-	RunE:   runSessionStatusline,
-	Hidden: true,
+	Use:         "statusline",
+	Short:       "statusLine hook: render the area/project badge",
+	Args:        cobra.NoArgs,
+	RunE:        runSessionStatusline,
+	Hidden:      true,
+	Annotations: hookMark(),
 }
 
 func runSessionStatusline(cmd *cobra.Command, _ []string) error {

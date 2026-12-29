@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 			note("worker")
 			os.Exit(0)
 		}
-		PrintUpdatedNoticeIfAny(os.Stderr)
+		PrintUpdatedNoticeIfAny(os.Stderr, "v1.0.0")
 		note(strings.Join(os.Args[1:], " "))
 		if role == "leaves a program" {
 			startSleeper()
@@ -263,7 +263,7 @@ func TestInstallReleaseInstallsACgThatStarts(t *testing.T) {
 			if got := read(t, log); got != "version" {
 				t.Errorf("the new cg ran %q, want version", got)
 			}
-			if _, err := os.Stat(UpdatedMarkerPath()); err != nil {
+			if _, err := os.Stat(shownCommandPath()); !os.IsNotExist(err) {
 				t.Errorf("the start check used up the notice: %v", err)
 			}
 		})

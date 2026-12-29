@@ -1,0 +1,120 @@
+// Package notice keeps the notice about a commit that cg made to a workspace in the
+// background, until a session start shows it.
+package notice
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/nofollow"
+	"github.com/mnemcik/consigliere/internal/worktree"
+)
+
+// Record is a notice. It is shown once the main checkout has Commit.
+type Record struct {
+	Commit string `json:"commit"` // its full hash
+	User   string `json:"user"`   // for the user
+	Claude string `json:"claude"` // for Claude
+}
+
+// file is in the git folder that all worktrees of the repository share.
+const file = "cg-notice.json"
+
+const maxBytes = 64 << 10
+
+var fullHash = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// Write keeps r for the next session start of the repository dir is in. It replaces
+// the record before it, shown or not.
+func Write(ctx context.Context, dir string, r *Record) error {
+	if !fullHash.MatchString(r.Commit) {
+		return errors.New("a notice needs the full hash of its commit")
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxBytes {
+		return errors.New("the notice is too long")
+	}
+	common, err := gitx.OwnCommonDir(ctx, dir)
+	if err != nil {
+		return err
+	}
+	release, err := worktree.AcquireNoticeLock(ctx, common)
+	if err != nil {
+		return err
+	}
+	defer release()
+	tmp, err := os.CreateTemp(common, file+".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Close()); err == nil {
+		err = os.Rename(tmp.Name(), filepath.Join(common, file))
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// Take returns the record of the repository dir is in and deletes it, once the
+// commit that is checked out in the main checkout is the record's or comes after it.
+// Else it returns nil, also when the record can't be deleted: it would be shown at
+// every start. It doesn't wait for another process that reads or writes the record.
+func Take(ctx context.Context, dir string) *Record {
+	common, err := gitx.OwnCommonDir(ctx, dir)
+	if err != nil {
+		return nil // in no git repository
+	}
+	if _, err := os.Lstat(filepath.Join(common, file)); err != nil {
+		return nil // the usual case, without a lock file left behind
+	}
+	release, err := worktree.TryLockNotice(common)
+	if err != nil {
+		return nil
+	}
+	defer release()
+	r := read(common)
+	if r == nil {
+		return nil
+	}
+	root, err := gitx.CommonRoot(ctx, dir)
+	if err != nil {
+		return nil
+	}
+	head, err := gitx.RevParse(ctx, root, "HEAD")
+	if err != nil || !gitx.IsAncestor(ctx, root, r.Commit, head) {
+		return nil
+	}
+	if os.Remove(filepath.Join(common, file)) != nil {
+		return nil
+	}
+	return r
+}
+
+func read(common string) *Record {
+	f, err := nofollow.OpenUnder(common, file)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil || len(data) > maxBytes {
+		return nil
+	}
+	var r Record
+	if jsonx.Unmarshal(data, &r) != nil || !fullHash.MatchString(r.Commit) {
+		return nil
+	}
+	return &r
+}

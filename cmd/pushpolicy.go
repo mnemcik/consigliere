@@ -60,11 +60,12 @@ type pushGateInput struct {
 }
 
 var pushPolicyGateCmd = &cobra.Command{
-	Use:    "gate",
-	Short:  "PreToolUse hook: the repo-gate for Bash, then allow/deny a git push or cg worktree land by the repo's declared policy",
-	Args:   cobra.NoArgs,
-	RunE:   runPushPolicyGate,
-	Hidden: true,
+	Use:         "gate",
+	Short:       "PreToolUse hook: the repo-gate for Bash, then allow/deny a git push or cg worktree land by the repo's declared policy",
+	Args:        cobra.NoArgs,
+	RunE:        runPushPolicyGate,
+	Hidden:      true,
+	Annotations: hookMark(),
 }
 
 func runPushPolicyGate(cmd *cobra.Command, _ []string) error {
