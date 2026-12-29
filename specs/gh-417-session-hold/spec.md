@@ -17,14 +17,16 @@ Implements the proposed choices in [analysis.md](analysis.md). Size **S**, no pl
   it, and succeeds when there is none. `--session-id` and its defaults are those of `cg session pause`, and so is the badge
   file it writes. The words of the note are joined with spaces and trimmed; a note longer than 200 characters is refused.
   A session that has recorded no project is refused, with the `cg session set-context` command to run. It prints one line
-  saying what it did.
+  saying what it did. When the agent is in another workspace, a hold is set where `cg session pause` writes, and `clear`
+  also reaches the session's badge file in its own workspace, as R4 does.
 - **R3, the prompt.** A prompt that is one line, and is `cg hold` alone or starts with `cg hold` and a space, never
   reaches the model. The start gate does what R2 says for the hook's session and answers with
   `{"decision": "block", "reason": …}`, where the reason is the line of R2 or the error. After `cg hold` come the word and
   the note as typed, without shell quoting; one pair of quotes around the whole note is dropped. A flag isn't recognised there.
 - **R4, the end of a hold.** Any other prompt that the gate doesn't let through silently ends the session's hold, before the
   gate's text is made. The prompts it lets through (slash commands, "just a quick …") leave it. `cg session set-context` with
-  an area and project, `cg session pause`, and everything that deletes the badge end it too.
+  an area and project, `cg session pause`, and everything that deletes the badge end it too. So does `cg session end`
+  when it keeps the badge (unwrapped work, or a pause); the badge's age stays as it was.
 - **R5, `cg active`.** A session on hold is listed with the state `live` whatever its age, until its badge is pruned, and
   so counts in `--slugs` and in the warning of `cg worktree create` about another live session. Its text line gets a seventh column, such as
   `person: Alex, contract review (since 2026-12-29 14:00)`, in local time. Its `--json` record gets the key `hold` with the
@@ -49,7 +51,7 @@ Not changed: `.cg.json`, every hook and its settings, and the gate's text.
   usual text.
 - **A4** An ordinary prompt ends a hold; `/compact` and "just a quick question" don't. Without a hold, the gate doesn't write the
   badge file. The gate's text is the same, byte for byte, as without the hold.
-- **A5** `set-context` with area and project, and `pause`, end a hold; `mark-dirty` and `set-context --worktree` keep it.
+- **A5** `cg session end` on a dirty badge ends a hold and keeps the badge's modification time. `set-context` with area and project, and `pause`, end a hold; `mark-dirty` and `set-context --worktree` keep it.
 - **A6** A clean badge older than both windows is listed as `live` in `cg active`, `--slugs` and `--json` when it is on
   hold, and isn't without the hold. `cg worktree create`'s warning counts it too.
 - **A7** The text and JSON output for sessions without a hold are byte for byte as before.
@@ -63,6 +65,7 @@ Not changed: `.cg.json`, every hook and its settings, and the gate's text.
   prompt does: the hook isn't told which it is.
 - The badge is pruned `session.pruneDays` (7 by default) after its last write, and the hold with it (#232).
 - A session that crashed on hold is listed until then.
+- A session that moved to another workspace and recorded no project there can't be put on hold until it does so.
 - With another agent than Claude Code, or a workspace without the gate hook, only the command works, and only
   `clear`, `set-context` or `pause` end a hold.
 

@@ -1211,7 +1211,8 @@ workspace](#in-another-workspace).
   creates the worktree and prints a note on stderr that it isn't recorded, and
   a failed write is a warning; it exits 0 either way. Before recording, it
   prints a warning on stderr for each other live session of the same workspace
-  (badge within the windows `cg active` uses, with or without a project) that
+  (on hold, or its badge within the windows `cg active` uses; with or without a
+  project) that
   records a worktree of the same repository, naming the session, its project
   and the worktree paths, and goes on. `cg worktree remove` removes the entry
   from every session's file under the session's workspace and the removed
@@ -1301,12 +1302,13 @@ workspace](#in-another-workspace).
 ### In another workspace
 
 The session commands (the start gate, `set-context`'s claim, `pause`,
-`release`, `cg active`) follow the agent into another Consigliere workspace, but
-only into one that is **known**: a session was started in it on this machine.
+`release`, `cg hold`, `cg active`) follow the agent into another Consigliere
+workspace, but only into one that is **known**: a session was started in it on this machine.
 There they use that workspace's file, gate and paused projects, not those of the
 session's own workspace. The hooks that follow the session reach both files then:
 `mark-dirty` marks the session's file in each, so no work goes unflagged (an
-older claim marked too stays listed until pruned), `cg session end` releases
+older claim marked too stays listed until pruned), a prompt ends a
+[hold](#a-session-on-hold-cg-hold) in each, `cg session end` releases
 each clean claim in them, and the status line shows that workspace's claim,
 else the session's own workspace's. That covers a `CG_WORKSPACE` inherited by
 accident, for example from a tmux server a `cg start` session set up.
@@ -1314,7 +1316,7 @@ accident, for example from a tmux server a `cg start` session set up.
 In a workspace that isn't known, such as a repository cloned from somebody else
 that has a `.cg.json`, the session keeps its own workspace. cg reads no badge and
 no paused project there and writes nothing. The gate says so, and so do
-`set-context`, `pause`, `release` and `cg active`, on stderr. **If the workspace is
+`set-context`, `pause`, `release`, `cg hold` and `cg active`, on stderr. **If the workspace is
 yours, start a session in it once and send a message.** If it came from somebody
 else, leave it: a session started there runs what its files name.
 
@@ -1407,7 +1409,11 @@ is recorded nowhere else. The session needs a recorded project.
   nobody typed (a scheduled one, a subagent's or a background task's report, a
   message from another session) and doesn't say which it is, so these end a hold
   too. `cg session set-context` with an area and project, `cg session pause` and
-  whatever deletes the badge end it as well.
+  whatever deletes the badge end it as well. So does closing the session when its
+  badge stays (unwrapped work, or a pause); the badge's age stays as it was.
+- **In [another workspace](#in-another-workspace)** a hold is set in that
+  workspace's file, so the session needs a project recorded there. A prompt and
+  `cg hold clear` end the hold in the session's own workspace too.
 - **`cg active`** lists the session as `live`, whatever its age, so its project
   counts as taken. The text line gets a seventh column, `person: Alex, contract
   review (since 2026-12-29 14:00)`, in local time; the `--json` record gets the key
@@ -1428,7 +1434,7 @@ and no prompt ends a hold. A `hold` that cg can't read counts as none.
 | Work | `cg session mark-dirty` (PostToolUse hook) | Sets `dirty` on the first file edit. |
 | Hold | `cg hold` ([above](#a-session-on-hold-cg-hold)) | Records that the open session waits or was set aside. The next prompt ends it. |
 | End | `cg session release` (end-mode wrap) | Deletes the badge. |
-| Session closes | `cg session end` (Claude Code `SessionEnd` hook: exit, `/clear`, `/resume`, logout) | Deletes the badge if it is clean and the session did not pause its project. The pausing session's badge also stays when cg can't tell whether the project is still paused. A dirty badge stays, because the worktree may hold unlanded work. |
+| Session closes | `cg session end` (Claude Code `SessionEnd` hook: exit, `/clear`, `/resume`, logout) | Deletes the badge if it is clean and the session did not pause its project. The pausing session's badge also stays when cg can't tell whether the project is still paused. A dirty badge stays, because the worktree may hold unlanded work. A badge that stays loses its hold. |
 | Pause | `cg session pause` (pause-mode wrap) | Sets the pause marker (`"paused": true`, `"pausedAt"`) on the badge, which stays, and ends a hold. `cg active` reports the project as paused while `resume.md` exists. |
 
 `resume.md` is looked up in the caller's checkout and in the same workspace

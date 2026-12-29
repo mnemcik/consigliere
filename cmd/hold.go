@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,7 +80,7 @@ func runHold(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		word, note = args[0], strings.Join(args[1:], " ")
 	}
-	line, err := hold(root, id, word, note)
+	line, err := hold(cmd.Context(), &view, root, id, word, note)
 	if err != nil {
 		return err
 	}
@@ -87,9 +88,10 @@ func runHold(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// hold does what cg hold <word> <note> says for the session, and returns the
-// line that says what it did.
-func hold(root, id, word, note string) (string, error) {
+// hold does what cg hold <word> <note> says for the session, whose badge is
+// under root, and returns the line that says what it did. clear also reaches the
+// badge in the session's own workspace.
+func hold(ctx context.Context, view *sessionView, root, id, word, note string) (string, error) {
 	switch word {
 	case session.HoldSession, session.HoldPerson, session.HoldSleep:
 		h, err := session.SetHold(root, id, word, note, time.Now())
@@ -108,6 +110,13 @@ func hold(root, id, word, note string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if own := ownHoldRoot(ctx, view); own != "" {
+			there, err := session.ClearHold(own, id)
+			if err != nil {
+				return "", err
+			}
+			cleared = cleared || there
+		}
 		if !cleared {
 			return "The session isn't on hold", nil
 		}
@@ -118,10 +127,28 @@ func hold(root, id, word, note string) (string, error) {
 	return "", fmt.Errorf("unknown word %s; %s", session.Quote(word), holdUsage)
 }
 
+// ownHoldRoot is the badge root of the session's own workspace when the agent is
+// in another one, else "". A hold can be in the badge there, too.
+func ownHoldRoot(ctx context.Context, view *sessionView) string {
+	if view.repo == "" || view.repo == view.commands {
+		return ""
+	}
+	badge, _, _ := rootsOf(ctx, view.repo)
+	return badge
+}
+
+// endOwnHold ends the session's hold in its own workspace, for an agent that is
+// in another one: session.Gate ends only the hold there. A failure leaves it.
+func endOwnHold(ctx context.Context, view *sessionView, id string) {
+	if own := ownHoldRoot(ctx, view); own != "" && session.ValidSessionID(id) {
+		_, _ = session.ClearHold(own, id)
+	}
+}
+
 // answerHoldPrompt runs a cg hold prompt in the gate, for the session whose
 // badges are under root, and blocks it: the user sees the outcome, the model
 // isn't called.
-func answerHoldPrompt(w io.Writer, root, id, word, note string) {
+func answerHoldPrompt(ctx context.Context, w io.Writer, view *sessionView, root, id, word, note string) {
 	line, err := "", error(nil)
 	switch {
 	case !session.ValidSessionID(id):
@@ -129,7 +156,7 @@ func answerHoldPrompt(w io.Writer, root, id, word, note string) {
 	case root == "":
 		err = errors.New("not inside a Consigliere workspace")
 	default:
-		line, err = hold(root, id, word, note)
+		line, err = hold(ctx, view, root, id, word, note)
 	}
 	if err != nil {
 		line = "cg hold: " + session.Neutralise(err.Error())

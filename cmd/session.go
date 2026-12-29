@@ -804,9 +804,10 @@ func runSessionStartGate(cmd *cobra.Command, _ []string) error {
 	view := viewSession(cwd, hookProjectDir())
 	root, wsRoot, _ := rootsOf(ctx, view.commands)
 	if isHold {
-		answerHoldPrompt(cmd.OutOrStdout(), root, in.SessionID, holdWord, holdNote)
+		answerHoldPrompt(ctx, cmd.OutOrStdout(), &view, root, in.SessionID, holdWord, holdNote)
 		return nil
 	}
+	endOwnHold(ctx, &view, in.SessionID)
 	if root == "" {
 		var err error
 		if root, err = gitx.CommonRoot(ctx, cwd); err != nil {

@@ -114,6 +114,7 @@ func TestHoldPrompt(t *testing.T) {
 		`cg hold person 'Alex'`:                {"person", "Alex"},
 		`cg hold person "`:                     {"person", `"`},
 		`cg hold person ask "Alex"`:            {"person", `ask "Alex"`},
+		`cg hold person "Alex" and "Bob"`:      {"person", `"Alex" and "Bob"`},
 		"cg hold session --session-id x $(id)": {"session", "--session-id x $(id)"},
 	} {
 		word, note, ok := HoldPrompt(prompt)
@@ -235,6 +236,45 @@ func TestGateEndsHold(t *testing.T) {
 	Gate(t.Context(), root, &GateInput{Prompt: "go on", SessionID: "s1", CWD: root}, "", 7)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the old badge is still there (%v)", err)
+	}
+}
+
+func TestSessionEndDropsHoldOfKeptBadge(t *testing.T) {
+	root := t.TempDir()
+	path := writeRaw(t, root, `{"area":"ops","project":"api","dirty":true,"other":1}`)
+	if _, err := SetHold(root, "s1", HoldSleep, "", holdTime); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if released, err := EndSession(root, root, "s1"); err != nil || released {
+		t.Fatalf("EndSession = %v, %v", released, err)
+	}
+	m := readRaw(t, root)
+	if _, held := m["hold"]; held || m["dirty"] != true || m["other"] == nil {
+		t.Errorf("badge after the end: %v", m)
+	}
+	if fi, err := os.Stat(path); err != nil || !fi.ModTime().Equal(old) {
+		t.Errorf("the badge's time changed (%v)", err)
+	}
+}
+
+// A paused project's badge is paused, whatever else it says.
+func TestPausedBadgeWithHoldIsPaused(t *testing.T) {
+	root := t.TempDir()
+	writeRaw(t, root, `{"area":"ops","project":"api","paused":true,"hold":{"for":"sleep","note":"","since":"2026-12-29T14:00:00Z"}}`)
+	resume := ResumeFile(root, "api")
+	if err := os.MkdirAll(filepath.Dir(resume), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(resume, []byte("cursor\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := ActiveProjects(root, ActiveOptions{WorkspaceRoot: root, Now: time.Now(), ActiveWindow: time.Hour, DirtyWindow: time.Hour})
+	if err != nil || len(got) != 1 || got[0].State != StatePaused || got[0].Hold != nil {
+		t.Errorf("listed as %+v (%v)", got, err)
 	}
 }
 

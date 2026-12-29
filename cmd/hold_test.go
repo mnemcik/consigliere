@@ -206,3 +206,47 @@ func TestActiveShowsHold(t *testing.T) {
 		t.Errorf("without a hold:\n%s\nwant:\n%s (%v)", out, plain, err)
 	}
 }
+
+// A session that claimed its project in W and works in another known workspace
+// X: a prompt from there, and clear, end the hold in W's badge.
+func TestPromptInAnotherWorkspaceEndsHold(t *testing.T) {
+	requireGit(t)
+	cfgHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	w, x := committedWorkspace(t, cfgHome), committedWorkspace(t, cfgHome)
+	startedIn(t, x)
+	t.Setenv(envWorkspace, w)
+	if err := session.WriteContext(w, "s1", session.Claim{Area: "a", Project: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	set := func() {
+		t.Helper()
+		if _, err := session.SetHold(w, "s1", session.HoldPerson, "Alex", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gate := func(prompt string) string {
+		t.Helper()
+		out, err := runSession(t, x, `{"session_id":"s1","cwd":"`+filepath.ToSlash(x)+`","prompt":"`+prompt+`"}`, "start-gate")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h := heldBy(t, w); h != nil {
+			t.Errorf("%q left the hold %+v", prompt, h)
+		}
+		return out
+	}
+	set()
+	gate("go on")
+	set()
+	if out := gate("cg hold clear"); !strings.Contains(out, "no longer on hold") {
+		t.Errorf("clear as a prompt: %s", out)
+	}
+	set()
+	if out, err := runHoldCmd(t, x, "clear", "--session-id", "s1"); err != nil || !strings.Contains(out, "no longer on hold") || heldBy(t, w) != nil {
+		t.Errorf("clear as a command: %s (%v)", out, err)
+	}
+	if out, err := runHoldCmd(t, x, "sleep", "--session-id", "s1"); err == nil || heldBy(t, w) != nil {
+		t.Errorf("a hold without a project in X: %s", out)
+	}
+}

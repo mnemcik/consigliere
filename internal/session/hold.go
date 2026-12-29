@@ -162,6 +162,21 @@ func ClearHold(root, sessionID string) (bool, error) {
 	return cleared && err == nil, err
 }
 
+// dropHold removes the hold from the badge of a session that ended, which keeps
+// its modification time, so the badge ages as it did. The caller holds the lock.
+func dropHold(root, sessionID string) error {
+	path := ContextFile(root, sessionID)
+	m, mtime, err := readContextMapAt(path)
+	if err != nil {
+		return err
+	}
+	if _, held := m[keyHold]; !held {
+		return nil
+	}
+	delete(m, keyHold)
+	return writeJSONAtomicAt(path, m, mtime)
+}
+
 // holdPrompt is what a prompt starts with that the gate answers itself.
 const holdPrompt = "cg hold"
 
@@ -176,7 +191,7 @@ func HoldPrompt(prompt string) (word, note string, ok bool) {
 	}
 	word, note, _ = strings.Cut(strings.TrimSpace(rest), " ")
 	note = strings.TrimSpace(note)
-	if n := len(note); n >= 2 && (note[0] == '"' || note[0] == '\'') && note[n-1] == note[0] {
+	if n := len(note); n >= 2 && (note[0] == '"' || note[0] == '\'') && strings.IndexByte(note[1:], note[0]) == n-2 {
 		note = note[1 : n-1]
 	}
 	return word, note, true
