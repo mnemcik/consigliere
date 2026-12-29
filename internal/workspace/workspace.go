@@ -483,8 +483,8 @@ func Unreadable(err error) bool {
 	return err != nil && !errors.Is(err, ErrNoConfig) && !errors.Is(err, ErrOtherType)
 }
 
-// Held reports whether err, from Inspect, says that a .cg.json is there and
-// can't be read.
+// Held reports whether err, from Inspect or LocateForHook, says that a .cg.json or a
+// marker is there and can't be read.
 func Held(err error) bool {
 	var lookup *LookupError
 	return Unreadable(err) && !errors.As(err, &lookup)
@@ -496,6 +496,27 @@ func Held(err error) bool {
 // says that a folder on the way up couldn't be looked at, or that cg doesn't follow
 // one of its markers: it may be the nearer workspace.
 func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable error) {
+	return locate(startDir, false)
+}
+
+// LocateForHook is Locate for the settings and the push rules of a hook. A folder that
+// may be a workspace, but for a marker that cg doesn't follow, is the workspace too, as
+// one whose .cg.json can't be read is: its push rules must not go unread. unreadable
+// is a MarkerError then.
+func LocateForHook(startDir string) (root string, cfg *Config, passed bool, unreadable error) {
+	return locate(startDir, true)
+}
+
+// MarkerError says that cg doesn't follow a marker of a folder that has all of them.
+type MarkerError struct {
+	File string // the marker, below the folder
+	Err  error
+}
+
+func (e *MarkerError) Error() string { return e.File + ": " + e.Err.Error() }
+func (e *MarkerError) Unwrap() error { return e.Err }
+
+func locate(startDir string, forHook bool) (root string, cfg *Config, passed bool, unreadable error) {
 	for dir := filepath.Clean(startDir); ; {
 		cfg, err := Inspect(dir)
 		passed = passed || Unreadable(err)
@@ -505,11 +526,14 @@ func Locate(startDir string) (root string, cfg *Config, passed bool, unreadable 
 		case Held(err):
 			return dir, nil, passed, err
 		}
-		found, unsure := markers(dir)
-		if found {
+		found, unfollowed := markers(dir)
+		switch {
+		case found:
 			return dir, nil, passed, nil
+		case unfollowed != nil && forHook:
+			return dir, nil, passed, unfollowed
 		}
-		passed = passed || unsure
+		passed = passed || unfollowed != nil
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", nil, passed, nil
@@ -528,23 +552,25 @@ func HasStructuralMarkers(dir string) bool {
 }
 
 // markers is HasStructuralMarkers for a caller that has to know about a marker that
-// cg doesn't follow: unsure says that there is one and that no other is missing.
-func markers(dir string) (found, unsure bool) {
+// cg doesn't follow: unfollowed is the first such marker, nil when another is missing.
+func markers(dir string) (found bool, unfollowed *MarkerError) {
 	for _, m := range []string{
 		"CLAUDE.md",
 		filepath.Join("areas", "INDEX.md"),
 		filepath.Join("projects", "TODO.md"),
 	} {
 		p := filepath.Join(dir, m)
-		if nofollow.Leads(p, dir) != nil {
-			unsure = true
+		if err := nofollow.Leads(p, dir); err != nil {
+			if unfollowed == nil {
+				unfollowed = &MarkerError{File: m, Err: err}
+			}
 			continue
 		}
 		if _, err := os.Stat(p); err != nil {
-			return false, false
+			return false, nil
 		}
 	}
-	return !unsure, unsure
+	return unfollowed == nil, unfollowed
 }
 
 // MarshalFile is c as .cg.json holds it: indented JSON with repo and registry

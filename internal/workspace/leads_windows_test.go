@@ -102,6 +102,18 @@ func TestLinkedMarkers(t *testing.T) {
 			if _, _, passed, _ := Locate(dir); passed == tc.want {
 				t.Errorf("%s, a link to %s: passed %v", linked, tc.target, passed)
 			}
+			// For a hook it is one. The commands go on to the folder above.
+			var marker *MarkerError
+			root, _, passed, err := LocateForHook(dir)
+			if root != dir || passed || errors.As(err, &marker) == tc.want {
+				t.Errorf("%s, a link to %s: LocateForHook = %q, %v, %v", linked, tc.target, root, passed, err)
+			}
+			if marker != nil && !strings.HasPrefix(marker.File, linked) {
+				t.Errorf("%s, a link to %s: names %s", linked, tc.target, marker.File)
+			}
+			if root, _, _, err := Locate(dir); (root == dir) != tc.want || err != nil {
+				t.Errorf("%s, a link to %s: Locate = %q, %v", linked, tc.target, root, err)
+			}
 			missing := markers[0]
 			if linked == missing {
 				missing = markers[1]
@@ -111,6 +123,9 @@ func TestLinkedMarkers(t *testing.T) {
 			}
 			if _, _, passed, _ := Locate(dir); passed {
 				t.Errorf("%s, a link to %s, without %s: passed", linked, tc.target, missing)
+			}
+			if root, _, passed, err := LocateForHook(dir); root == dir || passed || err != nil {
+				t.Errorf("%s, a link to %s, without %s: LocateForHook = %q, %v, %v", linked, tc.target, missing, root, passed, err)
 			}
 		}
 	}
