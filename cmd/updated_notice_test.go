@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -156,6 +157,7 @@ func TestUpdateIsShownInBothPlaces(t *testing.T) {
 // A notice about a commit that the pull of the same start brings.
 func TestSessionStartShowsTheNoticeAboutACommit(t *testing.T) {
 	updatedCg(t)
+	t.Setenv("CONSIGLIERE_NO_UPDATE_NOTICE", "1") // not for this one
 	repo, _ := applyWorkspace(t, workspace.StrategyDirectToMain)
 	ctx := context.Background()
 	mustGit(t, ctx, repo, "rm", "-rq", "projects/My Project", "areas/Ops.md")
@@ -167,21 +169,59 @@ func TestSessionStartShowsTheNoticeAboutACommit(t *testing.T) {
 	if err := notice.Write(ctx, repo, &notice.Record{Commit: hash, User: "for the user\x1b[2J", Claude: "for Claude"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CONSIGLIERE_NO_UPDATE_NOTICE", "1") // not for this one
 	if user, _ := startSession(t, repo); strings.Contains(user, "for the user") {
 		t.Errorf("before the main checkout has the commit: %q", user)
 	}
-	t.Setenv("CONSIGLIERE_NO_UPDATE_NOTICE", "")
 	mustGit(t, ctx, repo, "push", "-q", "origin", "refs/remotes/origin/later:refs/heads/main")
 	user, claude := startSession(t, repo)
-	if want := updatedLine + "\nfor the user?[2J\nPulled "; !strings.HasPrefix(user, want) {
+	if want := "for the user?[2J\nPulled "; !strings.HasPrefix(user, want) {
 		t.Errorf("the user is told %q, want %q first", user, want)
 	}
-	if !strings.Contains(claude, "\n\nfor Claude") {
+	if !strings.HasPrefix(claude, "for Claude") {
 		t.Errorf("Claude is told %q", claude)
 	}
 	if user, claude := startSession(t, repo); strings.Contains(user+claude, "for ") {
 		t.Errorf("again: %q, and to Claude %q", user, claude)
+	}
+}
+
+// Both for one start: the update first. The variable silences only the update.
+func TestNoticeAboutACommitWithTheUpdate(t *testing.T) {
+	updatedCg(t)
+	ws := namedWorkspace(t)
+	hash := strings.TrimSpace(gitOut(t, ws, "rev-parse", "HEAD"))
+	for _, c := range []struct{ silent, want string }{{"1", "for the user"}, {"", updatedLine + "\nfor the user"}} {
+		if err := notice.Write(context.Background(), ws, &notice.Record{Commit: hash, User: "for the user", Claude: "for Claude"}); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CONSIGLIERE_NO_UPDATE_NOTICE", c.silent)
+		if user, _ := startSession(t, ws); user != c.want {
+			t.Errorf("with %q, the user is told %q, want %q", c.silent, user, c.want)
+		}
+	}
+}
+
+// A shell throws away what a completion request writes to stderr.
+func TestCompletionLeavesTheUpdateAlone(t *testing.T) {
+	state := updatedCg(t)
+	ws := namedWorkspace(t)
+	for _, verb := range []string{"__complete", "__completeNoDesc"} {
+		var out, errOut bytes.Buffer
+		rootCmd.SetOut(&out)
+		rootCmd.SetErr(&errOut)
+		rootCmd.SetArgs([]string{verb, "stat"})
+		if err := rootCmd.Execute(); err != nil || !strings.Contains(out.String(), "status") {
+			t.Errorf("%s: %v\n%s", verb, err, &out)
+		}
+		if strings.Contains(errOut.String(), "cg updated") {
+			t.Errorf("%s shows the update: %q", verb, &errOut)
+		}
+		if _, err := os.Stat(filepath.Join(state, "updated-shown-command")); !os.IsNotExist(err) {
+			t.Errorf("after %s it counts as shown (%v)", verb, err)
+		}
+	}
+	if out, err := runSession(t, ws, "", "active"); err != nil || !strings.Contains(out, updatedLine) {
+		t.Errorf("the next command: %v\n%s", err, out)
 	}
 }
 

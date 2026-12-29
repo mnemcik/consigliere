@@ -55,6 +55,16 @@ func Write(ctx context.Context, dir string, r *Record) error {
 	if err != nil {
 		return err
 	}
+	// Take reads HEAD in the folder beside the shared git folder. In a submodule, or with
+	// --separate-git-dir, that isn't this repository, so no start would show the notice.
+	root, err := gitx.CommonRoot(ctx, dir)
+	if err != nil {
+		return err
+	}
+	beside, err := gitx.OwnCommonDir(ctx, root)
+	if err != nil || !sameFolder(beside, common) {
+		return errors.New("the main checkout isn't beside its git folder, so Take would show no notice")
+	}
 	release, err := worktree.AcquireNoticeLock(ctx, common)
 	if err != nil {
 		return err
@@ -72,6 +82,12 @@ func Write(ctx context.Context, dir string, r *Record) error {
 		_ = os.Remove(tmp.Name())
 	}
 	return err
+}
+
+func sameFolder(a, b string) bool {
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
 
 // Take returns the record of the repository dir is in and deletes it, once the

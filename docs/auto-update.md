@@ -111,8 +111,8 @@ In two places, once in each, whichever comes first:
   from the SessionStart hook (`cg session pull-latest`). Claude is told too, with
   the address of the release notes, and doesn't raise it by itself.
 
-cg's hooks and the status line don't use the command's notice up: nobody sees
-what they write to stderr. The notice shows only in the version it names, so it is
+cg's hooks, the status line and shell completion (pressing Tab) don't use the
+command's notice up: nobody sees what they write to stderr. The notice shows only in the version it names, so it is
 gone after a later update by hand.
 
 A headless run (`claude -p`) in a workspace uses up the session's notice, and cg

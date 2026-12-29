@@ -30,7 +30,8 @@ var rootCmd = &cobra.Command{
 	Version: Version,
 	// Runs before every subcommand: surface a one-shot "updated" notice from a
 	// prior background install, then fire off the detached freshness check. Nobody
-	// sees what a hook writes to stderr, so a hook doesn't use the notice up.
+	// sees what a hook or a completion request writes to stderr, so they don't use
+	// the notice up.
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 		if !isHookCommand(cmd) {
 			autoupdate.PrintUpdatedNoticeIfAny(cmd.ErrOrStderr(), Version)
@@ -58,7 +59,11 @@ const annotationHook = "cg:hook"
 // hookMark is the Annotations of such a command.
 func hookMark() map[string]string { return map[string]string{annotationHook: "yes"} }
 
-func isHookCommand(cmd *cobra.Command) bool { return cmd.Annotations[annotationHook] != "" }
+// isHookCommand is true for a shell's completion request too. cobra adds that command
+// while it runs, so it has no mark; its variant without descriptions is an alias.
+func isHookCommand(cmd *cobra.Command) bool {
+	return cmd.Annotations[annotationHook] != "" || cmd.Name() == cobra.ShellCompRequestCmd
+}
 
 func init() {
 	rootCmd.InitDefaultVersionFlag()

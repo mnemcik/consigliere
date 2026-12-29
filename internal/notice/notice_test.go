@@ -191,4 +191,34 @@ func TestRecordInATrackedFolderIsNone(t *testing.T) {
 	}
 }
 
+// Where the main checkout isn't beside the git folder, a record would never be shown.
+func TestWriteRefusesOtherLayouts(t *testing.T) {
+	refused := func(t *testing.T, dir, common string) {
+		t.Helper()
+		if err := Write(context.Background(), dir, &Record{Commit: git(t, dir, "rev-parse", "HEAD"), User: "x"}); err == nil {
+			t.Error("a record was written")
+		}
+		if _, err := os.Stat(filepath.Join(common, file)); !os.IsNotExist(err) {
+			t.Errorf("there is one (%v)", err)
+		}
+	}
+	t.Run("separate git folder", func(t *testing.T) {
+		dir, common := t.TempDir(), filepath.Join(t.TempDir(), "store")
+		git(t, dir, "init", "-q", "--separate-git-dir", common)
+		commit(t, dir)
+		refused(t, dir, common)
+	})
+	t.Run("worktree of a bare repository", func(t *testing.T) {
+		common, wt := filepath.Join(t.TempDir(), "own.git"), filepath.Join(t.TempDir(), "wt")
+		git(t, newRepo(t), "clone", "-q", "--bare", ".", common)
+		git(t, common, "worktree", "add", "-q", wt)
+		refused(t, wt, common)
+	})
+	t.Run("submodule", func(t *testing.T) {
+		repo := newRepo(t)
+		git(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", newRepo(t), "sub")
+		refused(t, filepath.Join(repo, "sub"), filepath.Join(repo, ".git", "modules", "sub"))
+	})
+}
+
 func TestTakeOutsideARepository(t *testing.T) { wantTaken(t, t.TempDir(), "") }
