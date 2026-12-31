@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,7 +13,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
-	"github.com/mnemcik/consigliere/internal/nofollow"
+	"github.com/mnemcik/consigliere/internal/statefile"
 	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
@@ -81,18 +80,7 @@ func Replace(ctx context.Context, dir string, next func(unshown *Record) *Record
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(common, file+".tmp-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Close()); err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(common, file))
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
-	return err
+	return statefile.Write(common, file, data)
 }
 
 func encode(r *Record) ([]byte, error) {
@@ -169,17 +157,9 @@ func Take(ctx context.Context, dir string) *Record {
 }
 
 func read(common string) *Record {
-	f, err := nofollow.OpenUnder(common, file)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil || len(data) > maxBytes {
-		return nil
-	}
+	data := statefile.Read(common, file, maxBytes)
 	var r Record
-	if jsonx.Unmarshal(data, &r) != nil || !fullHash.MatchString(r.Commit) || r.User == "" {
+	if data == nil || jsonx.Unmarshal(data, &r) != nil || !fullHash.MatchString(r.Commit) || r.User == "" {
 		return nil
 	}
 	r.Commits = slices.DeleteFunc(r.Commits, func(c string) bool { return !fullHash.MatchString(c) })

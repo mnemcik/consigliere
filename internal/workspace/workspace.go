@@ -75,6 +75,24 @@ type Config struct {
 
 	// Skills tunes how extension skills are installed. Nil means defaults.
 	Skills *SkillsConfig `json:"skills,omitempty"`
+
+	// Sync tunes the automatic update of the framework content. It is raw for the
+	// same reasons as PushPolicyConfig.GitHubSSHHosts. Read it with [Config.AutoSync].
+	Sync json.RawMessage `json:"sync,omitempty"`
+}
+
+// AutoSync reports whether cg may update the workspace's framework content by
+// itself: yes, unless sync.auto says otherwise. What isn't true there counts as
+// false, because whoever wrote it wanted something else than the default. Safe on
+// a nil *Config.
+func (c *Config) AutoSync() bool {
+	if c == nil || len(c.Sync) == 0 {
+		return true
+	}
+	var s struct {
+		Auto *bool `json:"auto"`
+	}
+	return jsonx.Unmarshal(c.Sync, &s) == nil && (s.Auto == nil || *s.Auto)
 }
 
 // DefaultSkillTarget is the agent tool extension skills install for when

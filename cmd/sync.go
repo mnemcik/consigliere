@@ -112,18 +112,11 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return errUnknownOrder(workspaceVer)
 	}
 
-	frameworkCLAUDE, frameworkNotes, err := embeddedFramework()
+	plan, err := planSync(dir, mf)
 	if err != nil {
 		return err
 	}
-	frameworkFileBytes, err := embeddedClaudeFileContents()
-	if err != nil {
-		return err
-	}
-	report, err := buildSyncReport(dir, mf, frameworkCLAUDE, frameworkNotes, hashFiles(frameworkFileBytes))
-	if err != nil {
-		return err
-	}
+	report := plan.report
 	printGitBashWarning(commandErr(cmd), dir)
 
 	if !syncApply {
@@ -140,11 +133,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return syncLocalConfigIgnore(dir, false, applyFor(order))
 	}
 
-	frameworkNoteBytes, err := embeddedNoteContents()
-	if err != nil {
-		return err
-	}
-	applied, err := applySync(dir, mf, report, manifest.ParseSections(frameworkCLAUDE), frameworkNoteBytes, frameworkFileBytes)
+	applied, err := plan.apply(dir, mf)
 	if err != nil {
 		return err
 	}
@@ -177,6 +166,38 @@ func runSync(cmd *cobra.Command, args []string) error {
 	}
 	printUnwiredHooks(unwiredHookWrappers(dir, report))
 	return syncLocalConfigIgnore(dir, true, "")
+}
+
+// syncPlan is what a sync of a workspace would do, and the framework content it
+// would do it with.
+type syncPlan struct {
+	report   syncpkg.Report
+	sections map[string]string
+	notes    map[string][]byte
+	files    map[string][]byte
+}
+
+// planSync compares the workspace at dir, whose manifest is mf, with the content
+// that this cg ships. It writes nothing.
+func planSync(dir string, mf *manifest.Manifest) (*syncPlan, error) {
+	frameworkCLAUDE, frameworkNotes, err := embeddedFramework()
+	if err != nil {
+		return nil, err
+	}
+	p := &syncPlan{sections: manifest.ParseSections(frameworkCLAUDE)}
+	if p.files, err = embeddedClaudeFileContents(); err != nil {
+		return nil, err
+	}
+	if p.notes, err = embeddedNoteContents(); err != nil {
+		return nil, err
+	}
+	p.report, err = buildSyncReport(dir, mf, frameworkCLAUDE, frameworkNotes, hashFiles(p.files))
+	return p, err
+}
+
+// apply writes the safe changes of the plan to dir and mf (applySync).
+func (p *syncPlan) apply(dir string, mf *manifest.Manifest) (applyResult, error) {
+	return applySync(dir, mf, p.report, p.sections, p.notes, p.files)
 }
 
 // hookWiringDocs is where the settings.json entry for each hook wrapper is

@@ -31,14 +31,44 @@ const maxInTheWay = 20
 // landing because git replaces an ignored file without a word whenever such a
 // checkout is brought up to date, also much later and by another command.
 func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error {
-	list, err := gitx.WorktreeList(ctx, root)
+	dirs, err := ReachedCheckouts(ctx, root, landingBranch)
 	if err != nil {
 		return err
 	}
+	for _, dir := range dirs {
+		found, err := untrackedAt(ctx, dir, c.places)
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			continue
+		}
+		var b strings.Builder
+		for _, p := range found[:min(len(found), maxInTheWay)] {
+			b.WriteString("\n  " + session.QuotePath(p))
+		}
+		if n := len(found) - maxInTheWay; n > 0 {
+			fmt.Fprintf(&b, "\n  and %d more", n)
+		}
+		return cgerr.New(cgerr.ExitLandingBlocked, "files that git doesn't track are where the rename puts its own, so nothing was changed. "+
+			"Move them away, or choose another name with --name, and run the command again. "+DataNotice+"\n  in %s:%s", session.QuotePath(dir), b.String())
+	}
+	return nil
+}
+
+// ReachedCheckouts returns the checkouts that git brings up to date with the
+// landing branch: the main one, whatever it has checked out now, and those that
+// have the landing branch.
+func ReachedCheckouts(ctx context.Context, root, landingBranch string) ([]string, error) {
+	list, err := gitx.WorktreeList(ctx, root)
+	if err != nil {
+		return nil, err
+	}
 	branch, err := gitx.LocalBranch(ctx, root, landingBranch)
 	if err != nil {
-		return fmt.Errorf("%w, so nothing was changed", err)
+		return nil, fmt.Errorf("%w, so nothing was changed", err)
 	}
+	var dirs []string
 	for i := range list {
 		w := &list[i]
 		if w.Bare {
@@ -47,7 +77,7 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 		if i > 0 {
 			same, err := gitx.SameBranch(ctx, root, w.Branch, branch)
 			if err != nil {
-				return errors.New("cg can't tell which worktrees have the landing branch, so nothing was changed")
+				return nil, errors.New("cg can't tell which worktrees have the landing branch, so nothing was changed")
 			}
 			if !same {
 				continue
@@ -61,53 +91,47 @@ func (c *Change) inTheWay(ctx context.Context, root, landingBranch string) error
 			}
 		}
 		if w.Misread {
-			return errors.New("the path of the main checkout, or of one of the landing branch, has a line break or ends in a space, " +
+			return nil, errors.New("the path of the main checkout, or of one of the landing branch, has a line break or ends in a space, " +
 				"so cg can't look for files in the way there, and nothing was changed")
 		}
-		var found []string
-		for _, p := range c.places {
-			e, err := occupant(w.Path, p)
-			if err != nil {
-				return fmt.Errorf("cg can't look for files in the way in %s (%w), so nothing was changed", session.QuotePath(w.Path), bare(err))
-			}
-			if e != "" {
-				found = append(found, e)
-			}
-		}
-		if len(found) == 0 {
-			continue
-		}
-		out, err := gitx.RunRaw(ctx, w.Path, "ls-files", "-z")
-		if err != nil {
-			return fmt.Errorf("git can't list the files it tracks in %s, so nothing was changed", session.QuotePath(w.Path))
-		}
-		tracked := map[string]bool{}
-		for _, p := range strings.Split(string(out), "\x00") {
-			tracked[p] = true
-		}
-		var b strings.Builder
-		n := 0
-		seen := map[string]bool{}
-		for _, p := range found {
-			if tracked[p] || seen[p] {
-				continue
-			}
-			seen[p] = true
-			n++
-			if n <= maxInTheWay {
-				b.WriteString("\n  " + session.QuotePath(p))
-			}
-		}
-		if n == 0 {
-			continue
-		}
-		if n > maxInTheWay {
-			fmt.Fprintf(&b, "\n  and %d more", n-maxInTheWay)
-		}
-		return cgerr.New(cgerr.ExitLandingBlocked, "files that git doesn't track are where the rename puts its own, so nothing was changed. "+
-			"Move them away, or choose another name with --name, and run the command again. "+DataNotice+"\n  in %s:%s", session.QuotePath(w.Path), b.String())
+		dirs = append(dirs, w.Path)
 	}
-	return nil
+	return dirs, nil
+}
+
+// Untracked returns what the checkout at dir has on disk, untracked, where a
+// commit has the files at paths, from the top of the repository.
+func Untracked(ctx context.Context, dir string, paths []string) ([]string, error) {
+	places := make([]place, len(paths))
+	for i, p := range paths {
+		places[i].to = p
+	}
+	return untrackedAt(ctx, dir, places)
+}
+
+func untrackedAt(ctx context.Context, dir string, places []place) ([]string, error) {
+	var found []string
+	for _, p := range places {
+		e, err := occupant(dir, p)
+		if err != nil {
+			return nil, fmt.Errorf("cg can't look for files in the way in %s (%w), so nothing was changed", session.QuotePath(dir), bare(err))
+		}
+		if e != "" && !slices.Contains(found, e) {
+			found = append(found, e)
+		}
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+	out, err := gitx.RunRaw(ctx, dir, "ls-files", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git can't list the files it tracks in %s, so nothing was changed", session.QuotePath(dir))
+	}
+	tracked := map[string]bool{}
+	for _, p := range strings.Split(string(out), "\x00") {
+		tracked[p] = true
+	}
+	return slices.DeleteFunc(found, func(p string) bool { return tracked[p] }), nil
 }
 
 // occupant returns what is on disk at p.to in the checkout at dir, or in place
