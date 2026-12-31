@@ -67,14 +67,14 @@ jobs:
       # `version: v...` line of this file, so keep these two steps first.
       - name: golangci-lint
         if: steps.docs.outputs.decision != 'docs-only'
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.16.0
 
       # The _windows.go files only compile for Windows, so lint them there too.
       - name: golangci-lint (Windows build)
         if: steps.docs.outputs.decision != 'docs-only'
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           GOOS: windows
         with:
