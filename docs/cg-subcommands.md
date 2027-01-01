@@ -841,6 +841,9 @@ unchanged.
 | `pushPolicy.githubSshHosts` | none |
 | `sync.auto` | `true`; any other value than `true` counts as `false` ([the automatic update](workspace-sync.md#the-automatic-update)) |
 
+`CONSIGLIERE_NO_AUTO_SYNC=1` in the environment does what `sync.auto: false` does, on one
+machine only.
+
 `pushPolicy.githubSshHosts` is a list of plain names: letters, digits, `.`, `_`
 and `-`, not starting with `-`. cg skips an entry it can't use and takes a value
 that isn't a list for an empty one, so a mistake there costs an allow and never a

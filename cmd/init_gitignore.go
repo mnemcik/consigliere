@@ -37,7 +37,7 @@ func ensureGitignoreEntry(dir, pattern, comment string, apply bool) (bool, error
 			return false, errGitignoreNotFile
 		}
 	}
-	raw, err := os.ReadFile(path) //nolint:gosec // fixed name under the workspace root
+	raw, err := workspace.ReadManaged(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}

@@ -86,7 +86,7 @@ func lookAtContent(ctx context.Context, root string) *contentLook {
 
 func lookAt(ctx context.Context, root string) *contentLook {
 	nothing := &contentLook{}
-	if os.Getenv(envNoAutoSync) != "" {
+	if os.Getenv(envNoAutoSync) == "1" {
 		return nothing
 	}
 	inGit := gitx.Available() && underGit(root)
@@ -114,6 +114,7 @@ func lookAt(ctx context.Context, root string) *contentLook {
 		return nothing
 	}
 	mf, mfErr := loadManifest(dir)
+	elsewhere := errors.Is(mfErr, nofollow.ErrElsewhere) || errors.Is(mfErr, nofollow.ErrLinks)
 	order, recorded := versionOrder(mf, cfg)
 	switch {
 	case (order == syncpkg.OrderOlder || mfErr != nil) && inGit && offAtTip(ctx, root, cfg):
@@ -124,11 +125,11 @@ func lookAt(ctx context.Context, root string) *contentLook {
 		return &contentLook{state: contentCurrent}
 	case order == syncpkg.OrderUnknown || mf == nil && mfErr == nil:
 		return nothing
-	case mfErr != nil:
+	case mfErr != nil && !elsewhere:
 		return &contentLook{state: contentNoManifest}
 	}
 	var plan *syncPlan // nil when the files can't be compared, for l.reason
-	if leadsElsewhere(dir) {
+	if elsewhere || leadsElsewhere(dir) {
 		l.reason = autosync.Linked
 	} else if plan, err = planSync(dir, mf); err != nil {
 		plan, l.reason = nil, autosync.Other
@@ -161,23 +162,30 @@ func (l *contentLook) compareTip(ctx context.Context, root, dir, recorded, tip s
 		if t, err = treeAt(ctx, root, tip); err != nil {
 			return failsContent(autosync.Other)
 		}
-		if switchedOff(ctx, t) {
+		at := configAt(ctx, t)
+		if !at.AutoSync() {
 			return &contentLook{}
 		}
 		// The main checkout can be behind, or on another branch.
-		if files, err := t.Read(ctx, autosync.Manifest); err == nil && files[autosync.Manifest] != nil {
+		if files, _, err := t.Read(ctx, autosync.Manifest); err == nil && files[autosync.Manifest] != nil {
 			if at, err := manifest.Parse(files[autosync.Manifest]); err == nil && at != nil {
 				if o, _ := syncpkg.CompareVersions(Version, at.FrameworkVersion, ""); o == syncpkg.OrderSame || o == syncpkg.OrderOlder {
 					return &contentLook{state: contentCurrent}
 				}
 			}
 		}
+		// The workspace may land in another way by now.
+		if strategy, same := landsAs(ctx, l.lander, at); !same && strategy == workspace.StrategyPR {
+			return offerContent(byPullRequest)
+		} else if !same {
+			return &contentLook{}
+		}
 	}
 	switch {
 	case !syncpkg.SameMajor(Version, recorded):
 		return offerContent("it is another major version")
 	case l.lander.Strategy == workspace.StrategyPR:
-		return offerContent("the workspace lands through pull requests")
+		return offerContent(byPullRequest)
 	case t == nil:
 		return offerContent("the landing branch has no commit here")
 	case plan == nil:
@@ -202,17 +210,35 @@ func treeAt(ctx context.Context, root, tip string) (*autosync.Tree, error) {
 	return autosync.ReadTree(ctx, root, strings.TrimSuffix(string(prefix), "\n"), tip)
 }
 
-// switchedOff reports whether the .cg.json in t switches the update off.
-func switchedOff(ctx context.Context, t *autosync.Tree) bool {
-	files, err := t.Read(ctx, autosync.Config)
+const byPullRequest = "the workspace lands through pull requests"
+
+// configAt returns the .cg.json in t, or nil when it can't be read.
+func configAt(ctx context.Context, t *autosync.Tree) *workspace.Config {
+	files, _, err := t.Read(ctx, autosync.Config)
 	if err != nil || files[autosync.Config] == nil {
-		return false
+		return nil
 	}
 	var cfg workspace.Config
-	return jsonx.Unmarshal(files[autosync.Config], &cfg) == nil && !cfg.AutoSync()
+	if jsonx.Unmarshal(files[autosync.Config], &cfg) != nil {
+		return nil
+	}
+	return &cfg
 }
 
-// offAtTip is switchedOff for the landing branch's last commit here.
+// landsAs returns the strategy that at, the workspace's config at the landing tip,
+// lands by, and whether that and its landing branch are l's. l comes from the main
+// checkout, which can be behind. A nil config, which can't be read, counts as the same:
+// the run fails on it.
+func landsAs(ctx context.Context, l *worktree.CommitLander, at *workspace.Config) (strategy string, same bool) {
+	if at == nil {
+		return l.Strategy, true
+	}
+	strategy = worktree.EffectiveStrategy(ctx, l.Dir, at.ConfiguredLandingStrategy())
+	return strategy, strategy == l.Strategy && at.WorktreeSettings().LandingBranch == l.LandingBranch
+}
+
+// offAtTip reports whether the .cg.json in the landing branch's last commit here
+// switches the update off.
 func offAtTip(ctx context.Context, root string, cfg *workspace.Config) bool {
 	lander, err := commitLander(ctx, io.Discard, root, cfg)
 	if err != nil {
@@ -223,7 +249,7 @@ func offAtTip(ctx context.Context, root string, cfg *workspace.Config) bool {
 		return false
 	}
 	t, err := treeAt(ctx, root, tip)
-	return err == nil && switchedOff(ctx, t)
+	return err == nil && !configAt(ctx, t).AutoSync()
 }
 
 func offerContent(why string) *contentLook { return &contentLook{state: contentOffer, why: why} }
@@ -253,18 +279,10 @@ func leadsElsewhere(dir string) bool {
 
 // loadManifest is manifest.Load for a file that can be a link to anywhere.
 func loadManifest(dir string) (*manifest.Manifest, error) {
-	at := manifest.Path(dir)
-	if err := nofollow.Leads(at, dir); err != nil {
+	if err := nofollow.Leads(manifest.Path(dir), dir); err != nil {
 		return nil, err
 	}
-	data, err := workspace.ReadManaged(at)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return manifest.Parse(data)
+	return readManifest(dir)
 }
 
 // pending returns the items that cg sync --apply writes.
@@ -449,23 +467,24 @@ func updateContent(ctx context.Context, root string) (*autosync.Done, error) {
 		Top: l.top, Prefix: l.prefix, Lander: l.lander, Version: plainV(Version),
 		Managed: slices.Concat(slices.Sorted(maps.Keys(notes)), slices.Sorted(maps.Keys(files))),
 		Ahead:   func(ctx context.Context, tip string) bool { return unpushed(ctx, l.lander, tip) },
-		Off:     offIn,
+		Off:     func(dir string) bool { return offIn(ctx, l.lander, dir) },
 		Sync:    l.syncTip,
 	})
 }
 
 // offIn reports whether the workspace in dir, a copy of the landing branch's last
-// commit, has the update switched off, or isn't older than this cg within its major
-// version (autosync.Options.Off). What can't be read there is syncTip's to report.
-func offIn(dir string) bool {
+// commit, has the update switched off, lands in another way than lander, or isn't older
+// than this cg within its major version (autosync.Options.Off). What can't be read there
+// is syncTip's to report.
+func offIn(ctx context.Context, lander *worktree.CommitLander, dir string) bool {
 	cfg, err := workspace.Detect(dir)
 	if err != nil || cfg == nil {
 		return false
 	}
-	if !cfg.AutoSync() {
+	if _, same := landsAs(ctx, lander, cfg); !same || !cfg.AutoSync() {
 		return true
 	}
-	mf, err := manifest.Load(dir)
+	mf, err := readManifest(dir)
 	if err != nil || mf == nil {
 		return false
 	}
@@ -481,11 +500,11 @@ func (l *contentLook) syncTip(dir string, t *autosync.Tree) (*autosync.Synced, e
 	if err != nil {
 		return nil, err
 	}
-	mf, err := manifest.Load(dir)
+	mf, err := readManifest(dir)
 	if err != nil {
 		return nil, err
 	}
-	if cfg == nil || mf == nil || offIn(dir) {
+	if cfg == nil || mf == nil { // Off has looked at the rest
 		return nil, nil
 	}
 	plan, err := planSync(dir, mf)

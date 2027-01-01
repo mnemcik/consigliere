@@ -2,7 +2,6 @@ package autosync
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"strings"
 
@@ -69,24 +68,26 @@ func (t *Tree) taken(full string) bool {
 	return false
 }
 
-// Read returns the contents of those of the paths that are regular files.
-func (t *Tree) Read(ctx context.Context, paths ...string) (map[string][]byte, error) {
+// Read returns the contents of those of the paths that are regular files. Those with
+// more than workspace.MaxManagedBytes, which cg doesn't read, are in tooBig instead.
+func (t *Tree) Read(ctx context.Context, paths ...string) (out map[string][]byte, tooBig []string, err error) {
 	var ids, at []string
 	for _, p := range paths {
 		if e, ok := t.entries[t.prefix+p]; ok && e.Regular() {
 			ids, at = append(ids, e.ID), append(at, p)
 		}
 	}
-	out := make(map[string][]byte, len(ids))
-	err := gitx.ReadBlobs(ctx, t.dir, ids, func(i int, size int64, r io.Reader) error {
+	out = make(map[string][]byte, len(ids))
+	err = gitx.ReadBlobs(ctx, t.dir, ids, func(i int, size int64, r io.Reader) error {
 		if size > workspace.MaxManagedBytes {
-			return fmt.Errorf("a file cg manages has %d bytes", size)
+			tooBig = append(tooBig, at[i])
+			return nil
 		}
 		data, err := io.ReadAll(r)
 		out[at[i]] = data
 		return err
 	})
-	return out, err
+	return out, tooBig, err
 }
 
 // full returns the paths from the top of the repository.

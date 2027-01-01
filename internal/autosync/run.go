@@ -12,6 +12,7 @@ import (
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/rename"
+	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
@@ -86,7 +87,7 @@ func once(ctx context.Context, o *Options) (*Done, error) {
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	files := append([]string{ClaudeMD, Manifest, Config, Attributes, Settings}, o.Managed...)
-	before, err := t.Read(ctx, files...)
+	before, tooBig, err := t.Read(ctx, files...)
 	if err != nil {
 		return nil, err
 	}
@@ -94,6 +95,11 @@ func once(ctx context.Context, o *Options) (*Done, error) {
 	if err := writeFiles(dir, before); err != nil {
 		return nil, err
 	}
+	if err := writeTooBig(dir, tooBig); err != nil {
+		return nil, err
+	}
+	// Sync leaves them, so they are neither read nor in the commit.
+	files = slices.DeleteFunc(files, func(f string) bool { return slices.Contains(tooBig, f) })
 	if o.Off(dir) {
 		return nil, nil
 	}
@@ -178,6 +184,24 @@ func writeFiles(dir string, files map[string][]byte) error {
 			return err
 		}
 		if err := os.WriteFile(at, data, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeTooBig puts a file that cg refuses to read at each of the paths, so that it
+// counts as one in the workspace does: as the user's.
+func writeTooBig(dir string, paths []string) error {
+	for _, p := range paths {
+		at := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(at, nil, 0o600); err != nil {
+			return err
+		}
+		if err := os.Truncate(at, workspace.MaxManagedBytes+1); err != nil {
 			return err
 		}
 	}

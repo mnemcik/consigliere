@@ -3,8 +3,10 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -330,6 +332,70 @@ func TestContentSwitchedOff(t *testing.T) {
 			t.Error("it failed or landed")
 		}
 	})
+}
+
+// Only 1 switches it off, as with cg's other variables.
+func TestContentVariableIsOne(t *testing.T) {
+	repo, _ := contentWorkspace(t, "")
+	contentRuns(t)
+	t.Setenv(envNoAutoSync, "0")
+	if user, _ := startSession(t, repo); user != contentLine {
+		t.Errorf("%q", user)
+	}
+}
+
+// R8, R12: the main checkout can be behind in how the workspace lands.
+func TestContentLandsInAnotherWayByNow(t *testing.T) {
+	ctx := context.Background()
+	settings := map[string]struct {
+		set     map[string]string
+		offered bool
+	}{
+		"by pull request":       {map[string]string{"landingStrategy": workspace.StrategyPR, "landingBranch": "main"}, true},
+		"on another branch":     {map[string]string{"landingStrategy": workspace.StrategyDirectToMain, "landingBranch": "trunk"}, false},
+		"locally":               {map[string]string{"landingStrategy": workspace.StrategyLocal, "landingBranch": "main"}, false},
+		"the same, by defaults": {map[string]string{"branchPrefix": "s/"}, false},
+	}
+	for name, c := range settings {
+		same := strings.HasPrefix(name, "the same")
+		t.Run("at session start, "+name, func(t *testing.T) {
+			repo, origin := contentWorkspace(t, workspace.StrategyDirectToMain)
+			runs := contentRuns(t)
+			mustGit(t, ctx, repo, "branch", "work")
+			setKey(t, repo, "worktree", c.set)
+			commitAll(t, repo)
+			mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
+			mustGit(t, ctx, repo, "checkout", "--quiet", "work")
+			before := head(t, origin)
+			user, claude := startSession(t, repo)
+			if user != "" || strings.Contains(claude, "through pull requests") != c.offered || !c.offered && !same && claude != "" {
+				t.Errorf("user %q, Claude %q", user, claude)
+			}
+			if (head(t, origin) != before) != same || (*runs == 1) != same {
+				t.Errorf("%d runs, or it landed: %v", *runs, head(t, origin) != before)
+			}
+		})
+		if same {
+			continue
+		}
+		t.Run("after the fetch, "+name, func(t *testing.T) {
+			repo, origin := contentWorkspace(t, workspace.StrategyDirectToMain)
+			other := filepath.Join(t.TempDir(), "other")
+			mustGit(t, ctx, "", "clone", "--quiet", origin, other)
+			mustGit(t, ctx, other, "config", "user.name", "x")
+			mustGit(t, ctx, other, "config", "user.email", "x@example.com")
+			setKey(t, other, "worktree", c.set)
+			commitAll(t, other)
+			mustGit(t, ctx, other, "push", "--quiet", "origin", "main")
+			before := head(t, origin)
+			if out, err := runSession(t, repo, "", "update-content", repo); err != nil {
+				t.Fatal(out, err)
+			}
+			if head(t, origin) != before || autosync.Remembered(ctx, repo) {
+				t.Error("it landed or failed")
+			}
+		})
+	}
 }
 
 // A manifest can lack a part, and a section can have the new text already.
@@ -816,6 +882,16 @@ func TestContentIsBlocked(t *testing.T) {
 		}},
 		{"linked CLAUDE.md", linked, func(t *testing.T, repo string) { link(t, repo, "CLAUDE.md") }},
 		{"linked manifest", linked, func(t *testing.T, repo string) { link(t, repo, ".cg/manifest.json") }},
+		{"linked .cg.json", linked, func(t *testing.T, repo string) { link(t, repo, ".cg.json") }},
+		{"submodule", linked, func(t *testing.T, repo string) {
+			dir := filepath.Join(repo, filepath.FromSlash(path.Dir(wrapSkill)))
+			mustGit(t, ctx, repo, "rm", "-rq", "--cached", dir)
+			mustGit(t, ctx, dir, "init", "--quiet")
+			mustGit(t, ctx, dir, "config", "user.name", "x")
+			mustGit(t, ctx, dir, "config", "user.email", "x@example.com")
+			commitAll(t, dir)
+			commitAll(t, repo)
+		}},
 		{"linked .gitattributes", linked, func(t *testing.T, repo string) { link(t, repo, ".gitattributes") }},
 		{"linked skill", linked, func(t *testing.T, repo string) { link(t, repo, wrapSkill) }},
 		{"linked folder", linked, func(t *testing.T, repo string) { link(t, repo, filepath.ToSlash(filepath.Dir(wrapSkill))) }},
@@ -844,6 +920,24 @@ func TestContentIsBlocked(t *testing.T) {
 			wantVersions(t, repo, workspaceCg, workspaceCg)
 		})
 	}
+	t.Run("a committed note that is too big", func(t *testing.T) {
+		repo, _ := contentWorkspace(t, "")
+		contentRuns(t)
+		if err := os.Truncate(filepath.Join(repo, filepath.FromSlash(contentNote)), workspace.MaxManagedBytes+1); err != nil {
+			t.Fatal(err)
+		}
+		commitAll(t, repo)
+		user, _ := startSession(t, repo)
+		if !strings.HasPrefix(user, contentLine) || !strings.Contains(user, "1 part you edited") {
+			t.Errorf("it says %q", user)
+		}
+		if got := changedIn(t, repo, "main"); strings.Contains(got, contentNote) || !strings.Contains(got, wrapSkill) {
+			t.Errorf("it changes %s", got)
+		}
+		if info, err := os.Stat(filepath.Join(repo, filepath.FromSlash(contentNote))); err != nil || info.Size() != workspace.MaxManagedBytes+1 {
+			t.Errorf("%v %v", info, err)
+		}
+	})
 	t.Run("a change in another file", func(t *testing.T) {
 		repo, _ := contentWorkspace(t, "")
 		contentRuns(t)
@@ -1345,6 +1439,17 @@ func TestSyncReadsOnlyWhatItManages(t *testing.T) {
 		noContentRun(t)
 		wantSaid(t, repo, "symbolic link")
 		silent(t, repo)
+
+		repo, _ = contentWorkspace(t, "")
+		at := manifest.Path(repo)
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(`\\cg-test.invalid\share\manifest.json`, at); err != nil {
+			t.Fatal(err)
+		}
+		wantSaid(t, repo, "symbolic link")
+		silent(t, repo)
 	})
 	t.Run("a device", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
@@ -1373,6 +1478,38 @@ func TestSyncReadsOnlyWhatItManages(t *testing.T) {
 }
 
 // A20.
+// What else cg sync reads has the same bounds.
+func TestSyncCommandReadsNothingTooBig(t *testing.T) {
+	for _, f := range []string{".cg.json", ".cg/manifest.json", ".claude/settings.json", ".gitattributes", ".gitignore"} {
+		for _, device := range []bool{false, true} {
+			if device && (runtime.GOOS == "windows" || f == ".gitignore") { // cg follows no link there
+				continue
+			}
+			t.Run(fmt.Sprintf("%s, device %v", f, device), func(t *testing.T) {
+				repo, _ := contentWorkspace(t, "")
+				at := filepath.Join(repo, filepath.FromSlash(f))
+				if device {
+					if err := os.Remove(at); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink("/dev/zero", at); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.Truncate(at, workspace.MaxManagedBytes+1); err != nil {
+					t.Fatal(err)
+				}
+				want := "it is too big"
+				if device {
+					want = "it isn't a regular file"
+				}
+				if out, code := runCgAs(t, repo, newerCg, "sync"); code == 0 || !strings.Contains(out, want) {
+					t.Errorf("%d: %s", code, out)
+				}
+			})
+		}
+	}
+}
+
 func TestSyncCommandSaysWhenItTakesEffect(t *testing.T) {
 	files, err := embeddedClaudeFileContents()
 	if err != nil {

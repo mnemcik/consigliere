@@ -91,7 +91,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 	// Before anything is written, and under the lock when this applies. Without a
 	// manifest that can be read, .cg.json can still say that this cg is older.
-	mf, mfErr := manifest.Load(dir)
+	mf, mfErr := readManifest(dir)
 	order, workspaceVer := versionOrder(mf, cfg)
 	if order == syncpkg.OrderOlder {
 		if syncApply {
@@ -168,6 +168,18 @@ func runSync(cmd *cobra.Command, args []string) error {
 	return syncLocalConfigIgnore(dir, true, "")
 }
 
+// readManifest is manifest.Load by workspace.ReadManaged.
+func readManifest(dir string) (*manifest.Manifest, error) {
+	data, err := workspace.ReadManaged(manifest.Path(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return manifest.Parse(data)
+}
+
 // syncPlan is what a sync of a workspace would do, and the framework content it
 // would do it with.
 type syncPlan struct {
@@ -222,7 +234,7 @@ func unwiredHookWrappers(dir string, report syncpkg.Report) []string {
 		return nil
 	}
 	var commands []string
-	data, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json")) //nolint:gosec // the workspace's own settings
+	data, err := workspace.ReadManaged(filepath.Join(dir, ".claude", "settings.json"))
 	switch {
 	case err == nil:
 		var settings struct {

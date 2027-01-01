@@ -166,7 +166,8 @@ commit, and the sections of `CLAUDE.md` that changed, to compare once with your 
 **It only offers the update** (Claude is asked to propose `/cg-sync`) when:
 
 - it is another major version;
-- the workspace lands through pull requests;
+- the workspace lands through pull requests, by `.cg.json` in the main checkout or on the
+  landing branch;
 - the workspace isn't in git, or its landing branch has no commit;
 - the manifest, `.cg.json` or a file cg manages is on disk but not on the landing
   branch, for example because git ignores `.claude/`.
@@ -189,7 +190,13 @@ In the first three cases it also offers the update when it can't compare the fil
 - signing, `origin` or the landing fails.
 
 With an older cg it says so at each start, and changes nothing. It does nothing when cg has no
-release version, when nothing but the version number differs, and in a bare repository.
+release version, when nothing but the version number differs, and in a bare repository. It also
+does nothing while the landing branch's `.cg.json` has another `worktree.landingStrategy` or
+`worktree.landingBranch` than the main checkout's: the update comes once that has the new settings.
+
+cg reads no device, no pipe and no file over 16 MiB in a workspace, here and in `cg sync`. A note,
+skill or hook that is one counts as edited. The sync fails when `.cg.json`, the manifest,
+`CLAUDE.md`, `.claude/settings.json` or `.gitattributes` is one.
 
 **To switch it off** for everyone who shares the workspace, set this in `.cg.json`. Any value
 other than `true` switches it off.

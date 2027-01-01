@@ -421,8 +421,9 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 
 // readConfig reads the .cg.json at path, following a link, for one that looks
 // from the folder root. A FIFO or a device is refused: reading it could wait
-// forever, and a hook that is waited for in vain decides nothing. So is a link that leads to another machine or a device: a
-// lookup there can take as long.
+// forever, and a hook that is waited for in vain decides nothing. So is a link that
+// leads to another machine or a device, where a lookup can take as long, and a file
+// with more than MaxManagedBytes.
 func readConfig(path, root string) ([]byte, error) {
 	if err := nofollow.Leads(path, root); err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
@@ -431,12 +432,12 @@ func readConfig(path, root string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readOpened(f, 0)
+	return readOpened(f)
 }
 
-// readOpened reads f, unless it is a device or a pipe or, with a limit, has more
-// bytes. It closes f.
-func readOpened(f *os.File, limit int64) ([]byte, error) {
+// readOpened reads f, unless it is a device or a pipe or has more than
+// MaxManagedBytes. It closes f.
+func readOpened(f *os.File) ([]byte, error) {
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
@@ -447,11 +448,8 @@ func readOpened(f *os.File, limit int64) ([]byte, error) {
 	if info.Mode()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 {
 		return nil, errNotRegular
 	}
-	if limit == 0 {
-		return io.ReadAll(f)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err == nil && int64(len(data)) > limit {
+	data, err := io.ReadAll(io.LimitReader(f, MaxManagedBytes+1))
+	if err == nil && len(data) > MaxManagedBytes {
 		return nil, errTooBig
 	}
 	return data, err
@@ -484,7 +482,7 @@ func ReadManaged(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readOpened(f, MaxManagedBytes)
+	return readOpened(f)
 }
 
 // Why Inspect finds no workspace's .cg.json in a folder where none is broken.

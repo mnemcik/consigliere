@@ -23,8 +23,8 @@ analysis](#changes-since-the-analysis).
 ## Switching it off
 
 - **R1** On by default, in existing workspaces too. `"sync": {"auto": false}` in `.cg.json` switches it off for everyone
-  who shares the workspace, `CONSIGLIERE_NO_AUTO_SYNC=1` for one machine. Then nothing runs and nothing of this spec is
-  said, except a record (R19) of an update that has landed. `cg sync` works as before.
+  who shares the workspace, and so does any other value than `true`; `CONSIGLIERE_NO_AUTO_SYNC=1` for one machine.
+  Then nothing runs and nothing of this spec is said, except a record (R19) of an update that has landed. `cg sync` works as before.
 - **R2** Session start and session end read `sync.auto` in the main checkout. The run reads it there and at the landing
   tip; `false` in either is enough.
 
@@ -41,7 +41,10 @@ After the pull and after the renames, by the version and the files on disk in th
 - **R7** The manifest at the landing tip has cg's version or a newer one: nothing. The main checkout is only behind.
 - **R8** cg is newer, something is pending, and one of these holds: another major version; landing by pull request; no
   git; the landing branch has no commit; the manifest, `.cg.json` or a managed file is on disk but not at the landing
-  tip (one below a link that is committed there counts as there: R13). Then Claude is asked to offer the user the update
+  tip (one below a link that is committed there counts as there: R13). Landing by pull request counts when the
+  `.cg.json` at the landing tip asks for it, too. Where `worktree.landingStrategy` or `worktree.landingBranch` there
+  differ from the main checkout's in another way, nothing runs and nothing is said: the update comes once the main
+  checkout has the new settings. In the cases that apply, Claude is asked to offer the user the update
   with `/cg-sync`: the text says why cg doesn't do it by itself, and to look first for an open pull request that changes
   `.cg/manifest.json`, and not to offer then.
 - **R9** Nothing runs, and that is said as a failure (R17), when landing is by a push and the landing branch here has
@@ -66,13 +69,16 @@ R4, R5 and R8 follow from the state alone, so they are said at every start while
   again. It ends where one of them applies, without a word except for R9, and also without a word where it can't get the
   lock within its waiting time. After every fetch, and each time it starts again (R16), it also compares at the landing
   tip: it goes on only while cg is newer than the tip, within the same major version, something is pending there (for
-  linked parts, as R13 says) and `sync.auto` isn't `false`. So it never puts older content in place of newer. It ends
+  linked parts, as R13 says), `sync.auto` doesn't switch it off, and `worktree.landingStrategy` and
+  `worktree.landingBranch` say the same as in the main checkout. So it never puts older content in place of newer. It ends
   after 10 minutes at the latest. It starts no background update of cg.
 - **R13** It reads from the landing tip, after a fetch where landing is by a push, into a temporary folder of its own,
   and runs there what `cg sync --apply` runs. It follows no link there. A part that is, or is below, a link at the
   landing tip is judged by what `cg sync` says of it in the main checkout: if it is pending, R15 applies; else it stays
   as it is, and counts as edited only if `cg sync` says so. The new files become one commit on the landing tip. It
-  creates no worktree and no branch.
+  creates no worktree and no branch. cg reads no device, no pipe and no file over 16 MiB, in the run, at session start
+  and in `cg sync`: a note, skill or hook that is one counts as edited, and the sync fails when `.cg.json`, the
+  manifest, `CLAUDE.md`, `.claude/settings.json` or `.gitattributes` is one.
 - **R14** The commit holds:
   - every pending part, the manifest, and `version` in `.cg.json`;
   - cg's block in `.gitattributes`, when it is missing or old, so that scripts stay LF on Windows;
@@ -88,7 +94,9 @@ R4, R5 and R8 follow from the state alone, so they are said at every start while
   - `CLAUDE.md`, the manifest, `.cg.json`, `.gitattributes` or a pending part is, or is below, a link at the landing
     tip;
   - cg can't confirm where the main checkout is, checked again;
-  - git stores one of the files it reads in another form (the attributes `filter` or `working-tree-encoding`).
+  - git stores one of the files it reads in another form (the attributes `filter` or `working-tree-encoding`);
+  - on Windows, a file that cg reads in the main checkout is a link to another machine. Session start doesn't follow it,
+    because a lookup there can take long, and says that the update has to be made with `/cg-sync`.
 - **R16** It lands as `cg migrate names --apply` does, locally or by a push, and never merges or rebases. When the
   landing branch moved, it starts again from R13, a few times at most.
 
@@ -166,7 +174,9 @@ Setting, unless said otherwise: a workspace in git on `main`, written by an olde
 - **A5** cg older, with and without a manifest, and an unreadable manifest: their line at each start, and nothing is
   written. (R4, R5)
 - **A6** Each case of R8 gives Claude the offer at each start and writes nothing; after a manual sync has landed, it
-  stops, also while the main checkout doesn't have it yet. This includes an ignored `.claude/` where only a skill is
+  stops, also while the main checkout doesn't have it yet. Landing by pull request only at the landing tip is such a
+  case; another strategy or branch there gives no text and no commit, also when it comes with the run's fetch. (R8, R12)
+  This includes an ignored `.claude/` where only a skill is
   pending. (R7, R8)
 - **A7** The main checkout is on another branch and the landing branch has the update: no run starts. With two versions
   of cg: when the newer one has landed its update, also between the older one's start and its landing, the older one
@@ -223,4 +233,9 @@ Setting, unless said otherwise: a workspace in git on `main`, written by an olde
 - To take an update back, the revert comes first and `sync.auto: false` after it: both touch `.cg.json`.
 - **By hand, only macOS.** The analysis wanted a real session on Windows too. There, the test of A23 stands for it. If a
   run started at session end didn't survive on Windows, nothing would break: the next session start makes the update.
+- **Settled while pull request 1 was reviewed:** the landing settings at the landing tip (R8, R12,
+  [decision](https://github.com/mnemcik/consigliere/pull/606#issuecomment-8277509595)); what cg doesn't read, links to
+  another machine on Windows, and the values of `sync.auto` (R1, R13, R15,
+  [decision](https://github.com/mnemcik/consigliere/pull/606#issuecomment-8277304327)). `cg sync` also no longer crashes
+  on a manifest without `notes` or `sections`.
 - A `.cg.json` that isn't in the commit leads to the offer too. A failure is said again when cg is newer, or when another one came in between.
