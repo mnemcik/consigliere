@@ -37,6 +37,9 @@ type Options struct {
 	// Ahead reports whether the landing branch here has commits that origin's,
 	// which is at tip, doesn't have.
 	Ahead func(ctx context.Context, tip string) bool
+	// Off reports whether the workspace in dir, which is as for Sync, doesn't want
+	// this update. Nothing is said then.
+	Off func(dir string) bool
 	// Sync does in dir what cg sync --apply does. dir has the regular files of the
 	// workspace at the landing branch's last commit, t. It returns nil when there
 	// is nothing to do there, and an Error when that needs the user.
@@ -73,34 +76,16 @@ func once(ctx context.Context, o *Options) (*Done, error) {
 	if err != nil {
 		return nil, err
 	}
-	if o.Ahead(ctx, tip) {
-		return nil, Error{Ahead}
-	}
 	t, err := ReadTree(ctx, o.Top, o.Prefix, tip)
 	if err != nil {
 		return nil, err
-	}
-	// What the update is compared with has to be readable.
-	if t.Linked(Manifest) || t.Linked(Config) {
-		return nil, Error{Linked}
 	}
 	tmp, err := os.MkdirTemp("", "cg-update-")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
-	index := gitx.TreeIndex{Dir: o.Top, File: filepath.Join(tmp, "index")}
-	if err := index.Read(ctx, tip); err != nil {
-		return nil, err
-	}
 	files := append([]string{ClaudeMD, Manifest, Config, Attributes, Settings}, o.Managed...)
-	encoded, err := index.WithAttribute(ctx, t.full(files), "filter", "working-tree-encoding")
-	if err != nil {
-		return nil, err
-	}
-	if len(encoded) > 0 {
-		return nil, Error{Encoded}
-	}
 	before, err := t.Read(ctx, files...)
 	if err != nil {
 		return nil, err
@@ -108,6 +93,27 @@ func once(ctx context.Context, o *Options) (*Done, error) {
 	dir := filepath.Join(tmp, "workspace")
 	if err := writeFiles(dir, before); err != nil {
 		return nil, err
+	}
+	if o.Off(dir) {
+		return nil, nil
+	}
+	if o.Ahead(ctx, tip) {
+		return nil, Error{Ahead}
+	}
+	// What the update is compared with has to be readable.
+	if t.Linked(Manifest) || t.Linked(Config) {
+		return nil, Error{Linked}
+	}
+	index := gitx.TreeIndex{Dir: o.Top, File: filepath.Join(tmp, "index")}
+	if err := index.Read(ctx, tip); err != nil {
+		return nil, err
+	}
+	encoded, err := index.WithAttribute(ctx, t.full(files), "filter", "working-tree-encoding")
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > 0 {
+		return nil, Error{Encoded}
 	}
 	synced, err := o.Sync(dir, t)
 	if err != nil || synced == nil {

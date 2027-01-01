@@ -90,9 +90,9 @@ func (c *Config) AutoSync() bool {
 		return true
 	}
 	var s struct {
-		Auto *bool `json:"auto"`
+		Auto json.RawMessage `json:"auto"`
 	}
-	return jsonx.Unmarshal(c.Sync, &s) == nil && (s.Auto == nil || *s.Auto)
+	return jsonx.Unmarshal(c.Sync, &s) == nil && (s.Auto == nil || string(s.Auto) == "true")
 }
 
 // DefaultSkillTarget is the agent tool extension skills install for when
@@ -372,7 +372,7 @@ func (c *Config) PushPolicySettings() PushPolicyConfig {
 // Returns the config if found, nil otherwise.
 func Detect(dir string) (*Config, error) {
 	path := filepath.Join(dir, ConfigFile)
-	data, err := readConfig(path, filepath.Dir(path))
+	data, err := readConfig(path, filepath.Dir(path), 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -423,7 +423,7 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 // from the folder root. A FIFO or a device is refused: reading it could wait
 // forever, and a hook that is waited for in vain decides nothing. So is a link that leads to another machine or a device: a
 // lookup there can take as long.
-func readConfig(path, root string) ([]byte, error) {
+func readConfig(path, root string, limit int64) ([]byte, error) {
 	if err := nofollow.Leads(path, root); err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -439,14 +439,42 @@ func readConfig(path, root string) ([]byte, error) {
 	// Not "anything but a regular file": Go calls a file that a cloud sync
 	// client manages on Windows irregular.
 	if info.Mode()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 {
-		return nil, errors.New("it isn't a regular file")
+		return nil, errNotRegular
 	}
-	return io.ReadAll(f)
+	if limit == 0 {
+		return io.ReadAll(f)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err == nil && int64(len(data)) > limit {
+		return nil, errTooBig
+	}
+	return data, err
 }
 
 // ReadSettings reads path, a settings file of the workspace at root, as .cg.json
 // is read.
-func ReadSettings(path, root string) ([]byte, error) { return readConfig(path, root) }
+func ReadSettings(path, root string) ([]byte, error) { return readConfig(path, root, 0) }
+
+var (
+	errNotRegular = errors.New("it isn't a regular file")
+	errTooBig     = errors.New("it is too big")
+)
+
+// Refused reports whether ReadManaged failed for a file that is there, because cg
+// doesn't read such a one: a device or a pipe, one on another machine, or one that
+// is too big. It isn't missing, so nothing may be written in its place.
+func Refused(err error) bool {
+	return errors.Is(err, errNotRegular) || errors.Is(err, errTooBig) ||
+		errors.Is(err, nofollow.ErrElsewhere) || errors.Is(err, nofollow.ErrLinks)
+}
+
+// MaxManagedBytes is far more than any file that cg manages has.
+const MaxManagedBytes = 16 << 20
+
+// ReadManaged is ReadSettings for a file that cg manages in the workspace at root.
+// It fails for one with more than MaxManagedBytes: a session start reads these
+// files too, and a link in the workspace can lead anywhere.
+func ReadManaged(path, root string) ([]byte, error) { return readConfig(path, root, MaxManagedBytes) }
 
 // Why Inspect finds no workspace's .cg.json in a folder where none is broken.
 var (
@@ -471,7 +499,7 @@ func Inspect(dir string) (*Config, error) {
 		}
 		return nil, &LookupError{err}
 	}
-	data, err := readConfig(p, filepath.Dir(p))
+	data, err := readConfig(p, filepath.Dir(p), 0)
 	if err != nil {
 		return nil, err
 	}

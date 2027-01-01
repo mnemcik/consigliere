@@ -15,7 +15,7 @@ func TestAutoSync(t *testing.T) {
 		``:                                   true,
 		`,"sync":{}`:                         true,
 		`,"sync":{"auto":true}`:              true,
-		`,"sync":{"auto":null}`:              true,
+		`,"sync":{"auto":null}`:              false,
 		`,"sync":{"auto":false}`:             false,
 		`,"sync":{"auto":"false"}`:           false,
 		`,"sync":"off"`:                      false,

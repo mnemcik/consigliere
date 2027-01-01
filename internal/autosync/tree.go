@@ -7,10 +7,8 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
-
-// maxFileBytes is far more than any file cg manages has.
-const maxFileBytes = 16 << 20
 
 // Tree is a workspace as a commit has it. Its paths are relative to the
 // workspace, with "/". No link is followed.
@@ -81,7 +79,7 @@ func (t *Tree) Read(ctx context.Context, paths ...string) (map[string][]byte, er
 	}
 	out := make(map[string][]byte, len(ids))
 	err := gitx.ReadBlobs(ctx, t.dir, ids, func(i int, size int64, r io.Reader) error {
-		if size > maxFileBytes {
+		if size > workspace.MaxManagedBytes {
 			return fmt.Errorf("a file cg manages has %d bytes", size)
 		}
 		data, err := io.ReadAll(r)

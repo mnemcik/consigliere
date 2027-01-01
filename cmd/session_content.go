@@ -16,6 +16,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/autosync"
 	"github.com/mnemcik/consigliere/internal/extension"
 	"github.com/mnemcik/consigliere/internal/gitx"
+	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/manifest"
 	"github.com/mnemcik/consigliere/internal/notice"
 	"github.com/mnemcik/consigliere/internal/rename"
@@ -114,6 +115,8 @@ func lookAt(ctx context.Context, root string) *contentLook {
 	mf, mfErr := loadManifest(dir)
 	order, recorded := versionOrder(mf, cfg)
 	switch {
+	case (order == syncpkg.OrderOlder || mfErr != nil) && inGit && offAtTip(ctx, root, cfg):
+		return nothing
 	case order == syncpkg.OrderOlder:
 		return &contentLook{state: contentOlder, recorded: recorded}
 	case order == syncpkg.OrderSame:
@@ -132,7 +135,7 @@ func lookAt(ctx context.Context, root string) *contentLook {
 		return &contentLook{state: contentCurrent}
 	}
 	l.report = plan.report
-	l.sections = slices.ContainsFunc(pending, func(it syncpkg.Item) bool { return it.Kind == syncpkg.KindSection })
+	l.sections = len(plan.changedSections(dir)) > 0
 	if !inGit {
 		return offerContent("the workspace isn't in a git repository, so there would be no way back")
 	}
@@ -151,12 +154,12 @@ func lookAt(ctx context.Context, root string) *contentLook {
 func (l *contentLook) compareTip(ctx context.Context, root, dir, recorded, tip string, plan *syncPlan, confirmed bool) *contentLook {
 	var t *autosync.Tree
 	if tip != "" {
-		prefix, err := gitx.RunRaw(ctx, root, "rev-parse", "--show-prefix")
-		if err != nil {
+		var err error
+		if t, err = treeAt(ctx, root, tip); err != nil {
 			return failsContent(autosync.Other)
 		}
-		if t, err = autosync.ReadTree(ctx, root, strings.TrimSuffix(string(prefix), "\n"), tip); err != nil {
-			return failsContent(autosync.Other)
+		if switchedOff(ctx, t) {
+			return &contentLook{}
 		}
 		// The main checkout can be behind, or on another branch.
 		if files, err := t.Read(ctx, autosync.Manifest); err == nil && files[autosync.Manifest] != nil {
@@ -185,18 +188,55 @@ func (l *contentLook) compareTip(ctx context.Context, root, dir, recorded, tip s
 	return l
 }
 
+// treeAt reads the workspace at root as the commit tip has it.
+func treeAt(ctx context.Context, root, tip string) (*autosync.Tree, error) {
+	prefix, err := gitx.RunRaw(ctx, root, "rev-parse", "--show-prefix")
+	if err != nil {
+		return nil, err
+	}
+	return autosync.ReadTree(ctx, root, strings.TrimSuffix(string(prefix), "\n"), tip)
+}
+
+// switchedOff reports whether the .cg.json in t switches the update off.
+func switchedOff(ctx context.Context, t *autosync.Tree) bool {
+	files, err := t.Read(ctx, autosync.Config)
+	if err != nil || files[autosync.Config] == nil {
+		return false
+	}
+	var cfg workspace.Config
+	return jsonx.Unmarshal(files[autosync.Config], &cfg) == nil && !cfg.AutoSync()
+}
+
+// offAtTip is switchedOff for the landing branch's last commit here.
+func offAtTip(ctx context.Context, root string, cfg *workspace.Config) bool {
+	lander, err := commitLander(ctx, io.Discard, root, cfg)
+	if err != nil {
+		return false
+	}
+	tip, err := lander.LocalTip(ctx)
+	if err != nil || tip == "" {
+		return false
+	}
+	t, err := treeAt(ctx, root, tip)
+	return err == nil && switchedOff(ctx, t)
+}
+
 func offerContent(why string) *contentLook { return &contentLook{state: contentOffer, why: why} }
 
 func failsContent(r autosync.Reason) *contentLook {
 	return &contentLook{state: contentFails, reason: r}
 }
 
-// loadManifest is manifest.Load for a file that can be a link to a device.
+// loadManifest is manifest.Load for a file that can be a link to anywhere.
 func loadManifest(dir string) (*manifest.Manifest, error) {
-	if _, err := readManaged(manifest.Path(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	data, err := workspace.ReadManaged(manifest.Path(dir), dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	return manifest.Load(dir)
+	return manifest.Parse(data)
 }
 
 // pending returns the items that cg sync --apply writes.
@@ -204,6 +244,21 @@ func (p *syncPlan) pending() []syncpkg.Item {
 	return slices.DeleteFunc(slices.Clone(p.report.Items), func(it syncpkg.Item) bool {
 		return it.Status != syncpkg.StatusUpdatable && it.Status != syncpkg.StatusNew
 	})
+}
+
+// changedSections returns the pending sections whose text in the CLAUDE.md in dir
+// isn't the new one yet. One that cg never recorded can have it already.
+func (p *syncPlan) changedSections(dir string) (out []string) {
+	onDisk, err := sectionHashesFromFile(filepath.Join(dir, autosync.ClaudeMD))
+	if err != nil {
+		return nil
+	}
+	for _, it := range p.pending() {
+		if it.Kind == syncpkg.KindSection && onDisk[it.ID] != manifest.HashContent(p.sections[it.ID]) {
+			out = append(out, it.ID)
+		}
+	}
+	return out
 }
 
 // outside reports whether a file that cg manages is in the workspace at dir, and t,
@@ -366,8 +421,28 @@ func updateContent(ctx context.Context, root string) (*autosync.Done, error) {
 		Top: l.top, Prefix: l.prefix, Lander: l.lander, Version: plainV(Version),
 		Managed: slices.Concat(slices.Sorted(maps.Keys(notes)), slices.Sorted(maps.Keys(files))),
 		Ahead:   func(ctx context.Context, tip string) bool { return unpushed(ctx, l.lander, tip) },
+		Off:     offIn,
 		Sync:    l.syncTip,
 	})
+}
+
+// offIn reports whether the workspace in dir, a copy of the landing branch's last
+// commit, has the update switched off, or isn't older than this cg within its major
+// version (autosync.Options.Off). What can't be read there is syncTip's to report.
+func offIn(dir string) bool {
+	cfg, err := workspace.Detect(dir)
+	if err != nil || cfg == nil {
+		return false
+	}
+	if !cfg.AutoSync() {
+		return true
+	}
+	mf, err := manifest.Load(dir)
+	if err != nil || mf == nil {
+		return false
+	}
+	order, recorded := versionOrder(mf, cfg)
+	return order != syncpkg.OrderNewer || !syncpkg.SameMajor(Version, recorded)
 }
 
 // syncTip does what cg sync --apply does in dir, which has the regular files of the
@@ -382,8 +457,7 @@ func (l *contentLook) syncTip(dir string, t *autosync.Tree) (*autosync.Synced, e
 	if err != nil {
 		return nil, err
 	}
-	order, recorded := versionOrder(mf, cfg)
-	if cfg == nil || mf == nil || !cfg.AutoSync() || order != syncpkg.OrderNewer || !syncpkg.SameMajor(Version, recorded) {
+	if cfg == nil || mf == nil || offIn(dir) {
 		return nil, nil
 	}
 	plan, err := planSync(dir, mf)
@@ -408,6 +482,7 @@ func (l *contentLook) syncTip(dir string, t *autosync.Tree) (*autosync.Synced, e
 	case t.Linked(autosync.ClaudeMD), t.Linked(autosync.Attributes), slices.ContainsFunc(pending, linked):
 		return nil, autosync.Error{Reason: autosync.Linked}
 	}
+	sections := plan.changedSections(dir)
 	applied, err := plan.apply(dir, mf)
 	if err != nil {
 		return nil, err
@@ -419,7 +494,7 @@ func (l *contentLook) syncTip(dir string, t *autosync.Tree) (*autosync.Synced, e
 	if _, err := extension.EnsureGitattributes(dir, true); err != nil {
 		return nil, err
 	}
-	out := &autosync.Synced{Sections: applied.Sections, Modes: map[string]string{}}
+	out := &autosync.Synced{Sections: sections, Modes: map[string]string{}}
 	for _, id := range applied.Files {
 		out.Modes[id] = "100644"
 		if frameworkFileMode(id)&0o100 != 0 {

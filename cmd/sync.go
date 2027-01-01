@@ -592,18 +592,6 @@ func frameworkFileMode(id string) os.FileMode {
 	return 0o644
 }
 
-// readManaged is os.ReadFile, but fails for a device or a pipe, which a link in the
-// workspace can lead to: reading one may never end, and a session start reads the
-// files too.
-func readManaged(path string) ([]byte, error) {
-	if info, err := os.Stat(path); err != nil {
-		return nil, err
-	} else if info.Mode()&(fs.ModeDevice|fs.ModeCharDevice|fs.ModeNamedPipe|fs.ModeSocket) != 0 {
-		return nil, fmt.Errorf("%s isn't a file", session.QuotePath(path))
-	}
-	return os.ReadFile(path)
-}
-
 // readFileAllowMissing returns the file content, or "" if the file is absent.
 func readFileAllowMissing(path string) (string, error) {
 	data, err := os.ReadFile(path)
@@ -740,16 +728,16 @@ func buildSyncReport(dir string, mf *manifest.Manifest, frameworkCLAUDE string, 
 	frameworkSections := hashSections(frameworkCLAUDE)
 
 	recordedNotes := artifactHashes(mf.Notes)
-	onDiskNotes := onDiskHashes(dir, recordedNotes, frameworkNotes, manifest.HashBody)
+	onDiskNotes := onDiskHashes(dir, frameworkNotes, manifest.HashBody)
 
 	recordedFiles := artifactHashes(mf.Files)
-	onDiskFiles := onDiskHashes(dir, recordedFiles, frameworkFiles, manifest.HashContent)
+	onDiskFiles := onDiskHashes(dir, frameworkFiles, manifest.HashContent)
 	if !claudeFilesInstalled(recordedFiles, onDiskFiles, frameworkFiles) {
 		// The workspace declined Claude Code integration at `cg init` (the
 		// wizard's slash-command question). That answer is not stored, so infer
 		// it, and do not install the files behind the user's back.
 		frameworkFiles = nil
-		onDiskFiles = onDiskHashes(dir, recordedFiles, nil, manifest.HashContent)
+		onDiskFiles = nil
 	}
 	// A file with no record (the workspace predates cg tracking .claude/ files,
 	// or an older binary rewrote the manifest without them) whose bytes match a
@@ -790,9 +778,9 @@ func claudeFilesInstalled(recorded, onDisk, framework map[string]string) bool {
 // sectionHashesFromFile parses the CLAUDE.md at path and returns id→hash. A
 // missing file yields an empty map (the workspace lost its CLAUDE.md).
 func sectionHashesFromFile(path string) (map[string]string, error) {
-	data, err := readManaged(path)
+	data, err := workspace.ReadManaged(path, filepath.Dir(path))
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return map[string]string{}, nil
 		}
 		return nil, err
@@ -809,24 +797,22 @@ func hashSections(content string) map[string]string {
 	return out
 }
 
-// onDiskHashes hashes each workspace file referenced by either the manifest or
-// the framework with hash; a path absent on disk is omitted (→ missing/new).
+// onDiskHashes hashes the workspace's file at each path of framework with hash; one
+// that is absent is omitted (→ missing/new), and one that cg refuses to read counts as
+// edited. A path that only the manifest has isn't
+// looked up: it is classified as removed whatever is there, and the manifest, which
+// anyone who shares the workspace can write, could name a file outside it.
 // Notes hash their body (workspace frontmatter is not framework content);
 // .claude/ files hash everything.
-func onDiskHashes(dir string, recorded, framework map[string]string, hash func(string) string) map[string]string {
+func onDiskHashes(dir string, framework map[string]string, hash func(string) string) map[string]string {
 	out := map[string]string{}
-	seen := map[string]struct{}{}
-	for _, set := range []map[string]string{recorded, framework} {
-		for relPath := range set {
-			if _, done := seen[relPath]; done {
-				continue
-			}
-			seen[relPath] = struct{}{}
-			data, err := readManaged(filepath.Join(dir, filepath.FromSlash(relPath)))
-			if err != nil {
-				continue // missing on disk
-			}
+	for relPath := range framework {
+		data, err := workspace.ReadManaged(filepath.Join(dir, filepath.FromSlash(relPath)), dir)
+		switch {
+		case err == nil:
 			out[relPath] = hash(string(data))
+		case workspace.Refused(err):
+			out[relPath] = "not read" // no hash, so it counts as edited and is kept
 		}
 	}
 	return out

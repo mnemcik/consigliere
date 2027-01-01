@@ -46,14 +46,20 @@ func Write(ctx context.Context, dir string, r *Record) error {
 	return Replace(ctx, dir, func(*Record) *Record { return r })
 }
 
+// resolved returns where dir leads, or dir when that can't be told. Through a link to
+// a subfolder, git's relative path of the shared git folder leads somewhere else.
+func resolved(dir string) string {
+	if at, err := filepath.EvalSymlinks(dir); err == nil {
+		return at
+	}
+	return dir
+}
+
 // Replace is Write for a record that depends on the one it replaces: next gets
 // that one, or nil when there is none. No other process reads or writes the record
 // in between.
 func Replace(ctx context.Context, dir string, next func(unshown *Record) *Record) error {
-	dir, err := filepath.EvalSymlinks(dir) // see Take
-	if err != nil {
-		return err
-	}
+	dir = resolved(dir)
 	if !gitx.FoundByDotGit(ctx, dir) {
 		return errors.New("no repository with a .git here, so Take would read no notice")
 	}
@@ -112,12 +118,7 @@ func sameFolder(a, b string) bool {
 // every start. When ctx ends first, the record stays. It doesn't wait for another process
 // that reads or writes the record.
 func Take(ctx context.Context, dir string) *Record {
-	// Through a link to a subfolder, git's relative path of the shared git folder
-	// leads somewhere else.
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return nil
-	}
+	dir = resolved(dir)
 	common, err := gitx.OwnCommonDir(ctx, dir)
 	if err != nil {
 		return nil // in no git repository

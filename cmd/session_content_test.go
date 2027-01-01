@@ -15,6 +15,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/autosync"
 	"github.com/mnemcik/consigliere/internal/manifest"
 	"github.com/mnemcik/consigliere/internal/notice"
+	syncpkg "github.com/mnemcik/consigliere/internal/sync"
 	"github.com/mnemcik/consigliere/internal/workspace"
 	"github.com/mnemcik/consigliere/internal/worktree"
 )
@@ -301,10 +302,60 @@ func TestContentSwitchedOff(t *testing.T) {
 		runs := contentRuns(t)
 		before := head(t, repo)
 		silent(t, repo)
-		if *runs != 1 || head(t, repo) != before {
+		setCg(t, olderCg)
+		silent(t, repo)
+		setCg(t, "3.0.0")
+		silent(t, repo)
+		if *runs != 0 || head(t, repo) != before {
 			t.Errorf("%d runs", *runs)
 		}
 	})
+	// The run learns it only from its fetch, and it comes before what would fail.
+	t.Run("only on origin", func(t *testing.T) {
+		ctx := context.Background()
+		repo, origin := contentWorkspace(t, workspace.StrategyDirectToMain)
+		other := filepath.Join(t.TempDir(), "other")
+		mustGit(t, ctx, "", "clone", "--quiet", origin, other)
+		mustGit(t, ctx, other, "config", "user.name", "x")
+		mustGit(t, ctx, other, "config", "user.email", "x@example.com")
+		setKey(t, other, "sync", off)
+		mustWrite(t, filepath.Join(other, ".gitattributes"), "notes/*.md filter=x\n")
+		commitAll(t, other)
+		mustGit(t, ctx, other, "push", "--quiet", "origin", "main")
+		want := gitOut(t, other, "rev-parse", "HEAD")
+		if out, err := runSession(t, repo, "", "update-content", repo); err != nil {
+			t.Fatal(out, err)
+		}
+		if autosync.Remembered(ctx, repo) || gitOut(t, origin, "rev-parse", "main") != want {
+			t.Error("it failed or landed")
+		}
+	})
+}
+
+// A manifest can lack a part, and a section can have the new text already.
+func TestContentManifestWithoutParts(t *testing.T) {
+	repo, _ := contentWorkspace(t, "")
+	claude := readFile(t, filepath.Join(repo, "CLAUDE.md"))
+	if out, code := runCgAs(t, repo, newerCg, "sync", "--apply"); code != 0 {
+		t.Fatal(out)
+	}
+	if readFile(t, filepath.Join(repo, "CLAUDE.md")) == claude {
+		t.Fatal("nothing was pending")
+	}
+	if err := os.Remove(filepath.Join(repo, filepath.FromSlash(contentNote))); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, manifest.Path(repo), `{"schemaVersion":1,"frameworkVersion":"`+workspaceCg+`"}`)
+	setKey(t, repo, "version", workspaceCg)
+	commitAll(t, repo)
+	before := head(t, repo)
+	user, text := startSession(t, repo)
+	if head(t, repo) == before || !strings.Contains(user, contentLine) || strings.Contains(text, "session-start") {
+		t.Errorf("user %q, Claude %q", user, text)
+	}
+	if readFile(t, filepath.Join(repo, filepath.FromSlash(contentNote))) == "" {
+		t.Error("no note")
+	}
 }
 
 // A4.
@@ -819,6 +870,79 @@ func TestContentFailureIsSaidOnce(t *testing.T) {
 			t.Error("something landed")
 		}
 	})
+	t.Run("landing", func(t *testing.T) {
+		repo, _ := contentWorkspace(t, "")
+		contentRuns(t)
+		before := head(t, repo)
+		lock := filepath.Join(repo, ".git", "refs", "heads", "main.lock")
+		mustWrite(t, lock, "")
+		wantSaid(t, repo, "can't be updated now")
+		silent(t, repo)
+		if head(t, repo) != before || gitOut(t, repo, "status", "--porcelain") != "" {
+			t.Error("it left something")
+		}
+		if err := os.Remove(lock); err != nil {
+			t.Fatal(err)
+		}
+		if user, _ := startSession(t, repo); user != contentLine {
+			t.Errorf("%q", user)
+		}
+	})
+	t.Run("origin gone after the push", func(t *testing.T) {
+		repo, origin := contentWorkspace(t, workspace.StrategyDirectToMain)
+		contentRuns(t)
+		hook := filepath.Join(origin, "hooks", "post-receive")
+		mustWrite(t, hook, "#!/bin/sh\nmv HEAD HEAD.away\n")
+		if err := os.Chmod(hook, 0o700); err != nil { //nolint:gosec // a hook has to be executable
+			t.Fatal(err)
+		}
+		if user, _ := startSession(t, repo); !strings.Contains(user, unsurePhrase) {
+			t.Errorf("%q", user)
+		}
+		if err := os.Rename(filepath.Join(origin, "HEAD.away"), filepath.Join(origin, "HEAD")); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitOut(t, origin, "log", "-1", "--format=%s", "main"); got != contentTitle {
+			t.Errorf("origin has %q", got)
+		}
+		if user, _ := startSession(t, repo); strings.Contains(user, unsurePhrase) {
+			t.Errorf("said twice: %q", user)
+		}
+	})
+	t.Run("killed", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("the stand-in for gpg is a shell script")
+		}
+		repo, _ := contentWorkspace(t, "")
+		dir := t.TempDir()
+		gpg, there := filepath.Join(dir, "gpg"), filepath.Join(dir, "there")
+		mustWrite(t, gpg, "#!/bin/sh\n: > '"+there+"'\nexec sleep 20\n")
+		if err := os.Chmod(gpg, 0o700); err != nil { //nolint:gosec // it has to be executable
+			t.Fatal(err)
+		}
+		mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")
+		mustGit(t, ctx, repo, "config", "gpg.program", gpg)
+		before := head(t, repo)
+		p := startCg(t, repo, "session", "update-content", repo)
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Stat(there); err == nil {
+				break
+			} else if time.Now().After(deadline) {
+				t.Fatal("it never signed")
+			}
+		}
+		if err := p.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		_, _ = p.cmd.Process.Wait()
+		if head(t, repo) != before || gitOut(t, repo, "status", "--porcelain") != "" || autosync.Remembered(ctx, repo) {
+			t.Error("it left something")
+		}
+		mustGit(t, ctx, repo, "config", "commit.gpgsign", "false")
+		if user, _ := startSession(t, repo); user != contentLine {
+			t.Errorf("%q", user)
+		}
+	})
 	t.Run("not said before a manual sync", func(t *testing.T) {
 		repo, _ := contentWorkspace(t, "")
 		if err := autosync.Change(ctx, repo, func(s *autosync.State) {
@@ -883,6 +1007,23 @@ func TestContentOneRunAtATime(t *testing.T) {
 		if out, err := p.end(); err != nil {
 			t.Errorf("%v\n%s", err, out)
 		}
+	}
+	if got := gitOut(t, repo, "log", "--format=%s", "-2"); !strings.HasPrefix(got, contentTitle+"\n") || strings.Count(got, contentTitle) != 1 {
+		t.Errorf("commits:\n%s", got)
+	}
+
+	// The same with two session starts.
+	repo, _ = contentWorkspace(t, "")
+	t.Setenv("CLAUDE_PROJECT_DIR", repo)
+	a, b = startCg(t, repo, "session", "pull-latest"), startCg(t, repo, "session", "pull-latest")
+	for _, p := range []*cgProcess{a, b} {
+		if out, err := p.end(); err != nil {
+			t.Errorf("%v\n%s", err, out)
+		}
+	}
+	user, _ := startSession(t, repo)
+	if user != "" && user != contentLine {
+		t.Errorf("%q", user)
 	}
 	if got := gitOut(t, repo, "log", "--format=%s", "-2"); !strings.HasPrefix(got, contentTitle+"\n") || strings.Count(got, contentTitle) != 1 {
 		t.Errorf("commits:\n%s", got)
@@ -1051,6 +1192,92 @@ func TestContentOnlyOfTheSessionsWorkspace(t *testing.T) {
 		}
 		wantUpdated(t, repo, repo)
 	}
+}
+
+// What a session start reads by itself is bounded, and stays in the workspace.
+func TestSyncReadsOnlyWhatItManages(t *testing.T) {
+	repo, _ := contentWorkspace(t, "")
+	note := filepath.Join(repo, filepath.FromSlash(contentNote))
+	status := func(t *testing.T, id string) string {
+		t.Helper()
+		mf, err := loadManifest(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := planSync(repo, mf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range plan.report.Items {
+			if it.ID == id {
+				return string(it.Status)
+			}
+		}
+		return ""
+	}
+	t.Run("a path outside", func(t *testing.T) {
+		outside := filepath.Join(filepath.Dir(repo), "outside.md")
+		if err := os.WriteFile(outside, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var read bool
+		got := onDiskHashes(repo, map[string]string{contentNote: ""}, func(s string) string {
+			read = read || s == "x\n"
+			return s
+		})
+		if read || len(got) != 1 {
+			t.Errorf("read %v", got)
+		}
+		mf, err := loadManifest(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mf.Notes["../outside.md"] = manifest.Artifact{Hash: manifest.HashBody("x\n")}
+		if err := mf.Save(repo); err != nil {
+			t.Fatal(err)
+		}
+		if got := status(t, "../outside.md"); got != string(syncpkg.StatusRemoved) {
+			t.Error(got)
+		}
+	})
+	t.Run("too big", func(t *testing.T) {
+		if err := os.Truncate(note, workspace.MaxManagedBytes+1); err != nil {
+			t.Fatal(err)
+		}
+		if got := status(t, contentNote); got != string(syncpkg.StatusDrifted) {
+			t.Error(got)
+		}
+		if out, code := runCgAs(t, repo, newerCg, "sync", "--apply"); code != 0 {
+			t.Fatal(out)
+		}
+		if info, err := os.Stat(note); err != nil || info.Size() != workspace.MaxManagedBytes+1 {
+			t.Errorf("replaced: %v %v", info, err)
+		}
+	})
+	t.Run("a device", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("no /dev/zero on Windows: a device path is refused before it is opened")
+		}
+		if err := os.Remove(note); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/dev/zero", note); err != nil {
+			t.Fatal(err)
+		}
+		if got := status(t, contentNote); got != string(syncpkg.StatusDrifted) {
+			t.Error(got)
+		}
+		at := manifest.Path(repo)
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/dev/zero", at); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadManifest(repo); err == nil {
+			t.Error("read a manifest from a device")
+		}
+	})
 }
 
 // A20.
