@@ -76,8 +76,8 @@ R4, R5 and R8 follow from the state alone, so they are said at every start while
   and runs there what `cg sync --apply` runs. It follows no link there. A part that is, or is below, a link at the
   landing tip is judged by what `cg sync` says of it in the main checkout: if it is pending, R15 applies; else it stays
   as it is, and counts as edited only if `cg sync` says so. The new files become one commit on the landing tip. It
-  creates no worktree and no branch. cg reads no device, no pipe and no file over 16 MiB, in the run, at session start
-  and in `cg sync`: a note, skill or hook that is one counts as edited, and the sync fails when `.cg.json`, the
+  creates no worktree and no branch. Of the files that a sync compares or changes, cg reads no device, no pipe and
+  nothing over 16 MiB, in the run, at session start and in `cg sync`: a note, skill or hook that is one counts as edited, and the sync fails when `.cg.json`, the
   manifest, `CLAUDE.md` or `.gitattributes` is one. `cg sync` also fails when `.claude/settings.json` is one or
   `.gitignore` is too big; the run changes neither, and then counts no hooks that aren't wired.
 - **R14** The commit holds:

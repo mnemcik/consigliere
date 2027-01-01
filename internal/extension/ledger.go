@@ -142,7 +142,7 @@ func LoadLedger(root, name string) (*Ledger, error) {
 	if !ValidName(name) {
 		return nil, fmt.Errorf("extension name %q isn't a valid extension name (%s)", session.Neutralise(name), nameRe.String())
 	}
-	data, err := os.ReadFile(LedgerPath(root, name))
+	data, err := workspace.ReadManaged(LedgerPath(root, name))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil

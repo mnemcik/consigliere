@@ -473,7 +473,11 @@ func applySync(dir string, mf *manifest.Manifest, report syncpkg.Report, framewo
 		// the workspace (a derived `title:`, tags for an editor's tag pane).
 		// Carry it across, or a body update would silently delete it.
 		out := body
-		if existing, rerr := workspace.ReadManaged(notePath); rerr == nil {
+		existing, rerr := workspace.ReadManaged(notePath)
+		if workspace.Refused(rerr) { // it changed since the plan
+			return res, fmt.Errorf("reading %s: %w", it.ID, rerr)
+		}
+		if rerr == nil {
 			if fm, _ := manifest.SplitFrontmatter(string(existing)); fm != "" {
 				_, newBody := manifest.SplitFrontmatter(string(body))
 				// Keep the blank line between the block and the body. fm ends

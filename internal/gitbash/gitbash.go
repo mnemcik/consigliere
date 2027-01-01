@@ -5,6 +5,7 @@
 package gitbash
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,22 +61,39 @@ func find(goos string, getenv func(string) string, settings []string, lookPath f
 	return "", false
 }
 
+// readSettings reads a settings file as workspace.ReadManaged would, which can't be
+// imported here. This runs on Windows only, where opening one never waits.
+func readSettings(path string) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- Claude Code's own settings files
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&(os.ModeDevice|os.ModeNamedPipe|os.ModeSocket) != 0 {
+		return nil, os.ErrInvalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSettings+1))
+	if err == nil && len(data) > maxSettings {
+		return nil, os.ErrInvalid
+	}
+	return data, err
+}
+
 // maxSettings is far more than a settings file has.
 const maxSettings = 16 << 20
 
 // configured returns EnvVar as Claude Code sees it: from the first settings file
 // that sets it in its "env" block, since Claude Code writes those values over the
 // inherited environment, or else from the environment. Files that can't be read,
-// or are too big, are skipped. Managed settings and --settings aren't read; a path set only there
-// gives a warning Claude Code wouldn't need.
+// or are too big, are skipped. Managed settings and --settings aren't read; a path
+// set only there gives a warning Claude Code wouldn't need.
 func configured(getenv func(string) string, settings []string) string {
 	for _, f := range settings {
-		// As workspace.ReadManaged, which can't be imported here.
-		info, err := os.Stat(f)
-		if err != nil || info.Size() > maxSettings || info.Mode()&(os.ModeDevice|os.ModeNamedPipe|os.ModeSocket) != 0 {
-			continue
-		}
-		data, err := os.ReadFile(f) // #nosec G304 -- Claude Code's own settings files
+		data, err := readSettings(f)
 		if err != nil {
 			continue
 		}

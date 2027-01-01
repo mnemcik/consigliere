@@ -193,8 +193,8 @@ release version, when nothing but the version number differs, and in a bare repo
 does nothing while the landing branch's `.cg.json` has another `worktree.landingStrategy` or
 `worktree.landingBranch` than the main checkout's: the update comes once that has the new settings.
 
-cg reads no device, no pipe and no file over 16 MiB in a workspace, here and in `cg sync`. A note,
-skill or hook that is one counts as edited. The sync fails when `.cg.json`, the manifest,
+Of the files that a sync compares or changes, cg reads no device, no pipe and nothing over
+16 MiB, here and in `cg sync`. A note, skill or hook that is one counts as edited. The sync fails when `.cg.json`, the manifest,
 `CLAUDE.md` or `.gitattributes` is one, and `cg sync` also when `.claude/settings.json` is
 one or `.gitignore` is too big.
 

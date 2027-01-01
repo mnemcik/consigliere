@@ -5,8 +5,11 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 func TestLedgerSaveLoadRoundtrip(t *testing.T) {
@@ -76,6 +79,36 @@ func writeRawLedger(t *testing.T, root, body string) {
 
 // #406 L1: an invalid name is refused before anything is read, so no path is
 // built from it.
+// cg sync reads the ledgers too, and a workspace can come from someone else.
+func TestLoadLedgerTooBig(t *testing.T) {
+	root := t.TempDir()
+	at := LedgerPath(root, "foo")
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(at, workspace.MaxManagedBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLedger(root, "foo"); !workspace.Refused(err) {
+		t.Errorf("error %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/zero", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLedger(root, "foo"); !workspace.Refused(err) {
+		t.Errorf("a device: error %v", err)
+	}
+}
+
 func TestLoadLedgerRefusesInvalidName(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"", "..", "../x", "a/b", `a\b`, "A", "x.y", "x y", "/abs"} {
