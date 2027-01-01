@@ -181,7 +181,7 @@ Homebrew installs aren't self-replaced — `cg` points you at `brew upgrade --ca
 A workspace's rules, notes, skills and hooks follow at its next session start, as one commit
 ([the automatic update](docs/workspace-sync.md#the-automatic-update), off with `CONSIGLIERE_NO_AUTO_SYNC=1`).
 
-Opt out with `--no-auto-update` (one run), `CONSIGLIERE_AUTO_UPDATE=0` (disable the
+Opt out of updates of `cg` itself with `--no-auto-update` (one run), `CONSIGLIERE_AUTO_UPDATE=0` (disable the
 background check), or `CONSIGLIERE_NO_UPDATE_NOTICE=1` (silence notices). Full
 design + state-file reference: **[docs/auto-update.md](docs/auto-update.md)**.
 

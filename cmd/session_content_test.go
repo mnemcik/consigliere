@@ -168,7 +168,9 @@ func changedIn(t *testing.T, repo, rev string) string {
 
 func head(t *testing.T, repo string) string { t.Helper(); return gitOut(t, repo, "rev-parse", "main") }
 
-func wantUpdated(t *testing.T, repo, ws, rev string) {
+// wantUpdated checks the update on main, and the files of the workspace at ws.
+func wantUpdated(t *testing.T, repo, ws string) {
+	const rev = "main"
 	t.Helper()
 	if got := gitOut(t, repo, "log", "-1", "--format=%s", rev); got != contentTitle {
 		t.Errorf("%s is %q", rev, got)
@@ -210,7 +212,7 @@ func TestContentUpdatesAtSessionStart(t *testing.T) {
 	}
 	after := head(t, repo)
 	wantLines(t, claude, contentLine, after, "session-start", rereadPhrase, "compare these sections", "git revert "+after)
-	wantUpdated(t, repo, repo, "main")
+	wantUpdated(t, repo, repo)
 	if got := gitOut(t, repo, "rev-parse", "main^"); got != before {
 		t.Errorf("its parent is %s, not %s", got, before)
 	}
@@ -251,13 +253,13 @@ func TestContentLandsByAPush(t *testing.T) {
 	commitAll(t, other)
 	hook := filepath.Join(repo, ".git", "hooks", "pre-push")
 	mustWrite(t, hook, "#!/bin/sh\nrm -f \"$0\"\nunset GIT_DIR\ngit -C '"+filepath.ToSlash(other)+"' push --quiet origin main\n")
-	if err := os.Chmod(hook, 0o755); err != nil {
+	if err := os.Chmod(hook, 0o700); err != nil { //nolint:gosec // it has to be executable
 		t.Fatal(err)
 	}
 	if user, _ := startSession(t, repo); user != contentLine {
 		t.Errorf("it says %q", user)
 	}
-	wantUpdated(t, repo, repo, "main")
+	wantUpdated(t, repo, repo)
 	if head(t, origin) != head(t, repo) || gitOut(t, repo, "rev-parse", "main^") != head(t, other) {
 		t.Error("the update isn't on what was pushed in between")
 	}
@@ -592,8 +594,8 @@ func TestContentKeepsWhatTheUserHas(t *testing.T) {
 	if want := contentLine + " 2 parts you edited stay as they are, and 1 hook isn't in settings.json; cg sync lists them."; user != want {
 		t.Errorf("it says %q", user)
 	}
-	wantUpdated(t, repo, repo, "main")
-	if readFile(t, filepath.Join(repo, edited)) != "mine\n" || readFile(t, filepath.Join(repo, "notes/no-longer.md")) != "x\n" {
+	wantUpdated(t, repo, repo)
+	if readFile(t, filepath.Join(repo, edited)) != "mine\n" || readFile(t, filepath.Join(repo, "notes", "no-longer.md")) != "x\n" {
 		t.Error("a file of the user's changed")
 	}
 	if _, err := os.Stat(filepath.Join(repo, gone)); err == nil {
@@ -854,7 +856,7 @@ func TestContentFailureIsSaidOnce(t *testing.T) {
 		contentRuns(t)
 		gpg := filepath.Join(t.TempDir(), "gpg")
 		mustWrite(t, gpg, "#!/bin/sh\nexec sleep 60\n")
-		if err := os.Chmod(gpg, 0o755); err != nil {
+		if err := os.Chmod(gpg, 0o700); err != nil { //nolint:gosec // it has to be executable
 			t.Fatal(err)
 		}
 		mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")
@@ -913,7 +915,7 @@ func TestContentIsSigned(t *testing.T) {
 	contentRuns(t)
 	gpg := filepath.Join(t.TempDir(), "gpg")
 	mustWrite(t, gpg, "#!/bin/sh\ncat >/dev/null\necho '[GNUPG:] SIG_CREATED ' >&2\necho 'a stand-in signature'\n")
-	if err := os.Chmod(gpg, 0o755); err != nil {
+	if err := os.Chmod(gpg, 0o700); err != nil { //nolint:gosec // it has to be executable
 		t.Fatal(err)
 	}
 	mustGit(t, ctx, repo, "config", "commit.gpgsign", "true")
@@ -978,7 +980,7 @@ func TestContentInASubfolderThroughALink(t *testing.T) {
 	if user, _ := startSession(t, at); user != contentLine {
 		t.Errorf("it says %q", user)
 	}
-	wantUpdated(t, repo, ws, "main")
+	wantUpdated(t, repo, ws)
 	if got := gitOut(t, repo, "ls-tree", "--name-only", "main"); strings.Contains(got, "CLAUDE.md") {
 		t.Errorf("at the top: %s", got)
 	}
@@ -1047,7 +1049,7 @@ func TestContentOnlyOfTheSessionsWorkspace(t *testing.T) {
 		if user, _ := hookTexts(t, out); user != contentLine || head(t, foreign) != before {
 			t.Errorf("explicit %v: %q", explicit, user)
 		}
-		wantUpdated(t, repo, repo, "main")
+		wantUpdated(t, repo, repo)
 	}
 }
 
