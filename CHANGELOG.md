@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.17.0](https://github.com/mnemcik/consigliere/compare/v2.16.1...v2.17.0) (2027-01-01)
+
+
+### Features
+
+* update a workspace's framework content by itself at session start ([#606](https://github.com/mnemcik/consigliere/issues/606)) ([99498c6](https://github.com/mnemcik/consigliere/commit/99498c68b5c5e36f1c55be3eb573305b1eee4f3b))
+
 ## [2.16.1](https://github.com/mnemcik/consigliere/compare/v2.16.0...v2.16.1) (2026-12-29)
 
 
