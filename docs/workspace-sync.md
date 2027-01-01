@@ -177,6 +177,9 @@ commit, and the sections of `CLAUDE.md` that changed, to compare once with your 
 - a file it would change has changes that aren't committed, or a file git doesn't track is
   where a new one goes, in the main checkout or in another one of the landing branch;
 - a file it would change is, or is below, a symbolic link or a submodule;
+- on Windows, any file that cg ships is a link to another machine, also one you put there
+  yourself: session start doesn't follow it, because a lookup there can take long (`cg sync`
+  does);
 - git stores a file it reads in another form (the attributes `filter` or
   `working-tree-encoding`);
 - cg can't tell where the main checkout is, as in a submodule or with a separate git folder;

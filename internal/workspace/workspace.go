@@ -372,7 +372,7 @@ func (c *Config) PushPolicySettings() PushPolicyConfig {
 // Returns the config if found, nil otherwise.
 func Detect(dir string) (*Config, error) {
 	path := filepath.Join(dir, ConfigFile)
-	data, err := readConfig(path, filepath.Dir(path), 0)
+	data, err := readConfig(path, filepath.Dir(path))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -423,19 +423,20 @@ func FindRoot(startDir string) (root string, cfg *Config, err error) {
 // from the folder root. A FIFO or a device is refused: reading it could wait
 // forever, and a hook that is waited for in vain decides nothing. So is a link that leads to another machine or a device: a
 // lookup there can take as long.
-func readConfig(path, root string, limit int64) ([]byte, error) {
+func readConfig(path, root string) ([]byte, error) {
 	if err := nofollow.Leads(path, root); err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
-	return readFile(path, limit)
-}
-
-// readFile is readConfig for a link that may lead to another machine.
-func readFile(path string, limit int64) ([]byte, error) {
 	f, err := openFollowNoBlock(path)
 	if err != nil {
 		return nil, err
 	}
+	return readOpened(f, 0)
+}
+
+// readOpened reads f, unless it is a device or a pipe or, with a limit, has more
+// bytes. It closes f.
+func readOpened(f *os.File, limit int64) ([]byte, error) {
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
@@ -458,7 +459,7 @@ func readFile(path string, limit int64) ([]byte, error) {
 
 // ReadSettings reads path, a settings file of the workspace at root, as .cg.json
 // is read.
-func ReadSettings(path, root string) ([]byte, error) { return readConfig(path, root, 0) }
+func ReadSettings(path, root string) ([]byte, error) { return readConfig(path, root) }
 
 var (
 	errNotRegular = errors.New("it isn't a regular file")
@@ -478,7 +479,13 @@ const MaxManagedBytes = 16 << 20
 // ReadManaged is os.ReadFile for a file that cg manages in a workspace, where a link
 // can lead anywhere. It fails for a device, a pipe, and more than MaxManagedBytes. A
 // session start, which a slow share would hold up, asks nofollow.Leads first.
-func ReadManaged(path string) ([]byte, error) { return readFile(path, MaxManagedBytes) }
+func ReadManaged(path string) ([]byte, error) {
+	f, err := openFollowNoBlock(path)
+	if err != nil {
+		return nil, err
+	}
+	return readOpened(f, MaxManagedBytes)
+}
 
 // Why Inspect finds no workspace's .cg.json in a folder where none is broken.
 var (
@@ -503,7 +510,7 @@ func Inspect(dir string) (*Config, error) {
 		}
 		return nil, &LookupError{err}
 	}
-	data, err := readConfig(p, filepath.Dir(p), 0)
+	data, err := readConfig(p, filepath.Dir(p))
 	if err != nil {
 		return nil, err
 	}

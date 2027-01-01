@@ -127,19 +127,18 @@ func lookAt(ctx context.Context, root string) *contentLook {
 	case mfErr != nil:
 		return &contentLook{state: contentNoManifest}
 	}
+	var plan *syncPlan // nil when the files can't be compared, for l.reason
 	if leadsElsewhere(dir) {
-		return failsContent(autosync.Linked)
+		l.reason = autosync.Linked
+	} else if plan, err = planSync(dir, mf); err != nil {
+		plan, l.reason = nil, autosync.Other
+	} else {
+		if len(plan.pending()) == 0 {
+			return &contentLook{state: contentCurrent}
+		}
+		l.report = plan.report
+		l.sections = len(plan.changedSections(dir)) > 0
 	}
-	plan, err := planSync(dir, mf)
-	if err != nil {
-		return failsContent(autosync.Other)
-	}
-	pending := plan.pending()
-	if len(pending) == 0 {
-		return &contentLook{state: contentCurrent}
-	}
-	l.report = plan.report
-	l.sections = len(plan.changedSections(dir)) > 0
 	if !inGit {
 		return offerContent("the workspace isn't in a git repository, so there would be no way back")
 	}
@@ -154,7 +153,7 @@ func lookAt(ctx context.Context, root string) *contentLook {
 }
 
 // compareTip is the part of lookAt that needs tip, the landing branch's last
-// commit, or "".
+// commit, or "". plan is nil when the main checkout's files can't be compared.
 func (l *contentLook) compareTip(ctx context.Context, root, dir, recorded, tip string, plan *syncPlan, confirmed bool) *contentLook {
 	var t *autosync.Tree
 	if tip != "" {
@@ -181,6 +180,8 @@ func (l *contentLook) compareTip(ctx context.Context, root, dir, recorded, tip s
 		return offerContent("the workspace lands through pull requests")
 	case t == nil:
 		return offerContent("the landing branch has no commit here")
+	case plan == nil:
+		return failsContent(l.reason)
 	case plan.outside(dir, t):
 		return offerContent("some of the files that cg manages are on disk but not on the landing branch, for example because git ignores them")
 	case unpushed(ctx, l.lander, tip):

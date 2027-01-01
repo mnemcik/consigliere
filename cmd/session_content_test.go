@@ -358,6 +358,74 @@ func TestContentManifestWithoutParts(t *testing.T) {
 	}
 }
 
+// Files in the main checkout that can't be compared are a failure only where a run
+// could have updated them (A3, A6, R7).
+func TestContentThatCannotBeCompared(t *testing.T) {
+	ctx := context.Background()
+	unreadable := func(t *testing.T, repo string) {
+		t.Helper()
+		claude := filepath.Join(repo, "CLAUDE.md")
+		if err := os.Remove(claude); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(claude, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offered := func(t *testing.T, repo, why string) {
+		t.Helper()
+		for range 2 {
+			if user, claude := startSession(t, repo); user != "" || !strings.Contains(claude, why) {
+				t.Errorf("user %q, Claude %q", user, claude)
+			}
+		}
+	}
+	t.Run("a failure", func(t *testing.T) {
+		repo, _ := contentWorkspace(t, "")
+		noContentRun(t)
+		unreadable(t, repo)
+		wantSaid(t, repo, "something went wrong")
+		silent(t, repo)
+	})
+	t.Run("switched off at the landing tip", func(t *testing.T) {
+		repo, _ := contentWorkspace(t, "")
+		noContentRun(t)
+		mustGit(t, ctx, repo, "branch", "work")
+		setKey(t, repo, "sync", map[string]bool{"auto": false})
+		commitAll(t, repo)
+		mustGit(t, ctx, repo, "checkout", "--quiet", "work")
+		unreadable(t, repo)
+		silent(t, repo)
+	})
+	t.Run("only behind", func(t *testing.T) {
+		repo, _ := contentWorkspace(t, "")
+		noContentRun(t)
+		mustGit(t, ctx, repo, "branch", "work")
+		if out, code := runCgAs(t, repo, newerCg, "sync", "--apply"); code != 0 {
+			t.Fatal(out)
+		}
+		commitAll(t, repo)
+		mustGit(t, ctx, repo, "checkout", "--quiet", "work")
+		unreadable(t, repo)
+		silent(t, repo)
+	})
+	t.Run("pull requests", func(t *testing.T) {
+		repo, _ := contentWorkspace(t, workspace.StrategyPR)
+		noContentRun(t)
+		unreadable(t, repo)
+		offered(t, repo, "through pull requests")
+	})
+	t.Run("no git", func(t *testing.T) {
+		repo, _ := contentWorkspace(t, "")
+		noContentRun(t)
+		unreadable(t, repo)
+		if err := os.RemoveAll(filepath.Join(repo, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		offered(t, repo, "isn't in a git repository")
+	})
+}
+
 // A4.
 func TestContentNothingToDo(t *testing.T) {
 	for name, set := range map[string]func(t *testing.T, repo string){
@@ -1280,7 +1348,7 @@ func TestSyncReadsOnlyWhatItManages(t *testing.T) {
 	})
 	t.Run("a device", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
-			t.Skip("no /dev/zero on Windows: a device path is refused before it is opened")
+			t.Skip("there is no /dev/zero on Windows")
 		}
 		if err := os.Remove(note); err != nil {
 			t.Fatal(err)
