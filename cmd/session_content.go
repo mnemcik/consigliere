@@ -18,6 +18,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/notice"
 	"github.com/mnemcik/consigliere/internal/rename"
 	syncpkg "github.com/mnemcik/consigliere/internal/sync"
@@ -126,9 +127,12 @@ func lookAt(ctx context.Context, root string) *contentLook {
 	case mfErr != nil:
 		return &contentLook{state: contentNoManifest}
 	}
+	if leadsElsewhere(dir) {
+		return failsContent(autosync.Linked)
+	}
 	plan, err := planSync(dir, mf)
 	if err != nil {
-		return nothing
+		return failsContent(autosync.Other)
 	}
 	pending := plan.pending()
 	if len(pending) == 0 {
@@ -227,9 +231,32 @@ func failsContent(r autosync.Reason) *contentLook {
 	return &contentLook{state: contentFails, reason: r}
 }
 
+// leadsElsewhere reports whether a file that planSync reads in dir is on another
+// machine, where a lookup can hold up a session start.
+func leadsElsewhere(dir string) bool {
+	_, notes, err := embeddedFramework()
+	if err != nil {
+		return false
+	}
+	files, err := embeddedClaudeFileContents()
+	if err != nil {
+		return false
+	}
+	for _, f := range slices.Concat([]string{autosync.ClaudeMD}, slices.Collect(maps.Keys(notes)), slices.Collect(maps.Keys(files))) {
+		if nofollow.Leads(filepath.Join(dir, filepath.FromSlash(f)), dir) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // loadManifest is manifest.Load for a file that can be a link to anywhere.
 func loadManifest(dir string) (*manifest.Manifest, error) {
-	data, err := workspace.ReadManaged(manifest.Path(dir), dir)
+	at := manifest.Path(dir)
+	if err := nofollow.Leads(at, dir); err != nil {
+		return nil, err
+	}
+	data, err := workspace.ReadManaged(at)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

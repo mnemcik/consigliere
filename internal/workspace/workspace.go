@@ -427,6 +427,11 @@ func readConfig(path, root string, limit int64) ([]byte, error) {
 	if err := nofollow.Leads(path, root); err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
+	return readFile(path, limit)
+}
+
+// readFile is readConfig for a link that may lead to another machine.
+func readFile(path string, limit int64) ([]byte, error) {
 	f, err := openFollowNoBlock(path)
 	if err != nil {
 		return nil, err
@@ -461,20 +466,19 @@ var (
 )
 
 // Refused reports whether ReadManaged failed for a file that is there, because cg
-// doesn't read such a one: a device or a pipe, one on another machine, or one that
-// is too big. It isn't missing, so nothing may be written in its place.
+// doesn't read such a one: a device, a pipe, or one that is too big. It isn't missing,
+// so nothing may be written in its place.
 func Refused(err error) bool {
-	return errors.Is(err, errNotRegular) || errors.Is(err, errTooBig) ||
-		errors.Is(err, nofollow.ErrElsewhere) || errors.Is(err, nofollow.ErrLinks)
+	return errors.Is(err, errNotRegular) || errors.Is(err, errTooBig)
 }
 
 // MaxManagedBytes is far more than any file that cg manages has.
 const MaxManagedBytes = 16 << 20
 
-// ReadManaged is ReadSettings for a file that cg manages in the workspace at root.
-// It fails for one with more than MaxManagedBytes: a session start reads these
-// files too, and a link in the workspace can lead anywhere.
-func ReadManaged(path, root string) ([]byte, error) { return readConfig(path, root, MaxManagedBytes) }
+// ReadManaged is os.ReadFile for a file that cg manages in a workspace, where a link
+// can lead anywhere. It fails for a device, a pipe, and more than MaxManagedBytes. A
+// session start, which a slow share would hold up, asks nofollow.Leads first.
+func ReadManaged(path string) ([]byte, error) { return readFile(path, MaxManagedBytes) }
 
 // Why Inspect finds no workspace's .cg.json in a folder where none is broken.
 var (

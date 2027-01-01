@@ -1244,6 +1244,14 @@ func TestSyncReadsOnlyWhatItManages(t *testing.T) {
 		if err := os.Truncate(note, workspace.MaxManagedBytes+1); err != nil {
 			t.Fatal(err)
 		}
+		mf, err := loadManifest(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mf.Notes[contentNote] = manifest.Artifact{Hash: notRead} // no way to have it replaced
+		if err := mf.Save(repo); err != nil {
+			t.Fatal(err)
+		}
 		if got := status(t, contentNote); got != string(syncpkg.StatusDrifted) {
 			t.Error(got)
 		}
@@ -1253,6 +1261,22 @@ func TestSyncReadsOnlyWhatItManages(t *testing.T) {
 		if info, err := os.Stat(note); err != nil || info.Size() != workspace.MaxManagedBytes+1 {
 			t.Errorf("replaced: %v %v", info, err)
 		}
+	})
+	t.Run("another machine", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("a path names another machine only on Windows")
+		}
+		repo, _ := contentWorkspace(t, "")
+		note := filepath.Join(repo, filepath.FromSlash(contentNote))
+		if err := os.Remove(note); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(`\\cg-test.invalid\share\note.md`, note); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+		noContentRun(t)
+		wantSaid(t, repo, "symbolic link")
+		silent(t, repo)
 	})
 	t.Run("a device", func(t *testing.T) {
 		if runtime.GOOS == "windows" {

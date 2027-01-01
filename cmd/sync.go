@@ -752,6 +752,8 @@ func buildSyncReport(dir string, mf *manifest.Manifest, frameworkCLAUDE string, 
 		}
 	}
 
+	keepUnread(onDiskNotes, recordedNotes)
+	keepUnread(onDiskFiles, recordedFiles)
 	return syncpkg.Classify(
 		onDiskSections, artifactHashes(mf.Sections), frameworkSections,
 		onDiskNotes, recordedNotes, frameworkNotes,
@@ -778,7 +780,7 @@ func claudeFilesInstalled(recorded, onDisk, framework map[string]string) bool {
 // sectionHashesFromFile parses the CLAUDE.md at path and returns id→hash. A
 // missing file yields an empty map (the workspace lost its CLAUDE.md).
 func sectionHashesFromFile(path string) (map[string]string, error) {
-	data, err := workspace.ReadManaged(path, filepath.Dir(path))
+	data, err := workspace.ReadManaged(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return map[string]string{}, nil
@@ -797,6 +799,19 @@ func hashSections(content string) map[string]string {
 	return out
 }
 
+// notRead stands for the hash of a file that cg refuses to read.
+const notRead = "not read"
+
+// keepUnread makes each file that cg refused to read count as edited, whatever the
+// manifest says of it: without a record, a file that differs is the user's.
+func keepUnread(onDisk, recorded map[string]string) {
+	for id, h := range onDisk {
+		if h == notRead {
+			delete(recorded, id)
+		}
+	}
+}
+
 // onDiskHashes hashes the workspace's file at each path of framework with hash; one
 // that is absent is omitted (→ missing/new), and one that cg refuses to read counts as
 // edited. A path that only the manifest has isn't
@@ -807,12 +822,12 @@ func hashSections(content string) map[string]string {
 func onDiskHashes(dir string, framework map[string]string, hash func(string) string) map[string]string {
 	out := map[string]string{}
 	for relPath := range framework {
-		data, err := workspace.ReadManaged(filepath.Join(dir, filepath.FromSlash(relPath)), dir)
+		data, err := workspace.ReadManaged(filepath.Join(dir, filepath.FromSlash(relPath)))
 		switch {
 		case err == nil:
 			out[relPath] = hash(string(data))
 		case workspace.Refused(err):
-			out[relPath] = "not read" // no hash, so it counts as edited and is kept
+			out[relPath] = notRead
 		}
 	}
 	return out

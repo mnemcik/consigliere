@@ -225,6 +225,13 @@ func TestTakeOutsideARepository(t *testing.T) { wantTaken(t, t.TempDir(), "") }
 
 // #599, point 3: git gives the shared git folder relative to the folder a link
 // leads to.
+func TestResolvedKeepsWhatItCannotResolve(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	if got := resolved(gone); got != gone {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestSubfolderThroughALink(t *testing.T) {
 	repo := newRepo(t)
 	sub := filepath.Join(repo, "a", "ws")
