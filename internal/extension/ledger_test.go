@@ -77,8 +77,6 @@ func writeRawLedger(t *testing.T, root, body string) {
 	}
 }
 
-// #406 L1: an invalid name is refused before anything is read, so no path is
-// built from it.
 // cg sync reads the ledgers too, and a workspace can come from someone else.
 func TestLoadLedgerTooBig(t *testing.T) {
 	root := t.TempDir()
@@ -95,6 +93,10 @@ func TestLoadLedgerTooBig(t *testing.T) {
 	if _, err := LoadLedger(root, "foo"); !workspace.Refused(err) {
 		t.Errorf("error %v", err)
 	}
+	_, err := LoadInstalledLedger(root, &workspace.ExtensionRef{Name: "foo"})
+	if err == nil || !strings.HasPrefix(err.Error(), ".cg/ext/foo.json can't be read (it is too big); restore it") {
+		t.Errorf("error %v", err)
+	}
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -109,6 +111,8 @@ func TestLoadLedgerTooBig(t *testing.T) {
 	}
 }
 
+// #406 L1: an invalid name is refused before anything is read, so no path is
+// built from it.
 func TestLoadLedgerRefusesInvalidName(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"", "..", "../x", "a/b", `a\b`, "A", "x.y", "x y", "/abs"} {

@@ -474,7 +474,7 @@ func applySync(dir string, mf *manifest.Manifest, report syncpkg.Report, framewo
 		// Carry it across, or a body update would silently delete it.
 		out := body
 		existing, rerr := workspace.ReadManaged(notePath)
-		if workspace.Refused(rerr) { // it changed since the plan
+		if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) { // writing it would lose the frontmatter
 			return res, fmt.Errorf("reading %s: %w", it.ID, rerr)
 		}
 		if rerr == nil {

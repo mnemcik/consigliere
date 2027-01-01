@@ -446,11 +446,11 @@ func readOpened(f *os.File) ([]byte, error) {
 	// Not "anything but a regular file": Go calls a file that a cloud sync
 	// client manages on Windows irregular.
 	if info.Mode()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 {
-		return nil, errNotRegular
+		return nil, &fs.PathError{Op: "read", Path: f.Name(), Err: errNotRegular}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxManagedBytes+1))
 	if err == nil && len(data) > MaxManagedBytes {
-		return nil, errTooBig
+		return nil, &fs.PathError{Op: "read", Path: f.Name(), Err: errTooBig}
 	}
 	return data, err
 }
