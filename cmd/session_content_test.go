@@ -398,6 +398,25 @@ func TestContentLandsInAnotherWayByNow(t *testing.T) {
 	}
 }
 
+// The landing tip decides about pull requests, not the main checkout.
+func TestContentNoLongerByPullRequest(t *testing.T) {
+	ctx := context.Background()
+	repo, origin := contentWorkspace(t, workspace.StrategyPR)
+	noContentRun(t)
+	mustGit(t, ctx, repo, "branch", "work")
+	setKey(t, repo, "worktree", map[string]string{"landingStrategy": workspace.StrategyDirectToMain})
+	commitAll(t, repo)
+	mustGit(t, ctx, repo, "push", "--quiet", "origin", "main")
+	mustGit(t, ctx, repo, "checkout", "--quiet", "work")
+	before := head(t, origin)
+	if user, claude := startSession(t, repo); user != "" || claude != "" {
+		t.Errorf("user %q, Claude %q", user, claude)
+	}
+	if head(t, origin) != before {
+		t.Error("it landed")
+	}
+}
+
 // A manifest can lack a part, and a section can have the new text already.
 func TestContentManifestWithoutParts(t *testing.T) {
 	repo, _ := contentWorkspace(t, "")
@@ -1477,7 +1496,6 @@ func TestSyncReadsOnlyWhatItManages(t *testing.T) {
 	})
 }
 
-// A20.
 // What else cg sync reads has the same bounds.
 func TestSyncCommandReadsNothingTooBig(t *testing.T) {
 	for _, f := range []string{".cg.json", ".cg/manifest.json", ".claude/settings.json", ".gitattributes", ".gitignore"} {
@@ -1510,6 +1528,7 @@ func TestSyncCommandReadsNothingTooBig(t *testing.T) {
 	}
 }
 
+// A20.
 func TestSyncCommandSaysWhenItTakesEffect(t *testing.T) {
 	files, err := embeddedClaudeFileContents()
 	if err != nil {

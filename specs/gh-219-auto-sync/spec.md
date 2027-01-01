@@ -41,12 +41,12 @@ After the pull and after the renames, by the version and the files on disk in th
 - **R7** The manifest at the landing tip has cg's version or a newer one: nothing. The main checkout is only behind.
 - **R8** cg is newer, something is pending, and one of these holds: another major version; landing by pull request; no
   git; the landing branch has no commit; the manifest, `.cg.json` or a managed file is on disk but not at the landing
-  tip (one below a link that is committed there counts as there: R13). Landing by pull request counts when the
-  `.cg.json` at the landing tip asks for it, too. Where `worktree.landingStrategy` or `worktree.landingBranch` there
-  differ from the main checkout's in another way, nothing runs and nothing is said: the update comes once the main
-  checkout has the new settings. In the cases that apply, Claude is asked to offer the user the update
-  with `/cg-sync`: the text says why cg doesn't do it by itself, and to look first for an open pull request that changes
-  `.cg/manifest.json`, and not to offer then.
+  tip (one below a link that is committed there counts as there: R13). Whether it lands by pull request is what the
+  `.cg.json` at the landing tip says, where there is one. Where `worktree.landingStrategy` or `worktree.landingBranch`
+  there differ from the main checkout's and it doesn't ask for pull requests, nothing runs and nothing is said: the
+  update comes once the main checkout has the new settings. In the cases that apply, Claude is asked to offer the user
+  the update with `/cg-sync`: the text says why cg doesn't do it by itself, and to look first for an open pull request
+  that changes `.cg/manifest.json`, and not to offer then.
 - **R9** Nothing runs, and that is said as a failure (R17), when landing is by a push and the landing branch here has
   commits that `origin` doesn't have, or when cg can't confirm where the main checkout is.
 - **R10** Otherwise it starts the run and waits up to 5 seconds for it, within the time limit the hook has for renames
@@ -78,7 +78,8 @@ R4, R5 and R8 follow from the state alone, so they are said at every start while
   as it is, and counts as edited only if `cg sync` says so. The new files become one commit on the landing tip. It
   creates no worktree and no branch. cg reads no device, no pipe and no file over 16 MiB, in the run, at session start
   and in `cg sync`: a note, skill or hook that is one counts as edited, and the sync fails when `.cg.json`, the
-  manifest, `CLAUDE.md`, `.claude/settings.json` or `.gitattributes` is one.
+  manifest, `CLAUDE.md` or `.gitattributes` is one. `cg sync` also fails when `.claude/settings.json` is one or
+  `.gitignore` is too big; the run changes neither, and then counts no hooks that aren't wired.
 - **R14** The commit holds:
   - every pending part, the manifest, and `version` in `.cg.json`;
   - cg's block in `.gitattributes`, when it is missing or old, so that scripts stay LF on Windows;

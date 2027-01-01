@@ -100,7 +100,7 @@ func NormalizeScriptLineEndings(ctx context.Context, root string, apply bool) ([
 		if info.Size() > workspace.MaxManagedBytes {
 			continue // no script, whatever its name says
 		}
-		data, err := os.ReadFile(path) //nolint:gosec // tracked file under the workspace root
+		data, err := workspace.ReadManaged(path)
 		if err != nil {
 			return changed, err
 		}

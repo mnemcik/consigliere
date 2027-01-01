@@ -473,7 +473,7 @@ func applySync(dir string, mf *manifest.Manifest, report syncpkg.Report, framewo
 		// the workspace (a derived `title:`, tags for an editor's tag pane).
 		// Carry it across, or a body update would silently delete it.
 		out := body
-		if existing, rerr := os.ReadFile(notePath); rerr == nil { //nolint:gosec // notePath is confirmed inside dir above
+		if existing, rerr := workspace.ReadManaged(notePath); rerr == nil {
 			if fm, _ := manifest.SplitFrontmatter(string(existing)); fm != "" {
 				_, newBody := manifest.SplitFrontmatter(string(body))
 				// Keep the blank line between the block and the body. fm ends
@@ -606,7 +606,7 @@ func frameworkFileMode(id string) os.FileMode {
 
 // readFileAllowMissing returns the file content, or "" if the file is absent.
 func readFileAllowMissing(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := workspace.ReadManaged(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
