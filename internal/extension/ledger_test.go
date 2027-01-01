@@ -5,8 +5,11 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 func TestLedgerSaveLoadRoundtrip(t *testing.T) {
@@ -71,6 +74,40 @@ func writeRawLedger(t *testing.T, root, body string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "p.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// cg sync reads the ledgers too, and a workspace can come from someone else.
+func TestLoadLedgerTooBig(t *testing.T) {
+	root := t.TempDir()
+	at := LedgerPath(root, "foo")
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(at, workspace.MaxManagedBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLedger(root, "foo"); !workspace.Refused(err) {
+		t.Errorf("error %v", err)
+	}
+	_, err := LoadInstalledLedger(root, &workspace.ExtensionRef{Name: "foo"})
+	if err == nil || !strings.HasPrefix(err.Error(), ".cg/ext/foo.json can't be read (it is too big); restore it") {
+		t.Errorf("error %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.Remove(at); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/zero", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLedger(root, "foo"); !workspace.Refused(err) {
+		t.Errorf("a device: error %v", err)
 	}
 }
 

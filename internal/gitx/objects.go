@@ -198,6 +198,26 @@ func (x *TreeIndex) Edit(ctx context.Context, remove []string, add []TreeEntry) 
 	return x.run(ctx, "", "write-tree")
 }
 
+// WithAttribute returns those of the paths that have one of the attributes, by the
+// .gitattributes files of the tree and git's settings on this machine.
+func (x *TreeIndex) WithAttribute(ctx context.Context, paths []string, attributes ...string) ([]string, error) {
+	out, err := x.run(ctx, strings.Join(paths, "\x00")+"\x00", append([]string{"check-attr", "--cached", "--stdin", "-z"}, attributes...)...)
+	if err != nil {
+		return nil, err
+	}
+	var with []string
+	f := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	if len(f) != 3*len(paths)*len(attributes) {
+		return nil, errors.New("git check-attr printed a list of an unknown form")
+	}
+	for i := 0; i < len(f); i += 3 { // path, attribute, value
+		if f[i+2] != "unspecified" && f[i+2] != "unset" && !slices.Contains(with, f[i]) {
+			with = append(with, f[i])
+		}
+	}
+	return with, nil
+}
+
 func (x *TreeIndex) run(ctx context.Context, in string, args ...string) (string, error) {
 	// The user's settings for a checkout's index have no use here, and
 	// core.ignoreCase could take two entries for one. The two protect settings

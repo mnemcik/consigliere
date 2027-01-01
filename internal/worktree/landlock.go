@@ -226,6 +226,16 @@ func AcquireRenameStateLock(ctx context.Context, dir string) (func(), error) {
 	return acquireLock(ctx, path, "session start", func(string, ...any) {})
 }
 
+// AcquireAutoSyncStateLock is AcquireRenameStateLock for what the automatic
+// update of the framework content remembers (internal/autosync).
+func AcquireAutoSyncStateLock(ctx context.Context, dir string) (func(), error) {
+	path, err := landFile(ctx, dir, "cg-auto-sync.lock")
+	if err != nil {
+		return nil, err
+	}
+	return acquireLock(ctx, path, "session start", func(string, ...any) {})
+}
+
 // noticeLockName is the lock on the notice about a commit (internal/notice). It is
 // held only while that is read, deleted or written.
 const noticeLockName = "cg-notice.lock"

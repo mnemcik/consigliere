@@ -10,6 +10,7 @@ import (
 	"github.com/mnemcik/consigliere/internal/githooks"
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/manifest"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // Line endings of scripts in a workspace. Git for Windows checks text out with
@@ -40,7 +41,7 @@ var scriptPathspecs = []string{"*.sh", ".cg/git-hooks/"}
 // written.
 func EnsureGitattributes(root string, apply bool) (bool, error) {
 	path := filepath.Join(root, ".gitattributes")
-	raw, err := os.ReadFile(path) //nolint:gosec // fixed name under the workspace root
+	raw, err := workspace.ReadManaged(path)
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
@@ -96,7 +97,10 @@ func NormalizeScriptLineEndings(ctx context.Context, root string, apply bool) ([
 		if err != nil || !info.Mode().IsRegular() {
 			continue // deleted in the working tree, or a symlink: not ours to rewrite
 		}
-		data, err := os.ReadFile(path) //nolint:gosec // tracked file under the workspace root
+		if info.Size() > workspace.MaxManagedBytes {
+			continue // no script, whatever its name says
+		}
+		data, err := workspace.ReadManaged(path)
 		if err != nil {
 			return changed, err
 		}

@@ -91,7 +91,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 	// Before anything is written, and under the lock when this applies. Without a
 	// manifest that can be read, .cg.json can still say that this cg is older.
-	mf, mfErr := manifest.Load(dir)
+	mf, mfErr := readManifest(dir)
 	order, workspaceVer := versionOrder(mf, cfg)
 	if order == syncpkg.OrderOlder {
 		if syncApply {
@@ -112,18 +112,11 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return errUnknownOrder(workspaceVer)
 	}
 
-	frameworkCLAUDE, frameworkNotes, err := embeddedFramework()
+	plan, err := planSync(dir, mf)
 	if err != nil {
 		return err
 	}
-	frameworkFileBytes, err := embeddedClaudeFileContents()
-	if err != nil {
-		return err
-	}
-	report, err := buildSyncReport(dir, mf, frameworkCLAUDE, frameworkNotes, hashFiles(frameworkFileBytes))
-	if err != nil {
-		return err
-	}
+	report := plan.report
 	printGitBashWarning(commandErr(cmd), dir)
 
 	if !syncApply {
@@ -140,11 +133,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return syncLocalConfigIgnore(dir, false, applyFor(order))
 	}
 
-	frameworkNoteBytes, err := embeddedNoteContents()
-	if err != nil {
-		return err
-	}
-	applied, err := applySync(dir, mf, report, manifest.ParseSections(frameworkCLAUDE), frameworkNoteBytes, frameworkFileBytes)
+	applied, err := plan.apply(dir, mf)
 	if err != nil {
 		return err
 	}
@@ -179,6 +168,50 @@ func runSync(cmd *cobra.Command, args []string) error {
 	return syncLocalConfigIgnore(dir, true, "")
 }
 
+// readManifest is manifest.Load by workspace.ReadManaged.
+func readManifest(dir string) (*manifest.Manifest, error) {
+	data, err := workspace.ReadManaged(manifest.Path(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return manifest.Parse(data)
+}
+
+// syncPlan is what a sync of a workspace would do, and the framework content it
+// would do it with.
+type syncPlan struct {
+	report   syncpkg.Report
+	sections map[string]string
+	notes    map[string][]byte
+	files    map[string][]byte
+}
+
+// planSync compares the workspace at dir, whose manifest is mf, with the content
+// that this cg ships. It writes nothing.
+func planSync(dir string, mf *manifest.Manifest) (*syncPlan, error) {
+	frameworkCLAUDE, frameworkNotes, err := embeddedFramework()
+	if err != nil {
+		return nil, err
+	}
+	p := &syncPlan{sections: manifest.ParseSections(frameworkCLAUDE)}
+	if p.files, err = embeddedClaudeFileContents(); err != nil {
+		return nil, err
+	}
+	if p.notes, err = embeddedNoteContents(); err != nil {
+		return nil, err
+	}
+	p.report, err = buildSyncReport(dir, mf, frameworkCLAUDE, frameworkNotes, hashFiles(p.files))
+	return p, err
+}
+
+// apply writes the safe changes of the plan to dir and mf (applySync).
+func (p *syncPlan) apply(dir string, mf *manifest.Manifest) (applyResult, error) {
+	return applySync(dir, mf, p.report, p.sections, p.notes, p.files)
+}
+
 // hookWiringDocs is where the settings.json entry for each hook wrapper is
 // shown (E1, D4).
 const hookWiringDocs = "https://github.com/mnemcik/consigliere/blob/main/docs/workspace-sync.md#hooks-need-wiring"
@@ -201,7 +234,7 @@ func unwiredHookWrappers(dir string, report syncpkg.Report) []string {
 		return nil
 	}
 	var commands []string
-	data, err := os.ReadFile(filepath.Join(dir, ".claude", "settings.json")) //nolint:gosec // the workspace's own settings
+	data, err := workspace.ReadManaged(filepath.Join(dir, ".claude", "settings.json"))
 	switch {
 	case err == nil:
 		var settings struct {
@@ -440,7 +473,11 @@ func applySync(dir string, mf *manifest.Manifest, report syncpkg.Report, framewo
 		// the workspace (a derived `title:`, tags for an editor's tag pane).
 		// Carry it across, or a body update would silently delete it.
 		out := body
-		if existing, rerr := os.ReadFile(notePath); rerr == nil { //nolint:gosec // notePath is confirmed inside dir above
+		existing, rerr := workspace.ReadManaged(notePath)
+		if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) { // writing it would lose the frontmatter
+			return res, fmt.Errorf("reading %s: %w", it.ID, rerr)
+		}
+		if rerr == nil {
 			if fm, _ := manifest.SplitFrontmatter(string(existing)); fm != "" {
 				_, newBody := manifest.SplitFrontmatter(string(body))
 				// Keep the blank line between the block and the body. fm ends
@@ -573,7 +610,7 @@ func frameworkFileMode(id string) os.FileMode {
 
 // readFileAllowMissing returns the file content, or "" if the file is absent.
 func readFileAllowMissing(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := workspace.ReadManaged(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", nil
@@ -707,16 +744,16 @@ func buildSyncReport(dir string, mf *manifest.Manifest, frameworkCLAUDE string, 
 	frameworkSections := hashSections(frameworkCLAUDE)
 
 	recordedNotes := artifactHashes(mf.Notes)
-	onDiskNotes := onDiskHashes(dir, recordedNotes, frameworkNotes, manifest.HashBody)
+	onDiskNotes := onDiskHashes(dir, frameworkNotes, manifest.HashBody)
 
 	recordedFiles := artifactHashes(mf.Files)
-	onDiskFiles := onDiskHashes(dir, recordedFiles, frameworkFiles, manifest.HashContent)
+	onDiskFiles := onDiskHashes(dir, frameworkFiles, manifest.HashContent)
 	if !claudeFilesInstalled(recordedFiles, onDiskFiles, frameworkFiles) {
 		// The workspace declined Claude Code integration at `cg init` (the
 		// wizard's slash-command question). That answer is not stored, so infer
 		// it, and do not install the files behind the user's back.
 		frameworkFiles = nil
-		onDiskFiles = onDiskHashes(dir, recordedFiles, nil, manifest.HashContent)
+		onDiskFiles = nil
 	}
 	// A file with no record (the workspace predates cg tracking .claude/ files,
 	// or an older binary rewrote the manifest without them) whose bytes match a
@@ -731,6 +768,8 @@ func buildSyncReport(dir string, mf *manifest.Manifest, frameworkCLAUDE string, 
 		}
 	}
 
+	keepUnread(onDiskNotes, recordedNotes)
+	keepUnread(onDiskFiles, recordedFiles)
 	return syncpkg.Classify(
 		onDiskSections, artifactHashes(mf.Sections), frameworkSections,
 		onDiskNotes, recordedNotes, frameworkNotes,
@@ -757,9 +796,9 @@ func claudeFilesInstalled(recorded, onDisk, framework map[string]string) bool {
 // sectionHashesFromFile parses the CLAUDE.md at path and returns id→hash. A
 // missing file yields an empty map (the workspace lost its CLAUDE.md).
 func sectionHashesFromFile(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
+	data, err := workspace.ReadManaged(path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return map[string]string{}, nil
 		}
 		return nil, err
@@ -776,24 +815,35 @@ func hashSections(content string) map[string]string {
 	return out
 }
 
-// onDiskHashes hashes each workspace file referenced by either the manifest or
-// the framework with hash; a path absent on disk is omitted (→ missing/new).
+// notRead stands for the hash of a file that cg refuses to read.
+const notRead = "not read"
+
+// keepUnread makes each file that cg refused to read count as edited, whatever the
+// manifest says of it: without a record, a file that differs is the user's.
+func keepUnread(onDisk, recorded map[string]string) {
+	for id, h := range onDisk {
+		if h == notRead {
+			delete(recorded, id)
+		}
+	}
+}
+
+// onDiskHashes hashes the workspace's file at each path of framework with hash; one
+// that is absent is omitted (→ missing/new), and one that cg refuses to read counts as
+// edited. A path that only the manifest has isn't
+// looked up: it is classified as removed whatever is there, and the manifest, which
+// anyone who shares the workspace can write, could name a file outside it.
 // Notes hash their body (workspace frontmatter is not framework content);
 // .claude/ files hash everything.
-func onDiskHashes(dir string, recorded, framework map[string]string, hash func(string) string) map[string]string {
+func onDiskHashes(dir string, framework map[string]string, hash func(string) string) map[string]string {
 	out := map[string]string{}
-	seen := map[string]struct{}{}
-	for _, set := range []map[string]string{recorded, framework} {
-		for relPath := range set {
-			if _, done := seen[relPath]; done {
-				continue
-			}
-			seen[relPath] = struct{}{}
-			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(relPath)))
-			if err != nil {
-				continue // missing on disk
-			}
+	for relPath := range framework {
+		data, err := workspace.ReadManaged(filepath.Join(dir, filepath.FromSlash(relPath)))
+		switch {
+		case err == nil:
 			out[relPath] = hash(string(data))
+		case workspace.Refused(err):
+			out[relPath] = notRead
 		}
 	}
 	return out

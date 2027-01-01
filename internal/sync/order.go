@@ -59,6 +59,12 @@ func CompareVersions(cg, recorded, config string) (order Order, workspaceVersion
 	}
 }
 
+// SameMajor reports whether two plain versions have the same major version.
+func SameMajor(a, b string) bool {
+	return IsPlainVersion(a) && IsPlainVersion(b) &&
+		semver.Major("v"+strings.TrimPrefix(a, "v")) == semver.Major("v"+strings.TrimPrefix(b, "v"))
+}
+
 func comparePlain(a, b string) int {
 	return semver.Compare("v"+strings.TrimPrefix(a, "v"), "v"+strings.TrimPrefix(b, "v"))
 }

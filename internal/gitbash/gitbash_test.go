@@ -209,3 +209,14 @@ func TestFindOnWindowsRunner(t *testing.T) {
 		t.Errorf("Find() = %q, want Git for Windows' bash.exe", p)
 	}
 }
+
+func TestConfiguredSkipsWhatIsTooBig(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "settings.json")
+	content := `{"env":{"` + EnvVar + `":"from the file"}}`
+	if err := os.WriteFile(big, []byte(content+strings.Repeat(" ", maxSettings)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := configured(func(string) string { return "from the environment" }, []string{big}); got != "from the environment" {
+		t.Errorf("got %q", got)
+	}
+}

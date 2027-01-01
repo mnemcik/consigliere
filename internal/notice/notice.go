@@ -6,14 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
-	"github.com/mnemcik/consigliere/internal/nofollow"
+	"github.com/mnemcik/consigliere/internal/statefile"
 	"github.com/mnemcik/consigliere/internal/worktree"
 )
 
@@ -22,6 +22,11 @@ type Record struct {
 	Commit string `json:"commit"` // its full hash
 	User   string `json:"user"`   // for the user
 	Claude string `json:"claude"` // for Claude
+	// What the texts name, for a notice that replaces this one before it was shown:
+	// the sections of CLAUDE.md that changed, and the full hashes of the commits,
+	// the newest first.
+	Sections []string `json:"sections,omitempty"`
+	Commits  []string `json:"commits,omitempty"`
 }
 
 // file is in the git folder that all worktrees of the repository share.
@@ -35,19 +40,26 @@ var fullHash = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 // the record before it, shown or not. As for a hook, the environment must name no
 // repository (gitx.ClearRepoLocation).
 func Write(ctx context.Context, dir string, r *Record) error {
-	if !fullHash.MatchString(r.Commit) {
-		return errors.New("a notice needs the full hash of its commit")
-	}
-	if r.User == "" {
-		return errors.New("a notice needs a text for the user")
-	}
-	data, err := json.Marshal(r)
-	if err != nil {
+	if _, err := encode(r); err != nil {
 		return err
 	}
-	if len(data) > maxBytes {
-		return errors.New("the notice is too long")
+	return Replace(ctx, dir, func(*Record) *Record { return r })
+}
+
+// resolved returns where dir leads, or dir when that can't be told. Through a link to
+// a subfolder, git's relative path of the shared git folder leads somewhere else.
+func resolved(dir string) string {
+	if at, err := filepath.EvalSymlinks(dir); err == nil {
+		return at
 	}
+	return dir
+}
+
+// Replace is Write for a record that depends on the one it replaces: next gets
+// that one, or nil when there is none. No other process reads or writes the record
+// in between.
+func Replace(ctx context.Context, dir string, next func(unshown *Record) *Record) error {
+	dir = resolved(dir)
 	if !gitx.FoundByDotGit(ctx, dir) {
 		return errors.New("no repository with a .git here, so Take would read no notice")
 	}
@@ -70,18 +82,28 @@ func Write(ctx context.Context, dir string, r *Record) error {
 		return err
 	}
 	defer release()
-	tmp, err := os.CreateTemp(common, file+".tmp-*")
+	data, err := encode(next(read(common)))
 	if err != nil {
 		return err
 	}
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Close()); err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(common, file))
+	return statefile.Write(common, file, data)
+}
+
+func encode(r *Record) ([]byte, error) {
+	if !fullHash.MatchString(r.Commit) {
+		return nil, errors.New("a notice needs the full hash of its commit")
 	}
+	if r.User == "" {
+		return nil, errors.New("a notice needs a text for the user")
+	}
+	data, err := json.Marshal(r)
 	if err != nil {
-		_ = os.Remove(tmp.Name())
+		return nil, err
 	}
-	return err
+	if len(data) > maxBytes {
+		return nil, errors.New("the notice is too long")
+	}
+	return data, nil
 }
 
 func sameFolder(a, b string) bool {
@@ -96,6 +118,7 @@ func sameFolder(a, b string) bool {
 // every start. When ctx ends first, the record stays. It doesn't wait for another process
 // that reads or writes the record.
 func Take(ctx context.Context, dir string) *Record {
+	dir = resolved(dir)
 	common, err := gitx.OwnCommonDir(ctx, dir)
 	if err != nil {
 		return nil // in no git repository
@@ -135,18 +158,11 @@ func Take(ctx context.Context, dir string) *Record {
 }
 
 func read(common string) *Record {
-	f, err := nofollow.OpenUnder(common, file)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil || len(data) > maxBytes {
-		return nil
-	}
+	data := statefile.Read(common, file, maxBytes)
 	var r Record
-	if jsonx.Unmarshal(data, &r) != nil || !fullHash.MatchString(r.Commit) || r.User == "" {
+	if data == nil || jsonx.Unmarshal(data, &r) != nil || !fullHash.MatchString(r.Commit) || r.User == "" {
 		return nil
 	}
+	r.Commits = slices.DeleteFunc(r.Commits, func(c string) bool { return !fullHash.MatchString(c) })
 	return &r
 }

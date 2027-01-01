@@ -31,7 +31,7 @@ func SetVersion(dir, version string) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a symlink; not writing through it", ConfigFile)
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // ConfigFile is a fixed name under dir
+	data, err := ReadManaged(path)
 	if err != nil {
 		return err
 	}

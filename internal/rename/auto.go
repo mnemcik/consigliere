@@ -6,9 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,8 +14,8 @@ import (
 	"github.com/mnemcik/consigliere/internal/gitx"
 	"github.com/mnemcik/consigliere/internal/jsonx"
 	"github.com/mnemcik/consigliere/internal/namecheck"
-	"github.com/mnemcik/consigliere/internal/nofollow"
 	"github.com/mnemcik/consigliere/internal/session"
+	"github.com/mnemcik/consigliere/internal/statefile"
 )
 
 // Open says what a run would do on the landing branch, and what it would leave.
@@ -111,13 +108,7 @@ func ReadAuto(ctx context.Context, root string) *Auto {
 	if err != nil {
 		return a
 	}
-	f, err := nofollow.OpenUnder(dir, autoFile)
-	if err != nil {
-		return a
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxAutoBytes+1))
-	if err != nil || len(data) > maxAutoBytes || jsonx.Unmarshal(data, a) != nil {
+	if data := statefile.Read(dir, autoFile, maxAutoBytes); data == nil || jsonx.Unmarshal(data, a) != nil {
 		return &Auto{}
 	}
 	return a
@@ -133,18 +124,7 @@ func (a *Auto) Write(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, autoFile+".tmp-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Close()); err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(dir, autoFile))
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
-	return err
+	return statefile.Write(dir, autoFile, data)
 }
 
 func commonDir(ctx context.Context, root string) (string, error) {

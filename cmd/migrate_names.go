@@ -177,6 +177,17 @@ type nameLander struct {
 }
 
 func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (*nameLander, error) {
+	l, err := commitLander(ctx, logw, root, cfg)
+	if err != nil {
+		return nil, err
+	}
+	l.Branch, l.Command = l.Branch+migrateNamesBranch, migrateNamesCommand
+	return &nameLander{CommitLander: *l}, nil
+}
+
+// commitLander lands as the workspace at root does, whose config is cfg. Its
+// Branch is only the prefix that the workspace's branches have.
+func commitLander(ctx context.Context, logw io.Writer, root string, cfg *workspace.Config) (*worktree.CommitLander, error) {
 	top, topCfg, err := topSettings(ctx, root)
 	if err != nil {
 		return nil, err
@@ -195,10 +206,9 @@ func namesLander(ctx context.Context, logw io.Writer, root string, cfg *workspac
 	} else if w, err = landingSettings(ctx, logw, top, topCfg); err != nil {
 		return nil, err
 	}
-	return &nameLander{CommitLander: worktree.CommitLander{
-		Dir: root, Strategy: w.LandingStrategy, LandingBranch: w.LandingBranch,
-		Branch: w.BranchPrefix + migrateNamesBranch, Command: migrateNamesCommand, Log: logw,
-	}}, nil
+	return &worktree.CommitLander{
+		Dir: root, Strategy: w.LandingStrategy, LandingBranch: w.LandingBranch, Branch: w.BranchPrefix, Log: logw,
+	}, nil
 }
 
 // topSettings returns the top of the main checkout and the config there, by
@@ -231,9 +241,7 @@ func topSettings(ctx context.Context, root string) (string, *workspace.Config, e
 
 func (l *nameLander) Land(ctx context.Context, commit, parent, title, body string) (rename.Landed, error) {
 	res, err := l.CommitLander.Land(ctx, commit, parent, title, body)
-	var coded *cgerr.CodedError
-	lost := errors.As(err, &coded) && coded.Code == cgerr.ExitRemote && !errors.Is(err, gitx.ErrRemoteAuth)
-	l.unsure = err != nil && (lost || ctx.Err() != nil)
+	l.unsure = worktree.MayHaveLanded(ctx, err)
 	if errors.Is(err, worktree.ErrMoved) {
 		err = rename.ErrMoved
 	}

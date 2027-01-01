@@ -315,5 +315,12 @@ func Parse(data []byte) (*Manifest, error) {
 	if err := jsonx.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parsing manifest: %w", err)
 	}
+	// Callers add to these, and a file can lack them.
+	if m.Sections == nil {
+		m.Sections = map[string]Artifact{}
+	}
+	if m.Notes == nil {
+		m.Notes = map[string]Artifact{}
+	}
 	return &m, nil
 }

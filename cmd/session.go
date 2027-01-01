@@ -29,6 +29,7 @@ import (
 )
 
 func init() {
+	sessionCmd.AddCommand(sessionContentCmd)
 	sessionCmd.AddCommand(sessionEndCmd)
 	sessionCmd.AddCommand(sessionMarkDirtyCmd)
 	sessionCmd.AddCommand(sessionPauseCmd)
@@ -271,6 +272,10 @@ func runSessionPullLatest(cmd *cobra.Command, _ []string) error {
 			// Late, because it can wait for a run.
 			user, claude := namesAtStart(cmd.Context(), cwd, started, &pulled, !brought)
 			notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
+			if !brought {
+				user, claude = contentAtStart(cmd.Context(), cwd, started)
+				notices, claudeContext = append(notices, user...), append(claudeContext, claude...)
+			}
 		}
 		// Last, because what these return counts as shown, and the hook can be
 		// ended while it waits. They are said first.

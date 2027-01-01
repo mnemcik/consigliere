@@ -17,7 +17,8 @@ without manual copy-paste, and without clobbering the user's own customizations.
 | Reconcile a workspace's **content** with the framework | `cg sync` | `CLAUDE.md` sections, framework notes and framework `.claude/` files in the workspace | this subsystem |
 
 They are sequential — self-update the binary, then sync the workspace — but
-independent. The verbs are kept disjoint on purpose.
+independent. The verbs are kept disjoint on purpose. Where it is safe, cg does the
+second step [by itself](#the-automatic-update) after the first.
 
 ## Ownership contract: two zones
 
@@ -142,6 +143,79 @@ versions first: its own with the manifest's `frameworkVersion` (with `version` i
 `cg sync --apply` only ever sets `version` in `.cg.json` to a release version, and
 never replaces a higher release version. `cg init` records whatever version it has, `dev` included.
 A cg from before this check has none, and still rewrites a newer workspace.
+
+### The automatic update
+
+After cg itself was updated, the next session start brings a workspace's content to
+the new version by itself: `cg session pull-latest` starts a run in the background that
+does what `cg sync --apply` does, as one commit on the landing branch. The session
+start waits up to 5 seconds for it, then goes on. Someone who reads a shared
+workspace's history finds the commits by their title, `chore: update cg's instructions to
+v<version>`, and the trailer `Cg-Auto-Sync: v<version>`.
+
+**What it changes:** the *updatable* and *new* artifacts, the manifest, `version` in
+`.cg.json`, and cg's block in `.gitattributes` when that is missing or old. Nothing else:
+parts you edited stay, and so do `.claude/settings.json` and `.gitignore`. The commit is
+made from git's objects, without a worktree or a branch, and is signed when git signs
+commits. It lands as the workspace lands, locally or by a push.
+
+**What you see:** one line at the first session start whose main checkout has the commit,
+with how many parts you edited and how many hooks aren't wired. Claude also gets the
+commit, and the sections of `CLAUDE.md` that changed, to compare once with your own rules.
+
+**It only offers the update** (Claude is asked to propose `/cg-sync`) when:
+
+- it is another major version;
+- the workspace lands through pull requests, by the `.cg.json` on its landing branch;
+- the workspace isn't in git, or its landing branch has no commit;
+- the manifest, `.cg.json` or a file cg manages is on disk but not on the landing
+  branch, for example because git ignores `.claude/`.
+
+In the first three cases it also offers the update when it can't compare the files, such as a
+`CLAUDE.md` that can't be read, because it can't tell then that nothing is pending.
+
+**It changes nothing, says why once and tries again at each session start** when:
+
+- the landing branch has commits that `origin` doesn't have;
+- a file it would change has changes that aren't committed, or a file git doesn't track is
+  where a new one goes, in the main checkout or in another one of the landing branch;
+- a file it would change is, or is below, a symbolic link or a submodule;
+- on Windows, any file that cg ships is a link to another machine, also one you put there
+  yourself: session start doesn't follow it, because a lookup there can take long (`cg sync`
+  does);
+- git stores a file it reads in another form (the attributes `filter` or
+  `working-tree-encoding`);
+- cg can't tell where the main checkout is, as in a submodule or with a separate git folder;
+- signing, `origin` or the landing fails.
+
+With an older cg it says so at each start, and changes nothing. It does nothing when cg has no
+release version, when nothing but the version number differs, and in a bare repository. It also
+does nothing while the landing branch's `.cg.json` has another `worktree.landingStrategy` or
+`worktree.landingBranch` than the main checkout's: the update comes once that has the new settings.
+
+Of the files that a sync compares or changes, cg reads no device, no pipe and nothing over
+16 MiB, here and in `cg sync`. A note, skill or hook that is one counts as edited. The sync fails when `.cg.json`, the manifest,
+`CLAUDE.md` or `.gitattributes` is one, and `cg sync` also when `.claude/settings.json` is
+one or `.gitignore` is too big.
+
+**To switch it off** for everyone who shares the workspace, set this in `.cg.json`. Any value
+other than `true` switches it off.
+
+```json
+"sync": { "auto": false }
+```
+
+On one machine, set `CONSIGLIERE_NO_AUTO_SYNC=1`. `cg sync` and `/cg-sync` work as before.
+A cg up to 2.16.1 doesn't know the setting, and drops it when it saves `.cg.json`, as some
+`cg extension` commands do. In a shared workspace a colleague's older cg can so switch the
+update on again; the variable isn't affected.
+
+**To take an update back,** run `git revert <commit>` first, then switch the update off, or the
+next session start makes it again. Both touch `.cg.json`, hence the order.
+
+**When it takes effect.** A session reads `CLAUDE.md` and loads skills and hooks when it
+starts, so the session that brings the update can still have the old ones. If the run goes on
+after the wait and a section changes, Claude is told to read `CLAUDE.md` again.
 
 ### Adopting untracked files
 

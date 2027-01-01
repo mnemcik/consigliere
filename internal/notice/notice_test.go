@@ -222,3 +222,70 @@ func TestWriteRefusesOtherLayouts(t *testing.T) {
 }
 
 func TestTakeOutsideARepository(t *testing.T) { wantTaken(t, t.TempDir(), "") }
+
+// #599, point 3: git gives the shared git folder relative to the folder a link
+// leads to.
+func TestSubfolderThroughALink(t *testing.T) {
+	repo := newRepo(t)
+	sub := filepath.Join(repo, "a", "ws")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	head := git(t, repo, "rev-parse", "HEAD")
+	for _, dirs := range [][2]string{{link, sub}, {sub, link}, {link, link}} {
+		write(t, dirs[0], head, "one")
+		wantTaken(t, dirs[1], "one")
+		wantTaken(t, dirs[1], "")
+	}
+}
+
+func TestReplaceTakesOver(t *testing.T) {
+	ctx := context.Background()
+	repo := newRepo(t)
+	one := git(t, repo, "rev-parse", "HEAD")
+	two := commit(t, repo)
+	next := func(c, section string) func(*Record) *Record {
+		return func(old *Record) *Record {
+			r := &Record{Commit: c, User: "u", Claude: "for Claude", Sections: []string{section}, Commits: []string{c}}
+			if old != nil {
+				r.Sections, r.Commits = append(r.Sections, old.Sections...), append(r.Commits, old.Commits...)
+			}
+			return r
+		}
+	}
+	for _, r := range []func(*Record) *Record{next(one, "a"), next(two, "b")} {
+		if err := Replace(ctx, repo, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := Take(ctx, repo)
+	if got == nil || strings.Join(got.Sections, " ") != "b a" || strings.Join(got.Commits, " ") != two+" "+one {
+		t.Errorf("taken: %+v", got)
+	}
+	// Shown, so there is nothing to take over. A commit that is no hash isn't.
+	if err := Replace(ctx, repo, func(old *Record) *Record {
+		if old != nil {
+			t.Errorf("not shown: %+v", old)
+		}
+		return &Record{Commit: one, User: "u", Commits: []string{"--all", one}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := Take(ctx, repo); got == nil || strings.Join(got.Commits, " ") != one {
+		t.Errorf("taken: %+v", got)
+	}
+	if err := Replace(ctx, repo, next("main", "a")); err == nil {
+		t.Error("a record for a branch was written")
+	}
+}
+
+func TestResolvedKeepsWhatItCannotResolve(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	if got := resolved(gone); got != gone {
+		t.Errorf("%q", got)
+	}
+}

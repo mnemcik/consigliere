@@ -42,8 +42,23 @@ const maxNamesIDs = 20
 
 // startNamesRun starts the run as a process of its own. A variable, because in a
 // test this program is the test.
-var startNamesRun = func(root string) (<-chan struct{}, error) {
-	return detach.Start(root, []string{"CONSIGLIERE_AUTO_UPDATE=0", "GIT_TERMINAL_PROMPT=0"}, "session", sessionRenameCmd.Name(), root)
+var startNamesRun = func(root string) (<-chan struct{}, error) { return startRun(sessionRenameCmd, root) }
+
+// startRun starts a hidden command of cg session on the workspace at root, as a
+// process of its own that asks for nothing.
+func startRun(c *cobra.Command, root string) (<-chan struct{}, error) {
+	return detach.Start(root, []string{"CONSIGLIERE_AUTO_UPDATE=0", "GIT_TERMINAL_PROMPT=0"}, "session", c.Name(), root)
+}
+
+// waitForRun waits a moment for a run and reports whether it has ended.
+func waitForRun(ctx context.Context, ended <-chan struct{}) bool {
+	select {
+	case <-ended:
+		return true
+	case <-time.After(namesLimits.wait):
+	case <-ctx.Done():
+	}
+	return false
 }
 
 var sessionRenameCmd = &cobra.Command{
@@ -119,7 +134,7 @@ func applyInBackground(ctx context.Context, o *rename.ApplyOptions, l *nameLande
 	if err != nil {
 		return failed(ctx, err)
 	}
-	if open.Renames == 0 || unpushed(ctx, l, tip) {
+	if open.Renames == 0 || unpushed(ctx, &l.CommitLander, tip) {
 		return rename.AutoDone{}
 	}
 	rep, err := rename.Apply(ctx, o)
@@ -230,7 +245,7 @@ func namesAtStart(ctx context.Context, root string, started time.Time, pulled *s
 		if open.Renames > 0 && n.mayOffer(ctx) {
 			claude = append(claude, offerNames(open.Renames))
 		}
-	case open.Renames > 0 && unpushed(ctx, l, tip):
+	case open.Renames > 0 && unpushed(ctx, &l.CommitLander, tip):
 		if ctx.Err() == nil { // else git didn't answer
 			why = saidAhead
 		}
@@ -280,7 +295,7 @@ func texts(text string) []string {
 
 // unpushed reports whether the landing branch here has commits that origin's,
 // which is at tip, doesn't have.
-func unpushed(ctx context.Context, l *nameLander, tip string) bool {
+func unpushed(ctx context.Context, l *worktree.CommitLander, tip string) bool {
 	if l.Strategy == workspace.StrategyLocal {
 		return false
 	}
@@ -318,11 +333,7 @@ func (n *namesStart) run(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	select {
-	case <-ended:
-	case <-time.After(namesLimits.wait):
-	case <-ctx.Done():
-	}
+	waitForRun(ctx, ended)
 }
 
 // report returns what hasn't been said yet. Of two session starts, only one

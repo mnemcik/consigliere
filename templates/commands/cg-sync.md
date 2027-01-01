@@ -103,3 +103,6 @@ alone. Walk the user through it one at a time:
 
 Re-run `cg sync`. Everything except deliberately-kept drift should now report up to date.
 Summarize what was applied, what was kept, and any contradictions the user should follow up on.
+
+Tell the user that the sync takes effect for sessions started after it has landed: this session, and any
+other that is open, has already read the old `CLAUDE.md` and loaded the old skills and hooks.

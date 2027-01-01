@@ -24,6 +24,8 @@ var lookups = []string{
 	"known.Is",
 	// It writes a config that was read before.
 	"workspace.Config.Save",
+	// Its callers at session start ask nofollow.Leads first; cg sync follows links.
+	"workspace.ReadManaged",
 }
 
 // watched are the calls that follow a link, and what wraps them here.

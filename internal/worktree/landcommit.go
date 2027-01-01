@@ -147,6 +147,14 @@ func (l *CommitLander) Land(ctx context.Context, commit, parent, title, body str
 	return res, nil
 }
 
+// MayHaveLanded reports whether err, from Land, leaves open what became of the
+// commit: ctx ended, or origin was lost during the push.
+func MayHaveLanded(ctx context.Context, err error) bool {
+	var coded *cgerr.CodedError
+	lost := errors.As(err, &coded) && coded.Code == cgerr.ExitRemote && !errors.Is(err, gitx.ErrRemoteAuth)
+	return err != nil && (lost || ctx.Err() != nil)
+}
+
 // keepIgnored makes git refuse to replace an ignored file, which it does without
 // a word by default: a new folder can be where the user has files of their own.
 // It also keeps git from putting the user's changes into a stash first

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/mnemcik/consigliere/internal/jsonx"
+	"github.com/mnemcik/consigliere/internal/workspace"
 )
 
 // Claude Code settings.json hook schema (the subset contributions touch):
@@ -197,7 +198,7 @@ func entryHasCommand(item any, commandRel string) bool {
 // loadSettings reads settings.json into a generic map. A missing file yields an
 // empty map (not an error) so registration works on a workspace that has none.
 func loadSettings(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	data, err := workspace.ReadManaged(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]any{}, nil
