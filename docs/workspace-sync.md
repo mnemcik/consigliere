@@ -171,6 +171,9 @@ commit, and the sections of `CLAUDE.md` that changed, to compare once with your 
 - the manifest, `.cg.json` or a file cg manages is on disk but not on the landing
   branch, for example because git ignores `.claude/`.
 
+In the first three cases it also offers the update when it can't compare the files, such as a
+`CLAUDE.md` that can't be read, because it can't tell then that nothing is pending.
+
 **It changes nothing, says why once and tries again at each session start** when:
 
 - the landing branch has commits that `origin` doesn't have;
