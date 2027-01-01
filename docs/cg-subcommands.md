@@ -348,7 +348,15 @@ characters, cut after 64 characters.
   once too ([auto-update](auto-update.md#where-the-updated-notice-shows)).
 - **A change cg made to the workspace:** the notice in `cg-notice.json` in the repository's shared git folder. It names a
   commit, and shows at the first session start whose main checkout has that commit, then cg deletes it. A newer notice
-  replaces one that wasn't shown. No released command writes one yet.
+  replaces one that wasn't shown, and names its commits and sections too. The
+  [automatic update](workspace-sync.md#the-automatic-update) of the framework content writes one.
+
+Before that, it starts that update when there is something to update: a process of its own
+(`cg session update-content`, internal), which takes the workspace's lock. The hook waits for it at
+most 5 seconds, and never beyond 27 seconds after its own start. The run ends after 10 minutes and asks for nothing on a
+terminal. Why one failed is in `cg-auto-sync.json` in the shared git folder until a session start has said it, and
+what was said last, so that the same reason isn't said twice for a version of cg. The file is never committed, and when it
+is missing or damaged it counts as empty. A run that is killed says nothing afterwards.
 
 Commands that a hook or the status line runs are marked as such in the code (`hookMark` in `cmd/root.go`), and don't use
 up the notice about cg. A new one needs the mark too.
@@ -762,7 +770,7 @@ warnings is one line, and no badge file is named.
 
 ## `.cg.json` v1.1 schema
 
-All three blocks below are **optional and additive**. An absent block (or an
+The blocks below are all **optional and additive**. An absent block (or an
 absent `.cg.json`) yields the documented defaults, so existing workspaces need
 no migration. Existing top-level fields (`type`, `version`, `indexes`) are
 unchanged.
@@ -807,6 +815,11 @@ unchanged.
                                           //   declared (the areas/ directory)
     "githubSshHosts": []                 // names from your SSH settings that stand
                                           //   for github.com, e.g. ["github-work"]
+  },
+
+  "sync": {
+    "auto": true                         // false: cg doesn't update the framework
+                                          //   content by itself at session start
   }
 }
 ```
@@ -826,6 +839,7 @@ unchanged.
 | `session.agent` | `["claude"]` |
 | `pushPolicy.source` | `areas` |
 | `pushPolicy.githubSshHosts` | none |
+| `sync.auto` | `true`; any other value than `true` counts as `false` ([the automatic update](workspace-sync.md#the-automatic-update)) |
 
 `pushPolicy.githubSshHosts` is a list of plain names: letters, digits, `.`, `_`
 and `-`, not starting with `-`. cg skips an entry it can't use and takes a value

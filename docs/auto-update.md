@@ -15,7 +15,10 @@ releases.
 | Reconcile a workspace's **content** with the framework | `cg sync` | `CLAUDE.md` sections, framework notes and framework `.claude/` files in the workspace | [workspace sync](workspace-sync.md) |
 
 They are independent. `cg update` swaps the binary; `cg sync` reconciles the
-files in a workspace. The verbs are kept disjoint on purpose.
+files in a workspace. The verbs are kept disjoint on purpose. After the binary was
+updated, each workspace's content follows at its next session start
+([the automatic update](workspace-sync.md#the-automatic-update)). `CONSIGLIERE_AUTO_UPDATE=0`
+doesn't stop that; `CONSIGLIERE_NO_AUTO_SYNC=1` does.
 
 ## Commands
 

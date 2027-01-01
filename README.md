@@ -178,6 +178,9 @@ of your next Claude Code session. Major
 
 Homebrew installs aren't self-replaced — `cg` points you at `brew upgrade --cask cg`.
 
+A workspace's rules, notes, skills and hooks follow at its next session start, as one commit
+([the automatic update](docs/workspace-sync.md#the-automatic-update), off with `CONSIGLIERE_NO_AUTO_SYNC=1`).
+
 Opt out with `--no-auto-update` (one run), `CONSIGLIERE_AUTO_UPDATE=0` (disable the
 background check), or `CONSIGLIERE_NO_UPDATE_NOTICE=1` (silence notices). Full
 design + state-file reference: **[docs/auto-update.md](docs/auto-update.md)**.
@@ -243,7 +246,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development details.
 
 - [Auto-update](docs/auto-update.md) — `cg update`, the background worker, the major-version gate, and every state file
 - [Renaming projects and areas](docs/renaming-projects-and-areas.md) — the name rule, and how to change a name that breaks it
-- [Workspace sync](docs/workspace-sync.md) — how `cg sync` reconciles a workspace's content with the framework
+- [Workspace sync](docs/workspace-sync.md) — how a workspace's content follows the framework, by itself at session start or with `cg sync`
 - [Extensions (design)](docs/extensions.md) — the `cg-extension.json` manifest, registry, `cg extension`, and contribution points
 - [Authoring an extension](EXTENSIONS.md) — tutorial for writing a `cg` extension
 - [Contributing](CONTRIBUTING.md) — setup, common tasks, release process, commit conventions

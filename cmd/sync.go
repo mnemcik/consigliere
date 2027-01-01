@@ -592,6 +592,18 @@ func frameworkFileMode(id string) os.FileMode {
 	return 0o644
 }
 
+// readManaged is os.ReadFile, but fails for a device or a pipe, which a link in the
+// workspace can lead to: reading one may never end, and a session start reads the
+// files too.
+func readManaged(path string) ([]byte, error) {
+	if info, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if info.Mode()&(fs.ModeDevice|fs.ModeCharDevice|fs.ModeNamedPipe|fs.ModeSocket) != 0 {
+		return nil, fmt.Errorf("%s isn't a file", session.QuotePath(path))
+	}
+	return os.ReadFile(path)
+}
+
 // readFileAllowMissing returns the file content, or "" if the file is absent.
 func readFileAllowMissing(path string) (string, error) {
 	data, err := os.ReadFile(path)
@@ -778,7 +790,7 @@ func claudeFilesInstalled(recorded, onDisk, framework map[string]string) bool {
 // sectionHashesFromFile parses the CLAUDE.md at path and returns id→hash. A
 // missing file yields an empty map (the workspace lost its CLAUDE.md).
 func sectionHashesFromFile(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readManaged(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]string{}, nil
@@ -810,7 +822,7 @@ func onDiskHashes(dir string, recorded, framework map[string]string, hash func(s
 				continue
 			}
 			seen[relPath] = struct{}{}
-			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(relPath)))
+			data, err := readManaged(filepath.Join(dir, filepath.FromSlash(relPath)))
 			if err != nil {
 				continue // missing on disk
 			}
