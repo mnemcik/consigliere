@@ -575,6 +575,28 @@ func TestContentOlderCgAndBrokenManifest(t *testing.T) {
 	}
 }
 
+// R10, R16: local landing moves a landing branch that no worktree has checked out.
+func TestContentLandsOnABranchNotCheckedOut(t *testing.T) {
+	ctx := context.Background()
+	repo, _ := contentWorkspace(t, "")
+	contentRuns(t)
+	mustGit(t, ctx, repo, "checkout", "--quiet", "-b", "work")
+	before, work := head(t, repo), gitOut(t, repo, "rev-parse", "HEAD")
+	if user, _ := startSession(t, repo); user != "" {
+		t.Errorf("it says %q", user)
+	}
+	if gitOut(t, repo, "rev-parse", "main~1") != before || gitOut(t, repo, "diff", "--name-only", "main~1", "main", "--", wrapSkill) != wrapSkill {
+		t.Error("the update isn't on main")
+	}
+	if got := gitOut(t, repo, "status", "--porcelain"); gitOut(t, repo, "rev-parse", "HEAD") != work || got != "" {
+		t.Errorf("the checkout changed: %s", got)
+	}
+	mustGit(t, ctx, repo, "merge", "--quiet", "--ff-only", "main")
+	if user, _ := startSession(t, repo); user != contentLine {
+		t.Errorf("with the commit: %q", user)
+	}
+}
+
 // A6, and A7's first part: the offer ends once the landing branch has the update.
 func TestContentIsOffered(t *testing.T) {
 	ctx := context.Background()
@@ -1525,6 +1547,54 @@ func TestSyncCommandReadsNothingTooBig(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A note that is there but can't be read isn't written over.
+func TestSyncCommandStopsAtAnUnreadableNote(t *testing.T) {
+	for name, set := range map[string]func(t *testing.T, at string){
+		"a folder": func(t *testing.T, at string) {
+			if err := os.Remove(at); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(at, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"no permission": func(t *testing.T, at string) {
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("it can be read here")
+			}
+			if err := os.Chmod(at, 0o200); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, _ := contentWorkspace(t, "")
+			mf, err := manifest.Load(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			delete(mf.Notes, contentNote) // recorded, it would count as missing
+			if err := mf.Save(repo); err != nil {
+				t.Fatal(err)
+			}
+			at := filepath.Join(repo, filepath.FromSlash(contentNote))
+			was := readFile(t, at)
+			set(t, at)
+			if out, code := runCgAs(t, repo, newerCg, "sync", "--apply"); code == 0 || !strings.Contains(out, "reading "+contentNote) {
+				t.Errorf("%d: %s", code, out)
+			}
+			if name == "no permission" {
+				if err := os.Chmod(at, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if readFile(t, at) != was {
+					t.Error("the note changed")
+				}
+			}
+		})
 	}
 }
 

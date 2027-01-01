@@ -77,9 +77,11 @@ R4, R5 and R8 follow from the state alone, so they are said at every start while
   landing tip is judged by what `cg sync` says of it in the main checkout: if it is pending, R15 applies; else it stays
   as it is, and counts as edited only if `cg sync` says so. The new files become one commit on the landing tip. It
   creates no worktree and no branch. Of the files that a sync compares or changes, cg reads no device, no pipe and
-  nothing over 16 MiB, in the run, at session start and in `cg sync`: a note, skill or hook that is one counts as edited, and the sync fails when `.cg.json`, the
-  manifest, `CLAUDE.md` or `.gitattributes` is one. `cg sync` also fails when `.claude/settings.json` is one or
-  `.gitignore` is too big; the run changes neither, and then counts no hooks that aren't wired.
+  nothing over 16 MiB, in the run, at session start and in `cg sync`: a note, skill or hook that is one counts as
+  edited, and the sync fails when `.cg.json`, the manifest, `CLAUDE.md` or `.gitattributes` is one. `cg sync` also
+  fails when `.claude/settings.json` is one or `.gitignore` is too big; the run changes neither, and then counts no
+  hooks that aren't wired. `cg sync --apply` stops at a note that is there but can't be read, instead of writing over
+  it, and a script over 16 MiB keeps its line endings.
 - **R14** The commit holds:
   - every pending part, the manifest, and `version` in `.cg.json`;
   - cg's block in `.gitattributes`, when it is missing or old, so that scripts stay LF on Windows;
@@ -237,6 +239,7 @@ Setting, unless said otherwise: a workspace in git on `main`, written by an olde
 - **Settled while pull request 1 was reviewed:** the landing settings at the landing tip (R8, R12,
   [decision](https://github.com/mnemcik/consigliere/pull/606#issuecomment-8277509595)); what cg doesn't read, links to
   another machine on Windows, and the values of `sync.auto` (R1, R13, R15,
-  [decision](https://github.com/mnemcik/consigliere/pull/606#issuecomment-8277304327)). `cg sync` also no longer crashes
+  [decision](https://github.com/mnemcik/consigliere/pull/606#issuecomment-8277304327)); notes that can't be read and
+  scripts that are too big (R13, [decision](https://github.com/mnemcik/consigliere/pull/606#issuecomment-8278320855)). `cg sync` also no longer crashes
   on a manifest without `notes` or `sections`.
 - A `.cg.json` that isn't in the commit leads to the offer too. A failure is said again when cg is newer, or when another one came in between.

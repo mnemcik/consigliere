@@ -462,7 +462,7 @@ func updateContent(ctx context.Context, root string) (*autosync.Done, error) {
 	if err != nil {
 		return nil, err
 	}
-	l.lander.Dir = l.top
+	l.lander.Dir, l.lander.Command = l.top, "cg session update-content"
 	return autosync.Run(ctx, &autosync.Options{
 		Top: l.top, Prefix: l.prefix, Lander: l.lander, Version: plainV(Version),
 		Managed: slices.Concat(slices.Sorted(maps.Keys(notes)), slices.Sorted(maps.Keys(files))),
